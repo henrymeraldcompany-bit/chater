@@ -6,7 +6,7 @@ import {
   Trash2, Users, X
 } from 'lucide-react'
 import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc,
+  arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc,
   getDocs, limit, onSnapshot, orderBy, query as firestoreQuery,
   runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'

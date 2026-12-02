@@ -1,11 +1,55 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CHATER_MEDIA_BASE_URL, deleteChaterMedia } from './media'
+import { CHATER_MEDIA_BASE_URL, deleteChaterMedia, uploadChaterMedia } from './media'
 
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('Chater R2 media deletion', () => {
+  it('uploads group avatars and personal group theme images with the group ID scope', async () => {
+    const user = { uid: 'member_123', getIdToken: vi.fn(async () => 'test-id-token') }
+    const file = new File(['image-bytes'], 'group-photo.png', { type: 'image/png' })
+    const avatarUrl = CHATER_MEDIA_BASE_URL + '/media/users/member_123/groups/group_456/avatar/group-photo.png'
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, url: avatarUrl })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await uploadChaterMedia(user, file, { category: 'group', groupId: 'group_456' })
+
+    expect(fetchMock).toHaveBeenCalledWith(CHATER_MEDIA_BASE_URL + '/upload', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        Authorization: 'Bearer test-id-token',
+        'Content-Type': 'image/png',
+        'X-Chater-Media-Category': 'group',
+        'X-Chater-Group-Id': 'group_456'
+      }),
+      body: file
+    }))
+  })
+
+  it('uploads a personal group wallpaper without changing shared group data', async () => {
+    const user = { uid: 'member_123', getIdToken: vi.fn(async () => 'test-id-token') }
+    const file = new File(['wallpaper-bytes'], 'theme.png', { type: 'image/png' })
+    const themeUrl = CHATER_MEDIA_BASE_URL + '/media/users/member_123/wallpapers/groups/group_456/theme.png'
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, url: themeUrl })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await uploadChaterMedia(user, file, { category: 'wallpaper', scope: 'group', groupId: 'group_456' })
+
+    expect(fetchMock).toHaveBeenCalledWith(CHATER_MEDIA_BASE_URL + '/upload', expect.objectContaining({
+      headers: expect.objectContaining({
+        'X-Chater-Media-Category': 'wallpaper',
+        'X-Chater-Media-Scope': 'group',
+        'X-Chater-Group-Id': 'group_456'
+      })
+    }))
+  })
   it('deletes an authenticated user-owned object by its decoded R2 key', async () => {
     const user = { uid: 'member_123', getIdToken: vi.fn(async () => 'test-id-token') }
     const mediaUrl = CHATER_MEDIA_BASE_URL + '/media/users/member_123/wallpapers/general/background-image.png'

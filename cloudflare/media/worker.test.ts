@@ -84,6 +84,26 @@ describe('Chater R2 Moment expiry worker', () => {
 })
 
 describe('Chater R2 service routes and pagination', () => {
+  it('serves group avatar and group wallpaper objects from their allowed R2 key paths', async () => {
+    const keys = [
+      'users/member_123/groups/group_456/avatar/group-photo.png',
+      'users/member_123/wallpapers/groups/group_456/theme.png'
+    ]
+    for (const key of keys) {
+      const object = {
+        body: new Uint8Array([1, 2, 3]),
+        httpEtag: '"test-etag"',
+        writeHttpMetadata: (headers: Headers) => headers.set('content-type', 'image/png')
+      }
+      const media = { get: vi.fn(async () => object) }
+      const response = await mediaWorker.fetch(
+        new Request('https://chater-r2-test.henrymeraldcompany.workers.dev/media/' + key),
+        { MEDIA: media }
+      )
+      expect(response.status).toBe(200)
+      expect(media.get).toHaveBeenCalledWith(key)
+    }
+  })
   it('allows hashed Cloudflare Pages preview deployments but rejects unrelated origins', async () => {
     const previewOrigin = 'https://a5652182.chater-r2-preview.pages.dev'
     const allowed = await mediaWorker.fetch(

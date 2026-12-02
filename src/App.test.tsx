@@ -331,11 +331,17 @@ describe('Chater group conversations', () => {
     expect(screen.getByRole('menuitem', { name: 'Export chat' })).toBeInTheDocument()
   })
 
+  it('shows a compact Groups heading and top-right create action', async () => {
+    render(<GroupsScreen userId="group-owner" displayName="Group Owner" />)
+    expect(await screen.findByRole('heading', { name: 'Groups' })).toBeInTheDocument()
+    expect(screen.queryByText('Create a shared space for conversations with friends and teams.')).not.toBeInTheDocument()
+    expect(document.querySelector('.groups-heading-row .group-create-trigger')).toBeInTheDocument()
+  })
+
   it('creates a group after adding a member by their unique username', async () => {
     vi.mocked(getDoc)
       .mockResolvedValueOnce({ exists: () => true, data: () => ({ uid: 'other-member' }) } as never)
       .mockResolvedValueOnce({ exists: () => true, data: () => ({ username: 'other_member', displayName: 'Other Member', photoURL: '' }) } as never)
-    vi.mocked(addDoc).mockResolvedValue({ id: 'created-group' } as never)
     render(<GroupsScreen userId="group-owner" displayName="Group Owner" />)
 
     fireEvent.click(await screen.findByRole('button', { name: /Create your first group/ }))
@@ -345,17 +351,8 @@ describe('Chater group conversations', () => {
     await screen.findByText('Other Member')
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Create a group' })).getByRole('button', { name: /Create group/ }))
 
-    await waitFor(() => expect(addDoc).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        name: 'Weekend plans',
-        description: '',
-        ownerId: 'group-owner',
-        adminIds: ['group-owner'],
-        memberIds: ['group-owner', 'other-member'],
-        lastMessageText: ''
-      })
-    ))
+    await waitFor(() => expect(runTransaction).toHaveBeenCalled())
+    expect(screen.getByRole('status')).toHaveTextContent('Your group has been created.')
   })
 })
 
