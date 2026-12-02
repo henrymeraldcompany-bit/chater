@@ -142,10 +142,9 @@ async function findPublicGroupMember(rawUsername: string, currentUserId: string)
 }
 
 function makeInviteCode(): string {
-  const randomPart = typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID().replace(/-/g, '')
-    : Math.random().toString(36).slice(2) + Date.now().toString(36)
-  return randomPart.slice(0, 16).toLowerCase()
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
 }
 
 function makeInviteUrl(code: string): string {
@@ -372,7 +371,7 @@ export default function GroupsScreen({
       return
     }
     return onSnapshot(doc(db, 'users', userId, 'groupPreferences', activeGroupId), snapshot => {
-      if (!snapshot.exists()) {
+      if (typeof snapshot.exists !== 'function' || !snapshot.exists()) {
         setGroupAppearance({ color: '', imageUrl: '' })
         return
       }

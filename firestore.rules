@@ -409,6 +409,145 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photoURL', 'photoUpdatedAt', 'updatedAt'])
             && request.resource.data.photoURL is string
             && request.resource.data.photoURL.size() <= 2048
+            && (
+              request.resource.data.photoURL == ''
+              || request.resource.data.photoURL.matches(
+                '^https://[a-z0-9-]+\\.henrymeraldcompany\\.workers\\.dev/media/users/' + request.auth.uid + '/groups/' + groupId + '/avatar/[A-Za-z0-9_.-]+ only the owner controls other people's memberships.
+          (
+            request.auth.uid != resource.data.ownerId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'adminIds', 'updatedAt'])
+            && request.resource.data.memberIds == resource.data.memberIds.removeAll([request.auth.uid])
+            && request.resource.data.adminIds == resource.data.adminIds.removeAll([request.auth.uid])
+            && request.resource.data.updatedAt == request.time
+          )
+          ||
+          // Members can update the last-message preview only when sending.
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'
+            ])
+            && request.resource.data.lastMessageText is string
+            && request.resource.data.lastMessageText.size() <= 180
+            && request.resource.data.lastMessageSenderId == request.auth.uid
+            && request.resource.data.lastMessageAt == request.time
+            && request.resource.data.updatedAt == request.time
+          )
+        )
+      ) || (
+        // A non-member may join only through this group's active open invite.
+        signedIn()
+        && hasOpenInvite()
+        && !(request.auth.uid in resource.data.memberIds)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+        && request.resource.data.memberIds.size() <= 200
+        && request.resource.data.memberIds.toSet().size() == request.resource.data.memberIds.size()
+        && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+        && request.resource.data.memberIds.hasAll([request.auth.uid])
+        && request.resource.data.adminIds == resource.data.adminIds
+        && request.resource.data.updatedAt == request.time
+      );
+
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+
+      match /joinRequests/{requesterId} {
+        allow get: if signedIn() && (
+          request.auth.uid == requesterId || isGroupAdmin()
+        );
+        allow list: if isGroupAdmin();
+
+        allow create: if signedIn()
+          && request.auth.uid == requesterId
+          && request.resource.data.keys().hasOnly([
+            'userId', 'displayName', 'status', 'inviteCode', 'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'userId', 'displayName', 'status', 'inviteCode', 'createdAt'
+          ])
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 50
+          && request.resource.data.status == 'pending'
+          && request.resource.data.inviteCode == get(/databases/$(database)/documents/groups/$(groupId)).data.inviteCode
+          && get(/databases/$(database)/documents/groups/$(groupId)).data.inviteEnabled == true
+          && get(/databases/$(database)/documents/groups/$(groupId)).data.invitePolicy == 'approval'
+          && exists(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode))
+          && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.active == true
+          && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.groupId == groupId
+          && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.policy == 'approval'
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if signedIn() && (
+          (isGroupAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt'])
+            && request.resource.data.status in ['accepted', 'rejected']
+            && request.resource.data.reviewedBy == request.auth.uid
+            && request.resource.data.reviewedAt == request.time
+            && (request.resource.data.status != 'accepted'
+              || requesterId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberIds))
+          ||
+          (request.auth.uid == requesterId
+            && resource.data.status == 'rejected'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'createdAt', 'displayName'])
+            && request.resource.data.status == 'pending'
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.displayName is string
+            && request.resource.data.displayName.size() <= 50)
+        );
+
+        allow delete: if signedIn() && (
+          request.auth.uid == requesterId || isGroupAdmin()
+        );
+      }
+
+      match /messages/{messageId} {
+        allow read: if isGroupMember();
+
+        allow create: if isGroupMember()
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'kind', 'createdAt', 'replyTo'])
+          && request.resource.data.keys().hasAll(['senderId', 'senderName', 'text', 'kind', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() <= 50
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.kind in ['text', 'announcement']
+          && (request.resource.data.kind == 'text' || isGroupAdmin())
+          && (!get(/databases/$(database)/documents/groups/$(groupId)).data.onlyAdminsCanSend || isGroupAdmin())
+          && (!('replyTo' in request.resource.data) || (
+            request.resource.data.replyTo is map
+            && request.resource.data.replyTo.keys().hasOnly(['messageId', 'senderName', 'text'])
+            && request.resource.data.replyTo.messageId is string
+            && request.resource.data.replyTo.senderName is string
+            && request.resource.data.replyTo.senderName.size() <= 50
+            && request.resource.data.replyTo.text is string
+            && request.resource.data.replyTo.text.size() <= 300
+          ))
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if isGroupMember() && (
+          (resource.data.senderId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 4000)
+          ||
+          (isGroupAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned'])
+            && request.resource.data.pinned is bool)
+        );
+        allow delete: if isGroupAdmin() || (
+          isGroupMember() && resource.data.senderId == request.auth.uid
+        );
+      }
+    }
+  }
+}
+
+              )
+            )
             && request.resource.data.photoUpdatedAt == request.time
             && request.resource.data.updatedAt == request.time
           )
