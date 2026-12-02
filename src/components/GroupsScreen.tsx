@@ -390,16 +390,21 @@ export default function GroupsScreen({
       return
     }
     return onSnapshot(collection(db, 'groups', activeGroup.id, 'joinRequests'), snapshot => {
-      setJoinRequests(snapshot.docs.map(item => {
+      const pendingRequests: GroupJoinRequest[] = snapshot.docs.map(item => {
         const data = item.data() as Record<string, unknown>
+        const status: GroupJoinRequest['status'] =
+          data.status === 'accepted' ? 'accepted'
+            : data.status === 'rejected' ? 'rejected'
+              : 'pending'
         return {
           id: item.id,
           userId: typeof data.userId === 'string' ? data.userId : item.id,
           displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
-          status: data.status === 'accepted' || data.status === 'rejected' ? data.status : 'pending',
+          status,
           createdAt: data.createdAt
         }
-      }).filter(item => item.status === 'pending'))
+      })
+      setJoinRequests(pendingRequests.filter(item => item.status === 'pending'))
     }, () => setJoinRequests([]))
   }, [activeGroupId, isAdmin])
 
