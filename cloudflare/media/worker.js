@@ -47,7 +47,7 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin, publicMedia = false) {
   const headers = new Headers({
     "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
-    "access-control-allow-headers": "Authorization, Content-Type, X-Chater-Media-Category, X-Chater-Media-Scope, X-Chater-Conversation-Id, X-Chater-Moment-Expires-At",
+    "access-control-allow-headers": "Authorization, Content-Type, X-Chater-Media-Category, X-Chater-Media-Scope, X-Chater-Conversation-Id, X-Chater-Group-Id, X-Chater-Moment-Expires-At",
     "access-control-max-age": "86400",
     "vary": "Origin",
   });

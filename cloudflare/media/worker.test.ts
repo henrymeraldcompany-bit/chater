@@ -132,6 +132,24 @@ describe('Chater R2 service routes and pagination', () => {
     expect(insecure.status).toBe(403)
   })
 
+  it('allows the group upload scope header in CORS preflight requests', async () => {
+    const previewOrigin = 'https://a84bc86d.chater-r2-preview.pages.dev'
+    const response = await mediaWorker.fetch(
+      new Request('https://chater-r2-test.henrymeraldcompany.workers.dev/upload', {
+        method: 'OPTIONS',
+        headers: {
+          origin: previewOrigin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'authorization,content-type,x-chater-media-category,x-chater-media-scope,x-chater-group-id'
+        }
+      }),
+      { MEDIA: {} }
+    )
+    expect(response.status).toBe(204)
+    expect(response.headers.get('access-control-allow-origin')).toBe(previewOrigin)
+    expect(response.headers.get('access-control-allow-headers')).toContain('X-Chater-Group-Id')
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
   })
