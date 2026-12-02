@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, Check, ChevronRight, Download, FileText, MessageCircle,
-  MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
+  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, ImagePlus,
+  MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
   Trash2, Users, X
 } from 'lucide-react'
 import {
   addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc,
   getDocs, limit, onSnapshot, orderBy, query as firestoreQuery,
-  runTransaction, serverTimestamp, updateDoc, where, writeBatch
+  runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
+import { deleteChaterMedia, isChaterMediaUrl, uploadChaterMedia } from '../lib/media'
 
 type ChaterGroup = {
   id: string
@@ -24,6 +25,11 @@ type ChaterGroup = {
   lastMessageSenderId: string
   lastMessageAt: unknown
   onlyAdminsCanSend: boolean
+  membersCanAddMembers: boolean
+  membersCanChangePhoto: boolean
+  inviteCode: string
+  invitePolicy: 'approval' | 'open'
+  inviteEnabled: boolean
 }
 
 type GroupMessage = {
@@ -44,9 +50,36 @@ type GroupMember = {
   photoURL: string
 }
 
+type GroupMediaUser = {
+  uid: string
+  getIdToken(forceRefresh?: boolean): Promise<string>
+}
+
+type GroupJoinRequest = {
+  id: string
+  userId: string
+  displayName: string
+  status: 'pending' | 'accepted' | 'rejected'
+  createdAt: unknown
+}
+
+type PublicGroupInvite = {
+  code: string
+  groupId: string
+  groupName: string
+  description: string
+  policy: 'approval' | 'open'
+  active: boolean
+}
+
 type GroupsScreenProps = {
   userId: string
   displayName: string
+  mediaUser?: GroupMediaUser
+  generalWallpaper?: string
+  generalWallpaperImageUrl?: string
+  inviteCode?: string
+  onSignIn?: () => void
 }
 
 function groupFromSnapshot(id: string, data: Record<string, unknown>): ChaterGroup {
@@ -61,7 +94,12 @@ function groupFromSnapshot(id: string, data: Record<string, unknown>): ChaterGro
     lastMessageText: typeof data.lastMessageText === 'string' ? data.lastMessageText : '',
     lastMessageSenderId: typeof data.lastMessageSenderId === 'string' ? data.lastMessageSenderId : '',
     lastMessageAt: data.lastMessageAt ?? null,
-    onlyAdminsCanSend: data.onlyAdminsCanSend === true
+    onlyAdminsCanSend: data.onlyAdminsCanSend === true,
+    membersCanAddMembers: data.membersCanAddMembers !== false,
+    membersCanChangePhoto: data.membersCanChangePhoto !== false,
+    inviteCode: typeof data.inviteCode === 'string' ? data.inviteCode : '',
+    invitePolicy: data.invitePolicy === 'open' ? 'open' : 'approval',
+    inviteEnabled: data.inviteEnabled !== false
   }
 }
 
@@ -103,7 +141,27 @@ async function findPublicGroupMember(rawUsername: string, currentUserId: string)
   }
 }
 
-export default function GroupsScreen({ userId, displayName }: GroupsScreenProps) {
+function makeInviteCode(): string {
+  const randomPart = typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().replace(/-/g, '')
+    : Math.random().toString(36).slice(2) + Date.now().toString(36)
+  return randomPart.slice(0, 16).toLowerCase()
+}
+
+function makeInviteUrl(code: string): string {
+  const url = new URL(import.meta.env.BASE_URL, window.location.origin)
+  url.searchParams.set('groupInvite', code)
+  return url.toString()
+}
+
+function isGroupThemeColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
+}
+
+export default function GroupsScreen({
+  userId, displayName, mediaUser, generalWallpaper = 'default',
+  generalWallpaperImageUrl = '', inviteCode = '', onSignIn
+}: GroupsScreenProps) {
   const [groups, setGroups] = useState<ChaterGroup[]>([])
   const [activeGroup, setActiveGroup] = useState<ChaterGroup | null>(null)
   const [messages, setMessages] = useState<GroupMessage[]>([])
@@ -134,15 +192,49 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
   const [selectedMessageId, setSelectedMessageId] = useState('')
   const [editMessageId, setEditMessageId] = useState('')
   const [editMessageDraft, setEditMessageDraft] = useState('')
-  const [groupTheme, setGroupTheme] = useState<'default' | 'midnight' | 'forest'>('default')
+  const [groupThemeOpen, setGroupThemeOpen] = useState(false)
+  const [groupThemeColorDraft, setGroupThemeColorDraft] = useState('#173b4a')
+  const [groupThemeBusy, setGroupThemeBusy] = useState(false)
+  const [groupAppearance, setGroupAppearance] = useState({ color: '', imageUrl: '' })
+  const [groupPhotoBusy, setGroupPhotoBusy] = useState(false)
   const [editOnlyAdminsCanSend, setEditOnlyAdminsCanSend] = useState(false)
+  const [editMembersCanAddMembers, setEditMembersCanAddMembers] = useState(true)
+  const [editMembersCanChangePhoto, setEditMembersCanChangePhoto] = useState(true)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [editInfoOpen, setEditInfoOpen] = useState(false)
   const [editGroupName, setEditGroupName] = useState('')
   const [editGroupDescription, setEditGroupDescription] = useState('')
+  const [inviteCodeDraft, setInviteCodeDraft] = useState('')
+  const [invitePolicyDraft, setInvitePolicyDraft] = useState<'approval' | 'open'>('approval')
+  const [inviteBusy, setInviteBusy] = useState(false)
+  const [joinRequests, setJoinRequests] = useState<GroupJoinRequest[]>([])
+  const [inviteInfo, setInviteInfo] = useState<PublicGroupInvite | null>(null)
+  const [inviteBusyState, setInviteBusyState] = useState(false)
+  const [inviteStatus, setInviteStatus] = useState('')
+  const [watchJoinRequest, setWatchJoinRequest] = useState(false)
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
+  const themeImageInputRef = useRef<HTMLInputElement | null>(null)
+  const processedInviteRef = useRef('')
   const activeGroupId = activeGroup?.id ?? ''
   const activeGroupMemberIds = activeGroup?.memberIds.join('|') ?? ''
+  const isAdmin = Boolean(activeGroup && activeGroup.adminIds.includes(userId))
+  const isOwner = Boolean(activeGroup && activeGroup.ownerId === userId)
+  const canAddMembers = Boolean(activeGroup && (isAdmin || activeGroup.membersCanAddMembers))
+  const canChangeGroupPhoto = Boolean(activeGroup && (isAdmin || activeGroup.membersCanChangePhoto))
+  const groupInviteUrl = activeGroup?.inviteCode ? makeInviteUrl(activeGroup.inviteCode) : ''
+  const groupThreadStyle: CSSProperties | undefined = groupAppearance.imageUrl
+    ? { backgroundImage: `linear-gradient(#0004,#0004), url("${groupAppearance.imageUrl}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
+    : generalWallpaperImageUrl && !groupAppearance.color
+      ? { backgroundImage: `linear-gradient(#0004,#0004), url("${generalWallpaperImageUrl}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
+      : groupAppearance.color
+        ? { backgroundColor: groupAppearance.color, backgroundImage: 'none' }
+        : undefined
 
+  useEffect(() => {
+    if (!activeGroup) return
+    setInviteCodeDraft(activeGroup.inviteCode)
+    setInvitePolicyDraft(activeGroup.invitePolicy)
+  }, [activeGroupId, activeGroup?.inviteCode, activeGroup?.invitePolicy])
 
   useEffect(() => {
     if (!activeGroup) return
@@ -160,6 +252,11 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
       }
       if (groupMenuOpen) {
         setGroupMenuOpen(false)
+        event.preventDefault()
+        return
+      }
+      if (groupThemeOpen) {
+        setGroupThemeOpen(false)
         event.preventDefault()
         return
       }
@@ -182,7 +279,7 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
     }
     window.addEventListener('chater:android-back', handleGroupBack)
     return () => window.removeEventListener('chater:android-back', handleGroupBack)
-  }, [activeGroup, selectedMessageId, editMessageId, groupMenuOpen, detailsOpen, messageSearchOpen])
+  }, [activeGroup, selectedMessageId, editMessageId, groupMenuOpen, groupThemeOpen, detailsOpen, messageSearchOpen])
 
   useEffect(() => {
     const db = firestoreDb
@@ -268,6 +365,157 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
     }
   }, [activeGroupId, activeGroupMemberIds, displayName, userId])
 
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !userId || !activeGroupId) {
+      setGroupAppearance({ color: '', imageUrl: '' })
+      return
+    }
+    return onSnapshot(doc(db, 'users', userId, 'groupPreferences', activeGroupId), snapshot => {
+      if (!snapshot.exists()) {
+        setGroupAppearance({ color: '', imageUrl: '' })
+        return
+      }
+      const saved = snapshot.data() as Record<string, unknown>
+      setGroupAppearance({
+        color: isGroupThemeColor(saved.color) ? saved.color : '',
+        imageUrl: isChaterMediaUrl(saved.imageUrl) ? saved.imageUrl : ''
+      })
+    }, () => setGroupAppearance({ color: '', imageUrl: '' }))
+  }, [activeGroupId, userId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !activeGroup || !isAdmin) {
+      setJoinRequests([])
+      return
+    }
+    return onSnapshot(collection(db, 'groups', activeGroup.id, 'joinRequests'), snapshot => {
+      setJoinRequests(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        return {
+          id: item.id,
+          userId: typeof data.userId === 'string' ? data.userId : item.id,
+          displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
+          status: data.status === 'accepted' || data.status === 'rejected' ? data.status : 'pending',
+          createdAt: data.createdAt
+        }
+      }).filter(item => item.status === 'pending'))
+    }, () => setJoinRequests([]))
+  }, [activeGroupId, isAdmin])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !inviteCode) return
+    let active = true
+    void getDoc(doc(db, 'groupInvites', inviteCode)).then(snapshot => {
+      if (!active) return
+      if (!snapshot.exists()) {
+        setInviteInfo(null)
+        setInviteStatus('This group invitation is unavailable or has been disabled.')
+        return
+      }
+      const data = snapshot.data() as Record<string, unknown>
+      const info: PublicGroupInvite = {
+        code: inviteCode,
+        groupId: typeof data.groupId === 'string' ? data.groupId : '',
+        groupName: typeof data.groupName === 'string' ? data.groupName : 'Chater group',
+        description: typeof data.description === 'string' ? data.description : '',
+        policy: data.policy === 'open' ? 'open' : 'approval',
+        active: data.active === true
+      }
+      setInviteInfo(info)
+      if (!info.active || !info.groupId) setInviteStatus('This group invitation has been disabled.')
+      else if (!userId) setInviteStatus('Sign in to continue with this group invitation.')
+    }).catch(() => {
+      if (active) setInviteStatus('Chater could not load this group invitation. Check your connection and try again.')
+    })
+    return () => { active = false }
+  }, [inviteCode, userId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !userId || !inviteInfo?.active || !inviteCode) return
+    const attemptKey = userId + ':' + inviteCode
+    if (processedInviteRef.current === attemptKey) return
+    processedInviteRef.current = attemptKey
+    let active = true
+    const requestRef = doc(db, 'groups', inviteInfo.groupId, 'joinRequests', userId)
+    const handleInvite = async () => {
+      setInviteBusyState(true)
+      setInviteStatus('')
+      try {
+        const existingRequest = inviteInfo.policy === 'approval' ? await getDoc(requestRef) : null
+        if (existingRequest?.exists()) {
+          const saved = existingRequest.data() as Record<string, unknown>
+          if (saved.status === 'pending') {
+            setInviteStatus('Your request to join this group is already waiting for an administrator.')
+            setWatchJoinRequest(true)
+            return
+          }
+          if (saved.status === 'accepted') {
+            const acceptedGroup = await getDoc(doc(db, 'groups', inviteInfo.groupId))
+            if (acceptedGroup.exists()) setActiveGroup(groupFromSnapshot(acceptedGroup.id, acceptedGroup.data() as Record<string, unknown>))
+            setInviteStatus('Your request was accepted. Welcome to the group.')
+            return
+          }
+          if (saved.status === 'rejected') {
+            await setDoc(requestRef, {
+              userId, displayName: displayName.trim() || 'Chater member',
+              status: 'pending', inviteCode, createdAt: serverTimestamp()
+            })
+            setInviteStatus('Your new request has been sent to the group administrators.')
+            setWatchJoinRequest(true)
+            return
+          }
+        }
+        if (inviteInfo.policy === 'open') {
+          await updateDoc(doc(db, 'groups', inviteInfo.groupId), {
+            memberIds: arrayUnion(userId),
+            updatedAt: serverTimestamp()
+          })
+          const joined = await getDoc(doc(db, 'groups', inviteInfo.groupId))
+          if (joined.exists()) setActiveGroup(groupFromSnapshot(joined.id, joined.data() as Record<string, unknown>))
+          setInviteStatus('You joined ' + inviteInfo.groupName + '.')
+        } else {
+          await setDoc(requestRef, {
+            userId,
+            displayName: displayName.trim() || 'Chater member',
+            status: 'pending',
+            inviteCode,
+            createdAt: serverTimestamp()
+          })
+          setInviteStatus('Your request to join ' + inviteInfo.groupName + ' has been sent to its administrators.')
+          setWatchJoinRequest(true)
+        }
+      } catch (error) {
+        if (active) setInviteStatus(error instanceof Error ? error.message : 'Chater could not process this group invitation.')
+      } finally {
+        if (active) setInviteBusyState(false)
+      }
+    }
+    void handleInvite()
+    return () => { active = false }
+  }, [displayName, inviteCode, inviteInfo?.active, inviteInfo?.groupId, inviteInfo?.groupName, inviteInfo?.policy, userId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !userId || !inviteInfo || !watchJoinRequest) return
+    return onSnapshot(doc(db, 'groups', inviteInfo.groupId, 'joinRequests', userId), async snapshot => {
+      if (!snapshot.exists()) return
+      const saved = snapshot.data() as Record<string, unknown>
+      if (saved.status === 'accepted') {
+        setInviteStatus('Your request was accepted. Welcome to the group.')
+        const groupSnapshot = await getDoc(doc(db, 'groups', inviteInfo.groupId))
+        if (groupSnapshot.exists()) setActiveGroup(groupFromSnapshot(groupSnapshot.id, groupSnapshot.data() as Record<string, unknown>))
+        setWatchJoinRequest(false)
+      } else if (saved.status === 'rejected') {
+        setInviteStatus('The group administrators did not approve your request.')
+        setWatchJoinRequest(false)
+      }
+    })
+  }, [inviteInfo?.groupId, userId, watchJoinRequest])
+
   const filteredGroupMessages = useMemo(() => {
     const term = messageSearch.trim().toLowerCase()
     if (!term) return messages
@@ -280,9 +528,6 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
     const search = groupSearch.trim().toLowerCase()
     return groups.filter(group => !search || group.name.toLowerCase().includes(search) || group.description.toLowerCase().includes(search))
   }, [groups, groupSearch])
-
-  const isAdmin = Boolean(activeGroup && activeGroup.adminIds.includes(userId))
-  const isOwner = Boolean(activeGroup && activeGroup.ownerId === userId)
 
   const resetCreate = () => {
     setCreateOpen(false)
@@ -339,22 +584,43 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
     setBusy(true)
     setMemberLookupNotice('')
     try {
-      await addDoc(collection(db, 'groups'), {
-        name,
-        description,
-        photoURL: '',
-        ownerId: userId,
-        adminIds: [userId],
-        memberIds: [userId, ...selectedMembers.map(member => member.uid)],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        lastMessageText: '',
-        lastMessageSenderId: '',
-        lastMessageAt: null,
-        onlyAdminsCanSend: false
+      const groupId = crypto.randomUUID().replace(/-/g, '')
+      const groupRef = doc(db, 'groups', groupId)
+      const inviteCode = makeInviteCode()
+      const inviteRef = doc(db, 'groupInvites', inviteCode)
+      await runTransaction(db, async transaction => {
+        transaction.set(groupRef, {
+          name,
+          description,
+          photoURL: '',
+          ownerId: userId,
+          adminIds: [userId],
+          memberIds: [userId, ...selectedMembers.map(member => member.uid)],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          lastMessageText: '',
+          lastMessageSenderId: '',
+          lastMessageAt: null,
+          onlyAdminsCanSend: false,
+          membersCanAddMembers: true,
+          membersCanChangePhoto: true,
+          inviteCode,
+          invitePolicy: 'approval',
+          inviteEnabled: true
+        })
+        transaction.set(inviteRef, {
+          groupId,
+          groupName: name,
+          description,
+          policy: 'approval',
+          active: true,
+          createdBy: userId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
       })
       resetCreate()
-      setNotice('Your group has been created.')
+      setNotice('Your group has been created. Its invite link is ready in Group info.')
     } catch (error) {
       setMemberLookupNotice(error instanceof Error ? error.message : 'Chater could not create this group. Check the group security rules and try again.')
     } finally {
@@ -471,7 +737,7 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
   const addMemberToGroup = async () => {
     const db = firestoreDb
     const group = activeGroup
-    if (!db || !group || !isAdmin || !memberUsername.trim()) return
+    if (!db || !group || !(isAdmin || group.membersCanAddMembers) || !memberUsername.trim()) return
     setMemberLookupBusy(true)
     setMemberLookupNotice('')
     try {
@@ -495,6 +761,178 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
     }
   }
 
+  const saveGroupThemeColor = async (color: string) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !/^#[0-9a-fA-F]{6}$/.test(color)) return
+    setGroupThemeBusy(true)
+    try {
+      const previousImage = groupAppearance.imageUrl
+      await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
+        color: color.toLowerCase(), imageUrl: '', updatedAt: serverTimestamp()
+      })
+      setGroupAppearance({ color: color.toLowerCase(), imageUrl: '' })
+      setGroupThemeColorDraft(color.toLowerCase())
+      if (previousImage && mediaUser) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
+    } catch {
+      setNotice('This personal group theme could not be saved.')
+    } finally { setGroupThemeBusy(false) }
+  }
+
+  const uploadGroupThemeImage = async (file: File) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !mediaUser) return
+    if (!file.type.startsWith('image/') || file.size > 8 * 1024 * 1024) {
+      setNotice('Choose an image file that is 8 MB or smaller.')
+      return
+    }
+    setGroupThemeBusy(true)
+    let uploaded = ''
+    try {
+      uploaded = await uploadChaterMedia(mediaUser, file, {
+        category: 'wallpaper', scope: 'group', groupId: group.id
+      })
+      await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
+        color: '', imageUrl: uploaded, updatedAt: serverTimestamp()
+      })
+      const previousImage = groupAppearance.imageUrl
+      setGroupAppearance({ color: '', imageUrl: uploaded })
+      if (previousImage && previousImage !== uploaded) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
+      setNotice('Your personal theme for this group has been saved.')
+    } catch (error) {
+      if (uploaded) await deleteChaterMedia(mediaUser, uploaded).catch(() => undefined)
+      setNotice(error instanceof Error ? error.message : 'The group theme image could not be uploaded.')
+    } finally { setGroupThemeBusy(false) }
+  }
+
+  const resetGroupTheme = async () => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group) return
+    setGroupThemeBusy(true)
+    try {
+      const previousImage = groupAppearance.imageUrl
+      await deleteDoc(doc(db, 'users', userId, 'groupPreferences', group.id))
+      setGroupAppearance({ color: '', imageUrl: '' })
+      setGroupThemeColorDraft('#173b4a')
+      if (previousImage && mediaUser) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
+      setGroupThemeOpen(false)
+    } catch {
+      setNotice('The group has kept your current personal theme because it could not be reset.')
+    } finally { setGroupThemeBusy(false) }
+  }
+
+  const uploadGroupPhoto = async (file: File) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !mediaUser || !canChangeGroupPhoto) return
+    if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) {
+      setNotice('Choose a group picture that is an image and no larger than 5 MB.')
+      return
+    }
+    setGroupPhotoBusy(true)
+    let uploaded = ''
+    try {
+      uploaded = await uploadChaterMedia(mediaUser, file, { category: 'group', groupId: group.id })
+      await updateDoc(doc(db, 'groups', group.id), {
+        photoURL: uploaded, photoUpdatedAt: serverTimestamp(), updatedAt: serverTimestamp()
+      })
+      if (group.photoURL && group.photoURL !== uploaded) await deleteChaterMedia(mediaUser, group.photoURL).catch(() => undefined)
+      setNotice('Group picture updated.')
+    } catch (error) {
+      if (uploaded) await deleteChaterMedia(mediaUser, uploaded).catch(() => undefined)
+      setNotice(error instanceof Error ? error.message : 'The group picture could not be updated.')
+    } finally { setGroupPhotoBusy(false) }
+  }
+
+  const removeGroupPhoto = async () => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !canChangeGroupPhoto || !group.photoURL) return
+    setGroupPhotoBusy(true)
+    try {
+      await updateDoc(doc(db, 'groups', group.id), {
+        photoURL: '', photoUpdatedAt: serverTimestamp(), updatedAt: serverTimestamp()
+      })
+      if (mediaUser) await deleteChaterMedia(mediaUser, group.photoURL).catch(() => undefined)
+      setNotice('Group picture removed.')
+    } catch {
+      setNotice('The group picture could not be removed.')
+    } finally { setGroupPhotoBusy(false) }
+  }
+
+  const saveGroupInvite = async () => {
+    const db = firestoreDb
+    const group = activeGroup
+    const code = inviteCodeDraft.trim().toLowerCase()
+    if (!db || !group || !isAdmin) return
+    if (!/^[a-z0-9][a-z0-9_-]{4,31}$/.test(code)) {
+      setMemberLookupNotice('Use 5–32 characters: lowercase letters, numbers, hyphens or underscores.')
+      return
+    }
+    setInviteBusy(true)
+    setMemberLookupNotice('')
+    try {
+      const batch = writeBatch(db)
+      if (group.inviteCode && group.inviteCode !== code) {
+        batch.set(doc(db, 'groupInvites', group.inviteCode), {
+          active: false, updatedAt: serverTimestamp()
+        }, { merge: true })
+      }
+      batch.update(doc(db, 'groups', group.id), {
+        inviteCode: code, invitePolicy: invitePolicyDraft, inviteEnabled: true, updatedAt: serverTimestamp()
+      })
+      batch.set(doc(db, 'groupInvites', code), {
+        groupId: group.id,
+        groupName: group.name,
+        description: group.description,
+        policy: invitePolicyDraft,
+        active: true,
+        createdBy: group.ownerId,
+        updatedAt: serverTimestamp()
+      }, { merge: true })
+      await batch.commit()
+      setMemberLookupNotice('Group invite link saved.')
+    } catch (error) {
+      setMemberLookupNotice(error instanceof Error ? error.message : 'Chater could not save this group invite link.')
+    } finally { setInviteBusy(false) }
+  }
+
+  const copyGroupInvite = async () => {
+    if (!groupInviteUrl) return
+    try {
+      await navigator.clipboard.writeText(groupInviteUrl)
+      setMemberLookupNotice('Group invite link copied.')
+    } catch {
+      setMemberLookupNotice('Copy is unavailable in this browser. Select and copy the invite link.')
+    }
+  }
+
+  const reviewJoinRequest = async (request: GroupJoinRequest, accept: boolean) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !isAdmin) return
+    setBusy(true)
+    try {
+      const batch = writeBatch(db)
+      if (accept && !group.memberIds.includes(request.userId)) {
+        batch.update(doc(db, 'groups', group.id), {
+          memberIds: arrayUnion(request.userId), updatedAt: serverTimestamp()
+        })
+      }
+      batch.update(doc(db, 'groups', group.id, 'joinRequests', request.id), {
+        status: accept ? 'accepted' : 'rejected',
+        reviewedBy: userId,
+        reviewedAt: serverTimestamp()
+      })
+      await batch.commit()
+      setMemberLookupNotice(accept ? 'Member request accepted.' : 'Member request declined.')
+    } catch (error) {
+      setMemberLookupNotice(error instanceof Error ? error.message : 'This join request could not be updated.')
+    } finally { setBusy(false) }
+  }
+
   const saveGroupInfo = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const db = firestoreDb
@@ -513,6 +951,8 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
         name,
         description,
         onlyAdminsCanSend: editOnlyAdminsCanSend,
+        membersCanAddMembers: editMembersCanAddMembers,
+        membersCanChangePhoto: editMembersCanChangePhoto,
         updatedAt: serverTimestamp()
       })
       setEditInfoOpen(false)
@@ -604,7 +1044,16 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
   }
 
   if (!firestoreDb || !userId) {
-    return <div className="empty-state feature-empty"><Users size={38}/><h1>Groups</h1><p>Sign in with a verified Chater account to create and join group conversations.</p></div>
+    return <section className="groups-area">
+      {inviteCode && inviteInfo
+        ? <section className="group-invite-landing" role="dialog" aria-label="Group invitation">
+            <header className="group-popup-header"><strong>Group invitation</strong><button type="button" className="icon-button" aria-label="Close invitation" onClick={() => setInviteStatus('')}><X size={19}/></button></header>
+            <h2>{inviteInfo.groupName}</h2><p>{inviteInfo.description || 'You have been invited to a Chater group.'}</p>
+            <p>{inviteInfo.policy === 'open' ? 'This is an open invite. You can join immediately after signing in.' : 'Your request will be sent to the group administrators for approval.'}</p>
+            <button type="button" className="primary-button" onClick={onSignIn}>Sign in to continue</button>
+          </section>
+        : <div className="empty-state feature-empty"><Users size={38}/><h1>Groups</h1><p>Sign in with a verified Chater account to create and join group conversations.</p><button type="button" className="secondary-button" onClick={onSignIn}>Sign in</button></div>}
+    </section>
   }
 
   if (activeGroup) {
@@ -618,7 +1067,7 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
       <header className="public-profile-toolbar conversation-entry-toolbar group-conversation-toolbar">
         <button type="button" className="icon-button" aria-label="Back to groups" onClick={() => { setActiveGroup(null); setDetailsOpen(false); setNotice('') }}><ArrowLeft size={21}/></button>
         <span className="profile-avatar conversation-entry-avatar group-conversation-avatar" aria-label={activeGroup.name + ' group picture'}>
-          {activeGroup.name.slice(0, 1).toUpperCase()}
+          {isChaterMediaUrl(activeGroup.photoURL) ? <img src={activeGroup.photoURL} alt=""/> : activeGroup.name.slice(0, 1).toUpperCase()}
         </span>
         <div className="group-conversation-title">
           <strong>{activeGroup.name}</strong>
@@ -636,7 +1085,7 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
           {groupMenuOpen && <div className="conversation-dropdown" role="menu" aria-label="Chat options menu">
             <button type="button" role="menuitem" onClick={() => { setDetailsOpen(true); setGroupMenuOpen(false) }}><Users size={18}/>Group info</button>
             <button type="button" role="menuitem" onClick={() => { setMessageSearchOpen(true); setMessageSearch(''); setGroupMenuOpen(false) }}><Search size={18}/>Search</button>
-            <button type="button" role="menuitem" onClick={() => { setGroupTheme(current => current === 'default' ? 'midnight' : current === 'midnight' ? 'forest' : 'default'); setGroupMenuOpen(false) }}><Palette size={18}/>Chat theme</button>
+            <button type="button" role="menuitem" onClick={() => { setGroupThemeOpen(true); setGroupMenuOpen(false) }}><Palette size={18}/>Chat theme</button>
             <button type="button" role="menuitem" onClick={() => { setNotice('Media, links and documents shared in this group will appear here when group attachments are enabled.'); setGroupMenuOpen(false) }}><FileText size={18}/>Media, links and docs</button>
             <button type="button" role="menuitem" onClick={exportGroupChat}><Download size={18}/>Export chat</button>
           </div>}
@@ -649,14 +1098,53 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
         <button type="button" aria-label="Close search" onClick={() => { setMessageSearch(''); setMessageSearchOpen(false) }}><X size={18}/></button>
       </div>}
       {detailsOpen && <section className="group-info-panel" aria-label="Group information">
-        <div className="group-info-title"><strong>{activeGroup.name}</strong><span>{activeGroup.description || 'No group description yet.'}</span></div>
-        {isAdmin && <button type="button" className="text-button group-edit-info-trigger" onClick={() => { setEditGroupName(activeGroup.name); setEditGroupDescription(activeGroup.description); setEditInfoOpen(open => !open) }}>{editInfoOpen ? 'Cancel edit' : 'Edit group information'}</button>}
+        <header className="group-popup-header">
+          <div className="group-info-title"><strong>{activeGroup.name}</strong><span>{activeGroup.description || 'No group description yet.'}</span></div>
+          <button type="button" className="icon-button" aria-label="Close group info" onClick={() => { setDetailsOpen(false); setEditInfoOpen(false); setDeleteConfirmOpen(false) }}><X size={19}/></button>
+        </header>
+        <div className="group-photo-settings">
+          <span className="group-info-photo">{isChaterMediaUrl(activeGroup.photoURL) ? <img src={activeGroup.photoURL} alt={activeGroup.name + ' group picture'}/> : activeGroup.name.slice(0, 1).toUpperCase()}</span>
+          <div className="group-photo-copy"><strong>Group picture</strong><small>{canChangeGroupPhoto ? 'Members can change this picture' : 'Only administrators can change this picture'}</small></div>
+          {canChangeGroupPhoto && <button type="button" className="secondary-button group-photo-action" disabled={groupPhotoBusy} onClick={() => photoInputRef.current?.click()}><Camera size={15}/>{groupPhotoBusy ? 'Saving…' : 'Change'}</button>}
+          {canChangeGroupPhoto && activeGroup.photoURL && <button type="button" className="text-button group-photo-remove" disabled={groupPhotoBusy} onClick={() => void removeGroupPhoto()}>Remove</button>}
+          <input ref={photoInputRef} className="wallpaper-hidden-input" type="file" accept="image/*" aria-label="Choose group picture" onChange={event => { const picked = event.target.files?.[0]; if (picked) void uploadGroupPhoto(picked); event.currentTarget.value = '' }}/>
+        </div>
+        {isAdmin && <button type="button" className="text-button group-edit-info-trigger" onClick={() => {
+          setEditGroupName(activeGroup.name)
+          setEditGroupDescription(activeGroup.description)
+          setEditOnlyAdminsCanSend(activeGroup.onlyAdminsCanSend)
+          setEditMembersCanAddMembers(activeGroup.membersCanAddMembers)
+          setEditMembersCanChangePhoto(activeGroup.membersCanChangePhoto)
+          setEditInfoOpen(open => !open)
+        }}>{editInfoOpen ? 'Cancel edit' : 'Edit group settings'}</button>}
         {editInfoOpen && <form className="group-edit-info-form" onSubmit={saveGroupInfo}>
           <label>Group name<input value={editGroupName} onChange={event => setEditGroupName(event.target.value)} minLength={2} maxLength={50} required/></label>
           <label>Description<textarea value={editGroupDescription} onChange={event => setEditGroupDescription(event.target.value)} maxLength={180} rows={2}/></label>
           <label className="group-admin-only-setting"><input type="checkbox" checked={editOnlyAdminsCanSend} onChange={event => setEditOnlyAdminsCanSend(event.target.checked)}/>Only administrators can send messages</label>
-          <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save group information'}</button>
+          <label className="group-admin-only-setting"><input type="checkbox" checked={editMembersCanAddMembers} onChange={event => setEditMembersCanAddMembers(event.target.checked)}/>Allow members to add people</label>
+          <label className="group-admin-only-setting"><input type="checkbox" checked={editMembersCanChangePhoto} onChange={event => setEditMembersCanChangePhoto(event.target.checked)}/>Allow members to change the group picture</label>
+          <div className="group-popup-actions"><button type="button" className="secondary-button" onClick={() => setEditInfoOpen(false)}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button></div>
         </form>}
+        <section className="group-invite-settings">
+          <div className="group-info-heading"><strong>Group invite link</strong>{activeGroup.inviteEnabled && <span>{activeGroup.invitePolicy === 'open' ? 'Open join' : 'Admin approval'}</span>}</div>
+          {activeGroup.inviteEnabled && groupInviteUrl
+            ? <div className="group-invite-link-row"><input aria-label="Group invite link" readOnly value={groupInviteUrl}/><button type="button" className="secondary-button" onClick={() => void copyGroupInvite()}><Copy size={15}/>Copy</button></div>
+            : <p className="group-inline-notice">This invite link is currently disabled.</p>}
+          {isAdmin && <div className="group-invite-admin-controls">
+            <label>Customize invite code<input aria-label="Customize invite code" value={inviteCodeDraft} onChange={event => setInviteCodeDraft(event.target.value)} placeholder="my-group-link" maxLength={32}/></label>
+            <label>Who can join from this link<select aria-label="Invite link joining policy" value={invitePolicyDraft} onChange={event => setInvitePolicyDraft(event.target.value as 'approval' | 'open')}><option value="approval">Request to join — admin approval</option><option value="open">Open link — join immediately</option></select></label>
+            <button type="button" className="primary-button" disabled={inviteBusy} onClick={() => void saveGroupInvite()}>{inviteBusy ? 'Saving link…' : 'Save invite link'}</button>
+          </div>}
+          <p className="group-create-footnote">{isAdmin ? 'You can customize the link and choose whether people need approval.' : 'Ask a group administrator to change invite-link settings.'}</p>
+        </section>
+        {isAdmin && joinRequests.length > 0 && <section className="group-join-requests">
+          <div className="group-info-heading"><strong>Join requests</strong><span>{joinRequests.length} waiting</span></div>
+          {joinRequests.map(request => <div className="group-join-request" key={request.id}>
+            <span><strong>{request.displayName}</strong><small>Wants to join this group</small></span>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => void reviewJoinRequest(request, false)}>Decline</button>
+            <button type="button" className="primary-button" disabled={busy} onClick={() => void reviewJoinRequest(request, true)}>Accept</button>
+          </div>)}
+        </section>}
         <div className="group-info-heading"><strong>Members ({members.length || activeGroup.memberIds.length})</strong>{isOwner && <span>Group owner</span>}</div>
         <input aria-label="Search group members" className="group-member-search" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} placeholder="Search members by name or username"/>
         <div className="group-member-list">
@@ -668,7 +1156,7 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
             const profile = members.find(item => item.uid === uid)
             const memberIsAdmin = activeGroup.adminIds.includes(uid)
             return <div className="group-member-row" key={uid}>
-              <span className="group-member-avatar">{formatMemberName(profile, uid).slice(0, 1).toUpperCase()}</span>
+              <span className="group-member-avatar">{profile?.photoURL && isChaterMediaUrl(profile.photoURL) ? <img src={profile.photoURL} alt=""/> : formatMemberName(profile, uid).slice(0, 1).toUpperCase()}</span>
               <span className="group-member-name"><strong>{formatMemberName(profile, uid)}</strong><small>{uid === activeGroup.ownerId ? 'Owner' : memberIsAdmin ? 'Administrator' : 'Member'}</small></span>
               {isOwner && uid !== userId && <div className="group-member-actions">
                 <button type="button" className="text-button" onClick={() => void changeMemberRole(profile || { uid, username: '', displayName: 'Member', photoURL: '' })}>{memberIsAdmin ? 'Demote' : 'Make admin'}</button>
@@ -677,7 +1165,7 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
             </div>
           })}
         </div>
-        {isAdmin && <div className="group-add-member">
+        {canAddMembers && <div className="group-add-member">
           <label htmlFor="group-add-username">Add a Chater member by username</label>
           <div><input id="group-add-username" value={memberUsername} onChange={event => setMemberUsername(event.target.value)} placeholder="@username" autoCapitalize="none" autoCorrect="off"/><button type="button" className="primary-button" disabled={memberLookupBusy || !memberUsername.trim()} onClick={() => void addMemberToGroup()}>{memberLookupBusy ? 'Adding…' : 'Add'}</button></div>
         </div>}
@@ -687,11 +1175,12 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
           {isOwner && <button type="button" className="secondary-button danger-button" onClick={() => setDeleteConfirmOpen(true)}><Trash2 size={16}/>Delete group</button>}
         </div>
         {deleteConfirmOpen && <div className="group-delete-confirm" role="group" aria-label="Confirm group deletion">
+          <button type="button" className="group-popup-close" aria-label="Close delete confirmation" onClick={() => setDeleteConfirmOpen(false)}><X size={17}/></button>
           <strong>Delete this group?</strong><p>This permanently removes the group and its Chater group messages for every member.</p>
           <div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteConfirmOpen(false)}>Cancel</button><button type="button" className="primary-button danger-button" disabled={busy} onClick={() => void deleteGroup()}>{busy ? 'Deleting…' : 'Delete group'}</button></div>
         </div>}
       </section>}
-      <div className={'conversation-thread group-message-thread group-theme-' + groupTheme} role="log" aria-label={activeGroup.name + ' messages'} aria-live="polite">
+      <div className="conversation-thread group-message-thread" role="log" aria-label={activeGroup.name + ' messages'} aria-live="polite" data-general-wallpaper={generalWallpaper} style={groupThreadStyle}>
         {messages.some(message => message.pinned) && <button type="button" className="group-pinned-banner" onClick={() => { const pinned = messages.find(message => message.pinned); if (pinned) document.getElementById('group-message-' + pinned.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}><Pin size={15}/><span>{messages.find(message => message.pinned)?.text || 'Pinned message'}</span></button>}
         {messages.length === 0 ? <div className="group-empty-chat"><MessageCircle size={30}/><strong>No group messages yet</strong><span>Send the first message to everyone in this group.</span></div> : filteredGroupMessages.length === 0 ? <p className="group-inline-notice" role="status">No messages match your search.</p> : filteredGroupMessages.map(message => <article
           id={'group-message-' + message.id}
@@ -723,10 +1212,23 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
           <button type="button" onClick={() => setSelectedMessageId('')}>Close</button>
         </div>
       })()}
-      {editMessageId && <form className="group-message-edit-sheet" onSubmit={event => { event.preventDefault(); void editGroupMessage() }}>
-        <label>Edit message<textarea autoFocus rows={3} maxLength={4000} value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)}/></label>
+      {editMessageId && <form className="group-message-edit-sheet" role="dialog" aria-label="Edit message" onSubmit={event => { event.preventDefault(); void editGroupMessage() }}>
+        <header className="group-popup-header"><strong>Edit message</strong><button type="button" className="icon-button" aria-label="Close edit message" onClick={() => { setEditMessageId(''); setEditMessageDraft('') }}><X size={18}/></button></header>
+        <label>Message<textarea autoFocus rows={3} maxLength={4000} value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)}/></label>
         <div><button type="button" className="secondary-button" onClick={() => { setEditMessageId(''); setEditMessageDraft('') }}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !editMessageDraft.trim()}>{busy ? 'Saving…' : 'Save'}</button></div>
       </form>}
+      {groupThemeOpen && <section className="group-theme-panel" role="dialog" aria-modal="true" aria-label="Personal group theme">
+        <header className="group-popup-header"><div><strong>Personal group theme</strong><small>Only you will see this customization.</small></div><button type="button" className="icon-button" aria-label="Close group theme" onClick={() => setGroupThemeOpen(false)}><X size={19}/></button></header>
+        <div className="group-theme-swatches" role="group" aria-label="Choose a group background colour">
+          {['#173b4a','#17243c','#183d31','#45283c','#4b351c','#25343a','#34313e','#171b20'].map(color => <button key={color} type="button" aria-label={'Theme colour ' + color} aria-pressed={groupAppearance.color.toLowerCase() === color} style={{backgroundColor:color}} onClick={() => void saveGroupThemeColor(color)}/>)}
+        </div>
+        <label className="group-theme-custom-color">Custom colour<input type="color" aria-label="Custom group theme colour" value={groupThemeColorDraft} onChange={event => setGroupThemeColorDraft(event.target.value)} /></label>
+        <button type="button" className="secondary-button" disabled={groupThemeBusy} onClick={() => void saveGroupThemeColor(groupThemeColorDraft)}>Apply colour</button>
+        <input ref={themeImageInputRef} className="wallpaper-hidden-input" type="file" accept="image/*" aria-label="Choose personal group theme image" onChange={event => { const picked = event.target.files?.[0]; if (picked) void uploadGroupThemeImage(picked); event.currentTarget.value = '' }}/>
+        <button type="button" className="secondary-button" disabled={groupThemeBusy || !mediaUser} onClick={() => themeImageInputRef.current?.click()}><ImagePlus size={16}/>{groupThemeBusy ? 'Saving…' : groupAppearance.imageUrl ? 'Change theme image' : 'Upload theme image'}</button>
+        {groupAppearance.imageUrl && <button type="button" className="text-button danger-text" disabled={groupThemeBusy} onClick={() => void resetGroupTheme()}>Remove personal image</button>}
+        {(groupAppearance.color || groupAppearance.imageUrl) && <button type="button" className="text-button" disabled={groupThemeBusy} onClick={() => void resetGroupTheme()}>Use general chat theme</button>}
+      </section>}
       {notice && <p className="group-notice" role="status">{notice}</p>}
       {activeGroup.onlyAdminsCanSend && !isAdmin && <p className="group-read-only-note">Only group administrators can send messages here.</p>}
       <form className="conversation-entry-composer live-conversation-composer group-message-composer" onSubmit={sendGroupMessage}>
@@ -738,11 +1240,15 @@ export default function GroupsScreen({ userId, displayName }: GroupsScreenProps)
   }
 
   return <section className="groups-area">
-    <div className="groups-heading-row"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1><p>Create a shared space for conversations with friends and teams.</p></div><button type="button" className="primary-button group-create-trigger" onClick={() => { setCreateOpen(true); setNotice('') }}><Plus size={17}/>Create group</button></div>
+    {inviteCode && inviteStatus && <section className="group-invite-status" role="status">
+      <button type="button" className="icon-button" aria-label="Dismiss invitation message" onClick={() => setInviteStatus('')}><X size={17}/></button>
+      <strong>{inviteInfo?.groupName || 'Group invitation'}</strong><span>{inviteBusyState ? 'Processing invitation…' : inviteStatus}</span>
+    </section>}
+    <div className="groups-heading-row"><div><h1>Groups</h1></div><button type="button" className="primary-button group-create-trigger" onClick={() => { setCreateOpen(true); setNotice('') }}><Plus size={15}/>Create group</button></div>
     <label className="group-search"><Users size={18}/><input value={groupSearch} onChange={event => setGroupSearch(event.target.value)} placeholder="Search your groups"/></label>
     {notice && <p className="group-notice" role="status">{notice}</p>}
     {groupsBusy ? <p className="group-loading" role="status">Loading your groups…</p> : visibleGroups.length === 0 ? <div className="group-empty-state"><span><Users size={28}/></span><strong>{groups.length ? 'No matching groups' : 'Your group chats start here'}</strong><p>{groups.length ? 'Try another group name.' : 'Create a group, add members by username, and start a conversation together.'}</p><button type="button" className="secondary-button" onClick={() => setCreateOpen(true)}><Plus size={16}/>Create your first group</button></div> : <div className="group-list">{visibleGroups.map(group => <button type="button" className="group-list-item" key={group.id} onClick={() => { setActiveGroup(group); setNotice('') }}>
-      <span className="group-list-avatar">{group.name.slice(0, 1).toUpperCase()}</span>
+      <span className="group-list-avatar">{isChaterMediaUrl(group.photoURL) ? <img src={group.photoURL} alt=""/> : group.name.slice(0, 1).toUpperCase()}</span>
       <span className="group-list-copy"><strong>{group.name}</strong><small>{group.lastMessageText || group.description || (group.memberIds.length + ' members')}</small></span>
       <span className="group-list-meta"><small>{formatGroupTime(group.lastMessageAt)}</small><ChevronRight size={17}/></span>
     </button>)}</div>}
