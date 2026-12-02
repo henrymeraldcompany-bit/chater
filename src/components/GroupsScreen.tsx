@@ -439,7 +439,7 @@ export default function GroupsScreen({
 
   useEffect(() => {
     const db = firestoreDb
-    if (!db || !userId || !inviteInfo?.active || !inviteCode) return
+    if (!db || !userId || groupsBusy || !inviteInfo?.active || !inviteCode) return
     const attemptKey = userId + ':' + inviteCode
     if (processedInviteRef.current === attemptKey) return
     processedInviteRef.current = attemptKey
@@ -449,6 +449,12 @@ export default function GroupsScreen({
       setInviteBusyState(true)
       setInviteStatus('')
       try {
+        const alreadyJoined = groups.find(group => group.id === inviteInfo.groupId)
+        if (alreadyJoined) {
+          setActiveGroup(alreadyJoined)
+          setInviteStatus('You are already a member of ' + inviteInfo.groupName + '.')
+          return
+        }
         const existingRequest = inviteInfo.policy === 'approval' ? await getDoc(requestRef) : null
         if (existingRequest?.exists()) {
           const saved = existingRequest.data() as Record<string, unknown>
@@ -500,7 +506,7 @@ export default function GroupsScreen({
     }
     void handleInvite()
     return () => { active = false }
-  }, [displayName, inviteCode, inviteInfo?.active, inviteInfo?.groupId, inviteInfo?.groupName, inviteInfo?.policy, userId])
+  }, [displayName, groups, groupsBusy, inviteCode, inviteInfo?.active, inviteInfo?.groupId, inviteInfo?.groupName, inviteInfo?.policy, userId])
 
   useEffect(() => {
     const db = firestoreDb
