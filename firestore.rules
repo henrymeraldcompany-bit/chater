@@ -412,7 +412,14 @@ service cloud.firestore {
             && (
               request.resource.data.photoURL == ''
               || request.resource.data.photoURL.matches(
-                '^https://[a-z0-9-]+\\.henrymeraldcompany\\.workers\\.dev/media/users/' + request.auth.uid + '/groups/' + groupId + '/avatar/[A-Za-z0-9_.-]+ only the owner controls other people's memberships.
+                '^https://[A-Za-z0-9-]+[.]henrymeraldcompany[.]workers[.]dev/media/users/' + request.auth.uid + '/groups/' + groupId + '/avatar/[A-Za-z0-9_.-]+$'
+              )
+            )
+            && request.resource.data.photoUpdatedAt == request.time
+            && request.resource.data.updatedAt == request.time
+          )
+          ||
+          // A regular member may leave, but cannot remove another participant or the owner.
           (
             request.auth.uid != resource.data.ownerId
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'adminIds', 'updatedAt'])
