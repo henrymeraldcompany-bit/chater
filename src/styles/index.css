@@ -2389,3 +2389,344 @@ body,.app-shell{background:var(--page);color:var(--text)}
   flex: 0 0 42px;
   border-radius: 50%;
 }
+
+
+/* Group tab controls and personal group settings. */
+.groups-area .groups-heading-row {
+  align-items: center;
+  min-height: 34px;
+}
+.groups-area .groups-heading-row h1 {
+  margin: 0;
+  font-size: 21px;
+}
+.groups-area .groups-heading-row p:not(.eyebrow) {
+  display: none !important;
+}
+.groups-area .group-create-trigger {
+  min-height: 31px !important;
+  padding: 0 10px !important;
+  gap: 5px;
+  border-radius: 999px !important;
+  font-size: 10px !important;
+  line-height: 1;
+  box-shadow: none !important;
+}
+.groups-area .group-create-trigger svg {
+  width: 14px;
+  height: 14px;
+}
+.group-list-avatar img,
+.group-info-photo img,
+.group-member-avatar img,
+.group-conversation-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.group-conversation-avatar {
+  overflow: hidden;
+}
+.group-info-panel {
+  position: relative;
+  max-height: min(62dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 13px;
+}
+.group-popup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.group-popup-header > div {
+  min-width: 0;
+}
+.group-popup-header .group-info-title {
+  min-width: 0;
+}
+.group-popup-header .icon-button {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  margin: -5px -5px 0 0;
+}
+.group-info-photo {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 800;
+}
+.group-photo-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+}
+.group-photo-copy {
+  min-width: 0;
+  flex: 1 1 110px;
+  display: grid;
+  gap: 4px;
+}
+.group-photo-copy strong {
+  color: var(--text-strong);
+  font-size: 11px;
+}
+.group-photo-copy small {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+.group-photo-action {
+  min-height: 34px !important;
+  padding: 7px 10px !important;
+  font-size: 10px !important;
+}
+.group-photo-remove {
+  margin: 0 !important;
+  min-height: 32px;
+  padding: 5px !important;
+  font-size: 10px !important;
+}
+.group-popup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.group-invite-settings,
+.group-join-requests {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.group-invite-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-invite-link-row input,
+.group-invite-admin-controls input,
+.group-invite-admin-controls select {
+  min-width: 0;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+}
+.group-invite-link-row input {
+  flex: 1;
+}
+.group-invite-link-row .secondary-button,
+.group-invite-admin-controls .primary-button {
+  min-height: 36px;
+  padding: 8px 10px;
+  font-size: 10px;
+}
+.group-invite-admin-controls {
+  display: grid;
+  gap: 9px;
+}
+.group-invite-admin-controls label {
+  display: grid;
+  gap: 6px;
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+}
+.group-join-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+}
+.group-join-request > span {
+  flex: 1 1 100px;
+  display: grid;
+  gap: 4px;
+}
+.group-join-request strong {
+  color: var(--text-strong);
+  font-size: 11px;
+}
+.group-join-request small {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+.group-join-request .primary-button,
+.group-join-request .secondary-button {
+  min-height: 33px;
+  padding: 7px 10px;
+  font-size: 10px;
+}
+.group-theme-panel {
+  position: fixed;
+  z-index: 190;
+  left: 12px;
+  right: 12px;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  width: min(100% - 24px, 460px);
+  max-height: min(76dvh, 620px);
+  display: grid;
+  gap: 13px;
+  overflow-y: auto;
+  margin: 0 auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--dialog, #171c20);
+  color: var(--text);
+  box-shadow: 0 18px 60px #000b;
+  overscroll-behavior: contain;
+}
+.group-theme-panel .group-popup-header {
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.group-theme-panel .group-popup-header > div {
+  display: grid;
+  gap: 4px;
+}
+.group-theme-panel .group-popup-header strong {
+  color: var(--text-strong);
+  font-size: 14px;
+}
+.group-theme-panel .group-popup-header small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.group-theme-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 11px;
+}
+.group-theme-swatches button {
+  width: 100%;
+  aspect-ratio: 1.5;
+  border: 2px solid var(--border);
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1px #ffffff22;
+}
+.group-theme-swatches button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.group-theme-custom-color {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+}
+.group-theme-custom-color input {
+  width: 56px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--field);
+}
+.group-theme-panel > .secondary-button {
+  min-height: 39px;
+  padding: 9px 12px;
+  font-size: 11px;
+}
+.group-theme-panel > .text-button {
+  margin: 0;
+  padding: 6px;
+  font-size: 10px;
+}
+.group-delete-confirm {
+  position: relative;
+  padding-top: 34px;
+}
+.group-popup-close {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 29px;
+  height: 29px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel-raised);
+  color: var(--text-muted);
+}
+.group-invite-status {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  padding: 12px 42px 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.group-invite-status > strong {
+  color: var(--text-strong);
+  font-size: 12px;
+}
+.group-invite-status > span {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.group-invite-status > button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+}
+.group-invite-landing {
+  width: min(100%, 460px);
+  display: grid;
+  gap: 12px;
+  margin: 18px auto;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--panel);
+}
+.group-invite-landing h2 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 20px;
+}
+.group-invite-landing p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.group-message-edit-sheet {
+  max-height: min(70dvh, 520px);
+  overflow-y: auto;
+}
+.group-message-edit-sheet .group-popup-header {
+  align-items: center;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+}
