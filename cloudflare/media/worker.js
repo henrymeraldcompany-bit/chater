@@ -172,15 +172,28 @@ function safeConversationId(value) {
     /^[A-Za-z0-9_%-]+$/.test(value);
 }
 
-function mediaObjectKey(uid, category, scope, conversationId, extension) {
+function safeGroupId(value) {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    /^[A-Za-z0-9_-]+$/.test(value);
+}
+
+function mediaObjectKey(uid, category, scope, conversationId, groupId, extension) {
   const filename = crypto.randomUUID() + "." + extension;
   if (category === "profile") return "users/" + uid + "/profile/" + filename;
   if (category === "moment") return "users/" + uid + "/moments/" + filename;
+  if (category === "group" && safeGroupId(groupId)) {
+    return "users/" + uid + "/groups/" + groupId + "/avatar/" + filename;
+  }
   if (category === "wallpaper" && scope === "general") {
     return "users/" + uid + "/wallpapers/general/" + filename;
   }
   if (category === "wallpaper" && scope === "chat" && safeConversationId(conversationId)) {
     return "users/" + uid + "/wallpapers/chats/" + conversationId + "/" + filename;
+  }
+  if (category === "wallpaper" && scope === "group" && safeGroupId(groupId)) {
+    return "users/" + uid + "/wallpapers/groups/" + groupId + "/" + filename;
   }
   throw new Error("Choose a valid Chater media category.");
 }
@@ -198,12 +211,13 @@ async function uploadMedia(request, env, origin) {
   const category = request.headers.get('x-chater-media-category') || '';
   const scope = request.headers.get('x-chater-media-scope') || '';
   const conversationId = request.headers.get('x-chater-conversation-id') || '';
+  const groupId = request.headers.get('x-chater-group-id') || '';
   const momentExpiresAt = Number(request.headers.get('x-chater-moment-expires-at'));
   const mimeType = (request.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
   const extension = Object.hasOwn(MIME_EXTENSIONS, mimeType) ? MIME_EXTENSIONS[mimeType] : undefined;
   const contentLength = Number(request.headers.get('content-length'));
 
-  if (!['profile', 'moment', 'wallpaper'].includes(category)) {
+  if (!['profile', 'moment', 'wallpaper', 'group'].includes(category)) {
     return json({ error: 'Choose a valid Chater media category.' }, 400, origin);
   }
   if (!extension) {
@@ -220,6 +234,9 @@ async function uploadMedia(request, env, origin) {
   if (category === 'wallpaper' && (!isImage || contentLength > MAX_WALLPAPER_BYTES)) {
     return json({ error: 'Chat wallpapers must be JPG, PNG, WebP or GIF and no larger than 8 MB.' }, 413, origin);
   }
+  if (category === 'group' && (!isImage || contentLength > MAX_PROFILE_BYTES)) {
+    return json({ error: 'Group pictures must be JPG, PNG, WebP or GIF and no larger than 5 MB.' }, 413, origin);
+  }
   if (category === 'moment' && contentLength > MAX_MOMENT_BYTES) {
     return json({ error: 'Moments must be 50 MB or smaller.' }, 413, origin);
   }
@@ -233,7 +250,7 @@ async function uploadMedia(request, env, origin) {
 
   let key;
   try {
-    key = mediaObjectKey(authenticated.uid, category, scope, conversationId, extension);
+    key = mediaObjectKey(authenticated.uid, category, scope, conversationId, groupId, extension);
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : 'Invalid upload details.' }, 400, origin);
   }
@@ -263,7 +280,7 @@ function decodeMediaKey(pathname) {
   try {
     const key = raw.split("/").map(decodeURIComponent).join("/");
     const allowed = new RegExp(
-      "^users/[A-Za-z0-9_-]{1,128}/(?:profile/[A-Za-z0-9_.-]+|moments/[A-Za-z0-9_.-]+|wallpapers/(?:general/[A-Za-z0-9_.-]+|chats/[A-Za-z0-9_%-]{1,512}/[A-Za-z0-9_.-]+))$",
+      "^users/[A-Za-z0-9_-]{1,128}/(?:profile/[A-Za-z0-9_.-]+|moments/[A-Za-z0-9_.-]+|groups/[A-Za-z0-9_-]{1,128}/avatar/[A-Za-z0-9_.-]+|wallpapers/(?:general/[A-Za-z0-9_.-]+|chats/[A-Za-z0-9_%-]{1,512}/[A-Za-z0-9_.-]+|groups/[A-Za-z0-9_-]{1,128}/[A-Za-z0-9_.-]+))$",
     );
     if (!allowed.test(key) || key.includes("..") || key.includes("//")) return null;
     return key;

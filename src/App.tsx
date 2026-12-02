@@ -194,7 +194,8 @@ function ProfileAvatar({ photoURL, displayName, className = '' }: { photoURL?: s
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true)
-  const [activeTab, setActiveTab] = useState<Tab>('Chats')
+  const [groupInviteCode] = useState(() => new URLSearchParams(window.location.search).get('groupInvite') || '')
+  const [activeTab, setActiveTab] = useState<Tab>(() => groupInviteCode ? 'Groups' : 'Chats')
   const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
   const [filter, setFilter] = useState<Filter>('All')
   const [query, setQuery] = useState('')
@@ -1427,7 +1428,15 @@ export default function App() {
           />
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
-        {activeTab==='Groups'&&<GroupsScreen userId={authUser?.uid || ''} displayName={authUser?.displayName || 'Chater member'}/>}
+        {activeTab==='Groups'&&<GroupsScreen
+          userId={authUser?.uid || ''}
+          displayName={authUser?.displayName || 'Chater member'}
+          mediaUser={authUser || undefined}
+          generalWallpaper={wallpaper}
+          generalWallpaperImageUrl={wallpaperImageUrl}
+          inviteCode={groupInviteCode}
+          onSignIn={()=>{setLoginNotice('');setDialog('login')}}
+        />}
         {activeTab==='Calls'&&<CallsScreen scheduledCalls={scheduledCalls} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
         {activeTab==='You'&&<ProfileScreen user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} onPhotoRemove={handleProfilePhotoRemove} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>

@@ -3,8 +3,8 @@ export const CHATER_MEDIA_BASE_URL = (
   'https://chater-media.henrymeraldcompany.workers.dev'
 ).replace(/\/$/, '')
 
-export type ChaterMediaCategory = 'profile' | 'moment' | 'wallpaper'
-export type ChaterWallpaperScope = 'general' | 'chat'
+export type ChaterMediaCategory = 'profile' | 'moment' | 'wallpaper' | 'group'
+export type ChaterWallpaperScope = 'general' | 'chat' | 'group'
 
 type TokenUser = {
   uid: string
@@ -15,6 +15,7 @@ type ChaterMediaUploadOptions = {
   category: ChaterMediaCategory
   scope?: ChaterWallpaperScope
   conversationId?: string
+  groupId?: string
   expiresAt?: number
   timeoutMs?: number
 }
@@ -53,7 +54,7 @@ export async function deleteChaterMedia(user: TokenUser, mediaUrl: string): Prom
     throw new Error('Chater could not identify this stored media file.')
   }
 
-  const allowedKey = /^users\/[A-Za-z0-9_-]{1,128}\/(?:profile\/[A-Za-z0-9_.-]+|moments\/[A-Za-z0-9_.-]+|wallpapers\/(?:general\/[A-Za-z0-9_.-]+|chats\/[A-Za-z0-9_%-]{1,512}\/[A-Za-z0-9_.-]+))$/
+  const allowedKey = /^users\/[A-Za-z0-9_-]{1,128}\/(?:profile\/[A-Za-z0-9_.-]+|moments\/[A-Za-z0-9_.-]+|groups\/[A-Za-z0-9_-]{1,128}\/avatar\/[A-Za-z0-9_.-]+|wallpapers\/(?:general\/[A-Za-z0-9_.-]+|chats\/[A-Za-z0-9_%-]{1,512}\/[A-Za-z0-9_.-]+|groups\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_.-]+))$/
   if (
     !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid) ||
     !objectKey.startsWith('users/' + user.uid + '/') ||
@@ -92,6 +93,7 @@ export async function uploadChaterMedia(
   }
   if (options.scope) headers['X-Chater-Media-Scope'] = options.scope
   if (options.conversationId) headers['X-Chater-Conversation-Id'] = options.conversationId
+  if (options.groupId) headers['X-Chater-Group-Id'] = options.groupId
   if (options.category === 'moment' && options.expiresAt) headers['X-Chater-Moment-Expires-At'] = String(options.expiresAt)
 
   const controller = new AbortController()
