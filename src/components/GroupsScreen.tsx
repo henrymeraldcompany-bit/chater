@@ -889,7 +889,7 @@ export default function GroupsScreen({
         description: group.description,
         policy: invitePolicyDraft,
         active: true,
-        createdBy: group.ownerId,
+        createdBy: userId,
         updatedAt: serverTimestamp()
       }, { merge: true })
       await batch.commit()
@@ -947,7 +947,8 @@ export default function GroupsScreen({
     setBusy(true)
     setMemberLookupNotice('')
     try {
-      await updateDoc(doc(db, 'groups', group.id), {
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'groups', group.id), {
         name,
         description,
         onlyAdminsCanSend: editOnlyAdminsCanSend,
@@ -955,6 +956,14 @@ export default function GroupsScreen({
         membersCanChangePhoto: editMembersCanChangePhoto,
         updatedAt: serverTimestamp()
       })
+      if (group.inviteCode) {
+        batch.set(doc(db, 'groupInvites', group.inviteCode), {
+          groupName: name,
+          description,
+          updatedAt: serverTimestamp()
+        }, { merge: true })
+      }
+      await batch.commit()
       setEditInfoOpen(false)
       setMemberLookupNotice('Group information updated.')
     } catch {
@@ -1023,6 +1032,12 @@ export default function GroupsScreen({
     setBusy(true)
     setNotice('')
     try {
+      if (group.inviteCode) {
+        await updateDoc(doc(db, 'groupInvites', group.inviteCode), {
+          active: false,
+          updatedAt: serverTimestamp()
+        })
+      }
       const messagesRef = collection(db, 'groups', group.id, 'messages')
       while (true) {
         const page = await getDocs(firestoreQuery(messagesRef, limit(400)))
