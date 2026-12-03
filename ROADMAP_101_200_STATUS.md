@@ -43,7 +43,7 @@ Legend:
 | 125 Viewers | Done | Added owner-only live viewer counts. |
 | 126 Reactions | Done | Added live emoji reactions. |
 | 127 Replies | Done | Added live replies. |
-| 128 Muting | Not done | No persistent Moment mute control. |
+| 128 Muting | Done | Added persistent per-account Moment mutes and an Unmute list. |
 | 129 Reporting | Done | Added a Moment report form and owner/expiry-validated private report writes with emulator coverage. |
 
 ## Phase 8 — Media and file sharing
