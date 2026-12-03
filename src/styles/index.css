@@ -2900,3 +2900,59 @@ body,.app-shell{background:var(--page);color:var(--text)}
     scroll-behavior:auto!important;
   }
 }
+
+
+/* Live group workspace: polls, events, tasks and shared links. */
+.group-tools-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:14px;background:rgba(2,7,10,.78);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.group-tools-panel{display:flex;flex-direction:column;gap:0;width:min(720px,100%);max-height:min(88svh,900px);overflow:hidden;border:1px solid var(--line);border-radius:22px;background:var(--surface-raised,#10191f);box-shadow:0 28px 90px #0009;color:var(--text)}
+.group-tools-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 22px 15px;border-bottom:1px solid var(--line)}
+.group-tools-header .eyebrow{margin:0 0 5px;color:var(--accent);font-size:9px;font-weight:800;letter-spacing:.16em}
+.group-tools-header h2{margin:0;font-size:20px;letter-spacing:-.035em}
+.group-tools-tabs{display:flex;gap:6px;padding:10px 16px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+.group-tools-tabs button{flex:0 0 auto;padding:9px 13px;border:1px solid transparent;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:11px;font-weight:750;cursor:pointer}
+.group-tools-tabs button.active{border-color:color-mix(in srgb,var(--accent) 35%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.group-tools-notice{margin:12px 20px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);border-radius:11px;color:var(--text);font-size:11px;line-height:1.45}
+.group-tools-content{display:grid;gap:16px;min-height:0;padding:16px 20px;overflow-y:auto;overscroll-behavior:contain}
+.group-tools-form{display:grid;gap:11px;padding:15px;border:1px solid var(--line);border-radius:15px;background:var(--surface,#0b1217)}
+.group-tools-form>strong{font-size:13px}
+.group-tools-form>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}
+.group-tools-form input,.group-tools-form textarea{width:100%;min-width:0;padding:10px 11px;border:1px solid var(--line);border-radius:10px;outline:none;background:var(--surface-raised,#10191f);color:var(--text);font:inherit;font-size:12px}
+.group-tools-form input:focus,.group-tools-form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 13%,transparent)}
+.group-tools-form textarea{resize:vertical}
+.group-tools-form .primary-button{justify-self:start;min-height:38px}
+.group-tools-form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.group-tools-list{display:grid;gap:10px}
+.group-tools-empty{margin:0;padding:20px;border:1px dashed var(--line);border-radius:14px;color:var(--muted);text-align:center;font-size:11px;line-height:1.5}
+.group-tools-card{display:grid;gap:9px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface,#0b1217)}
+.group-tools-card>strong{font-size:13px;line-height:1.4}
+.group-tools-card>small,.group-tools-card>p{margin:0;color:var(--muted);font-size:10px;line-height:1.5}
+.group-poll-options{display:grid;gap:7px}
+.group-poll-options button{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;overflow:hidden;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-raised,#10191f);color:var(--text);text-align:left;cursor:pointer}
+.group-poll-options button.selected{border-color:var(--accent)}
+.group-poll-options button span,.group-poll-options button b{position:relative;z-index:1;font-size:11px}
+.group-poll-options button b{color:var(--muted);font-size:10px;white-space:nowrap}
+.group-poll-options button i{position:absolute;z-index:0;inset:0 auto 0 0;background:color-mix(in srgb,var(--accent) 13%,transparent);pointer-events:none}
+.group-tools-card-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.group-tools-card-actions>span{color:var(--muted);font-size:10px}
+.group-task-card{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.group-task-check{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.group-task-check input{accent-color:var(--accent);margin:3px 0 0}
+.group-task-check span{display:grid;gap:4px}
+.group-task-check strong{font-size:12px}
+.group-task-check small{color:var(--muted);font-size:10px;line-height:1.45}
+.group-task-card.completed .group-task-check strong{text-decoration:line-through;color:var(--muted)}
+.group-shared-link{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.group-shared-link>div{display:grid;gap:7px;min-width:0}
+.group-shared-link>div>a{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere;color:var(--accent);font-size:10px;line-height:1.5;text-decoration:none}
+.group-shared-link>div>a svg{flex:0 0 auto}
+.group-tools-footer{display:flex;align-items:center;gap:7px;padding:12px 20px;border-top:1px solid var(--line);color:var(--muted);font-size:9px}
+.group-tools-footer svg{color:var(--accent)}
+@media(max-width:600px){
+ .group-tools-backdrop{place-items:end center;padding:0}
+ .group-tools-panel{width:100%;max-height:92svh;border-radius:22px 22px 0 0;border-bottom:0}
+ .group-tools-header{padding:17px 17px 13px}
+ .group-tools-header h2{font-size:18px}
+ .group-tools-content{padding:13px 14px;gap:12px}
+ .group-tools-form{padding:13px}
+ .group-tools-footer{padding:11px 15px calc(11px + env(safe-area-inset-bottom))}
+}
