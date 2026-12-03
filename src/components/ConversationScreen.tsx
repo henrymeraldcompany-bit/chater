@@ -420,7 +420,7 @@ export default function ConversationScreen({
     const db = firestoreDb
     if (!db || !messages.length) return
     const undelivered = messages.filter(message =>
-      message.recipientId === currentUserId && message.deliveredAt == null
+      message.senderId !== currentUserId && message.deliveredAt == null
     )
     if (!undelivered.length) return
     void Promise.all(undelivered.map(message => updateDoc(
