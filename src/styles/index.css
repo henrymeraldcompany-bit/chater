@@ -2888,3 +2888,15 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .conversation-saved-item>small{color:var(--muted);font-size:9px}
 .conversation-saved-item label{display:grid;gap:5px;color:var(--muted);font-size:10px}
 .conversation-saved-item textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-raised);color:var(--text);font:inherit;font-size:11px;resize:vertical}
+
+
+/* Accessibility: respect the operating system's reduced-motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within{scroll-behavior:auto}
+  *,*::before,*::after{
+    animation-duration:0.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:0.01ms!important;
+    scroll-behavior:auto!important;
+  }
+}
