@@ -109,7 +109,6 @@ export default function GroupWorkspaceTools({
     return () => { stopPolls(); stopEvents(); stopTasks(); stopLinks() }
   }, [groupId])
 
-  const pollIds = polls.map(item => item.id).join('|')
   useEffect(() => {
     const db = firestoreDb
     if (!db || !polls.length) { setVoteStats({}); return }
@@ -131,13 +130,14 @@ export default function GroupWorkspaceTools({
       () => setNotice('Poll results could not load. Check the group vote rules.')
     ))
     return () => stops.forEach(stop => stop())
-  }, [groupId, userId, pollIds])
+  }, [groupId, userId, polls])
 
   const createPoll = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const cleanQuestion = question.trim()
     const cleanOptions = options.map(item => item.trim()).filter(Boolean)
     if (!firestoreDb || !cleanQuestion || cleanQuestion.length > 180 || cleanOptions.length < 2 || cleanOptions.length > 6) return
+    if (new Set(cleanOptions).size !== cleanOptions.length) { setNotice('Each poll option must be different.'); return }
     setBusy(true)
     setNotice('')
     try {
