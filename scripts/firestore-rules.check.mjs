@@ -234,7 +234,7 @@ try {
   await assertFails(setDoc(doc(charlieDb, 'groups', 'group-one', 'polls', 'poll-one', 'votes', 'charlie'), {
     userId: 'charlie', optionIndex: 0, updatedAt: serverTimestamp()
   }))
-  await assertFails(setDoc(bobDb ? doc(bobDb, 'groups', 'group-one', 'polls', 'poll-one', 'votes', 'bob') : bobVote, {
+  await assertFails(setDoc(bobVote, {
     userId: 'bob', optionIndex: 7, updatedAt: serverTimestamp()
   }))
   pass.push('member-only group polls and per-user validated votes')
