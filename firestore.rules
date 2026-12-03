@@ -334,6 +334,21 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if signedIn() && request.auth.uid == userId;
       }
+      match /mutedMoments/{ownerUid} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && ownerUid != userId
+          && request.resource.data.keys().hasOnly(['ownerUid', 'displayName', 'createdAt'])
+          && request.resource.data.keys().hasAll(['ownerUid', 'displayName', 'createdAt'])
+          && request.resource.data.ownerUid == ownerUid
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 80
+          && request.resource.data.createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(ownerUid));
+        allow update: if false;
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
     }
 
     // Reports can be submitted by signed-in members. Report records are private:
