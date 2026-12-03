@@ -2956,3 +2956,11 @@ body,.app-shell{background:var(--page);color:var(--text)}
  .group-tools-form{padding:13px}
  .group-tools-footer{padding:11px 15px calc(11px + env(safe-area-inset-bottom))}
 }
+
+
+.group-typing-indicator{align-self:flex-start;margin:4px 14px 7px;padding:7px 11px;border:1px solid var(--line);border-radius:12px;background:var(--surface-raised);color:var(--muted);font-size:10px}
+.group-message-seen{display:block;margin-top:3px;color:var(--accent);font-size:9px;text-align:right}
+.group-reaction-picker{display:flex;flex-wrap:wrap;gap:7px;padding:5px 0 8px}
+.group-reaction-picker button{display:flex;align-items:center;gap:5px;min-width:38px;min-height:36px;justify-content:center;border:1px solid var(--line);border-radius:999px;background:var(--surface-raised);color:var(--text);font-size:17px;cursor:pointer}
+.group-reaction-picker button.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.group-reaction-picker button small{color:var(--muted);font-size:9px}
