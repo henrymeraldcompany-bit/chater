@@ -5,7 +5,7 @@ import {
   Pin, Search, ShieldBan, ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, orderBy,
   query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
