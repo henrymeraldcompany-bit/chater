@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download,
-  Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan,
-  ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
+  Flag, FolderOpen, ImagePlus, MessageCircle, MoreVertical, Palette, Pencil,
+  Pin, Search, ShieldBan, ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  addDoc, collection, doc, getDoc, onSnapshot, orderBy,
-  query as firestoreQuery, runTransaction, serverTimestamp, setDoc
+  addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy,
+  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
@@ -27,6 +27,8 @@ type ConversationScreenProps = {
 
 type MenuPage = 'main' | 'more' | 'theme'
 type ChatTheme = 'default' | 'midnight' | 'forest' | 'rose' | 'custom'
+
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🙏'] as const
 
 const chatThemes: { id: ChatTheme; label: string }[] = [
   { id: 'default', label: 'Default' },
@@ -100,6 +102,11 @@ export default function ConversationScreen({
   const [messageNotice, setMessageNotice] = useState('')
   const [messageRequestStatus, setMessageRequestStatus] = useState<'none' | 'pending' | 'accepted' | 'rejected'>('none')
   const [messageRequestFromCurrentUser, setMessageRequestFromCurrentUser] = useState(false)
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null)
+  const [editingMessageId, setEditingMessageId] = useState('')
+  const [editingMessageDraft, setEditingMessageDraft] = useState('')
+  const [selectedMessageId, setSelectedMessageId] = useState('')
+  const [messageReactions, setMessageReactions] = useState<Record<string, { userId: string; emoji: string }[]>>({})
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
   const [blockBusy, setBlockBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -120,7 +127,9 @@ export default function ConversationScreen({
   const messageEndRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const chatWallpaperInputRef = useRef<HTMLInputElement | null>(null)
+  const messagePressTimerRef = useRef<number | null>(null)
   const conversationId = createConversationId(currentUserId, target.uid)
+  const messageIdsKey = messages.map(message => message.id).join('|')
 
   useEffect(() => {
     const image = readChatThemeImage(currentUserId, conversationId)
@@ -265,7 +274,11 @@ export default function ConversationScreen({
           senderId: typeof data.senderId === 'string' ? data.senderId : '',
           recipientId: typeof data.recipientId === 'string' ? data.recipientId : '',
           text: typeof data.text === 'string' ? data.text : '',
-          createdAt: data.createdAt
+          createdAt: data.createdAt,
+          editedAt: data.editedAt,
+          deletedForEveryone: data.deletedForEveryone === true,
+          pinned: data.pinned === true,
+          ...(data.replyTo && typeof data.replyTo === 'object' ? { replyTo: data.replyTo as NonNullable<ChatMessage['replyTo']> } : {})
         }
       }).filter(message => message.senderId && message.recipientId && message.text)
       setMessages(nextMessages)
@@ -279,6 +292,30 @@ export default function ConversationScreen({
   useEffect(() => {
     messageEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
   }, [messages])
+
+  useEffect(() => {
+    if (!firestoreDb || !messageIdsKey) {
+      setMessageReactions({})
+      return
+    }
+    const messageIds = messageIdsKey.split('|')
+    const unsubscribers = messageIds.map(messageId => onSnapshot(
+      collection(firestoreDb, 'conversations', conversationId, 'messages', messageId, 'reactions'),
+      snapshot => {
+        const reactions = snapshot.docs.map(item => {
+          const data = item.data() as Record<string, unknown>
+          return {
+            userId: typeof data.userId === 'string' ? data.userId : item.id,
+            emoji: typeof data.emoji === 'string' ? data.emoji : ''
+          }
+        }).filter(item => item.emoji && item.userId)
+        setMessageReactions(current => ({ ...current, [messageId]: reactions }))
+      },
+      () => setMessageReactions(current => ({ ...current, [messageId]: [] }))
+    ))
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe())
+  }, [conversationId, messageIdsKey])
+
 
   const closeMenu = () => {
     setMenuOpen(false)
@@ -350,7 +387,15 @@ export default function ConversationScreen({
           senderId: currentUserId,
           recipientId: target.uid,
           text,
-          createdAt: serverTimestamp()
+          createdAt: serverTimestamp(),
+          ...(replyingTo ? {
+            replyTo: {
+              messageId: replyingTo.id,
+              senderId: replyingTo.senderId,
+              senderName: replyingTo.senderId === currentUserId ? 'You' : target.displayName,
+              text: replyingTo.deletedForEveryone ? 'This message was deleted' : replyingTo.text.slice(0, 300)
+            }
+          } : {})
         })
         return 'sent'
       })
@@ -368,6 +413,7 @@ export default function ConversationScreen({
         return
       }
       setMessageDraft('')
+      setReplyingTo(null)
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error
         ? String((error as { code?: unknown }).code || '')
@@ -435,6 +481,81 @@ export default function ConversationScreen({
       setMessageNotice('Chater could not update this message request. Check your connection and Firestore Rules.')
     } finally {
       setMessageSending(false)
+    }
+  }
+
+  const clearMessagePressTimer = () => {
+    if (messagePressTimerRef.current !== null) {
+      window.clearTimeout(messagePressTimerRef.current)
+      messagePressTimerRef.current = null
+    }
+  }
+
+  const startMessagePressTimer = (messageId: string) => {
+    clearMessagePressTimer()
+    messagePressTimerRef.current = window.setTimeout(() => {
+      setSelectedMessageId(messageId)
+      messagePressTimerRef.current = null
+    }, 520)
+  }
+
+  const toggleMessageReaction = async (message: ChatMessage, emoji: string) => {
+    if (!firestoreDb) return
+    const reactionRef = doc(firestoreDb, 'conversations', conversationId, 'messages', message.id, 'reactions', currentUserId)
+    const existing = (messageReactions[message.id] || []).find(item => item.userId === currentUserId)
+    try {
+      if (existing?.emoji === emoji) {
+        await deleteDoc(reactionRef)
+      } else {
+        await setDoc(reactionRef, { userId: currentUserId, emoji, updatedAt: serverTimestamp() })
+      }
+      setSelectedMessageId('')
+    } catch {
+      setMessageNotice('Your reaction could not be saved. Check your connection and Firestore Rules.')
+    }
+  }
+
+  const saveMessageEdit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const nextText = normalizeChatMessage(editingMessageDraft)
+    if (!firestoreDb || !editingMessageId || !isValidChatMessage(nextText)) return
+    try {
+      await updateDoc(doc(firestoreDb, 'conversations', conversationId, 'messages', editingMessageId), {
+        text: nextText,
+        editedAt: serverTimestamp()
+      })
+      setEditingMessageId('')
+      setEditingMessageDraft('')
+      setSelectedMessageId('')
+      setMessageNotice('Message edited.')
+    } catch {
+      setMessageNotice('This message could not be edited. Only its sender can edit it.')
+    }
+  }
+
+  const deleteMessageForEveryone = async (message: ChatMessage) => {
+    if (!firestoreDb || message.senderId !== currentUserId) return
+    try {
+      await updateDoc(doc(firestoreDb, 'conversations', conversationId, 'messages', message.id), {
+        deletedForEveryone: true,
+        deletedAt: serverTimestamp()
+      })
+      setSelectedMessageId('')
+      setMessageNotice('Message deleted for everyone.')
+    } catch {
+      setMessageNotice('This message could not be deleted. Only its sender can delete it.')
+    }
+  }
+
+  const togglePinnedMessage = async (message: ChatMessage) => {
+    if (!firestoreDb) return
+    try {
+      await updateDoc(doc(firestoreDb, 'conversations', conversationId, 'messages', message.id), {
+        pinned: !message.pinned
+      })
+      setSelectedMessageId('')
+    } catch {
+      setMessageNotice('This message could not be pinned.')
     }
   }
 
@@ -742,11 +863,58 @@ export default function ConversationScreen({
       {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">No matching messages found.</p>}
       {filteredMessages.map(message => {
         const sent = message.senderId === currentUserId
-        return <article key={message.id} className={sent ? 'chat-message chat-message-sent' : 'chat-message chat-message-received'}>
-          <p>{message.text}</p>
-          <time>{formatMessageTime(message.createdAt)}</time>
+        const reactions = messageReactions[message.id] || []
+        const reactionEmojis = [...new Set(reactions.map(item => item.emoji))]
+        return <article
+          key={message.id}
+          className={sent ? 'chat-message chat-message-sent' : 'chat-message chat-message-received'}
+          onContextMenu={event => { event.preventDefault(); setSelectedMessageId(message.id) }}
+          onPointerDown={() => startMessagePressTimer(message.id)}
+          onPointerUp={clearMessagePressTimer}
+          onPointerLeave={clearMessagePressTimer}
+          onPointerCancel={clearMessagePressTimer}
+        >
+          {message.pinned && <small className="conversation-pinned-label"><Pin size={11}/> Pinned</small>}
+          {message.replyTo && <div className="conversation-reply-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
+          <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
+          <div className="conversation-message-meta">
+            {message.editedAt && <small>Edited</small>}
+            <time>{formatMessageTime(message.createdAt)}</time>
+          </div>
+          {reactionEmojis.length > 0 && <div className="conversation-message-reactions">
+            {reactionEmojis.map(emoji => {
+              const count = reactions.filter(item => item.emoji === emoji).length
+              const mine = reactions.some(item => item.userId === currentUserId && item.emoji === emoji)
+              return <button key={emoji} type="button" className={mine ? 'selected' : ''} aria-label={emoji + ' reaction, ' + count} onClick={() => void toggleMessageReaction(message, emoji)}>{emoji} {count}</button>
+            })}
+          </div>}
         </article>
       })}
+      {selectedMessageId && (() => {
+        const selected = visibleMessages.find(message => message.id === selectedMessageId)
+        if (!selected) return null
+        const ownMessage = selected.senderId === currentUserId
+        return <div className="conversation-message-action-sheet" role="dialog" aria-label="Message actions">
+          <header><strong>Message options</strong><button type="button" aria-label="Close message options" onClick={() => setSelectedMessageId('')}><X size={16}/></button></header>
+          <div className="conversation-reaction-picker" aria-label="Add reaction">
+            {REACTION_EMOJIS.map(emoji => <button type="button" key={emoji} aria-label={'React with ' + emoji} onClick={() => void toggleMessageReaction(selected, emoji)}>{emoji}</button>)}
+          </div>
+          <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={16}/>Reply</button>
+          {ownMessage && !selected.deletedForEveryone && <button type="button" onClick={() => { setEditingMessageId(selected.id); setEditingMessageDraft(selected.text); setSelectedMessageId('') }}><Pencil size={16}/>Edit message</button>}
+          <button type="button" onClick={() => void togglePinnedMessage(selected)}><Pin size={16}/>{selected.pinned ? 'Unpin message' : 'Pin message'}</button>
+          {ownMessage && !selected.deletedForEveryone && <button type="button" className="danger-text" onClick={() => void deleteMessageForEveryone(selected)}><Trash2 size={16}/>Delete for everyone</button>}
+          <button type="button" onClick={() => setSelectedMessageId('')}>Close</button>
+        </div>
+      })()}
+      {editingMessageId && <form className="conversation-message-edit-sheet" role="dialog" aria-label="Edit message" onSubmit={saveMessageEdit}>
+        <header><strong>Edit message</strong><button type="button" aria-label="Close edit message" onClick={() => { setEditingMessageId(''); setEditingMessageDraft('') }}><X size={16}/></button></header>
+        <textarea rows={3} maxLength={4000} value={editingMessageDraft} onChange={event => setEditingMessageDraft(event.target.value)} aria-label="Edited message"/>
+        <div><button type="button" className="secondary-button" onClick={() => { setEditingMessageId(''); setEditingMessageDraft('') }}>Cancel</button><button type="submit" className="primary-button" disabled={!isValidChatMessage(editingMessageDraft)}>Save changes</button></div>
+      </form>}
+      {replyingTo && <div className="conversation-reply-composer-preview">
+        <div><strong>Replying to {replyingTo.senderId === currentUserId ? 'yourself' : target.displayName}</strong><span>{replyingTo.deletedForEveryone ? 'This message was deleted' : replyingTo.text}</span></div>
+        <button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)}><X size={16}/></button>
+      </div>}
       <div ref={messageEndRef}/>
     </div>
 

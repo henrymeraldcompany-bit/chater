@@ -347,7 +347,7 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
         allow create: if signedIn()
-          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyTo'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId is string
           && request.resource.data.recipientId is string
@@ -367,6 +367,16 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000
+          && (!('replyTo' in request.resource.data) || (
+            request.resource.data.replyTo is map
+            && request.resource.data.replyTo.keys().hasOnly(['messageId', 'senderId', 'senderName', 'text'])
+            && request.resource.data.replyTo.messageId is string
+            && request.resource.data.replyTo.senderId is string
+            && request.resource.data.replyTo.senderName is string
+            && request.resource.data.replyTo.senderName.size() <= 50
+            && request.resource.data.replyTo.text is string
+            && request.resource.data.replyTo.text.size() <= 300
+          ))
           && request.resource.data.createdAt == request.time
           && request.auth.uid in conversationAfterWrite().participants
           && request.resource.data.recipientId in conversationAfterWrite().participants
@@ -378,9 +388,48 @@ service cloud.firestore {
             conversationAfterWrite().participants[1]
           );
 
-        allow update: if false;
+        allow update: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && (
+            (
+              request.auth.uid == resource.data.senderId
+              && resource.data.deletedForEveryone != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+              && request.resource.data.text is string
+              && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 4000
+              && request.resource.data.editedAt == request.time
+            )
+            ||
+            (
+              request.auth.uid == resource.data.senderId
+              && resource.data.deletedForEveryone != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedForEveryone', 'deletedAt'])
+              && request.resource.data.deletedForEveryone == true
+              && request.resource.data.deletedAt == request.time
+            )
+            ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned'])
+              && request.resource.data.pinned is bool
+            )
+          );
         allow delete: if signedIn()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+
+        match /reactions/{reactorUid} {
+          allow read: if signedIn()
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+          allow create, update: if signedIn()
+            && request.auth.uid == reactorUid
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+            && request.resource.data.keys().hasOnly(['userId', 'emoji', 'updatedAt'])
+            && request.resource.data.keys().hasAll(['userId', 'emoji', 'updatedAt'])
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.emoji in ['👍', '❤️', '😂', '😮', '🙏']
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if signedIn() && request.auth.uid == reactorUid;
+        }
       }
     }
 
