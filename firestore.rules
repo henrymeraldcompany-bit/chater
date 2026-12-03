@@ -814,7 +814,7 @@ service cloud.firestore {
       }
 
       // Shared group workspace: polls, votes, events, task lists and links.
-      // All data is visible only to current group members.
+      // Every record is restricted to current members of this group.
       match /polls/{pollId} {
         allow read: if isGroupMember();
         allow create: if isGroupMember()
@@ -827,12 +827,32 @@ service cloud.firestore {
           && request.resource.data.options.size() >= 2
           && request.resource.data.options.size() <= 6
           && request.resource.data.options.toSet().size() == request.resource.data.options.size()
-          && request.resource.data.options[0] is string && request.resource.data.options[0].size() > 0 && request.resource.data.options[0].size() <= 80
-          && request.resource.data.options[1] is string && request.resource.data.options[1].size() > 0 && request.resource.data.options[1].size() <= 80
-          && (request.resource.data.options.size() <= 2 || (request.resource.data.options[2] is string && request.resource.data.options[2].size() > 0 && request.resource.data.options[2].size() <= 80))
-          && (request.resource.data.options.size() <= 3 || (request.resource.data.options[3] is string && request.resource.data.options[3].size() > 0 && request.resource.data.options[3].size() <= 80))
-          && (request.resource.data.options.size() <= 4 || (request.resource.data.options[4] is string && request.resource.data.options[4].size() > 0 && request.resource.data.options[4].size() <= 80))
-          && (request.resource.data.options.size() <= 5 || (request.resource.data.options[5] is string && request.resource.data.options[5].size() > 0 && request.resource.data.options[5].size() <= 80))
+          && request.resource.data.options[0] is string
+          && request.resource.data.options[0].size() > 0
+          && request.resource.data.options[0].size() <= 80
+          && request.resource.data.options[1] is string
+          && request.resource.data.options[1].size() > 0
+          && request.resource.data.options[1].size() <= 80
+          && (request.resource.data.options.size() <= 2 || (
+            request.resource.data.options[2] is string
+            && request.resource.data.options[2].size() > 0
+            && request.resource.data.options[2].size() <= 80
+          ))
+          && (request.resource.data.options.size() <= 3 || (
+            request.resource.data.options[3] is string
+            && request.resource.data.options[3].size() > 0
+            && request.resource.data.options[3].size() <= 80
+          ))
+          && (request.resource.data.options.size() <= 4 || (
+            request.resource.data.options[4] is string
+            && request.resource.data.options[4].size() > 0
+            && request.resource.data.options[4].size() <= 80
+          ))
+          && (request.resource.data.options.size() <= 5 || (
+            request.resource.data.options[5] is string
+            && request.resource.data.options[5].size() > 0
+            && request.resource.data.options[5].size() <= 80
+          ))
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.createdAt == request.time;
         allow update: if false;
@@ -943,7 +963,16 @@ service cloud.firestore {
           && request.resource.data.title.size() <= 100
           && request.resource.data.url is string
           && request.resource.data.url.size() <= 2000
-          && request.resource.data.url.matches('^https://.{1,1993}
+          && request.resource.data.url.matches('^https://.{1,1992}$')
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isGroupAdmin() || (
+          isGroupMember() && resource.data.createdBy == request.auth.uid
+        );
+      }
+
+      match /activity/{activityId} {
         allow get, list: if isGroupAdmin();
         allow create: if isGroupAdmin()
           && request.resource.data.keys().hasOnly([
@@ -1075,112 +1104,6 @@ service cloud.firestore {
           && request.resource.data.isTyping is bool
           && request.resource.data.updatedAt == request.time;
         allow delete: if isGroupMember() && request.auth.uid == typingUid;
-      }
-    }
-  }
-}
-)
-          && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.createdAt == request.time;
-        allow update: if false;
-        allow delete: if isGroupAdmin() || (
-          isGroupMember() && resource.data.createdBy == request.auth.uid
-        );
-      }
-
-      match /activity/{activityId} {
-        allow get, list: if isGroupAdmin();
-        allow create: if isGroupAdmin()
-          && request.resource.data.keys().hasOnly([
-            'actorUid', 'actorName', 'action', 'targetUid', 'detail', 'createdAt'
-          ])
-          && request.resource.data.keys().hasAll([
-            'actorUid', 'actorName', 'action', 'targetUid', 'detail', 'createdAt'
-          ])
-          && request.resource.data.actorUid == request.auth.uid
-          && request.resource.data.actorName is string
-          && request.resource.data.actorName.size() <= 50
-          && request.resource.data.action in [
-            'group_created', 'member_added', 'member_removed',
-            'admin_promoted', 'admin_demoted', 'owner_transferred',
-            'settings_updated', 'invite_updated',
-            'join_request_accepted', 'join_request_declined',
-            'group_photo_updated', 'group_photo_removed'
-          ]
-          && request.resource.data.targetUid is string
-          && request.resource.data.targetUid.size() <= 128
-          && request.resource.data.detail is string
-          && request.resource.data.detail.size() <= 180
-          && request.resource.data.createdAt == request.time;
-        allow update, delete: if false;
-      }
-
-      match /reports/{reportId} {
-        allow get, list: if isGroupAdmin();
-        allow create: if isGroupMember()
-          && request.resource.data.keys().hasOnly(['reporterUid', 'messageId', 'reportedUid', 'messagePreview', 'reason', 'status', 'createdAt'])
-          && request.resource.data.keys().hasAll(['reporterUid', 'messageId', 'reportedUid', 'messagePreview', 'reason', 'status', 'createdAt'])
-          && request.resource.data.reporterUid == request.auth.uid
-          && request.resource.data.messageId is string
-          && request.resource.data.messageId.size() <= 128
-          && request.resource.data.reportedUid is string
-          && request.resource.data.reportedUid != request.auth.uid
-          && exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.messageId))
-          && get(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.messageId)).data.senderId == request.resource.data.reportedUid
-          && request.resource.data.messagePreview is string
-          && request.resource.data.messagePreview.size() <= 180
-          && request.resource.data.reason in ['spam', 'harassment', 'inappropriate', 'impersonation', 'other']
-          && request.resource.data.status == 'open'
-          && request.resource.data.createdAt == request.time;
-        allow update: if isGroupAdmin()
-          && resource.data.status == 'open'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt'])
-          && request.resource.data.status in ['reviewed', 'actioned']
-          && request.resource.data.reviewedBy == request.auth.uid
-          && request.resource.data.reviewedAt == request.time;
-        allow delete: if false;
-      }
-
-      match /messages/{messageId} {
-        allow read: if isGroupMember();
-
-        allow create: if isGroupMember()
-          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'kind', 'createdAt', 'replyTo'])
-          && request.resource.data.keys().hasAll(['senderId', 'senderName', 'text', 'kind', 'createdAt'])
-          && request.resource.data.senderId == request.auth.uid
-          && request.resource.data.senderName is string
-          && request.resource.data.senderName.size() <= 50
-          && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 4000
-          && request.resource.data.kind in ['text', 'announcement']
-          && (request.resource.data.kind == 'text' || isGroupAdmin())
-          && (!get(/databases/$(database)/documents/groups/$(groupId)).data.onlyAdminsCanSend || isGroupAdmin())
-          && (!('replyTo' in request.resource.data) || (
-            request.resource.data.replyTo is map
-            && request.resource.data.replyTo.keys().hasOnly(['messageId', 'senderName', 'text'])
-            && request.resource.data.replyTo.messageId is string
-            && request.resource.data.replyTo.senderName is string
-            && request.resource.data.replyTo.senderName.size() <= 50
-            && request.resource.data.replyTo.text is string
-            && request.resource.data.replyTo.text.size() <= 300
-          ))
-          && request.resource.data.createdAt == request.time;
-
-        allow update: if isGroupMember() && (
-          (resource.data.senderId == request.auth.uid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
-            && request.resource.data.text is string
-            && request.resource.data.text.size() > 0
-            && request.resource.data.text.size() <= 4000)
-          ||
-          (isGroupAdmin()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned'])
-            && request.resource.data.pinned is bool)
-        );
-        allow delete: if isGroupAdmin() || (
-          isGroupMember() && resource.data.senderId == request.auth.uid
-        );
       }
     }
   }
