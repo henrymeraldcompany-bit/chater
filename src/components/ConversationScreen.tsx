@@ -384,13 +384,14 @@ export default function ConversationScreen({
   }, [messages])
 
   useEffect(() => {
-    if (!firestoreDb || !messageIdsKey) {
+    const db = firestoreDb
+    if (!db || !messageIdsKey) {
       setMessageReactions({})
       return
     }
     const messageIds = messageIdsKey.split('|')
     const unsubscribers = messageIds.map(messageId => onSnapshot(
-      collection(firestoreDb, 'conversations', conversationId, 'messages', messageId, 'reactions'),
+      collection(db, 'conversations', conversationId, 'messages', messageId, 'reactions'),
       snapshot => {
         const reactions = snapshot.docs.map(item => {
           const data = item.data() as Record<string, unknown>
@@ -650,14 +651,15 @@ export default function ConversationScreen({
   }
 
   const openForwardPicker = async (message: ChatMessage) => {
-    if (!firestoreDb || message.deletedForEveryone) return
+    const db = firestoreDb
+    if (!db || message.deletedForEveryone) return
     setForwardingMessage(message)
     setForwardTargets([])
     setForwardTargetsBusy(true)
     setSelectedMessageId('')
     try {
       const snapshot = await getDocs(firestoreQuery(
-        collection(firestoreDb, 'conversations'),
+        collection(db, 'conversations'),
         where('participants', 'array-contains', currentUserId)
       ))
       const otherIds = [...new Set(snapshot.docs.flatMap(item => {
@@ -667,7 +669,7 @@ export default function ConversationScreen({
           : []
       }))].filter(uid => uid !== target.uid)
       const profiles = await Promise.all(otherIds.map(async uid => {
-        const profileSnapshot = await getDoc(doc(firestoreDb, 'users', uid))
+        const profileSnapshot = await getDoc(doc(db, 'users', uid))
         if (!profileSnapshot.exists()) return null
         const data = profileSnapshot.data() as Record<string, unknown>
         return {
@@ -1082,7 +1084,7 @@ export default function ConversationScreen({
           {message.replyTo && <div className="conversation-reply-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
           <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
           <div className="conversation-message-meta">
-            {message.editedAt && <small>Edited</small>}
+            {message.editedAt != null && <small>Edited</small>}
             {message.id === lastReadOwnMessageId && <small className="conversation-read-receipt">Read</small>}
             <time>{formatMessageTime(message.createdAt)}</time>
           </div>

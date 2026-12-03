@@ -401,10 +401,10 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
         <span className="conversation-list-copy">
           <strong>{item.user.displayName}</strong>
           <span>{item.lastMessageSenderId === userId ? 'You: ' : ''}{item.lastMessageText || 'Start chatting'}</span>
-          {'unread' in item && item.unread && <small className="conversation-unread-badge">Unread</small>}
+          {'unread' in item && item.unread === true && <small className="conversation-unread-badge">Unread</small>}
         </span>
         <span className="conversation-list-meta">
-          {'muted' in item && item.muted && <VolumeX size={14} aria-label="Muted conversation"/>}
+          {'muted' in item && item.muted === true && <VolumeX size={14} aria-label="Muted conversation"/>}
           <time>{formatConversationTime(item.lastMessageAt)}</time>
         </span>
       </button>)}
