@@ -1956,7 +1956,6 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose, nextStory, previousStory])
 
-  const currentMomentId = moment?.id
   const currentMomentType = moment?.mediaType
   useEffect(() => {
     setProgress(0)
