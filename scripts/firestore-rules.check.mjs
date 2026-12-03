@@ -219,17 +219,20 @@ try {
     inviteCode: 'test-code-123',
     createdAt: serverTimestamp()
   }))
-  // Archive/mute state belongs to its account owner, even when stored beside
-  // a shared conversation.
+  // Chat archive is intentionally removed; mute state remains private to
+  // the account owner and the old archive field is rejected by the rules.
   const bobStateRef = doc(bobDb, 'users', 'bob', 'conversationStates', 'alice__bob')
   await assertSucceeds(setDoc(bobStateRef, {
-    archived: true,
     muted: true,
     updatedAt: serverTimestamp()
   }))
   await assertSucceeds(getDoc(bobStateRef))
+  await assertFails(setDoc(doc(bobDb, 'users', 'bob', 'conversationStates', 'alice__bob'), {
+    archived: true,
+    updatedAt: serverTimestamp()
+  }))
   await assertFails(getDoc(doc(aliceDb, 'users', 'bob', 'conversationStates', 'alice__bob')))
-  pass.push('private account-scoped archive and mute preferences')
+  pass.push('private mute preferences and rejected archive state')
 
   // A participant can update only their own read receipt and typing presence.
   const messagesSnapshot = await getDocs(collection(aliceDb, 'conversations', 'alice__bob', 'messages'))
