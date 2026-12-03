@@ -787,10 +787,17 @@ export default function ConversationScreen({
     if (!db || message.deletedForEveryone) return
     const savedId = encodeURIComponent(conversationId + '_' + message.id)
     try {
-      await setDoc(doc(db, 'users', currentUserId, 'savedMessages', savedId), {
+      const savedRef = doc(db, 'users', currentUserId, 'savedMessages', savedId)
+      const existing = await getDoc(savedRef)
+      if (existing.exists()) {
+        setSelectedMessageId('')
+        setMessageNotice('This message is already in your private saved list.')
+        return
+      }
+      await setDoc(savedRef, {
         conversationId, sourceMessageId: message.id, senderUid: message.senderId,
         text: message.text, note: '', createdAt: serverTimestamp(), updatedAt: serverTimestamp()
-      }, { merge: true })
+      })
       setSelectedMessageId('')
       setMessageNotice('Message saved privately to your Chater account.')
     } catch {
