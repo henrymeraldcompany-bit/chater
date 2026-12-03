@@ -2964,3 +2964,14 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-reaction-picker button{display:flex;align-items:center;gap:5px;min-width:38px;min-height:36px;justify-content:center;border:1px solid var(--line);border-radius:999px;background:var(--surface-raised);color:var(--text);font-size:17px;cursor:pointer}
 .group-reaction-picker button.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
 .group-reaction-picker button small{color:var(--muted);font-size:9px}
+
+
+/* Moment story engagement controls */
+.moment-story-engagement{position:relative;z-index:7;display:flex;align-items:center;justify-content:space-between;gap:12px;width:min(620px,calc(100% - 24px));margin:8px auto 4px;padding:8px 11px;border:1px solid rgba(255,255,255,.14);border-radius:14px;background:rgba(5,10,13,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:auto}
+.moment-reaction-picker{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.moment-reaction-picker button{display:flex;align-items:center;justify-content:center;gap:4px;min-width:36px;min-height:34px;padding:5px 8px;border:1px solid rgba(255,255,255,.13);border-radius:999px;background:rgba(255,255,255,.07);color:#fff;font-size:16px;cursor:pointer}
+.moment-reaction-picker button.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 25%,transparent)}
+.moment-reaction-picker button small{font-size:9px;color:#e7f2f5}
+.moment-view-count{display:flex;align-items:center;gap:6px;flex:0 0 auto;color:#e8f4f6;font-size:10px;font-weight:700}
+.moment-view-count svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:420px){.moment-story-engagement{gap:7px;padding:7px}.moment-reaction-picker{gap:4px}.moment-reaction-picker button{min-width:32px;min-height:32px;padding:4px 6px}}
