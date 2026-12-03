@@ -122,6 +122,15 @@ try {
   await assertSucceeds(deleteDoc(aliceMutedMoments))
   pass.push('Moment mutes are private to the account and can be removed')
 
+  const aliceGroupPreference = doc(aliceDb, 'users', 'alice', 'groupPreferences', 'group-one')
+  await assertSucceeds(setDoc(aliceGroupPreference, { muted: true, updatedAt: serverTimestamp() }))
+  await assertSucceeds(getDoc(aliceGroupPreference))
+  await assertFails(getDoc(doc(bobDb, 'users', 'alice', 'groupPreferences', 'group-one')))
+  await assertFails(setDoc(doc(aliceDb, 'users', 'bob', 'groupPreferences', 'group-one'), {
+    muted: true, updatedAt: serverTimestamp()
+  }))
+  pass.push('group mute preferences are private, member-scoped and user-owned')
+
   // Moment viewer records are self-written; view lists remain private to the owner.
   const bobMomentView = doc(bobDb, 'moments', 'moment-one', 'views', 'bob')
   await assertSucceeds(setDoc(bobMomentView, { uid: 'bob', viewedAt: serverTimestamp() }))
