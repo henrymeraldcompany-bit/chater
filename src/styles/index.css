@@ -2823,3 +2823,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-activity-entry span,.group-activity-entry small,.group-activity-entry time{font-size:10px;color:var(--text-muted)}
 .group-activity-entry small{line-height:1.45}
 .group-activity-entry time{justify-self:end}
+
+/* Group message reporting and moderation. */
+.group-report-sheet select{width:100%;min-height:42px;margin-top:7px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:var(--field);color:var(--text)}
+.group-report-queue .group-report-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:7px}
+.group-report-queue .group-report-actions button{min-height:32px;padding:7px 10px;font-size:10px}

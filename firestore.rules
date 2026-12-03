@@ -619,27 +619,18 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.policy == 'approval'
           && request.resource.data.createdAt == request.time;
 
-        allow update: if signedIn() && (
-          (isGroupAdmin()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt'])
-            && request.resource.data.status in ['accepted', 'rejected']
-            && request.resource.data.reviewedBy == request.auth.uid
-            && request.resource.data.reviewedAt == request.time
-            && (request.resource.data.status != 'accepted'
-              || requesterId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberIds))
-          ||
-          (request.auth.uid == requesterId
-            && resource.data.status == 'rejected'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'createdAt', 'displayName'])
-            && request.resource.data.status == 'pending'
-            && request.resource.data.createdAt == request.time
-            && request.resource.data.displayName is string
-            && request.resource.data.displayName.size() <= 50)
-        );
+        allow update: if signedIn()
+          && isGroupAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt'])
+          && request.resource.data.status in ['accepted', 'rejected']
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.reviewedAt == request.time
+          && (request.resource.data.status != 'accepted'
+            || requesterId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberIds);
 
-        allow delete: if signedIn() && (
-          request.auth.uid == requesterId || isGroupAdmin()
-        );
+        // Only administrators can clear a declined record; requesters cannot
+        // delete and recreate it to bypass this group's duplicate-request guard.
+        allow delete: if isGroupAdmin();
       }
 
       match /activity/{activityId} {
@@ -667,6 +658,32 @@ service cloud.firestore {
           && request.resource.data.detail.size() <= 180
           && request.resource.data.createdAt == request.time;
         allow update, delete: if false;
+      }
+
+      match /reports/{reportId} {
+        allow get, list: if isGroupAdmin();
+        allow create: if isGroupMember()
+          && request.resource.data.keys().hasOnly(['reporterUid', 'messageId', 'reportedUid', 'messagePreview', 'reason', 'status', 'createdAt'])
+          && request.resource.data.keys().hasAll(['reporterUid', 'messageId', 'reportedUid', 'messagePreview', 'reason', 'status', 'createdAt'])
+          && request.resource.data.reporterUid == request.auth.uid
+          && request.resource.data.messageId is string
+          && request.resource.data.messageId.size() <= 128
+          && request.resource.data.reportedUid is string
+          && request.resource.data.reportedUid != request.auth.uid
+          && exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.messageId))
+          && get(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.messageId)).data.senderId == request.resource.data.reportedUid
+          && request.resource.data.messagePreview is string
+          && request.resource.data.messagePreview.size() <= 180
+          && request.resource.data.reason in ['spam', 'harassment', 'inappropriate', 'impersonation', 'other']
+          && request.resource.data.status == 'open'
+          && request.resource.data.createdAt == request.time;
+        allow update: if isGroupAdmin()
+          && resource.data.status == 'open'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt'])
+          && request.resource.data.status in ['reviewed', 'actioned']
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.reviewedAt == request.time;
+        allow delete: if false;
       }
 
       match /messages/{messageId} {

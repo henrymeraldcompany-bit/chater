@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, History, ImagePlus,
+  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, Flag, History, ImagePlus,
   MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
   Trash2, Users, X
 } from 'lucide-react'
@@ -64,6 +64,17 @@ type GroupJoinRequest = {
 }
 
 type GroupActivityAction = 'group_created' | 'member_added' | 'member_removed' | 'admin_promoted' | 'admin_demoted' | 'owner_transferred' | 'settings_updated' | 'invite_updated' | 'join_request_accepted' | 'join_request_declined' | 'group_photo_updated' | 'group_photo_removed'
+
+type GroupMessageReport = {
+  id: string
+  reporterUid: string
+  messageId: string
+  reportedUid: string
+  messagePreview: string
+  reason: 'spam' | 'harassment' | 'inappropriate' | 'impersonation' | 'other'
+  status: 'open' | 'reviewed' | 'actioned'
+  createdAt: unknown
+}
 
 type GroupActivityEntry = {
   id: string
@@ -221,6 +232,9 @@ export default function GroupsScreen({
   const [inviteBusy, setInviteBusy] = useState(false)
   const [joinRequests, setJoinRequests] = useState<GroupJoinRequest[]>([])
   const [groupActivity, setGroupActivity] = useState<GroupActivityEntry[]>([])
+  const [groupReports, setGroupReports] = useState<GroupMessageReport[]>([])
+  const [reportMessageId, setReportMessageId] = useState('')
+  const [reportReason, setReportReason] = useState<GroupMessageReport['reason']>('spam')
   const [inviteInfo, setInviteInfo] = useState<PublicGroupInvite | null>(null)
   const [inviteBusyState, setInviteBusyState] = useState(false)
   const [inviteStatus, setInviteStatus] = useState('')
@@ -484,12 +498,7 @@ export default function GroupsScreen({
             return
           }
           if (saved.status === 'rejected') {
-            await setDoc(requestRef, {
-              userId, displayName: displayName.trim() || 'Chater member',
-              status: 'pending', inviteCode, createdAt: serverTimestamp()
-            })
-            setInviteStatus('Your new request has been sent to the group administrators.')
-            setWatchJoinRequest(true)
+            setInviteStatus('This group request was declined. You cannot submit another request using this invitation.')
             return
           }
         }
@@ -571,6 +580,36 @@ export default function GroupsScreen({
         }
       }))
     }, () => setGroupActivity([]))
+  }, [activeGroupId, isAdmin])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !activeGroup || !isAdmin) {
+      setGroupReports([])
+      return
+    }
+    const reportsQuery = firestoreQuery(
+      collection(db, 'groups', activeGroup.id, 'reports'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    )
+    return onSnapshot(reportsQuery, snapshot => {
+      setGroupReports(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        const reason = data.reason
+        const status = data.status
+        return {
+          id: item.id,
+          reporterUid: typeof data.reporterUid === 'string' ? data.reporterUid : '',
+          messageId: typeof data.messageId === 'string' ? data.messageId : '',
+          reportedUid: typeof data.reportedUid === 'string' ? data.reportedUid : '',
+          messagePreview: typeof data.messagePreview === 'string' ? data.messagePreview : '',
+          reason: reason === 'harassment' || reason === 'inappropriate' || reason === 'impersonation' || reason === 'other' ? reason : 'spam',
+          status: status === 'reviewed' || status === 'actioned' ? status : 'open',
+          createdAt: data.createdAt
+        }
+      }))
+    }, () => setGroupReports([]))
   }, [activeGroupId, isAdmin])
 
   const filteredGroupMessages = useMemo(() => {
@@ -750,6 +789,47 @@ export default function GroupsScreen({
     } finally {
       setBusy(false)
     }
+  }
+
+  const submitGroupMessageReport = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const db = firestoreDb
+    const group = activeGroup
+    const message = messages.find(item => item.id === reportMessageId)
+    if (!db || !group || !message || message.senderId === userId) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const reportRef = doc(db, 'groups', group.id, 'reports', userId + '_' + message.id)
+      await setDoc(reportRef, {
+        reporterUid: userId,
+        messageId: message.id,
+        reportedUid: message.senderId,
+        messagePreview: message.text.replace(/\s+/g, ' ').slice(0, 180),
+        reason: reportReason,
+        status: 'open',
+        createdAt: serverTimestamp()
+      })
+      setReportMessageId('')
+      setSelectedMessageId('')
+      setNotice('Your report has been sent to the group administrators.')
+    } catch {
+      setNotice('This message may already have been reported by you, or Chater could not submit the report.')
+    } finally { setBusy(false) }
+  }
+
+  const reviewGroupMessageReport = async (report: GroupMessageReport, status: 'reviewed' | 'actioned') => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !isAdmin || report.status !== 'open') return
+    setBusy(true)
+    try {
+      await updateDoc(doc(db, 'groups', group.id, 'reports', report.id), {
+        status, reviewedBy: userId, reviewedAt: serverTimestamp()
+      })
+    } catch {
+      setNotice('This message report could not be updated. Check group permissions and Firestore Rules.')
+    } finally { setBusy(false) }
   }
 
   const editGroupMessage = async () => {
@@ -1296,6 +1376,20 @@ export default function GroupsScreen({
                 <time>{formatGroupTime(entry.createdAt)}</time>
               </article>)}</div>}
         </section>}
+        {isAdmin && <section className="group-activity-log group-report-queue" aria-label="Group message reports">
+          <div className="group-info-heading"><strong><Flag size={15}/> Message reports</strong><span>{groupReports.filter(item => item.status === 'open').length} open</span></div>
+          {groupReports.length === 0 ? <p className="group-inline-notice">No message reports have been submitted.</p>
+            : <div className="group-activity-list">{groupReports.map(report => <article className="group-activity-entry" key={report.id}>
+              <div><strong>{report.reason.replace(/_/g, ' ')}</strong><span>{report.status}</span></div>
+              {report.messagePreview && <small>{report.messagePreview}</small>}
+              <small>Reported account: {report.reportedUid.slice(0, 12)}</small>
+              {report.status === 'open' && <div className="group-report-actions">
+                <button type="button" className="secondary-button" disabled={busy} onClick={() => void reviewGroupMessageReport(report, 'reviewed')}>Mark reviewed</button>
+                <button type="button" className="primary-button" disabled={busy} onClick={() => void reviewGroupMessageReport(report, 'actioned')}>Mark actioned</button>
+              </div>}
+              <time>{formatGroupTime(report.createdAt)}</time>
+            </article>)}</div>}
+        </section>}
         <div className="group-info-heading"><strong>Members ({members.length || activeGroup.memberIds.length})</strong>{isOwner && <span>Group owner</span>}</div>
         <input aria-label="Search group members" className="group-member-search" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} placeholder="Search members by name or username"/>
         <div className="group-member-list">
@@ -1364,12 +1458,21 @@ export default function GroupsScreen({
           <div className="group-message-action-sheet-head"><strong>Message options</strong><button type="button" aria-label="Close message options" onClick={() => setSelectedMessageId('')}><X size={17}/></button></div>
           {selected.senderId === userId && <button type="button" onClick={() => { setEditMessageId(selected.id); setEditMessageDraft(selected.text) }}><Pencil size={17}/>Edit message</button>}
           {isAdmin && <button type="button" onClick={() => void togglePinnedMessage(selected)}><Pin size={17}/>{selected.pinned ? 'Unpin message' : 'Pin message'}</button>}
+          {selected.senderId !== userId && <button type="button" onClick={() => { setReportMessageId(selected.id); setReportReason('spam'); setSelectedMessageId('') }}><Flag size={17}/>Report message</button>}
           <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={17}/>Reply</button>
           {(selected.senderId === userId || isAdmin) && <button type="button" className="danger-text" onClick={() => setPendingDeleteMessageId(selected.id)}><Trash2 size={17}/>Delete message</button>}
           {pendingDeleteMessageId === selected.id && <div className="group-message-delete-confirm"><span>Delete this message?</span><button type="button" disabled={busy} onClick={() => void deleteGroupMessage(selected.id)}>Confirm</button><button type="button" onClick={() => setPendingDeleteMessageId('')}>Cancel</button></div>}
           <button type="button" onClick={() => setSelectedMessageId('')}>Close</button>
         </div>
       })()}
+      {reportMessageId && <form className="group-message-edit-sheet group-report-sheet" role="dialog" aria-modal="true" aria-label="Report group message" onSubmit={submitGroupMessageReport}>
+        <header className="group-popup-header"><strong>Report message</strong><button type="button" className="icon-button" aria-label="Close report form" onClick={() => setReportMessageId('')}><X size={18}/></button></header>
+        <p className="group-inline-notice">Choose the reason that best describes the problem. Group administrators can review this report.</p>
+        <label>Reason<select aria-label="Report reason" value={reportReason} onChange={event => setReportReason(event.target.value as GroupMessageReport['reason'])}>
+          <option value="spam">Spam or unwanted promotion</option><option value="harassment">Harassment or bullying</option><option value="inappropriate">Inappropriate content</option><option value="impersonation">Impersonation</option><option value="other">Something else</option>
+        </select></label>
+        <div><button type="button" className="secondary-button" onClick={() => setReportMessageId('')}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Sending…' : 'Submit report'}</button></div>
+      </form>}
       {editMessageId && <form className="group-message-edit-sheet" role="dialog" aria-label="Edit message" onSubmit={event => { event.preventDefault(); void editGroupMessage() }}>
         <header className="group-popup-header"><strong>Edit message</strong><button type="button" className="icon-button" aria-label="Close edit message" onClick={() => { setEditMessageId(''); setEditMessageDraft('') }}><X size={18}/></button></header>
         <label>Message<textarea autoFocus rows={3} maxLength={4000} value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)}/></label>
