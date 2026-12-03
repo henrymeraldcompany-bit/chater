@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, Flag, History, ImagePlus, LayoutGrid,
+  ArrowLeft, Bell, BellOff, Camera, Check, ChevronRight, Copy, Download, Flag, History, ImagePlus, LayoutGrid,
   MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck, Forward,
   Trash2, Users, X
 } from 'lucide-react'
@@ -496,6 +496,7 @@ export default function GroupsScreen({
     return onSnapshot(doc(db, 'users', userId, 'groupPreferences', activeGroupId), snapshot => {
       if (typeof snapshot.exists !== 'function' || !snapshot.exists()) {
         setGroupAppearance({ color: '', imageUrl: '' })
+        setMutedGroupIds([])
         return
       }
       const saved = snapshot.data() as Record<string, unknown>
@@ -503,7 +504,8 @@ export default function GroupsScreen({
         color: isGroupThemeColor(saved.color) ? saved.color : '',
         imageUrl: isChaterMediaUrl(saved.imageUrl) ? saved.imageUrl : ''
       })
-    }, () => setGroupAppearance({ color: '', imageUrl: '' }))
+      setMutedGroupIds(saved.muted === true ? [activeGroupId] : [])
+    }, () => { setGroupAppearance({ color: '', imageUrl: '' }); setMutedGroupIds([]) })
   }, [activeGroupId, userId])
 
   useEffect(() => {
@@ -1124,7 +1126,7 @@ export default function GroupsScreen({
       const previousImage = groupAppearance.imageUrl
       await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
         color: color.toLowerCase(), imageUrl: '', updatedAt: serverTimestamp()
-      })
+      }, { merge: true })
       setGroupAppearance({ color: color.toLowerCase(), imageUrl: '' })
       setGroupThemeColorDraft(color.toLowerCase())
       if (previousImage && mediaUser) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
@@ -1149,7 +1151,7 @@ export default function GroupsScreen({
       })
       await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
         color: '', imageUrl: uploaded, updatedAt: serverTimestamp()
-      })
+      }, { merge: true })
       const previousImage = groupAppearance.imageUrl
       setGroupAppearance({ color: '', imageUrl: uploaded })
       if (previousImage && previousImage !== uploaded) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
@@ -1167,7 +1169,9 @@ export default function GroupsScreen({
     setGroupThemeBusy(true)
     try {
       const previousImage = groupAppearance.imageUrl
-      await deleteDoc(doc(db, 'users', userId, 'groupPreferences', group.id))
+      await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
+        color: '', imageUrl: '', updatedAt: serverTimestamp()
+      }, { merge: true })
       setGroupAppearance({ color: '', imageUrl: '' })
       setGroupThemeColorDraft('#173b4a')
       if (previousImage && mediaUser) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
