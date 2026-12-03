@@ -103,6 +103,17 @@ try {
   }))
   pass.push('Moment reactions are live, validated and user-owned')
 
+  const bobMomentReply = doc(bobDb, 'moments', 'moment-one', 'replies', 'reply-one')
+  await assertSucceeds(setDoc(bobMomentReply, {
+    uid: 'bob', displayName: 'Bob', text: 'Great Moment!', createdAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(doc(charlieDb, 'moments', 'moment-one', 'replies', 'reply-one')))
+  await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'replies', 'spoofed'), {
+    uid: 'bob', displayName: 'Bob', text: 'Spoofed reply', createdAt: serverTimestamp()
+  }))
+  await assertFails(updateDoc(bobMomentReply, { text: 'Edited without permission' }))
+  pass.push('Moment replies are member-authored and cannot be tampered with')
+
   // A sender can create paired private request documents, but cannot read the
   // recipient's inbox copy. The recipient may read both sides of the request.
   const requestText = 'Hello Bob, can we talk?'
