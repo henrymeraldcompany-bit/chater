@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc,
   onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc
@@ -133,7 +133,7 @@ export default function GroupWorkspaceTools({
     return () => stops.forEach(stop => stop())
   }, [groupId, userId, pollIds])
 
-  const createPoll = async (event: React.FormEvent<HTMLFormElement>) => {
+  const createPoll = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const cleanQuestion = question.trim()
     const cleanOptions = options.map(item => item.trim()).filter(Boolean)
@@ -165,7 +165,7 @@ export default function GroupWorkspaceTools({
     } finally { setBusy(false) }
   }
 
-  const createEvent = async (event: React.FormEvent<HTMLFormElement>) => {
+  const createEvent = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!firestoreDb || !eventTitle.trim() || !eventDate) return
     const start = new Date(eventDate)
@@ -209,7 +209,7 @@ export default function GroupWorkspaceTools({
     } finally { setBusy(false) }
   }
 
-  const createTask = async (event: React.FormEvent<HTMLFormElement>) => {
+  const createTask = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!firestoreDb || !taskTitle.trim()) return
     setBusy(true)
@@ -254,7 +254,7 @@ export default function GroupWorkspaceTools({
     } finally { setBusy(false) }
   }
 
-  const shareLink = async (event: React.FormEvent<HTMLFormElement>) => {
+  const shareLink = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!firestoreDb || !linkTitle.trim()) return
     let safeUrl = ''
