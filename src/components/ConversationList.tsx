@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MessageCircle, Plus } from 'lucide-react'
-import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, serverTimestamp, where, writeBatch } from 'firebase/firestore'
+import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, where } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'
@@ -26,6 +26,7 @@ type IncomingMessageRequest = {
   senderUid: string
   user: ChatUser
   previewText: string
+  messageText: string
 }
 
 function formatConversationTime(value: unknown): string {
@@ -165,7 +166,8 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
               displayName,
               photoURL: isChaterMediaUrl(profile.photoURL) ? profile.photoURL : ''
             },
-            previewText: typeof data.previewText === 'string' ? data.previewText : ''
+            previewText: typeof data.previewText === 'string' ? data.previewText : '',
+            messageText: typeof data.messageText === 'string' ? data.messageText : ''
           } satisfies IncomingMessageRequest
         }))
         if (active) setIncomingRequests(requests.filter((item): item is IncomingMessageRequest => item !== null))
@@ -181,12 +183,47 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
   const decideMessageRequest = async (request: IncomingMessageRequest, status: 'accepted' | 'rejected') => {
     if (!userId || !firestoreDb) return
     try {
-      const batch = writeBatch(firestoreDb)
-      const now = serverTimestamp()
-      batch.update(doc(firestoreDb, 'users', userId, 'messageRequests', request.senderUid), { status, updatedAt: now })
-      batch.update(doc(firestoreDb, 'users', request.senderUid, 'sentMessageRequests', userId), { status, updatedAt: now })
-      await batch.commit()
-      setNotice(status === 'accepted' ? 'Message request accepted.' : 'Message request declined.')
+      const db = firestoreDb
+      const incomingRef = doc(db, 'users', userId, 'messageRequests', request.senderUid)
+      const outgoingRef = doc(db, 'users', request.senderUid, 'sentMessageRequests', userId)
+      const conversationId = createConversationId(userId, request.senderUid)
+      const conversationRef = doc(db, 'conversations', conversationId)
+      const messageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
+      await runTransaction(db, async transaction => {
+        const [incomingSnapshot, outgoingSnapshot, conversationSnapshot] = await Promise.all([
+          transaction.get(incomingRef),
+          transaction.get(outgoingRef),
+          transaction.get(conversationRef)
+        ])
+        if (!incomingSnapshot.exists() || !outgoingSnapshot.exists()) {
+          throw new Error('The original message request could not be found.')
+        }
+        const incomingData = incomingSnapshot.data() as Record<string, unknown>
+        if (incomingData.status !== 'pending') return
+        const now = serverTimestamp()
+        transaction.update(incomingRef, { status, updatedAt: now })
+        transaction.update(outgoingRef, { status, updatedAt: now })
+        if (status === 'accepted' && !conversationSnapshot.exists()) {
+          const initialText = request.messageText || request.previewText
+          if (!initialText.trim()) throw new Error('This message request has no message content.')
+          const summary = initialText.replace(/\\s+/g, ' ').slice(0, 180)
+          transaction.set(conversationRef, {
+            participants: [userId, request.senderUid].sort(),
+            createdAt: now,
+            updatedAt: now,
+            lastMessageText: summary,
+            lastMessageSenderId: request.senderUid,
+            lastMessageAt: now
+          })
+          transaction.set(messageRef, {
+            senderId: request.senderUid,
+            recipientId: userId,
+            text: initialText,
+            createdAt: now
+          })
+        }
+      })
+      setNotice(status === 'accepted' ? 'Message request accepted. The original message is now in your conversation.' : 'Message request declined.')
     } catch {
       setNotice('Chater could not update this message request. Check your connection and Firestore Rules.')
     }

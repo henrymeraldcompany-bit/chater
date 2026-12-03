@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import {
   addDoc, collection, doc, getDoc, onSnapshot, orderBy,
-  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, writeBatch
+  query as firestoreQuery, runTransaction, serverTimestamp, setDoc
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
@@ -313,6 +313,7 @@ export default function ConversationScreen({
               recipientUid: target.uid,
               conversationId,
               previewText: messageSummary,
+              messageText: text,
               status: 'pending',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp()
@@ -380,12 +381,50 @@ export default function ConversationScreen({
     setMessageSending(true)
     setMessageNotice('')
     try {
-      const batch = writeBatch(firestoreDb)
-      const now = serverTimestamp()
-      batch.update(doc(firestoreDb, 'users', currentUserId, 'messageRequests', target.uid), { status, updatedAt: now })
-      batch.update(doc(firestoreDb, 'users', target.uid, 'sentMessageRequests', currentUserId), { status, updatedAt: now })
-      await batch.commit()
-      setMessageNotice(status === 'accepted' ? 'Message request accepted. You can now chat with this person.' : 'Message request declined.')
+      const db = firestoreDb
+      const incomingRef = doc(db, 'users', currentUserId, 'messageRequests', target.uid)
+      const outgoingRef = doc(db, 'users', target.uid, 'sentMessageRequests', currentUserId)
+      const existingConversationRef = doc(db, 'conversations', conversationId)
+      const firstMessageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
+      await runTransaction(db, async transaction => {
+        const [incomingSnapshot, outgoingSnapshot, conversationSnapshot] = await Promise.all([
+          transaction.get(incomingRef),
+          transaction.get(outgoingRef),
+          transaction.get(existingConversationRef)
+        ])
+        if (!incomingSnapshot.exists() || !outgoingSnapshot.exists()) {
+          throw new Error('The original message request could not be found.')
+        }
+        const incomingData = incomingSnapshot.data() as Record<string, unknown>
+        if (incomingData.status !== 'pending') return
+        const now = serverTimestamp()
+        transaction.update(incomingRef, { status, updatedAt: now })
+        transaction.update(outgoingRef, { status, updatedAt: now })
+        if (status === 'accepted' && !conversationSnapshot.exists()) {
+          const initialText = typeof incomingData.messageText === 'string'
+            ? incomingData.messageText
+            : typeof incomingData.previewText === 'string' ? incomingData.previewText : ''
+          if (!initialText.trim()) throw new Error('This message request has no message content.')
+          const summary = initialText.replace(/\\s+/g, ' ').slice(0, 180)
+          transaction.set(existingConversationRef, {
+            participants: [currentUserId, target.uid].sort(),
+            createdAt: now,
+            updatedAt: now,
+            lastMessageText: summary,
+            lastMessageSenderId: target.uid,
+            lastMessageAt: now
+          })
+          transaction.set(firstMessageRef, {
+            senderId: target.uid,
+            recipientId: currentUserId,
+            text: initialText,
+            createdAt: now
+          })
+        }
+      })
+      setMessageNotice(status === 'accepted'
+        ? 'Message request accepted. The original message is now in your conversation.'
+        : 'Message request declined.')
     } catch {
       setMessageNotice('Chater could not update this message request. Check your connection and Firestore Rules.')
     } finally {

@@ -16,18 +16,18 @@ service cloud.firestore {
     function hasAcceptedMessageRequest(conversationId, firstUid, secondUid) {
       return (
         exists(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid))
-        && get(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid)).data.status == 'accepted'
-        && get(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid)).data.conversationId == conversationId
+        && getAfter(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid)).data.conversationId == conversationId
         && exists(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid))
-        && get(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid)).data.status == 'accepted'
-        && get(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid)).data.conversationId == conversationId
+        && getAfter(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid)).data.conversationId == conversationId
       ) || (
         exists(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid))
-        && get(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid)).data.status == 'accepted'
-        && get(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid)).data.conversationId == conversationId
+        && getAfter(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid)).data.conversationId == conversationId
         && exists(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid))
-        && get(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid)).data.status == 'accepted'
-        && get(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid)).data.conversationId == conversationId
+        && getAfter(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid)).data.conversationId == conversationId
       );
     }
 
@@ -89,10 +89,10 @@ service cloud.firestore {
           && senderUid != userId
           && canMessage(senderUid, userId)
           && request.resource.data.keys().hasOnly([
-            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.keys().hasAll([
-            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.senderUid == senderUid
           && request.resource.data.recipientUid == userId
@@ -100,6 +100,9 @@ service cloud.firestore {
           && request.resource.data.conversationId.size() <= 200
           && request.resource.data.previewText is string
           && request.resource.data.previewText.size() <= 180
+          && request.resource.data.messageText is string
+          && request.resource.data.messageText.size() > 0
+          && request.resource.data.messageText.size() <= 4000
           && request.resource.data.status == 'pending'
           && request.resource.data.createdAt == request.time
           && request.resource.data.updatedAt == request.time;
@@ -116,16 +119,19 @@ service cloud.firestore {
       // The sender can read the outgoing request status; only its recipient
       // can accept or decline it.
       match /sentMessageRequests/{recipientUid} {
-        allow read: if signedIn() && request.auth.uid == userId;
+        allow read: if signedIn() && (
+          request.auth.uid == userId
+          || request.auth.uid == resource.data.recipientUid
+        );
         allow create: if signedIn()
           && request.auth.uid == userId
           && recipientUid != userId
           && canMessage(userId, recipientUid)
           && request.resource.data.keys().hasOnly([
-            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.keys().hasAll([
-            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.senderUid == userId
           && request.resource.data.recipientUid == recipientUid
@@ -133,6 +139,9 @@ service cloud.firestore {
           && request.resource.data.conversationId.size() <= 200
           && request.resource.data.previewText is string
           && request.resource.data.previewText.size() <= 180
+          && request.resource.data.messageText is string
+          && request.resource.data.messageText.size() > 0
+          && request.resource.data.messageText.size() <= 4000
           && request.resource.data.status == 'pending'
           && request.resource.data.createdAt == request.time
           && request.resource.data.updatedAt == request.time;
@@ -235,10 +244,15 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
-    // One deterministic two-member conversation is shared by both accounts.
-    // Either member can start it directly; no request/acceptance state exists.
+    // One deterministic two-member conversation is created after a private
+    // message request is accepted by its recipient.
     match /conversations/{conversationId} {
-      allow read: if signedIn()
+      // Users may check a deterministic chat ID while accepting a request;
+      // actual conversation records stay participant-only.
+      allow get: if signedIn() && (
+        resource == null || request.auth.uid in resource.data.participants
+      );
+      allow list: if signedIn()
         && request.auth.uid in resource.data.participants;
 
       allow create: if signedIn()
