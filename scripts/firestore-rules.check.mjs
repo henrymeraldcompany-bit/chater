@@ -262,6 +262,28 @@ try {
 
   pass.push('declined group join requests cannot be resubmitted by the requester')
 
+
+  // Saved messages and notes are private to the account owner.
+  const bobSaved = doc(bobDb, 'users', 'bob', 'savedMessages', 'alice__bob_message')
+  await assertSucceeds(setDoc(bobSaved, {
+    conversationId: 'alice__bob',
+    sourceMessageId: firstMessageId,
+    senderUid: 'alice',
+    text: requestText,
+    note: 'Follow up later',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(bobSaved))
+  await assertFails(getDoc(doc(aliceDb, 'users', 'bob', 'savedMessages', 'alice__bob_message')))
+  await assertSucceeds(updateDoc(bobSaved, { note: 'Updated private note', updatedAt: serverTimestamp() }))
+  await assertFails(updateDoc(doc(aliceDb, 'users', 'bob', 'savedMessages', 'alice__bob_message'), {
+    note: 'Unauthorized note change',
+    updatedAt: serverTimestamp()
+  }))
+  await assertSucceeds(deleteDoc(bobSaved))
+  pass.push('private saved messages and owner-only notes')
+
   process.stdout.write('Firestore Rules tests passed: ' + pass.length + '\n' + pass.map(item => 'PASS ' + item).join('\n') + '\n')
 } finally {
   await testEnv.cleanup()

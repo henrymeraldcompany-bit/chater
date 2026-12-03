@@ -27,7 +27,7 @@ type ConversationScreenProps = {
 
 type MenuPage = 'main' | 'more' | 'theme' | 'saved'
 type ChatTheme = 'default' | 'midnight' | 'forest' | 'rose' | 'custom'
-type SavedChatMessage = { id: string; sourceMessageId: string; senderUid: string; text: string; note: string }
+type SavedChatMessage = { id: string; conversationId: string; sourceMessageId: string; senderUid: string; text: string; note: string }
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🙏'] as const
 
@@ -392,7 +392,6 @@ export default function ConversationScreen({
     setSavedMessagesBusy(true)
     const savedQuery = firestoreQuery(
       collection(db, 'users', currentUserId, 'savedMessages'),
-      where('conversationId', '==', conversationId),
       orderBy('createdAt', 'desc'),
       limit(100)
     )
@@ -401,12 +400,13 @@ export default function ConversationScreen({
         const data = item.data() as Record<string, unknown>
         return {
           id: item.id,
+          conversationId: typeof data.conversationId === 'string' ? data.conversationId : '',
           sourceMessageId: typeof data.sourceMessageId === 'string' ? data.sourceMessageId : '',
           senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
           text: typeof data.text === 'string' ? data.text : '',
           note: typeof data.note === 'string' ? data.note : ''
         }
-      }))
+      }).filter(item => item.conversationId === conversationId))
       setSavedMessagesBusy(false)
     }, () => {
       setSavedMessages([])
