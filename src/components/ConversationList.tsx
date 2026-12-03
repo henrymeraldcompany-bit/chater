@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MessageCircle, Plus } from 'lucide-react'
-import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, serverTimestamp, where, writeBatch } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'

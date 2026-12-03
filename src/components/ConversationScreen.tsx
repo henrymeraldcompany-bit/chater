@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import {
   addDoc, collection, doc, getDoc, onSnapshot, orderBy,
-  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch
+  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, writeBatch
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
