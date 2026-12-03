@@ -2732,8 +2732,10 @@ body,.app-shell{background:var(--page);color:var(--text)}
 }
 
 
-/* Group list avatar clipping: keep uploaded portrait photos inside the circular frame. */
+/* Match group-list photos to Chater's circular personal profile avatar. */
 .groups-area .group-list-avatar {
+  position: relative;
+  display: block;
   box-sizing: border-box;
   width: 46px;
   height: 46px;
@@ -2743,15 +2745,24 @@ body,.app-shell{background:var(--page);color:var(--text)}
   max-height: 46px;
   flex: 0 0 46px;
   aspect-ratio: 1 / 1;
-  overflow: hidden;
-  border-radius: 50%;
+  overflow: hidden !important;
+  border-radius: 50% !important;
+  clip-path: circle(50% at 50% 50%);
+  isolation: isolate;
 }
 .groups-area .group-list-avatar > img {
+  position: absolute;
+  inset: 0;
   display: block;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  object-fit: cover;
-  border-radius: 50%;
+  box-sizing: border-box;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 100%;
+  min-height: 100%;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: cover !important;
+  object-position: center center;
+  border-radius: 50% !important;
+  clip-path: circle(50% at 50% 50%);
 }
