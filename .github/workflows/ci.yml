@@ -25,6 +25,8 @@ jobs:
         run: npm run lint
       - name: Run tests
         run: npm test
+      - name: Compile and test Firestore Security Rules in the emulator
+        run: npm run test:rules
       - name: Validate Cloudflare R2 Worker syntax
         run: node --check cloudflare/media/worker.js
       - name: Build production app

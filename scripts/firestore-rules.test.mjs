@@ -1,0 +1,226 @@
+import { readFileSync } from 'node:fs'
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment
+} from '@firebase/rules-unit-testing'
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch
+} from 'firebase/firestore'
+
+const projectId = 'demo-chater-rules'
+const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8')
+const testEnv = await initializeTestEnvironment({
+  projectId,
+  firestore: { rules }
+})
+
+const pass = []
+const check = (condition, message) => {
+  if (!condition) throw new Error(message)
+}
+
+try {
+  const aliceDb = testEnv.authenticatedContext('alice').firestore()
+  const bobDb = testEnv.authenticatedContext('bob').firestore()
+  const charlieDb = testEnv.authenticatedContext('charlie').firestore()
+
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore()
+    for (const uid of ['alice', 'bob', 'charlie']) {
+      await setDoc(doc(db, 'users', uid), {
+        uid,
+        username: uid,
+        displayName: uid[0].toUpperCase() + uid.slice(1)
+      })
+    }
+
+    await setDoc(doc(db, 'groups', 'group-one'), {
+      name: 'Rules test group',
+      description: '',
+      ownerId: 'alice',
+      adminIds: ['alice'],
+      memberIds: ['alice', 'bob'],
+      photoURL: '',
+      inviteCode: 'test-code-123',
+      invitePolicy: 'approval',
+      inviteEnabled: true,
+      onlyAdminsCanSend: false,
+      membersCanAddMembers: true,
+      membersCanChangePhoto: true
+    })
+    await setDoc(doc(db, 'groupInvites', 'test-code-123'), {
+      groupId: 'group-one',
+      groupName: 'Rules test group',
+      description: '',
+      policy: 'approval',
+      active: true,
+      createdBy: 'alice',
+      updatedAt: new Date()
+    })
+    await setDoc(doc(db, 'groups', 'group-one', 'messages', 'message-one'), {
+      senderId: 'alice',
+      senderName: 'Alice',
+      text: 'A reported message',
+      kind: 'text',
+      createdAt: new Date()
+    })
+  })
+
+  // A sender can create paired private request documents, but cannot read the
+  // recipient's inbox copy. The recipient may read both sides of the request.
+  const requestText = 'Hello Bob, can we talk?'
+  const requestData = {
+    senderUid: 'alice',
+    recipientUid: 'bob',
+    conversationId: 'alice__bob',
+    previewText: requestText,
+    messageText: requestText,
+    status: 'pending',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  }
+  const requestBatch = writeBatch(aliceDb)
+  requestBatch.set(doc(aliceDb, 'users', 'bob', 'messageRequests', 'alice'), requestData)
+  requestBatch.set(doc(aliceDb, 'users', 'alice', 'sentMessageRequests', 'bob'), requestData)
+  await assertSucceeds(requestBatch.commit())
+  await assertSucceeds(getDoc(doc(bobDb, 'users', 'bob', 'messageRequests', 'alice')))
+  await assertSucceeds(getDoc(doc(bobDb, 'users', 'alice', 'sentMessageRequests', 'bob')))
+  await assertFails(getDoc(doc(aliceDb, 'users', 'bob', 'messageRequests', 'alice')))
+  await assertFails(getDoc(doc(charlieDb, 'users', 'bob', 'messageRequests', 'alice')))
+  pass.push('private message-request reads and writes')
+
+  // Only the recipient can accept. Acceptance and creation of the conversation
+  // plus the original sender-authored message happen in one atomic transaction.
+  const acceptBatch = writeBatch(bobDb)
+  acceptBatch.update(doc(bobDb, 'users', 'bob', 'messageRequests', 'alice'), {
+    status: 'accepted',
+    updatedAt: serverTimestamp()
+  })
+  acceptBatch.update(doc(bobDb, 'users', 'alice', 'sentMessageRequests', 'bob'), {
+    status: 'accepted',
+    updatedAt: serverTimestamp()
+  })
+  await assertSucceeds(acceptBatch.commit())
+
+  await assertSucceeds(runTransaction(bobDb, async transaction => {
+    const conversationRef = doc(bobDb, 'conversations', 'alice__bob')
+    const messageRef = doc(collection(bobDb, 'conversations', 'alice__bob', 'messages'))
+    const requestRef = doc(bobDb, 'users', 'bob', 'messageRequests', 'alice')
+    const [conversationSnapshot, requestSnapshot] = await Promise.all([
+      transaction.get(conversationRef),
+      transaction.get(requestRef)
+    ])
+    check(!conversationSnapshot.exists(), 'Conversation should not exist before request acceptance.')
+    check(requestSnapshot.data()?.status === 'accepted', 'Request should be accepted before conversation creation.')
+    const now = serverTimestamp()
+    transaction.set(conversationRef, {
+      participants: ['alice', 'bob'],
+      createdAt: now,
+      updatedAt: now,
+      lastMessageText: requestText,
+      lastMessageSenderId: 'alice',
+      lastMessageAt: now
+    })
+    transaction.set(messageRef, {
+      senderId: 'alice',
+      recipientId: 'bob',
+      text: requestText,
+      createdAt: now
+    })
+  }))
+  await assertSucceeds(getDoc(doc(aliceDb, 'conversations', 'alice__bob')))
+  await assertSucceeds(getDoc(doc(bobDb, 'conversations', 'alice__bob')))
+  await assertFails(getDoc(doc(charlieDb, 'conversations', 'alice__bob')))
+  pass.push('acceptance creates the conversation and preserves the original message')
+
+  // A third account cannot bypass the first-contact request requirement.
+  await assertFails(runTransaction(charlieDb, async transaction => {
+    const conversationRef = doc(charlieDb, 'conversations', 'alice__charlie')
+    const messageRef = doc(collection(charlieDb, 'conversations', 'alice__charlie', 'messages'))
+    const now = serverTimestamp()
+    transaction.set(conversationRef, {
+      participants: ['alice', 'charlie'],
+      createdAt: now,
+      updatedAt: now,
+      lastMessageText: 'Bypass',
+      lastMessageSenderId: 'charlie',
+      lastMessageAt: now
+    })
+    transaction.set(messageRef, {
+      senderId: 'charlie',
+      recipientId: 'alice',
+      text: 'Bypass',
+      createdAt: now
+    })
+  }))
+  pass.push('unaccepted first-contact conversations are denied')
+
+  // Group members can report an existing message, but only administrators can
+  // view and resolve reports.
+  const reportRef = doc(bobDb, 'groups', 'group-one', 'reports', 'bob_message-one')
+  await assertSucceeds(setDoc(reportRef, {
+    reporterUid: 'bob',
+    messageId: 'message-one',
+    reportedUid: 'alice',
+    messagePreview: 'A reported message',
+    reason: 'spam',
+    status: 'open',
+    createdAt: serverTimestamp()
+  }))
+  await assertFails(getDoc(reportRef))
+  await assertSucceeds(getDoc(doc(aliceDb, 'groups', 'group-one', 'reports', 'bob_message-one')))
+  await assertFails(updateDoc(reportRef, {
+    status: 'reviewed',
+    reviewedBy: 'bob',
+    reviewedAt: serverTimestamp()
+  }))
+  await assertSucceeds(updateDoc(doc(aliceDb, 'groups', 'group-one', 'reports', 'bob_message-one'), {
+    status: 'reviewed',
+    reviewedBy: 'alice',
+    reviewedAt: serverTimestamp()
+  }))
+  pass.push('group report submission and administrator-only review')
+
+  // A declined join request cannot be deleted or changed back to pending by
+  // the requester, preventing repeat submissions through the same group.
+  const joinRequestRef = doc(charlieDb, 'groups', 'group-one', 'joinRequests', 'charlie')
+  await assertSucceeds(setDoc(joinRequestRef, {
+    userId: 'charlie',
+    displayName: 'Charlie',
+    status: 'pending',
+    inviteCode: 'test-code-123',
+    createdAt: serverTimestamp()
+  }))
+  await assertSucceeds(updateDoc(doc(aliceDb, 'groups', 'group-one', 'joinRequests', 'charlie'), {
+    status: 'rejected',
+    reviewedBy: 'alice',
+    reviewedAt: serverTimestamp()
+  }))
+  await assertFails(updateDoc(joinRequestRef, {
+    status: 'pending',
+    createdAt: serverTimestamp(),
+    displayName: 'Charlie'
+  }))
+  await assertFails(deleteDoc(joinRequestRef))
+  await assertFails(setDoc(joinRequestRef, {
+    userId: 'charlie',
+    displayName: 'Charlie',
+    status: 'pending',
+    inviteCode: 'test-code-123',
+    createdAt: serverTimestamp()
+  }))
+  pass.push('declined group join requests cannot be resubmitted by the requester')
+
+  process.stdout.write('Firestore Rules tests passed: ' + pass.length + '\n' + pass.map(item => 'PASS ' + item).join('\n') + '\n')
+} finally {
+  await testEnv.cleanup()
+}
