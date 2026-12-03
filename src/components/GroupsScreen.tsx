@@ -714,6 +714,22 @@ export default function GroupsScreen({
     )
   }, [messages, messageSearch])
 
+  const mentionQuery = useMemo(() => {
+    const match = messageDraft.match(/(?:^|\\s)@([a-zA-Z0-9_]*)$/)
+    return match ? match[1].toLowerCase() : null
+  }, [messageDraft])
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return []
+    return members.filter(member => member.uid !== userId
+      && member.username.toLowerCase().includes(mentionQuery))
+      .slice(0, 6)
+  }, [members, mentionQuery, userId])
+
+  const selectGroupMention = (member: GroupMember) => {
+    setMessageDraft(current => current.replace(/(?:^|\\s)@[a-zA-Z0-9_]*$/, match => match.slice(0, 1) + '@' + member.username + ' '))
+    setMentionIds(current => Array.from(new Set([...current, member.uid])).slice(0, 10))
+  }
+
   const visibleGroups = useMemo(() => {
     const search = groupSearch.trim().toLowerCase()
     return groups.filter(group => !search || group.name.toLowerCase().includes(search) || group.description.toLowerCase().includes(search))
@@ -1683,7 +1699,12 @@ export default function GroupsScreen({
       {activeGroup.onlyAdminsCanSend && !isAdmin && <p className="group-read-only-note">Only group administrators can send messages here.</p>}
       <form className="conversation-entry-composer live-conversation-composer group-message-composer" onSubmit={sendGroupMessage}>
         {replyingTo && <div className="group-reply-preview"><div><strong>Replying to {replyingTo.senderName}</strong><span>{replyingTo.text}</span></div><button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)}><X size={16}/></button></div>}
-        <textarea aria-label="Group message" rows={1} maxLength={4000} value={messageDraft} onChange={event => handleGroupDraftChange(event.target.value)} placeholder="Message" disabled={busy || (activeGroup.onlyAdminsCanSend && !isAdmin)}/>
+        {mentionSuggestions.length > 0 && <div className="group-mention-suggestions" role="listbox" aria-label="Mention a group member">
+          {mentionSuggestions.map(member => <button type="button" role="option" aria-selected="false" key={member.uid} onClick={() => selectGroupMention(member)}>
+            <span>{member.displayName.slice(0, 1).toUpperCase()}</span><strong>{member.displayName}</strong><small>@{member.username}</small>
+          </button>)}
+        </div>}
+        <textarea aria-label="Group message" rows={1} maxLength={4000} value={messageDraft} onChange={event => handleGroupDraftChange(event.target.value)} placeholder="Message or @mention" disabled={busy || (activeGroup.onlyAdminsCanSend && !isAdmin)}/>
         <div className="group-message-send-actions">{isAdmin && <label><input type="checkbox" checked={announcementMode} onChange={event => setAnnouncementMode(event.target.checked)}/>Announcement</label>}<button type="submit" aria-label="Send group message" disabled={busy || !messageDraft.trim() || (activeGroup.onlyAdminsCanSend && !isAdmin)}><Send size={19}/></button></div>
       </form>
     </section>, document.body)
