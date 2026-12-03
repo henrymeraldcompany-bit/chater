@@ -1030,6 +1030,45 @@ service cloud.firestore {
         allow delete: if isGroupAdmin() || (
           isGroupMember() && resource.data.senderId == request.auth.uid
         );
+
+        match /reactions/{reactorUid} {
+          allow read: if isGroupMember();
+          allow create, update: if isGroupMember()
+            && request.auth.uid == reactorUid
+            && request.resource.data.keys().hasOnly(['userId', 'emoji', 'updatedAt'])
+            && request.resource.data.keys().hasAll(['userId', 'emoji', 'updatedAt'])
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.emoji in ['👍', '❤️', '😂', '😮', '🙏']
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if isGroupMember() && request.auth.uid == reactorUid;
+        }
+      }
+
+      match /readReceipts/{readerUid} {
+        allow read: if isGroupMember();
+        allow create, update: if isGroupMember()
+          && request.auth.uid == readerUid
+          && request.resource.data.keys().hasOnly(['uid', 'lastReadMessageId', 'readAt'])
+          && request.resource.data.keys().hasAll(['uid', 'lastReadMessageId', 'readAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.lastReadMessageId is string
+          && exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.lastReadMessageId))
+          && request.resource.data.readAt == request.time;
+        allow delete: if isGroupMember() && request.auth.uid == readerUid;
+      }
+
+      match /typing/{typingUid} {
+        allow read: if isGroupMember();
+        allow create, update: if isGroupMember()
+          && request.auth.uid == typingUid
+          && request.resource.data.keys().hasOnly(['uid', 'displayName', 'isTyping', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['uid', 'displayName', 'isTyping', 'updatedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 50
+          && request.resource.data.isTyping is bool
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isGroupMember() && request.auth.uid == typingUid;
       }
     }
   }
