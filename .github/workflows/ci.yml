@@ -2,9 +2,9 @@ name: Chater quality checks
 
 on:
   push:
-    branches: [main, cloudflare-r2-storage]
+    branches: [main, cloudflare-r2-storage, chater-roadmap-101-200]
   pull_request:
-    branches: [main]
+    branches: [main, cloudflare-r2-storage]
 
 permissions:
   contents: read
