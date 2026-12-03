@@ -2853,3 +2853,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .conversation-reply-composer-preview strong{font-size:10px;color:var(--accent)}
 .conversation-reply-composer-preview span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--muted)}
 .conversation-reply-composer-preview>button{flex-shrink:0}
+
+/* Inbox view status. */
+.conversation-list-item{min-height:70px}
+.conversation-list-copy{display:grid;gap:4px;min-width:0}
+.conversation-list-meta time{font-size:10px;color:var(--muted)}

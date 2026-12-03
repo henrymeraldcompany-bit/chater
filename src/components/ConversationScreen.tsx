@@ -314,11 +314,17 @@ export default function ConversationScreen({
     const latestMessage = messages[messages.length - 1]
     if (!latestMessage || lastReadReceiptMessageRef.current === latestMessage.id) return
     lastReadReceiptMessageRef.current = latestMessage.id
-    void setDoc(doc(firestoreDb, 'conversations', conversationId, 'readReceipts', currentUserId), {
-      uid: currentUserId,
-      lastReadMessageId: latestMessage.id,
-      readAt: serverTimestamp()
-    }, { merge: true }).catch(() => {
+    void Promise.all([
+      setDoc(doc(firestoreDb, 'conversations', conversationId, 'readReceipts', currentUserId), {
+        uid: currentUserId,
+        lastReadMessageId: latestMessage.id,
+        readAt: serverTimestamp()
+      }, { merge: true }),
+      setDoc(doc(firestoreDb, 'users', currentUserId, 'conversationStates', conversationId), {
+        readAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }, { merge: true })
+    ]).catch(() => {
       lastReadReceiptMessageRef.current = ''
     })
   }, [conversationId, currentUserId, hasActiveConversation, messageRequestStatus, messages])

@@ -203,6 +203,22 @@ service cloud.firestore {
         allow delete: if signedIn() && request.auth.uid == userId;
       }
 
+      // Per-account archive/mute/read state is private to the signed-in account.
+      match /conversationStates/{conversationId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create, update: if signedIn()
+          && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && request.resource.data.keys().hasOnly(['archived', 'muted', 'readAt', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['updatedAt'])
+          && (!('archived' in request.resource.data) || request.resource.data.archived is bool)
+          && (!('muted' in request.resource.data) || request.resource.data.muted is bool)
+          && (!('readAt' in request.resource.data) || request.resource.data.readAt == request.time)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+
       // Per-account group appearance overrides. Only this account can read or change them.
       match /groupPreferences/{groupId} {
         allow read: if signedIn() && request.auth.uid == userId;
@@ -337,6 +353,36 @@ service cloud.firestore {
       // Account deletion may remove a member's conversations and their messages.
       allow delete: if signedIn()
         && request.auth.uid in resource.data.participants;
+
+      match /readReceipts/{readerUid} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+        allow create, update: if signedIn()
+          && request.auth.uid == readerUid
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && request.resource.data.keys().hasOnly(['uid', 'lastReadMessageId', 'readAt'])
+          && request.resource.data.keys().hasAll(['uid', 'lastReadMessageId', 'readAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.lastReadMessageId is string
+          && request.resource.data.lastReadMessageId.size() <= 128
+          && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.lastReadMessageId))
+          && request.resource.data.readAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == readerUid;
+      }
+
+      match /typing/{typingUid} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+        allow create, update: if signedIn()
+          && request.auth.uid == typingUid
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && request.resource.data.keys().hasOnly(['uid', 'isTyping', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['uid', 'isTyping', 'updatedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.isTyping is bool
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == typingUid;
+      }
 
       match /messages/{messageId} {
         function conversationAfterWrite() {
