@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, ImagePlus,
+  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, History, ImagePlus,
   MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
   Trash2, Users, X
 } from 'lucide-react'
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc,
+  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc,
   getDocs, limit, onSnapshot, orderBy, query as firestoreQuery,
   runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'
@@ -60,6 +60,18 @@ type GroupJoinRequest = {
   userId: string
   displayName: string
   status: 'pending' | 'accepted' | 'rejected'
+  createdAt: unknown
+}
+
+type GroupActivityAction = 'group_created' | 'member_added' | 'member_removed' | 'admin_promoted' | 'admin_demoted' | 'owner_transferred' | 'settings_updated' | 'invite_updated' | 'join_request_accepted' | 'join_request_declined' | 'group_photo_updated' | 'group_photo_removed'
+
+type GroupActivityEntry = {
+  id: string
+  actorUid: string
+  actorName: string
+  action: GroupActivityAction
+  targetUid: string
+  detail: string
   createdAt: unknown
 }
 
@@ -208,6 +220,7 @@ export default function GroupsScreen({
   const [invitePolicyDraft, setInvitePolicyDraft] = useState<'approval' | 'open'>('approval')
   const [inviteBusy, setInviteBusy] = useState(false)
   const [joinRequests, setJoinRequests] = useState<GroupJoinRequest[]>([])
+  const [groupActivity, setGroupActivity] = useState<GroupActivityEntry[]>([])
   const [inviteInfo, setInviteInfo] = useState<PublicGroupInvite | null>(null)
   const [inviteBusyState, setInviteBusyState] = useState(false)
   const [inviteStatus, setInviteStatus] = useState('')
@@ -527,6 +540,39 @@ export default function GroupsScreen({
     })
   }, [inviteInfo?.groupId, userId, watchJoinRequest])
 
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !activeGroup || !isAdmin) {
+      setGroupActivity([])
+      return
+    }
+    const activityQuery = firestoreQuery(
+      collection(db, 'groups', activeGroup.id, 'activity'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    )
+    return onSnapshot(activityQuery, snapshot => {
+      setGroupActivity(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        const action = data.action
+        const knownActions: GroupActivityAction[] = [
+          'group_created', 'member_added', 'member_removed', 'admin_promoted', 'admin_demoted',
+          'owner_transferred', 'settings_updated', 'invite_updated', 'join_request_accepted',
+          'join_request_declined', 'group_photo_updated', 'group_photo_removed'
+        ]
+        return {
+          id: item.id,
+          actorUid: typeof data.actorUid === 'string' ? data.actorUid : '',
+          actorName: typeof data.actorName === 'string' ? data.actorName : 'Group administrator',
+          action: knownActions.includes(action as GroupActivityAction) ? action as GroupActivityAction : 'settings_updated',
+          targetUid: typeof data.targetUid === 'string' ? data.targetUid : '',
+          detail: typeof data.detail === 'string' ? data.detail : '',
+          createdAt: data.createdAt
+        }
+      }))
+    }, () => setGroupActivity([]))
+  }, [activeGroupId, isAdmin])
+
   const filteredGroupMessages = useMemo(() => {
     const term = messageSearch.trim().toLowerCase()
     if (!term) return messages
@@ -568,6 +614,28 @@ export default function GroupsScreen({
       setMemberLookupNotice(error instanceof Error ? error.message : 'The member could not be found.')
     } finally {
       setMemberLookupBusy(false)
+    }
+  }
+
+  const recordGroupActivity = async (
+    groupId: string,
+    action: GroupActivityAction,
+    targetUid = '',
+    detail = ''
+  ) => {
+    const db = firestoreDb
+    if (!db) return
+    try {
+      await addDoc(collection(db, 'groups', groupId, 'activity'), {
+        actorUid: userId,
+        actorName: displayName.trim().slice(0, 50) || 'Chater member',
+        action,
+        targetUid,
+        detail: detail.replace(/\\s+/g, ' ').slice(0, 180),
+        createdAt: serverTimestamp()
+      })
+    } catch {
+      // An audit-write outage must not undo an already completed group action.
     }
   }
 
@@ -630,6 +698,7 @@ export default function GroupsScreen({
           updatedAt: serverTimestamp()
         })
       })
+      await recordGroupActivity(groupId, 'group_created', userId, name)
       resetCreate()
       setNotice('Your group has been created. Its invite link is ready in Group info.')
     } catch (error) {
@@ -762,6 +831,7 @@ export default function GroupsScreen({
           memberIds: arrayUnion(profile.uid),
           updatedAt: serverTimestamp()
         })
+        if (isAdmin) await recordGroupActivity(group.id, 'member_added', profile.uid, profile.displayName)
         setMemberUsername('')
         setMemberLookupNotice('Member added to the group.')
       }
@@ -849,6 +919,7 @@ export default function GroupsScreen({
       await updateDoc(doc(db, 'groups', group.id), {
         photoURL: uploaded, photoUpdatedAt: serverTimestamp(), updatedAt: serverTimestamp()
       })
+      if (isAdmin) await recordGroupActivity(group.id, 'group_photo_updated', '', 'Group picture updated')
       if (group.photoURL && group.photoURL !== uploaded) await deleteChaterMedia(mediaUser, group.photoURL).catch(() => undefined)
       setNotice('Group picture updated.')
     } catch (error) {
@@ -866,6 +937,7 @@ export default function GroupsScreen({
       await updateDoc(doc(db, 'groups', group.id), {
         photoURL: '', photoUpdatedAt: serverTimestamp(), updatedAt: serverTimestamp()
       })
+      if (isAdmin) await recordGroupActivity(group.id, 'group_photo_removed', '', 'Group picture removed')
       if (mediaUser) await deleteChaterMedia(mediaUser, group.photoURL).catch(() => undefined)
       setNotice('Group picture removed.')
     } catch {
@@ -904,6 +976,7 @@ export default function GroupsScreen({
         updatedAt: serverTimestamp()
       }, { merge: true })
       await batch.commit()
+      await recordGroupActivity(group.id, 'invite_updated', '', invitePolicyDraft === 'open' ? 'Open link enabled' : 'Admin approval required')
       setMemberLookupNotice('Group invite link saved.')
     } catch (error) {
       setMemberLookupNotice(error instanceof Error ? error.message : 'Chater could not save this group invite link.')
@@ -938,6 +1011,7 @@ export default function GroupsScreen({
         reviewedAt: serverTimestamp()
       })
       await batch.commit()
+      await recordGroupActivity(group.id, accept ? 'join_request_accepted' : 'join_request_declined', request.userId, request.displayName)
       setMemberLookupNotice(accept ? 'Member request accepted.' : 'Member request declined.')
     } catch (error) {
       setMemberLookupNotice(error instanceof Error ? error.message : 'This join request could not be updated.')
@@ -975,6 +1049,7 @@ export default function GroupsScreen({
         }, { merge: true })
       }
       await batch.commit()
+      await recordGroupActivity(group.id, 'settings_updated', '', name)
       setEditInfoOpen(false)
       setMemberLookupNotice('Group information updated.')
     } catch {
@@ -990,10 +1065,12 @@ export default function GroupsScreen({
     if (!db || !group || !isOwner || member.uid === userId) return
     setMemberLookupNotice('')
     try {
+      const promoting = !group.adminIds.includes(member.uid)
       await updateDoc(doc(db, 'groups', group.id), {
-        adminIds: group.adminIds.includes(member.uid) ? arrayRemove(member.uid) : arrayUnion(member.uid),
+        adminIds: promoting ? arrayUnion(member.uid) : arrayRemove(member.uid),
         updatedAt: serverTimestamp()
       })
+      await recordGroupActivity(group.id, promoting ? 'admin_promoted' : 'admin_demoted', member.uid, member.displayName)
     } catch {
       setMemberLookupNotice('Only the group owner can change administrator roles.')
     }
@@ -1026,6 +1103,7 @@ export default function GroupsScreen({
           updatedAt: serverTimestamp()
         })
       })
+      await recordGroupActivity(group.id, 'owner_transferred', member.uid, member.displayName)
       setTransferOwnerTarget(null)
       setMemberLookupNotice(member.displayName + ' is now the group owner. You remain an administrator.')
     } catch (error) {
@@ -1046,6 +1124,7 @@ export default function GroupsScreen({
         adminIds: arrayRemove(member.uid),
         updatedAt: serverTimestamp()
       })
+      await recordGroupActivity(group.id, 'member_removed', member.uid, member.displayName)
     } catch {
       setMemberLookupNotice('Chater could not remove that member. Check your group permissions.')
     }
@@ -1206,6 +1285,16 @@ export default function GroupsScreen({
             <button type="button" className="secondary-button" disabled={busy} onClick={() => void reviewJoinRequest(request, false)}>Decline</button>
             <button type="button" className="primary-button" disabled={busy} onClick={() => void reviewJoinRequest(request, true)}>Accept</button>
           </div>)}
+        </section>}
+        {isAdmin && <section className="group-activity-log" aria-label="Recent group activity">
+          <div className="group-info-heading"><strong><History size={15}/> Recent group activity</strong><span>{groupActivity.length} records</span></div>
+          {groupActivity.length === 0
+            ? <p className="group-inline-notice">Administrator actions will appear here.</p>
+            : <div className="group-activity-list">{groupActivity.map(entry => <article className="group-activity-entry" key={entry.id}>
+                <div><strong>{entry.actorName}</strong><span>{entry.action.replace(/_/g, ' ')}</span></div>
+                {entry.detail && <small>{entry.detail}</small>}
+                <time>{formatGroupTime(entry.createdAt)}</time>
+              </article>)}</div>}
         </section>}
         <div className="group-info-heading"><strong>Members ({members.length || activeGroup.memberIds.length})</strong>{isOwner && <span>Group owner</span>}</div>
         <input aria-label="Search group members" className="group-member-search" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} placeholder="Search members by name or username"/>

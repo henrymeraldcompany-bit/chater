@@ -642,6 +642,33 @@ service cloud.firestore {
         );
       }
 
+      match /activity/{activityId} {
+        allow get, list: if isGroupAdmin();
+        allow create: if isGroupAdmin()
+          && request.resource.data.keys().hasOnly([
+            'actorUid', 'actorName', 'action', 'targetUid', 'detail', 'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'actorUid', 'actorName', 'action', 'targetUid', 'detail', 'createdAt'
+          ])
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.actorName is string
+          && request.resource.data.actorName.size() <= 50
+          && request.resource.data.action in [
+            'group_created', 'member_added', 'member_removed',
+            'admin_promoted', 'admin_demoted', 'owner_transferred',
+            'settings_updated', 'invite_updated',
+            'join_request_accepted', 'join_request_declined',
+            'group_photo_updated', 'group_photo_removed'
+          ]
+          && request.resource.data.targetUid is string
+          && request.resource.data.targetUid.size() <= 128
+          && request.resource.data.detail is string
+          && request.resource.data.detail.size() <= 180
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+
       match /messages/{messageId} {
         allow read: if isGroupMember();
 

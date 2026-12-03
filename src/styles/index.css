@@ -2811,3 +2811,15 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .message-request-state p{margin:8px 0 0;color:var(--text-muted,#96918a);font-size:12px;line-height:1.55}
 .message-request-state .message-request-actions{justify-content:center;margin-top:14px}
 @media(max-width:390px){.message-request-inbox-item{grid-template-columns:minmax(0,1fr)}.message-request-inbox-actions{justify-content:flex-end}}
+
+/* Group administrator activity history (roadmap Task 98). */
+.group-activity-log{margin:16px 0;padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--panel)}
+.group-activity-log .group-info-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.group-activity-log .group-info-heading strong{display:inline-flex;align-items:center;gap:7px}
+.group-activity-list{display:grid;gap:0;margin-top:8px}
+.group-activity-entry{display:grid;gap:5px;padding:10px 0;border-top:1px solid var(--border)}
+.group-activity-entry>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.group-activity-entry strong{font-size:11px;color:var(--text-strong)}
+.group-activity-entry span,.group-activity-entry small,.group-activity-entry time{font-size:10px;color:var(--text-muted)}
+.group-activity-entry small{line-height:1.45}
+.group-activity-entry time{justify-self:end}
