@@ -827,24 +827,12 @@ service cloud.firestore {
           && request.resource.data.options.size() >= 2
           && request.resource.data.options.size() <= 6
           && request.resource.data.options.toSet().size() == request.resource.data.options.size()
-          && request.resource.data.options[0] is string
-          &&             && request.resource.data.options[0].size() > 0
-          &&             && request.resource.data.options[0].size() <= 80
-          && request.resource.data.options[1] is string
-          &&             && request.resource.data.options[1].size() > 0
-          &&             && request.resource.data.options[1].size() <= 80
-          && (request.resource.data.options.size() <= 2 || (request.resource.data.options[2] is string
-            &&             && request.resource.data.options[2].size() > 0
-            &&             && request.resource.data.options[2].size() <= 80))
-          && (request.resource.data.options.size() <= 3 || (request.resource.data.options[3] is string
-            &&             && request.resource.data.options[3].size() > 0
-            &&             && request.resource.data.options[3].size() <= 80))
-          && (request.resource.data.options.size() <= 4 || (request.resource.data.options[4] is string
-            &&             && request.resource.data.options[4].size() > 0
-            &&             && request.resource.data.options[4].size() <= 80))
-          && (request.resource.data.options.size() <= 5 || (request.resource.data.options[5] is string
-            &&             && request.resource.data.options[5].size() > 0
-            &&             && request.resource.data.options[5].size() <= 80))
+          && request.resource.data.options[0] is string && request.resource.data.options[0].size() > 0 && request.resource.data.options[0].size() <= 80
+          && request.resource.data.options[1] is string && request.resource.data.options[1].size() > 0 && request.resource.data.options[1].size() <= 80
+          && (request.resource.data.options.size() <= 2 || (request.resource.data.options[2] is string && request.resource.data.options[2].size() > 0 && request.resource.data.options[2].size() <= 80))
+          && (request.resource.data.options.size() <= 3 || (request.resource.data.options[3] is string && request.resource.data.options[3].size() > 0 && request.resource.data.options[3].size() <= 80))
+          && (request.resource.data.options.size() <= 4 || (request.resource.data.options[4] is string && request.resource.data.options[4].size() > 0 && request.resource.data.options[4].size() <= 80))
+          && (request.resource.data.options.size() <= 5 || (request.resource.data.options[5] is string && request.resource.data.options[5].size() > 0 && request.resource.data.options[5].size() <= 80))
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.createdAt == request.time;
         allow update: if false;
