@@ -1551,6 +1551,7 @@ export default function GroupsScreen({
           <div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteConfirmOpen(false)}>Cancel</button><button type="button" className="primary-button danger-button" disabled={busy} onClick={() => void deleteGroup()}>{busy ? 'Deleting…' : 'Delete group'}</button></div>
         </div>}
       </section>}
+      {groupTypingUsers.length > 0 && <p className="group-typing-indicator" role="status">{groupTypingUsers.length === 1 ? groupTypingUsers[0] + " is typing…" : groupTypingUsers.slice(0, 2).join(" and ") + " are typing…"}</p>}
       <div className="conversation-thread group-message-thread" role="log" aria-label={activeGroup.name + ' messages'} aria-live="polite" data-general-wallpaper={generalWallpaper} style={groupThreadStyle}>
         {messages.some(message => message.pinned) && <button type="button" className="group-pinned-banner" onClick={() => { const pinned = messages.find(message => message.pinned); if (pinned) document.getElementById('group-message-' + pinned.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}><Pin size={15}/><span>{messages.find(message => message.pinned)?.text || 'Pinned message'}</span></button>}
         {messages.length === 0 ? <div className="group-empty-chat"><MessageCircle size={30}/><strong>No group messages yet</strong><span>Send the first message to everyone in this group.</span></div> : filteredGroupMessages.length === 0 ? <p className="group-inline-notice" role="status">No messages match your search.</p> : filteredGroupMessages.map(message => <article
@@ -1568,6 +1569,11 @@ export default function GroupsScreen({
           {message.replyTo && <div className="group-message-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
           {message.senderId !== userId && <span className="group-message-sender">{message.senderName}</span>}
           <p>{message.text}</p><time>{formatGroupTime(message.createdAt)}</time>
+           {message.senderId === userId && (() => {
+             const messageIndex = messages.findIndex(item => item.id === message.id)
+             const seenCount = groupReadReceipts.filter(receipt => receipt.uid !== userId && messages.findIndex(item => item.id === receipt.lastReadMessageId) >= messageIndex).length
+             return seenCount > 0 ? <small className="group-message-seen">Seen by {seenCount}</small> : null
+           })()}
         </article>)}
       </div>
       {selectedMessageId && (() => {
