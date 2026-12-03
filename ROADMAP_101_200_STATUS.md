@@ -44,7 +44,7 @@ Legend:
 | 126 Reactions | Done | Added live emoji reactions. |
 | 127 Replies | Done | Added live replies. |
 | 128 Muting | Not done | No persistent Moment mute control. |
-| 129 Reporting | Not done | A complete Moment-report workflow is not implemented. |
+| 129 Reporting | Done | Added a Moment report form and owner/expiry-validated private report writes with emulator coverage. |
 
 ## Phase 8 — Media and file sharing
 
