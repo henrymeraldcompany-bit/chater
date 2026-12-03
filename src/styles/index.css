@@ -3012,3 +3012,12 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-report-dialog select{padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text)}
 .moment-report-dialog>div{display:flex;justify-content:flex-end;gap:8px}
 .moment-report-notice{position:absolute;z-index:12;left:50%;top:116px;width:max-content;max-width:calc(100% - 32px);transform:translateX(-50%);margin:0;padding:9px 12px;border-radius:10px;background:rgba(4,9,12,.82);color:#fff;font-size:10px}
+
+
+.muted-moments-section{display:grid;gap:9px;margin:16px 0 0;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.muted-moments-section>div:first-child h3{margin:0;font-size:12px}
+.muted-moments-section>div:first-child p{margin:4px 0 0;color:var(--muted);font-size:10px}
+.muted-moment-owner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid var(--line)}
+.muted-moment-owner span{font-size:11px}
+.muted-moment-owner button{padding:7px 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface-raised);color:var(--accent);font-size:10px;font-weight:750}
+.moment-mute-trigger{position:absolute;z-index:11;top:108px;right:14px;max-width:calc(100% - 28px);padding:7px 10px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(4,9,12,.65);color:#fff;font-size:10px;font-weight:700;backdrop-filter:blur(10px)}
