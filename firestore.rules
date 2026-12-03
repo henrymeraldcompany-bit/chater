@@ -440,7 +440,8 @@ service cloud.firestore {
           ||
           // Members can update the last-message preview only when sending.
           (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            (!resource.data.onlyAdminsCanSend || isGroupAdmin())
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'
             ])
             && request.resource.data.lastMessageText is string
