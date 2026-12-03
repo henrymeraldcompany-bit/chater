@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download,
-  Flag, FolderOpen, ImagePlus, MessageCircle, MoreVertical, Palette, Pencil,
+  Flag, FolderOpen, Forward, ImagePlus, MessageCircle, MoreVertical, Palette, Pencil,
   Pin, Search, ShieldBan, ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy,
-  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy,
+  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
@@ -107,6 +107,10 @@ export default function ConversationScreen({
   const [editingMessageDraft, setEditingMessageDraft] = useState('')
   const [selectedMessageId, setSelectedMessageId] = useState('')
   const [messageReactions, setMessageReactions] = useState<Record<string, { userId: string; emoji: string }[]>>({})
+  const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null)
+  const [forwardTargets, setForwardTargets] = useState<ChatUser[]>([])
+  const [forwardTargetsBusy, setForwardTargetsBusy] = useState(false)
+  const [forwardSending, setForwardSending] = useState(false)
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
   const [blockBusy, setBlockBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -296,6 +300,7 @@ export default function ConversationScreen({
           editedAt: data.editedAt,
           deletedForEveryone: data.deletedForEveryone === true,
           pinned: data.pinned === true,
+          ...(data.forwardedFrom && typeof data.forwardedFrom === 'object' ? { forwardedFrom: data.forwardedFrom as NonNullable<ChatMessage['forwardedFrom']> } : {}),
           ...(data.replyTo && typeof data.replyTo === 'object' ? { replyTo: data.replyTo as NonNullable<ChatMessage['replyTo']> } : {})
         }
       }).filter(message => message.senderId && message.recipientId && message.text)
@@ -641,6 +646,87 @@ export default function ConversationScreen({
       setSelectedMessageId('')
     } catch {
       setMessageNotice('This message could not be pinned.')
+    }
+  }
+
+  const openForwardPicker = async (message: ChatMessage) => {
+    if (!firestoreDb || message.deletedForEveryone) return
+    setForwardingMessage(message)
+    setForwardTargets([])
+    setForwardTargetsBusy(true)
+    setSelectedMessageId('')
+    try {
+      const snapshot = await getDocs(firestoreQuery(
+        collection(firestoreDb, 'conversations'),
+        where('participants', 'array-contains', currentUserId)
+      ))
+      const otherIds = [...new Set(snapshot.docs.flatMap(item => {
+        const participants = item.data().participants
+        return Array.isArray(participants)
+          ? participants.filter((uid): uid is string => typeof uid === 'string' && uid !== currentUserId)
+          : []
+      }))].filter(uid => uid !== target.uid)
+      const profiles = await Promise.all(otherIds.map(async uid => {
+        const profileSnapshot = await getDoc(doc(firestoreDb, 'users', uid))
+        if (!profileSnapshot.exists()) return null
+        const data = profileSnapshot.data() as Record<string, unknown>
+        return {
+          uid,
+          username: typeof data.username === 'string' ? data.username : '',
+          displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : 'Chater member',
+          photoURL: isChaterMediaUrl(data.photoURL) ? data.photoURL : ''
+        } satisfies ChatUser
+      }))
+      setForwardTargets(profiles.filter((item): item is ChatUser => item !== null))
+    } catch {
+      setMessageNotice('Existing chats could not be loaded for forwarding. Check your connection and Firestore Rules.')
+    } finally {
+      setForwardTargetsBusy(false)
+    }
+  }
+
+  const forwardMessageTo = async (destination: ChatUser) => {
+    const db = firestoreDb
+    const original = forwardingMessage
+    if (!db || !original || original.deletedForEveryone || destination.uid === currentUserId) return
+    setForwardSending(true)
+    try {
+      const destinationConversationId = createConversationId(currentUserId, destination.uid)
+      const conversationRef = doc(db, 'conversations', destinationConversationId)
+      const messageRef = doc(collection(db, 'conversations', destinationConversationId, 'messages'))
+      const forwardedText = original.text
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(conversationRef)
+        if (!snapshot.exists()) throw new Error('Forwarding is available only in existing accepted conversations.')
+        const participants = snapshot.data()?.participants
+        if (!Array.isArray(participants) || participants.length !== 2 ||
+          !participants.includes(currentUserId) || !participants.includes(destination.uid)) {
+          throw new Error('This destination conversation is not available.')
+        }
+        const summary = ('↪ ' + forwardedText.replace(/\\s+/g, ' ')).slice(0, 180)
+        transaction.update(conversationRef, {
+          lastMessageText: summary,
+          lastMessageSenderId: currentUserId,
+          lastMessageAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+        transaction.set(messageRef, {
+          senderId: currentUserId,
+          recipientId: destination.uid,
+          text: forwardedText,
+          forwardedFrom: {
+            messageId: original.id,
+            senderId: original.senderId
+          },
+          createdAt: serverTimestamp()
+        })
+      })
+      setForwardingMessage(null)
+      setMessageNotice('Message forwarded to ' + destination.displayName + '.')
+    } catch (error) {
+      setMessageNotice(error instanceof Error ? error.message : 'This message could not be forwarded.')
+    } finally {
+      setForwardSending(false)
     }
   }
 
@@ -992,6 +1078,7 @@ export default function ConversationScreen({
           onPointerCancel={clearMessagePressTimer}
         >
           {message.pinned && <small className="conversation-pinned-label"><Pin size={11}/> Pinned</small>}
+          {message.forwardedFrom && <small className="conversation-forwarded-label"><Forward size={11}/> Forwarded</small>}
           {message.replyTo && <div className="conversation-reply-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
           <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
           <div className="conversation-message-meta">
@@ -1018,6 +1105,7 @@ export default function ConversationScreen({
           <div className="conversation-reaction-picker" aria-label="Add reaction">
             {REACTION_EMOJIS.map(emoji => <button type="button" key={emoji} aria-label={'React with ' + emoji} onClick={() => void toggleMessageReaction(selected, emoji)}>{emoji}</button>)}
           </div>
+          <button type="button" onClick={() => void openForwardPicker(selected)} disabled={selected.deletedForEveryone}><Forward size={16}/>Forward</button>
           <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={16}/>Reply</button>
           {ownMessage && !selected.deletedForEveryone && <button type="button" onClick={() => { setEditingMessageId(selected.id); setEditingMessageDraft(selected.text); setSelectedMessageId('') }}><Pencil size={16}/>Edit message</button>}
           <button type="button" onClick={() => void togglePinnedMessage(selected)}><Pin size={16}/>{selected.pinned ? 'Unpin message' : 'Pin message'}</button>
@@ -1025,6 +1113,17 @@ export default function ConversationScreen({
           <button type="button" onClick={() => setSelectedMessageId('')}>Close</button>
         </div>
       })()}
+      {forwardingMessage && <div className="conversation-forward-sheet" role="dialog" aria-modal="true" aria-label="Forward message">
+        <header><strong>Forward message</strong><button type="button" aria-label="Close forwarding" disabled={forwardSending} onClick={() => setForwardingMessage(null)}><X size={16}/></button></header>
+        <p>{forwardingMessage.text.slice(0, 140)}</p>
+        {forwardTargetsBusy && <small>Loading existing chats…</small>}
+        {!forwardTargetsBusy && forwardTargets.length === 0 && <small>No other accepted conversations are available to forward to.</small>}
+        <div className="conversation-forward-targets">{forwardTargets.map(person => <button type="button" key={person.uid} disabled={forwardSending} onClick={() => void forwardMessageTo(person)}>
+          <span className="profile-avatar">{person.photoURL ? <img src={person.photoURL} alt=""/> : person.displayName.charAt(0).toUpperCase()}</span>
+          <span><strong>{person.displayName}</strong><small>@{person.username}</small></span>
+        </button>)}</div>
+        {forwardSending && <small>Forwarding…</small>}
+      </div>}
       {editingMessageId && <form className="conversation-message-edit-sheet" role="dialog" aria-label="Edit message" onSubmit={saveMessageEdit}>
         <header><strong>Edit message</strong><button type="button" aria-label="Close edit message" onClick={() => { setEditingMessageId(''); setEditingMessageDraft('') }}><X size={16}/></button></header>
         <textarea rows={3} maxLength={4000} value={editingMessageDraft} onChange={event => setEditingMessageDraft(event.target.value)} aria-label="Edited message"/>

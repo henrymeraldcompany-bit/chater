@@ -15,6 +15,7 @@ export type ChatMessage = {
   deletedForEveryone?: boolean
   pinned?: boolean
   replyTo?: { messageId: string; senderId: string; senderName: string; text: string }
+  forwardedFrom?: { messageId: string; senderId: string }
 }
 
 export type ChatConversation = {
