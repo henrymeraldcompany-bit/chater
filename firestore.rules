@@ -89,6 +89,34 @@ service cloud.firestore {
             && resource.data.expiresAt <= request.time.toMillis()
           )
         );
+
+      match /views/{viewerUid} {
+        allow read: if signedIn()
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.uid == request.auth.uid;
+        allow create, update: if signedIn()
+          && request.auth.uid == viewerUid
+          && request.resource.data.keys().hasOnly(['uid', 'viewedAt'])
+          && request.resource.data.keys().hasAll(['uid', 'viewedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.viewedAt == request.time
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+        allow delete: if false;
+      }
+
+      match /reactions/{reactorUid} {
+        allow read: if signedIn()
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+        allow create, update: if signedIn()
+          && request.auth.uid == reactorUid
+          && request.resource.data.keys().hasOnly(['uid', 'emoji', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['uid', 'emoji', 'updatedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.emoji in ['❤️', '😂', '😮', '👏', '🙏']
+          && request.resource.data.updatedAt == request.time
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+        allow delete: if signedIn() && request.auth.uid == reactorUid
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+      }
     }
 
     match /users/{userId} {
