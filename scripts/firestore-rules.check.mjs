@@ -95,6 +95,21 @@ try {
     })
   })
 
+  const momentReportRef = doc(bobDb, 'reports', 'moment-report')
+  await assertSucceeds(setDoc(momentReportRef, {
+    reporterUid: 'bob', reportedUid: 'alice', momentId: 'moment-one',
+    reason: 'spam', createdAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(doc(aliceDb, 'reports', 'self-report'), {
+    reporterUid: 'alice', reportedUid: 'alice', momentId: 'moment-one',
+    reason: 'spam', createdAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(doc(bobDb, 'reports', 'wrong-owner-report'), {
+    reporterUid: 'bob', reportedUid: 'bob', momentId: 'moment-one',
+    reason: 'spam', createdAt: serverTimestamp()
+  }))
+  pass.push('Moment reports verify the Moment owner and prevent self-reports')
+
   // Moment viewer records are self-written; view lists remain private to the owner.
   const bobMomentView = doc(bobDb, 'moments', 'moment-one', 'views', 'bob')
   await assertSucceeds(setDoc(bobMomentView, { uid: 'bob', viewedAt: serverTimestamp() }))
