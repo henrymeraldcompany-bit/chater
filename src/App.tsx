@@ -1769,7 +1769,7 @@ function formatMomentTime(timestamp: number) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void}) {
+function MomentsScreen({groups,userId,photoURL,displayName,mutedOwners,onUnmute,onAdd,onView}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;mutedOwners:{uid:string;displayName:string}[];onUnmute:(uid:string)=>Promise<void>;onAdd:()=>void;onView:(groupIndex:number)=>void}) {
   const myGroup = groups.find(group => group.uid === userId)
   const people = groups.filter(group => group.uid !== userId)
   const ownCount = myGroup?.moments.length || 0
@@ -1809,11 +1809,16 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups
         })}
       </div>
     </section>
-
+    {mutedOwners.length > 0 && <section className="muted-moments-section" aria-label="Muted Moments accounts">
+      <div><h3>Muted Moments</h3><p>These accounts are hidden from your Moments rail.</p></div>
+      {mutedOwners.map(owner => <div className="muted-moment-owner" key={owner.uid}>
+        <span>{owner.displayName}</span><button type="button" onClick={() => void onUnmute(owner.uid)}>Unmute</button>
+      </div>)}
+    </section>}
   </div>
 }
 
-function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onClose:()=>void}) {
+function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMute,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onMute:(uid:string,name:string)=>Promise<void>;onClose:()=>void}) {
   const [groupIndex,setGroupIndex] = useState(initialGroupIndex)
   const [momentIndex,setMomentIndex] = useState(0)
   const [progress,setProgress] = useState(0)
@@ -2108,6 +2113,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onCl
     <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
     {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
     {moment.uid !== userId && <button type="button" className="moment-report-trigger" onClick={() => { setMomentReportOpen(true); setIsPaused(true) }}>Report Moment</button>}
+    {moment.uid !== userId && <button type="button" className="moment-mute-trigger" onClick={() => void onMute(moment.uid, group.displayName)}>Mute Moments from {group.displayName}</button>}
     {momentReportOpen && <form className="moment-report-dialog" role="dialog" aria-modal="true" aria-label="Report Moment" onSubmit={submitMomentReport}>
       <strong>Report this Moment</strong>
       <p>Choose the reason that best describes the content.</p>
