@@ -116,7 +116,27 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
         allow delete: if signedIn() && request.auth.uid == reactorUid
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+        match /replies/{replyId} {
+        allow read: if signedIn()
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid', 'displayName', 'text', 'createdAt'])
+          && request.resource.data.keys().hasAll(['uid', 'displayName', 'text', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 50
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 300
+          && request.resource.data.createdAt == request.time
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
+        allow update: if false;
+        allow delete: if signedIn() && (
+          resource.data.uid == request.auth.uid
+          || get(/databases/$(database)/documents/moments/$(momentId)).data.uid == request.auth.uid
+        );
       }
+    }
     }
 
     match /users/{userId} {
