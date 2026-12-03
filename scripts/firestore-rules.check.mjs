@@ -219,6 +219,86 @@ try {
     inviteCode: 'test-code-123',
     createdAt: serverTimestamp()
   }))
+  // Group workspace records are live for members and isolated from outsiders.
+  const pollRef = doc(bobDb, 'groups', 'group-one', 'polls', 'poll-one')
+  await assertSucceeds(setDoc(pollRef, {
+    question: 'Which day works?',
+    options: ['Friday', 'Saturday'],
+    createdBy: 'bob',
+    createdAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(doc(aliceDb, 'groups', 'group-one', 'polls', 'poll-one')))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'polls', 'poll-one')))
+  const bobVote = doc(bobDb, 'groups', 'group-one', 'polls', 'poll-one', 'votes', 'bob')
+  await assertSucceeds(setDoc(bobVote, { userId: 'bob', optionIndex: 1, updatedAt: serverTimestamp() }))
+  await assertFails(setDoc(doc(charlieDb, 'groups', 'group-one', 'polls', 'poll-one', 'votes', 'charlie'), {
+    userId: 'charlie', optionIndex: 0, updatedAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(bobDb ? doc(bobDb, 'groups', 'group-one', 'polls', 'poll-one', 'votes', 'bob') : bobVote, {
+    userId: 'bob', optionIndex: 7, updatedAt: serverTimestamp()
+  }))
+  pass.push('member-only group polls and per-user validated votes')
+
+  const eventRef = doc(bobDb, 'groups', 'group-one', 'events', 'event-one')
+  await assertSucceeds(setDoc(eventRef, {
+    title: 'Study group',
+    description: 'Revision session',
+    startsAt: '2030-06-01T10:00:00.000Z',
+    location: 'Library',
+    attendeeIds: [],
+    createdBy: 'bob',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  }))
+  await assertSucceeds(updateDoc(eventRef, { attendeeIds: ['bob'], updatedAt: serverTimestamp() }))
+  await assertFails(updateDoc(eventRef, { attendeeIds: ['bob', 'charlie'], updatedAt: serverTimestamp() }))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'events', 'event-one')))
+  pass.push('group events and self-only RSVP membership changes')
+
+  const taskRef = doc(bobDb, 'groups', 'group-one', 'tasks', 'task-one')
+  await assertSucceeds(setDoc(taskRef, {
+    title: 'Prepare slides', details: 'Draft the presentation', dueAt: '',
+    completed: false, createdBy: 'bob', createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  }))
+  await assertSucceeds(updateDoc(taskRef, { completed: true, updatedAt: serverTimestamp() }))
+  await assertFails(updateDoc(taskRef, { title: 'Unauthorized retitle', updatedAt: serverTimestamp() }))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'tasks', 'task-one')))
+  pass.push('group tasks with restricted status updates')
+
+  const sharedLinkRef = doc(bobDb, 'groups', 'group-one', 'sharedLinks', 'link-one')
+  await assertSucceeds(setDoc(sharedLinkRef, {
+    title: 'Project document', url: 'https://example.com/document',
+    createdBy: 'bob', createdAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(doc(bobDb, 'groups', 'group-one', 'sharedLinks', 'unsafe-link'), {
+    title: 'Unsafe link', url: 'javascript:alert(1)', createdBy: 'bob', createdAt: serverTimestamp()
+  }))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'sharedLinks', 'link-one')))
+  pass.push('HTTPS-only member-shared group links')
+
+  const groupReaction = doc(bobDb, 'groups', 'group-one', 'messages', 'message-one', 'reactions', 'bob')
+  await assertSucceeds(setDoc(groupReaction, { userId: 'bob', emoji: '👍', updatedAt: serverTimestamp() }))
+  await assertSucceeds(getDoc(doc(aliceDb, 'groups', 'group-one', 'messages', 'message-one', 'reactions', 'bob')))
+  await assertFails(setDoc(doc(aliceDb, 'groups', 'group-one', 'messages', 'message-one', 'reactions', 'bob'), {
+    userId: 'bob', emoji: '❤️', updatedAt: serverTimestamp()
+  }))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'messages', 'message-one', 'reactions', 'bob')))
+  pass.push('group message reactions are member-only and user-owned')
+
+  const groupReceipt = doc(bobDb, 'groups', 'group-one', 'readReceipts', 'bob')
+  await assertSucceeds(setDoc(groupReceipt, { uid: 'bob', lastReadMessageId: 'message-one', readAt: serverTimestamp() }))
+  await assertSucceeds(getDoc(doc(aliceDb, 'groups', 'group-one', 'readReceipts', 'bob')))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'readReceipts', 'bob')))
+  const groupTyping = doc(bobDb, 'groups', 'group-one', 'typing', 'bob')
+  await assertSucceeds(setDoc(groupTyping, {
+    uid: 'bob', displayName: 'Bob', isTyping: true, updatedAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(doc(aliceDb, 'groups', 'group-one', 'typing', 'bob'), {
+    uid: 'bob', displayName: 'Bob', isTyping: false, updatedAt: serverTimestamp()
+  }))
+  await assertFails(getDoc(doc(charlieDb, 'groups', 'group-one', 'typing', 'bob')))
+  pass.push('group read receipts and typing presence belong to the current member')
+
   // Chat archive is intentionally removed; mute state remains private to
   // the account owner and the old archive field is rejected by the rules.
   const bobStateRef = doc(bobDb, 'users', 'bob', 'conversationStates', 'alice__bob')
