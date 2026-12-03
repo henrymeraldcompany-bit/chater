@@ -1784,6 +1784,9 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
   const [deleteConfirmOpen,setDeleteConfirmOpen] = useState(false)
   const [deleteBusy,setDeleteBusy] = useState(false)
   const [deleteNotice,setDeleteNotice] = useState('')
+  const [momentViewCount,setMomentViewCount] = useState(0)
+  const [momentReactions,setMomentReactions] = useState<{uid:string;emoji:string}[]>([])
+  const [reactionBusy,setReactionBusy] = useState(false)
   const touchStart = useRef<{x:number;y:number}|null>(null)
   const imageElapsedRef = useRef(0)
   const imageStartedAtRef = useRef<number|null>(null)
@@ -1795,6 +1798,53 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
   const group = groups[groupIndex]
   const moment = group?.moments[momentIndex]
   const avatarURL = group?.photoURL || group?.previewURL || ''
+
+  const currentMomentId = moment?.id
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !currentMomentId || !userId) {
+      setMomentViewCount(0)
+      setMomentReactions([])
+      return
+    }
+    void setDoc(doc(db, 'moments', currentMomentId, 'views', userId), {
+      uid: userId,
+      viewedAt: serverTimestamp()
+    }, { merge: true }).catch(() => undefined)
+    const stopReactions = onSnapshot(collection(db, 'moments', currentMomentId, 'reactions'), snapshot => {
+      setMomentReactions(snapshot.docs.flatMap(item => {
+        const data = item.data()
+        return typeof data.emoji === 'string' ? [{ uid: item.id, emoji: data.emoji }] : []
+      }))
+    }, () => setMomentReactions([]))
+    if (moment?.uid !== userId) {
+      setMomentViewCount(0)
+      return () => stopReactions()
+    }
+    const stopViews = onSnapshot(collection(db, 'moments', currentMomentId, 'views'), snapshot => {
+      setMomentViewCount(snapshot.size)
+    }, () => setMomentViewCount(0))
+    return () => { stopReactions(); stopViews() }
+  }, [currentMomentId, moment?.uid, userId])
+
+  const toggleMomentReaction = async (emoji: string) => {
+    const db = firestoreDb
+    if (!db || !moment || !userId || reactionBusy) return
+    setReactionBusy(true)
+    try {
+      const reactionRef = doc(db, 'moments', moment.id, 'reactions', userId)
+      const current = momentReactions.find(item => item.uid === userId)
+      if (current?.emoji === emoji) {
+        await deleteDoc(reactionRef)
+      } else {
+        await setDoc(reactionRef, { uid: userId, emoji, updatedAt: serverTimestamp() })
+      }
+    } catch {
+      setDeleteNotice('Your reaction could not be saved. Check your connection and try again.')
+    } finally {
+      setReactionBusy(false)
+    }
+  }
 
   const nextStory = useCallback(() => {
     if (group && momentIndex < group.moments.length - 1) {
@@ -1977,6 +2027,16 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
         }}>{deleteBusy ? 'Deleting…' : 'Delete Moment'}</button>
       </div>
     </div>}
+    <div className="moment-story-engagement">
+      <div className="moment-reaction-picker" role="group" aria-label="React to Moment">
+        {['❤️','😂','😮','👏','🙏'].map(emoji => {
+          const count = momentReactions.filter(item => item.emoji === emoji).length
+          const selected = momentReactions.some(item => item.uid === userId && item.emoji === emoji)
+          return <button type="button" key={emoji} className={selected ? 'selected' : ''} aria-pressed={selected} disabled={reactionBusy} onClick={() => void toggleMomentReaction(emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
+        })}
+      </div>
+      {moment.uid === userId && <span className="moment-view-count" aria-label={momentViewCount + ' Moment views'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>{momentViewCount} views</span>}
+    </div>
     <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
   </div>
 }
