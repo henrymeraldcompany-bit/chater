@@ -219,6 +219,35 @@ service cloud.firestore {
         allow delete: if signedIn() && request.auth.uid == userId;
       }
 
+      // Saved messages and notes are private to the account owner.
+      match /savedMessages/{savedMessageId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['conversationId', 'sourceMessageId', 'senderUid', 'text', 'note', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['conversationId', 'sourceMessageId', 'senderUid', 'text', 'note', 'createdAt', 'updatedAt'])
+          && request.resource.data.conversationId is string
+          && exists(/databases/$(database)/documents/conversations/$(request.resource.data.conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(request.resource.data.conversationId)).data.participants
+          && request.resource.data.sourceMessageId is string
+          && request.resource.data.senderUid is string
+          && exists(/databases/$(database)/documents/conversations/$(request.resource.data.conversationId)/messages/$(request.resource.data.sourceMessageId))
+          && request.resource.data.senderUid == get(/databases/$(database)/documents/conversations/$(request.resource.data.conversationId)/messages/$(request.resource.data.sourceMessageId)).data.senderId
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.note is string
+          && request.resource.data.note.size() <= 1200
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['note', 'updatedAt'])
+          && request.resource.data.note is string
+          && request.resource.data.note.size() <= 1200
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+
       // Per-account group appearance overrides. Only this account can read or change them.
       match /groupPreferences/{groupId} {
         allow read: if signedIn() && request.auth.uid == userId;

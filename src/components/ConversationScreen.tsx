@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download,
+  ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Download,
   Flag, FolderOpen, Forward, ImagePlus, MessageCircle, MoreVertical, Palette, Pencil,
   Pin, Search, ShieldBan, ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
@@ -25,8 +25,9 @@ type ConversationScreenProps = {
   onWallpaperDelete?: (mediaUrl: string) => Promise<void>
 }
 
-type MenuPage = 'main' | 'more' | 'theme'
+type MenuPage = 'main' | 'more' | 'theme' | 'saved'
 type ChatTheme = 'default' | 'midnight' | 'forest' | 'rose' | 'custom'
+type SavedChatMessage = { id: string; sourceMessageId: string; senderUid: string; text: string; note: string }
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🙏'] as const
 
@@ -111,6 +112,8 @@ export default function ConversationScreen({
   const [forwardTargets, setForwardTargets] = useState<ChatUser[]>([])
   const [forwardTargetsBusy, setForwardTargetsBusy] = useState(false)
   const [forwardSending, setForwardSending] = useState(false)
+  const [savedMessages, setSavedMessages] = useState<SavedChatMessage[]>([])
+  const [savedMessagesBusy, setSavedMessagesBusy] = useState(false)
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
   const [blockBusy, setBlockBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -378,6 +381,39 @@ export default function ConversationScreen({
     }, 300)
     return () => window.clearTimeout(timer)
   }, [conversationId, currentUserId, hasActiveConversation, isBlocked, messageDraft, messageRequestStatus])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db) {
+      setSavedMessages([])
+      setSavedMessagesBusy(false)
+      return
+    }
+    setSavedMessagesBusy(true)
+    const savedQuery = firestoreQuery(
+      collection(db, 'users', currentUserId, 'savedMessages'),
+      where('conversationId', '==', conversationId),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    )
+    return onSnapshot(savedQuery, snapshot => {
+      setSavedMessages(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        return {
+          id: item.id,
+          sourceMessageId: typeof data.sourceMessageId === 'string' ? data.sourceMessageId : '',
+          senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
+          text: typeof data.text === 'string' ? data.text : '',
+          note: typeof data.note === 'string' ? data.note : ''
+        }
+      }))
+      setSavedMessagesBusy(false)
+    }, () => {
+      setSavedMessages([])
+      setSavedMessagesBusy(false)
+      setMessageNotice('Saved messages could not be loaded. Check Firestore Rules and your connection.')
+    })
+  }, [conversationId, currentUserId])
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
@@ -732,6 +768,44 @@ export default function ConversationScreen({
     }
   }
 
+  const saveMessageForLater = async (message: ChatMessage) => {
+    const db = firestoreDb
+    if (!db || message.deletedForEveryone) return
+    const savedId = encodeURIComponent(conversationId + '_' + message.id)
+    try {
+      await setDoc(doc(db, 'users', currentUserId, 'savedMessages', savedId), {
+        conversationId, sourceMessageId: message.id, senderUid: message.senderId,
+        text: message.text, note: '', createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+      }, { merge: true })
+      setSelectedMessageId('')
+      setMessageNotice('Message saved privately to your Chater account.')
+    } catch {
+      setMessageNotice('This message could not be saved. Check your connection and Firestore Rules.')
+    }
+  }
+
+  const updateSavedMessageNote = async (saved: SavedChatMessage, note: string) => {
+    const db = firestoreDb
+    if (!db || note.length > 1200) return
+    try {
+      await updateDoc(doc(db, 'users', currentUserId, 'savedMessages', saved.id), { note, updatedAt: serverTimestamp() })
+      setMessageNotice('Your private note has been saved.')
+    } catch {
+      setMessageNotice('Your private note could not be saved. Check your connection and Firestore Rules.')
+    }
+  }
+
+  const removeSavedMessage = async (saved: SavedChatMessage) => {
+    const db = firestoreDb
+    if (!db) return
+    try {
+      await deleteDoc(doc(db, 'users', currentUserId, 'savedMessages', saved.id))
+      setMessageNotice('Message removed from your private saved list.')
+    } catch {
+      setMessageNotice('This saved message could not be removed.')
+    }
+  }
+
   const handleBlockAction = async () => {
     setBlockBusy(true)
     setMessageNotice('')
@@ -963,8 +1037,23 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {isBlocked ? 'Unblock' : 'Block'}</button>
             <button type="button" role="menuitem" onClick={() => void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
             <button type="button" role="menuitem" onClick={() => void handleArchiveToggle()}><FolderOpen size={18}/>{archived ? 'Unarchive chat' : 'Archive chat'}</button>
+            <button type="button" role="menuitem" onClick={() => setMenuPage('saved')}><Bookmark size={18}/>Saved messages ({savedMessages.length})</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>Chat theme</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>More <ChevronRight className="conversation-menu-chevron" size={17}/></button>
+          </>}
+          {menuPage === 'saved' && <>
+            <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
+            <div className="conversation-saved-panel">
+              <strong>Saved messages and private notes</strong>
+              {savedMessagesBusy && <p>Loading saved messages…</p>}
+              {!savedMessagesBusy && savedMessages.length === 0 && <p>No saved messages in this conversation yet. Long-press a message and choose Save.</p>}
+              {savedMessages.map(saved => <article className="conversation-saved-item" key={saved.id}>
+                <p>{saved.text}</p>
+                <small>{saved.senderUid === currentUserId ? 'You' : target.displayName}</small>
+                <label>Private note<textarea rows={2} maxLength={1200} defaultValue={saved.note} aria-label="Private note for saved message" onBlur={event => { const value=event.currentTarget.value; if(value!==saved.note) void updateSavedMessageNote(saved,value) }}/></label>
+                <button type="button" className="text-button danger-text" onClick={() => void removeSavedMessage(saved)}>Remove saved message</button>
+              </article>)}
+            </div>
           </>}
           {menuPage === 'theme' && <>
             <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
@@ -1107,6 +1196,7 @@ export default function ConversationScreen({
           <div className="conversation-reaction-picker" aria-label="Add reaction">
             {REACTION_EMOJIS.map(emoji => <button type="button" key={emoji} aria-label={'React with ' + emoji} onClick={() => void toggleMessageReaction(selected, emoji)}>{emoji}</button>)}
           </div>
+          <button type="button" onClick={() => void saveMessageForLater(selected)} disabled={selected.deletedForEveryone}><Bookmark size={16}/>Save</button>
           <button type="button" onClick={() => void openForwardPicker(selected)} disabled={selected.deletedForEveryone}><Forward size={16}/>Forward</button>
           <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={16}/>Reply</button>
           {ownMessage && !selected.deletedForEveryone && <button type="button" onClick={() => { setEditingMessageId(selected.id); setEditingMessageDraft(selected.text); setSelectedMessageId('') }}><Pencil size={16}/>Edit message</button>}
