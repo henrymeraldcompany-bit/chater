@@ -943,6 +943,24 @@ export default function GroupsScreen({
     } finally { setBusy(false) }
   }
 
+  const toggleGroupReaction = async (message: GroupMessage, emoji: string) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !group.memberIds.includes(userId)) return
+    setBusy(true)
+    try {
+      const reactionRef = doc(db, 'groups', group.id, 'messages', message.id, 'reactions', userId)
+      const saved = await getDoc(reactionRef)
+      if (saved.exists() && saved.data().emoji === emoji) {
+        await deleteDoc(reactionRef)
+      } else {
+        await setDoc(reactionRef, { userId, emoji, updatedAt: serverTimestamp() })
+      }
+    } catch {
+      setNotice('Your group reaction could not be saved. Check that the latest group rules are published.')
+    } finally { setBusy(false) }
+  }
+
   const togglePinnedMessage = async (message: GroupMessage) => {
     const db = firestoreDb
     const group = activeGroup
@@ -1557,6 +1575,13 @@ export default function GroupsScreen({
         if (!selected) return null
         return <div className="group-message-action-sheet" role="dialog" aria-label="Message actions">
           <div className="group-message-action-sheet-head"><strong>Message options</strong><button type="button" aria-label="Close message options" onClick={() => setSelectedMessageId('')}><X size={17}/></button></div>
+          <div className="group-reaction-picker" role="group" aria-label="React to message">
+            {['👍', '❤️', '😂', '😮', '🙏'].map(emoji => {
+              const count = activeMessageReactions.filter(item => item.emoji === emoji).length
+              const selectedReaction = activeMessageReactions.some(item => item.uid === userId && item.emoji === emoji)
+              return <button type="button" key={emoji} className={selectedReaction ? 'selected' : ''} aria-pressed={selectedReaction} disabled={busy} onClick={() => void toggleGroupReaction(selected, emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
+            })}
+          </div>
           {selected.senderId === userId && <button type="button" onClick={() => { setEditMessageId(selected.id); setEditMessageDraft(selected.text) }}><Pencil size={17}/>Edit message</button>}
           {isAdmin && <button type="button" onClick={() => void togglePinnedMessage(selected)}><Pin size={17}/>{selected.pinned ? 'Unpin message' : 'Pin message'}</button>}
           {selected.senderId !== userId && <button type="button" onClick={() => { setReportMessageId(selected.id); setReportReason('spam'); setSelectedMessageId('') }}><Flag size={17}/>Report message</button>}
