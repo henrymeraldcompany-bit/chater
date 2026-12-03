@@ -203,16 +203,15 @@ service cloud.firestore {
         allow delete: if signedIn() && request.auth.uid == userId;
       }
 
-      // Per-account archive/mute/read state is private to the signed-in account.
+      // Per-account mute/read state is private to the signed-in account.
       match /conversationStates/{conversationId} {
         allow read: if signedIn() && request.auth.uid == userId;
         allow create, update: if signedIn()
           && request.auth.uid == userId
           && exists(/databases/$(database)/documents/conversations/$(conversationId))
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
-          && request.resource.data.keys().hasOnly(['archived', 'muted', 'readAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['muted', 'readAt', 'updatedAt'])
           && request.resource.data.keys().hasAll(['updatedAt'])
-          && (!('archived' in request.resource.data) || request.resource.data.archived is bool)
           && (!('muted' in request.resource.data) || request.resource.data.muted is bool)
           && (!('readAt' in request.resource.data) || request.resource.data.readAt == request.time)
           && request.resource.data.updatedAt == request.time;
