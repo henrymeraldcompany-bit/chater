@@ -1078,7 +1078,7 @@ service cloud.firestore {
         allow read: if isGroupMember();
 
         allow create: if isGroupMember()
-          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'kind', 'createdAt', 'replyTo'])
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'kind', 'createdAt', 'replyTo', 'mentionIds'])
           && request.resource.data.keys().hasAll(['senderId', 'senderName', 'text', 'kind', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.senderName is string
@@ -1089,6 +1089,12 @@ service cloud.firestore {
           && request.resource.data.kind in ['text', 'announcement']
           && (request.resource.data.kind == 'text' || isGroupAdmin())
           && (!get(/databases/$(database)/documents/groups/$(groupId)).data.onlyAdminsCanSend || isGroupAdmin())
+          && (!('mentionIds' in request.resource.data) || (
+            request.resource.data.mentionIds is list
+            && request.resource.data.mentionIds.size() <= 10
+            && request.resource.data.mentionIds.toSet().size() == request.resource.data.mentionIds.size()
+            && request.resource.data.mentionIds.toSet().hasOnly(get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds)
+          ))
           && (!('replyTo' in request.resource.data) || (
             request.resource.data.replyTo is map
             && request.resource.data.replyTo.keys().hasOnly(['messageId', 'senderName', 'text'])
