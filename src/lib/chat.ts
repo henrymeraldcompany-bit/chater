@@ -11,6 +11,7 @@ export type ChatMessage = {
   recipientId: string
   text: string
   createdAt: unknown
+  deliveredAt?: unknown
   editedAt?: unknown
   deletedForEveryone?: boolean
   pinned?: boolean

@@ -493,6 +493,13 @@ service cloud.firestore {
             )
             ||
             (
+              request.auth.uid == resource.data.recipientId
+              && !('deliveredAt' in resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveredAt'])
+              && request.resource.data.deliveredAt == request.time
+            )
+            ||
+            (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned'])
               && request.resource.data.pinned is bool
             )

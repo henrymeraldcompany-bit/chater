@@ -284,6 +284,19 @@ try {
   await assertSucceeds(deleteDoc(bobSaved))
   pass.push('private saved messages and owner-only notes')
 
+
+  // Only the recipient can mark a message delivered, and the marker is write-once.
+  const acceptedMessages = await getDocs(collection(bobDb, 'conversations', 'alice__bob', 'messages'))
+  const receivedMessageId = acceptedMessages.docs[0]?.id
+  check(Boolean(receivedMessageId), 'The accepted conversation should contain the original message.')
+  const receivedMessageRef = doc(bobDb, 'conversations', 'alice__bob', 'messages', receivedMessageId)
+  await assertSucceeds(updateDoc(receivedMessageRef, { deliveredAt: serverTimestamp() }))
+  await assertFails(updateDoc(doc(aliceDb, 'conversations', 'alice__bob', 'messages', receivedMessageId), {
+    deliveredAt: serverTimestamp()
+  }))
+  await assertFails(updateDoc(receivedMessageRef, { deliveredAt: serverTimestamp(), text: 'Changed while delivering' }))
+  pass.push('recipient-only write-once delivery receipts')
+
   process.stdout.write('Firestore Rules tests passed: ' + pass.length + '\n' + pass.map(item => 'PASS ' + item).join('\n') + '\n')
 } finally {
   await testEnv.cleanup()

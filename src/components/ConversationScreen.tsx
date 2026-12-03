@@ -300,6 +300,7 @@ export default function ConversationScreen({
           recipientId: typeof data.recipientId === 'string' ? data.recipientId : '',
           text: typeof data.text === 'string' ? data.text : '',
           createdAt: data.createdAt,
+          deliveredAt: data.deliveredAt,
           editedAt: data.editedAt,
           deletedForEveryone: data.deletedForEveryone === true,
           pinned: data.pinned === true,
@@ -414,6 +415,19 @@ export default function ConversationScreen({
       setMessageNotice('Saved messages could not be loaded. Check Firestore Rules and your connection.')
     })
   }, [conversationId, currentUserId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !messages.length) return
+    const undelivered = messages.filter(message =>
+      message.recipientId === currentUserId && message.deliveredAt == null
+    )
+    if (!undelivered.length) return
+    void Promise.all(undelivered.map(message => updateDoc(
+      doc(db, 'conversations', conversationId, 'messages', message.id),
+      { deliveredAt: serverTimestamp() }
+    ).catch(() => undefined)))
+  }, [conversationId, currentUserId, messages])
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
@@ -1174,6 +1188,7 @@ export default function ConversationScreen({
           <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
           <div className="conversation-message-meta">
             {message.editedAt != null && <small>Edited</small>}
+            {sent && message.deliveredAt != null && message.id !== lastReadOwnMessageId && <small className="conversation-delivered-receipt">Delivered</small>}
             {message.id === lastReadOwnMessageId && <small className="conversation-read-receipt">Read</small>}
             <time>{formatMessageTime(message.createdAt)}</time>
           </div>
