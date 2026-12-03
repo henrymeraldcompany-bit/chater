@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, Flag, History, ImagePlus,
+  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, Flag, History, ImagePlus, LayoutGrid,
   MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
   Trash2, Users, X
 } from 'lucide-react'
@@ -12,6 +12,7 @@ import {
   runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
+import GroupWorkspaceTools from './GroupWorkspaceTools'
 import { deleteChaterMedia, isChaterMediaUrl, uploadChaterMedia } from '../lib/media'
 
 type ChaterGroup = {
@@ -240,6 +241,7 @@ export default function GroupsScreen({
   const [inviteBusyState, setInviteBusyState] = useState(false)
   const [inviteStatus, setInviteStatus] = useState('')
   const [watchJoinRequest, setWatchJoinRequest] = useState(false)
+  const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState(false)
   const photoInputRef = useRef<HTMLInputElement | null>(null)
   const themeImageInputRef = useRef<HTMLInputElement | null>(null)
   const processedInviteRef = useRef('')
@@ -1308,11 +1310,12 @@ export default function GroupsScreen({
             <button type="button" role="menuitem" onClick={() => { setDetailsOpen(true); setGroupMenuOpen(false) }}><Users size={18}/>Group info</button>
             <button type="button" role="menuitem" onClick={() => { setMessageSearchOpen(true); setMessageSearch(''); setGroupMenuOpen(false) }}><Search size={18}/>Search</button>
             <button type="button" role="menuitem" onClick={() => { setGroupThemeOpen(true); setGroupMenuOpen(false) }}><Palette size={18}/>Chat theme</button>
-            <button type="button" role="menuitem" onClick={() => { setNotice('Media, links and documents shared in this group will appear here when group attachments are enabled.'); setGroupMenuOpen(false) }}><FileText size={18}/>Media, links and docs</button>
+            <button type="button" role="menuitem" onClick={() => { setWorkspaceToolsOpen(true); setGroupMenuOpen(false) }}><LayoutGrid size={18}/>Group tools</button>
             <button type="button" role="menuitem" onClick={exportGroupChat}><Download size={18}/>Export chat</button>
           </div>}
         </div>
       </header>
+      {workspaceToolsOpen && <GroupWorkspaceTools groupId={activeGroup.id} userId={userId} displayName={activeGroup.name} isAdmin={isAdmin} onClose={() => setWorkspaceToolsOpen(false)} />}
       {messageSearchOpen && <div className="conversation-search-bar" role="search">
         <Search size={18}/>
         <input autoFocus aria-label="Search messages" placeholder="Search in this group" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
