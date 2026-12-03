@@ -110,6 +110,18 @@ try {
   }))
   pass.push('Moment reports verify the Moment owner and prevent self-reports')
 
+  const aliceMutedMoments = doc(aliceDb, 'users', 'alice', 'mutedMoments', 'bob')
+  await assertSucceeds(setDoc(aliceMutedMoments, {
+    ownerUid: 'bob', displayName: 'Bob', createdAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(aliceMutedMoments))
+  await assertFails(getDoc(doc(bobDb, 'users', 'alice', 'mutedMoments', 'bob')))
+  await assertFails(setDoc(doc(aliceDb, 'users', 'alice', 'mutedMoments', 'alice'), {
+    ownerUid: 'alice', displayName: 'Alice', createdAt: serverTimestamp()
+  }))
+  await assertSucceeds(deleteDoc(aliceMutedMoments))
+  pass.push('Moment mutes are private to the account and can be removed')
+
   // Moment viewer records are self-written; view lists remain private to the owner.
   const bobMomentView = doc(bobDb, 'moments', 'moment-one', 'views', 'bob')
   await assertSucceeds(setDoc(bobMomentView, { uid: 'bob', viewedAt: serverTimestamp() }))
