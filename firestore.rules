@@ -301,18 +301,29 @@ service cloud.firestore {
         allow read: if signedIn() && request.auth.uid == userId;
         allow create, update: if signedIn()
           && request.auth.uid == userId
-          && request.resource.data.keys().hasOnly(['color', 'imageUrl', 'updatedAt'])
-          && request.resource.data.keys().hasAll(['color', 'imageUrl', 'updatedAt'])
-          && request.resource.data.color is string
-          && (request.resource.data.color == '' || request.resource.data.color.matches('^#[0-9A-Fa-f]{6}$'))
-          && request.resource.data.imageUrl is string
-          && request.resource.data.imageUrl.size() <= 2048
+          && request.resource.data.keys().hasOnly(['color', 'imageUrl', 'muted', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['updatedAt'])
+          && (!('color' in request.resource.data) || (
+            request.resource.data.color is string
+            && (request.resource.data.color == '' || request.resource.data.color.matches('^#[0-9A-Fa-f]{6}$'))
+          ))
+          && (!('imageUrl' in request.resource.data) || (
+            request.resource.data.imageUrl is string
+            && request.resource.data.imageUrl.size() <= 2048
+          ))
+          && (!('muted' in request.resource.data) || request.resource.data.muted is bool)
           && groupId.matches('^[A-Za-z0-9_-]{1,128}$')
           && exists(/databases/$(database)/documents/groups/$(groupId))
           && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
-          && (request.resource.data.color == '' || request.resource.data.imageUrl == '')
           && (
-            request.resource.data.imageUrl == ''
+            !('color' in request.resource.data)
+            || !('imageUrl' in request.resource.data)
+            || request.resource.data.color == ''
+            || request.resource.data.imageUrl == ''
+          )
+          && (
+            !('imageUrl' in request.resource.data)
+            || request.resource.data.imageUrl == ''
             || request.resource.data.imageUrl.matches(
               '^https://[A-Za-z0-9-]+[.]henrymeraldcompany[.]workers[.]dev/media/users/' + request.auth.uid + '/wallpapers/groups/' + groupId + '/[A-Za-z0-9_.-]+$'
             )
@@ -320,6 +331,7 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
         allow delete: if signedIn() && request.auth.uid == userId;
       }
+
 
       // A block is private to the account that placed it.
       match /blocked/{blockedUid} {
