@@ -74,7 +74,34 @@ try {
       kind: 'text',
       createdAt: new Date()
     })
+    await setDoc(doc(db, 'moments', 'moment-one'), {
+      uid: 'alice',
+      displayName: 'Alice',
+      mediaUrl: 'https://chater-media.henrymeraldcompany.workers.dev/media/users/alice/moments/test.png',
+      mediaType: 'image',
+      caption: 'A test Moment',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60 * 60 * 1000
+    })
   })
+
+  // Moment viewer records are self-written; view lists remain private to the owner.
+  const bobMomentView = doc(bobDb, 'moments', 'moment-one', 'views', 'bob')
+  await assertSucceeds(setDoc(bobMomentView, { uid: 'bob', viewedAt: serverTimestamp() }))
+  await assertSucceeds(getDocs(collection(aliceDb, 'moments', 'moment-one', 'views')))
+  await assertFails(getDoc(bobMomentView))
+  await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'views', 'charlie'), {
+    uid: 'charlie', viewedAt: serverTimestamp()
+  }))
+  pass.push('Moment view counts are visible only to the Moment owner')
+
+  const bobMomentReaction = doc(bobDb, 'moments', 'moment-one', 'reactions', 'bob')
+  await assertSucceeds(setDoc(bobMomentReaction, { uid: 'bob', emoji: '❤️', updatedAt: serverTimestamp() }))
+  await assertSucceeds(getDoc(doc(charlieDb, 'moments', 'moment-one', 'reactions', 'bob')))
+  await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'reactions', 'bob'), {
+    uid: 'bob', emoji: '🔥', updatedAt: serverTimestamp()
+  }))
+  pass.push('Moment reactions are live, validated and user-owned')
 
   // A sender can create paired private request documents, but cannot read the
   // recipient's inbox copy. The recipient may read both sides of the request.
