@@ -1786,6 +1786,9 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
   const [deleteNotice,setDeleteNotice] = useState('')
   const [momentViewCount,setMomentViewCount] = useState(0)
   const [momentReactions,setMomentReactions] = useState<{uid:string;emoji:string}[]>([])
+  const [momentReplies,setMomentReplies] = useState<{id:string;uid:string;displayName:string;text:string;createdAt:number}[]>([])
+  const [momentReplyDraft,setMomentReplyDraft] = useState('')
+  const [momentReplyBusy,setMomentReplyBusy] = useState(false)
   const [reactionBusy,setReactionBusy] = useState(false)
   const touchStart = useRef<{x:number;y:number}|null>(null)
   const imageElapsedRef = useRef(0)
@@ -1805,6 +1808,8 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
     if (!db || !currentMomentId || !userId) {
       setMomentViewCount(0)
       setMomentReactions([])
+      setMomentReplies([])
+      setMomentReplyDraft('')
       return
     }
     void setDoc(doc(db, 'moments', currentMomentId, 'views', userId), {
@@ -1817,15 +1822,50 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
         return typeof data.emoji === 'string' ? [{ uid: item.id, emoji: data.emoji }] : []
       }))
     }, () => setMomentReactions([]))
+    const stopReplies = onSnapshot(collection(db, 'moments', currentMomentId, 'replies'), snapshot => {
+      const items = snapshot.docs.map(item => {
+        const data = item.data()
+        const timestamp = data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
+        return {
+          id: item.id,
+          uid: typeof data.uid === 'string' ? data.uid : '',
+          displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
+          text: typeof data.text === 'string' ? data.text : '',
+          createdAt: timestamp
+        }
+      }).filter(item => item.uid && item.text).sort((a, b) => a.createdAt - b.createdAt).slice(-4)
+      setMomentReplies(items)
+    }, () => setMomentReplies([]))
     if (moment?.uid !== userId) {
       setMomentViewCount(0)
-      return () => stopReactions()
+      return () => { stopReactions(); stopReplies() }
     }
     const stopViews = onSnapshot(collection(db, 'moments', currentMomentId, 'views'), snapshot => {
       setMomentViewCount(snapshot.size)
     }, () => setMomentViewCount(0))
-    return () => { stopReactions(); stopViews() }
+    return () => { stopReactions(); stopReplies(); stopViews() }
   }, [currentMomentId, moment?.uid, userId])
+
+  const sendMomentReply = async (event: ReactFormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const db = firestoreDb
+    const text = momentReplyDraft.trim()
+    if (!db || !moment || !authUser || !text || text.length > 300 || momentReplyBusy) return
+    setMomentReplyBusy(true)
+    try {
+      await addDoc(collection(db, 'moments', moment.id, 'replies'), {
+        uid: authUser.uid,
+        displayName: authUser.displayName || 'Chater member',
+        text,
+        createdAt: serverTimestamp()
+      })
+      setMomentReplyDraft('')
+    } catch {
+      setDeleteNotice('Your reply could not be sent. Check your connection and try again.')
+    } finally {
+      setMomentReplyBusy(false)
+    }
+  }
 
   const toggleMomentReaction = async (emoji: string) => {
     const db = firestoreDb
@@ -2027,6 +2067,13 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
         }}>{deleteBusy ? 'Deleting…' : 'Delete Moment'}</button>
       </div>
     </div>}
+    <section className="moment-story-replies" aria-label="Moment replies">
+      {momentReplies.map(reply => <p key={reply.id}><strong>{reply.displayName}</strong><span>{reply.text}</span></p>)}
+      <form onSubmit={sendMomentReply}>
+        <input aria-label="Reply to this Moment" value={momentReplyDraft} onChange={event => setMomentReplyDraft(event.target.value)} maxLength={300} placeholder="Reply to Moment…"/>
+        <button type="submit" disabled={momentReplyBusy || !momentReplyDraft.trim()} aria-label="Send Moment reply">{momentReplyBusy ? '…' : 'Send'}</button>
+      </form>
+    </section>
     <div className="moment-story-engagement">
       <div className="moment-reaction-picker" role="group" aria-label="React to Moment">
         {['❤️','😂','😮','👏','🙏'].map(emoji => {
