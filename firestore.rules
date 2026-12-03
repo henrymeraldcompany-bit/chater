@@ -31,6 +31,26 @@ service cloud.firestore {
       );
     }
 
+    function isAcceptedOriginalRequestMessage(conversationId, senderUid, recipientUid, messageText) {
+      let requestPath = /databases/$(database)/documents/users/$(recipientUid)/messageRequests/$(senderUid);
+      return exists(requestPath)
+        && getAfter(requestPath).data.status == 'accepted'
+        && getAfter(requestPath).data.conversationId == conversationId
+        && getAfter(requestPath).data.senderUid == senderUid
+        && getAfter(requestPath).data.recipientUid == recipientUid
+        && getAfter(requestPath).data.messageText == messageText;
+    }
+
+    function isAcceptedOriginalRequestPreview(conversationId, senderUid, recipientUid, previewText) {
+      let requestPath = /databases/$(database)/documents/users/$(recipientUid)/messageRequests/$(senderUid);
+      return exists(requestPath)
+        && getAfter(requestPath).data.status == 'accepted'
+        && getAfter(requestPath).data.conversationId == conversationId
+        && getAfter(requestPath).data.senderUid == senderUid
+        && getAfter(requestPath).data.recipientUid == recipientUid
+        && getAfter(requestPath).data.previewText == previewText;
+    }
+
     match /usernames/{username} {
       // Usernames are public identifiers; reads support availability checks.
       allow read: if true;
@@ -282,9 +302,19 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && request.resource.data.lastMessageAt == request.time
-        && request.resource.data.lastMessageSenderId == request.auth.uid
+        && request.resource.data.lastMessageSenderId is string
+        && request.resource.data.lastMessageSenderId in request.resource.data.participants
         && request.resource.data.lastMessageText is string
-        && request.resource.data.lastMessageText.size() <= 180;
+        && request.resource.data.lastMessageText.size() <= 180
+        && (
+          request.resource.data.lastMessageSenderId == request.auth.uid
+          || isAcceptedOriginalRequestPreview(
+            conversationId,
+            request.resource.data.lastMessageSenderId,
+            request.auth.uid,
+            request.resource.data.lastMessageText
+          )
+        );
 
       allow update: if signedIn()
         && request.auth.uid in resource.data.participants
@@ -319,9 +349,21 @@ service cloud.firestore {
         allow create: if signedIn()
           && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
-          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderId is string
           && request.resource.data.recipientId is string
-          && request.resource.data.recipientId != request.auth.uid
+          && request.resource.data.senderId != request.resource.data.recipientId
+          && (
+            request.resource.data.senderId == request.auth.uid
+            || (
+              request.resource.data.recipientId == request.auth.uid
+              && isAcceptedOriginalRequestMessage(
+                conversationId,
+                request.resource.data.senderId,
+                request.resource.data.recipientId,
+                request.resource.data.text
+              )
+            )
+          )
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000
@@ -329,7 +371,7 @@ service cloud.firestore {
           && request.auth.uid in conversationAfterWrite().participants
           && request.resource.data.recipientId in conversationAfterWrite().participants
           && conversationAfterWrite().participants.size() == 2
-          && canMessage(request.auth.uid, request.resource.data.recipientId)
+          && canMessage(request.resource.data.senderId, request.resource.data.recipientId)
           && hasAcceptedMessageRequest(
             conversationId,
             conversationAfterWrite().participants[0],
