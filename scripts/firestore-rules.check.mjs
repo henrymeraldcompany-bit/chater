@@ -9,6 +9,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -218,6 +219,47 @@ try {
     inviteCode: 'test-code-123',
     createdAt: serverTimestamp()
   }))
+  // Archive/mute state belongs to its account owner, even when stored beside
+  // a shared conversation.
+  const bobStateRef = doc(bobDb, 'users', 'bob', 'conversationStates', 'alice__bob')
+  await assertSucceeds(setDoc(bobStateRef, {
+    archived: true,
+    muted: true,
+    updatedAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(bobStateRef))
+  await assertFails(getDoc(doc(aliceDb, 'users', 'bob', 'conversationStates', 'alice__bob')))
+  pass.push('private account-scoped archive and mute preferences')
+
+  // A participant can update only their own read receipt and typing presence.
+  const messagesSnapshot = await getDocs(collection(aliceDb, 'conversations', 'alice__bob', 'messages'))
+  const firstMessageId = messagesSnapshot.docs[0]?.id
+  check(Boolean(firstMessageId), 'The accepted request should create its original message.')
+  const aliceReceipt = doc(aliceDb, 'conversations', 'alice__bob', 'readReceipts', 'alice')
+  await assertSucceeds(setDoc(aliceReceipt, {
+    uid: 'alice',
+    lastReadMessageId: firstMessageId,
+    readAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(aliceReceipt))
+  await assertSucceeds(getDoc(doc(bobDb, 'conversations', 'alice__bob', 'readReceipts', 'alice')))
+  await assertFails(getDoc(doc(charlieDb, 'conversations', 'alice__bob', 'readReceipts', 'alice')))
+
+  const bobTyping = doc(bobDb, 'conversations', 'alice__bob', 'typing', 'bob')
+  await assertSucceeds(setDoc(bobTyping, {
+    uid: 'bob',
+    isTyping: true,
+    updatedAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(doc(aliceDb, 'conversations', 'alice__bob', 'typing', 'bob'), {
+    uid: 'bob',
+    isTyping: false,
+    updatedAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(doc(aliceDb, 'conversations', 'alice__bob', 'typing', 'bob')))
+  await assertFails(getDoc(doc(charlieDb, 'conversations', 'alice__bob', 'typing', 'bob')))
+  pass.push('participant-only read receipts and per-user typing presence')
+
   pass.push('declined group join requests cannot be resubmitted by the requester')
 
   process.stdout.write('Firestore Rules tests passed: ' + pass.length + '\n' + pass.map(item => 'PASS ' + item).join('\n') + '\n')
