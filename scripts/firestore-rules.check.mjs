@@ -297,6 +297,35 @@ try {
   await assertFails(updateDoc(receivedMessageRef, { deliveredAt: serverTimestamp(), text: 'Changed while delivering' }))
   pass.push('recipient-only write-once delivery receipts')
 
+
+  // Only the current group owner can transfer ownership to an existing member.
+  const groupRef = doc(aliceDb, 'groups', 'group-one')
+  await assertSucceeds(updateDoc(groupRef, {
+    ownerId: 'bob',
+    adminIds: ['alice', 'bob'],
+    updatedAt: serverTimestamp()
+  }))
+  await assertFails(updateDoc(doc(charlieDb, 'groups', 'group-one'), {
+    ownerId: 'charlie',
+    adminIds: ['alice', 'bob', 'charlie'],
+    updatedAt: serverTimestamp()
+  }))
+  const activityRef = doc(collection(bobDb, 'groups', 'group-one', 'activity'))
+  await assertSucceeds(setDoc(activityRef, {
+    actorUid: 'bob',
+    actorName: 'Bob',
+    action: 'owner_transferred',
+    targetUid: 'bob',
+    detail: 'Ownership transferred in emulator test',
+    createdAt: serverTimestamp()
+  }))
+  await assertSucceeds(getDoc(doc(aliceDb, 'groups', 'group-one', 'activity', activityRef.id)))
+  await assertFails(updateDoc(doc(aliceDb, 'groups', 'group-one', 'activity', activityRef.id), {
+    detail: 'tampered',
+  }))
+  await assertFails(deleteDoc(doc(bobDb, 'groups', 'group-one', 'activity', activityRef.id)))
+  pass.push('owner-only ownership transfer and append-only admin activity history')
+
   process.stdout.write('Firestore Rules tests passed: ' + pass.length + '\n' + pass.map(item => 'PASS ' + item).join('\n') + '\n')
 } finally {
   await testEnv.cleanup()
