@@ -27,7 +27,7 @@ Legend:
 | 114 Events | Done | Added event scheduling and RSVP join/leave. |
 | 115 Shared media and documents | Not done | Private group file delivery is not safe with the current public-media serving model. |
 | 116 Group links/documents | Partial | Secure HTTPS links can be shared; document uploads are not implemented. |
-| 117 Notifications and mute controls | Partial | No complete group push-notification and preference system. |
+| 117 Notifications and mute controls | Partial | Added persistent per-account group mute preferences; push notifications and notification delivery still need FCM/Web Push infrastructure. |
 | 118 Group storage/media management | Not done | No group media browser, retention controls or usage accounting. |
 
 ## Phase 7 — Moments
