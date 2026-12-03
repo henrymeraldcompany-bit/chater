@@ -116,7 +116,9 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
         allow delete: if signedIn() && request.auth.uid == reactorUid
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
-        match /replies/{replyId} {
+      }
+
+      match /replies/{replyId} {
         allow read: if signedIn()
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
         allow create: if signedIn()
@@ -136,7 +138,6 @@ service cloud.firestore {
           || get(/databases/$(database)/documents/moments/$(momentId)).data.uid == request.auth.uid
         );
       }
-    }
     }
 
     match /users/{userId} {
