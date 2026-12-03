@@ -202,24 +202,41 @@ export default function ConversationScreen({
   useEffect(() => {
     if (!firestoreDb) {
       setMessageRequestStatus('none')
+      setMessageRequestFromCurrentUser(false)
       return
     }
-    const requestCollection = currentUserId === target.uid ? 'messageRequests' : 'sentMessageRequests'
-    const requestRef = doc(firestoreDb, 'users', currentUserId, requestCollection, target.uid)
-    return onSnapshot(requestRef, snapshot => {
-      if (!snapshot.exists()) {
+
+    let incoming: Record<string, unknown> | null = null
+    let outgoing: Record<string, unknown> | null = null
+    const applyRequestState = () => {
+      const request = outgoing || incoming
+      if (!request) {
         setMessageRequestStatus('none')
         setMessageRequestFromCurrentUser(false)
         return
       }
-      const data = snapshot.data() as Record<string, unknown>
-      const status = data.status
+      const status = request.status
       setMessageRequestStatus(status === 'pending' || status === 'accepted' || status === 'rejected' ? status : 'none')
-      setMessageRequestFromCurrentUser(data.senderUid === currentUserId)
+      setMessageRequestFromCurrentUser(Boolean(outgoing))
+    }
+    const incomingRef = doc(firestoreDb, 'users', currentUserId, 'messageRequests', target.uid)
+    const outgoingRef = doc(firestoreDb, 'users', currentUserId, 'sentMessageRequests', target.uid)
+    const unsubscribeIncoming = onSnapshot(incomingRef, snapshot => {
+      incoming = snapshot.exists() ? snapshot.data() as Record<string, unknown> : null
+      applyRequestState()
     }, () => {
-      setMessageRequestStatus('none')
-      setMessageNotice('Your message request status could not be loaded. Check your connection and Firestore Rules.')
+      setMessageNotice('Incoming message request status could not be loaded. Check your connection and Firestore Rules.')
     })
+    const unsubscribeOutgoing = onSnapshot(outgoingRef, snapshot => {
+      outgoing = snapshot.exists() ? snapshot.data() as Record<string, unknown> : null
+      applyRequestState()
+    }, () => {
+      setMessageNotice('Sent message request status could not be loaded. Check your connection and Firestore Rules.')
+    })
+    return () => {
+      unsubscribeIncoming()
+      unsubscribeOutgoing()
+    }
   }, [currentUserId, target.uid])
 
   useEffect(() => {
