@@ -265,6 +265,7 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  const [mutedMomentOwners, setMutedMomentOwners] = useState<{uid:string;displayName:string}[]>([])
   const [profilePhotoUrl, setProfilePhotoUrl] = useState('')
   const [profileUsername, setProfileUsername] = useState('')
   const [profileDetails, setProfileDetails] = useState<ProfileDetails>(emptyProfileDetails)
@@ -1285,6 +1286,23 @@ export default function App() {
     if (lastTab !== activeTab) tabHistoryRef.current.push(activeTab)
   }, [activeTab])
 
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !authUser?.uid) {
+      setMutedMomentOwners([])
+      return
+    }
+    return onSnapshot(collection(db, 'users', authUser.uid, 'mutedMoments'), snapshot => {
+      setMutedMomentOwners(snapshot.docs.map(item => {
+        const data = item.data()
+        return {
+          uid: item.id,
+          displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName : 'Chater member'
+        }
+      }))
+    }, () => setMutedMomentOwners([]))
+  }, [authUser?.uid])
+
   const momentGroups = useMemo<MomentGroup[]>(() => {
     const byOwner = new Map<string, MomentEntry[]>()
     moments.forEach(moment => {
@@ -1292,7 +1310,8 @@ export default function App() {
       ownerMoments.push(moment)
       byOwner.set(moment.uid, ownerMoments)
     })
-    const groups = Array.from(byOwner.entries()).map(([uid, entries]) => {
+    const mutedIds = new Set(mutedMomentOwners.map(item => item.uid))
+    const groups = Array.from(byOwner.entries()).filter(([uid]) => uid === authUser?.uid || !mutedIds.has(uid)).map(([uid, entries]) => {
       const ordered = [...entries].sort((left, right) => left.createdAt - right.createdAt)
       const latest = ordered[ordered.length - 1]
       const imagePreview = [...ordered].reverse().find(item => item.mediaType === 'image')
@@ -1316,7 +1335,25 @@ export default function App() {
       moments: []
     }
     return [ownGroup, ...groups.filter(group => group.uid !== authUser?.uid)]
-  }, [moments, authUser?.uid, authUser?.displayName, profilePhotoUrl])
+  }, [moments, authUser?.uid, authUser?.displayName, profilePhotoUrl, mutedMomentOwners])
+  const muteMomentOwner = useCallback(async (ownerUid:string, ownerName:string) => {
+    const db = firestoreDb
+    const currentUid = authUser?.uid
+    if (!db || !currentUid || !ownerUid || ownerUid === currentUid) return
+    await setDoc(doc(db, 'users', currentUid, 'mutedMoments', ownerUid), {
+      ownerUid,
+      displayName: ownerName.slice(0, 80),
+      createdAt: serverTimestamp()
+    })
+    setMomentViewerIndex(null)
+  }, [authUser?.uid])
+  const unmuteMomentOwner = useCallback(async (ownerUid:string) => {
+    const db = firestoreDb
+    const currentUid = authUser?.uid
+    if (!db || !currentUid) return
+    await deleteDoc(doc(db, 'users', currentUid, 'mutedMoments', ownerUid))
+  }, [authUser?.uid])
+
   const closeMomentViewer = useCallback(() => setMomentViewerIndex(null), [])
   useEffect(() => {
     if (showSplash) return
@@ -1432,7 +1469,7 @@ export default function App() {
             onFindPeople={()=>setDialog('search')}
           />
         </>}
-        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
+        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} mutedOwners={mutedMomentOwners} onUnmute={unmuteMomentOwner} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
         {activeTab==='Groups'&&<GroupsScreen
           userId={authUser?.uid || ''}
           displayName={authUser?.displayName || 'Chater member'}
@@ -1715,7 +1752,7 @@ export default function App() {
         </form>
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} displayName={authUser?.displayName || authUser?.email || 'Chater member'} onDelete={handleDeleteMoment} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} displayName={authUser?.displayName || authUser?.email || 'Chater member'} onDelete={handleDeleteMoment} onMute={muteMomentOwner} onClose={closeMomentViewer}/>}
   </main>
 }
 
