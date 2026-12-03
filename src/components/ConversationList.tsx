@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MessageCircle, Plus } from 'lucide-react'
-import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where } from 'firebase/firestore'
+import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'
@@ -19,6 +19,13 @@ type InboxItem = {
   lastMessageText: string
   lastMessageSenderId: string
   lastMessageAt: unknown
+}
+
+type IncomingMessageRequest = {
+  id: string
+  senderUid: string
+  user: ChatUser
+  previewText: string
 }
 
 function formatConversationTime(value: unknown): string {
@@ -50,6 +57,7 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
 export default function ConversationList({ userId, search, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [contacts, setContacts] = useState<ChatUser[]>([])
+  const [incomingRequests, setIncomingRequests] = useState<IncomingMessageRequest[]>([])
   const [busy, setBusy] = useState(false)
   const [contactsBusy, setContactsBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -124,6 +132,65 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
       unsubscribe()
     }
   }, [userId])
+
+  useEffect(() => {
+    if (!userId || !firestoreDb) {
+      setIncomingRequests([])
+      return
+    }
+    const db = firestoreDb
+    let active = true
+    const unsubscribe = onSnapshot(collection(db, 'users', userId, 'messageRequests'), snapshot => {
+      void (async () => {
+        const requests = await Promise.all(snapshot.docs.map(async item => {
+          const data = item.data() as Record<string, unknown>
+          if (data.status !== 'pending') return null
+          const senderUid = typeof data.senderUid === 'string' ? data.senderUid : item.id
+          if (!senderUid || senderUid === userId) return null
+          let profile: Record<string, unknown> = {}
+          try {
+            const profileSnapshot = await getDoc(doc(db, 'users', senderUid))
+            if (profileSnapshot.exists()) profile = profileSnapshot.data() as Record<string, unknown>
+          } catch { /* Keep the request visible with a safe fallback identity. */ }
+          const username = typeof profile.username === 'string' ? profile.username : ''
+          const displayName = typeof profile.displayName === 'string' && profile.displayName.trim()
+            ? profile.displayName.trim()
+            : username || 'Chater member'
+          return {
+            id: senderUid,
+            senderUid,
+            user: {
+              uid: senderUid,
+              username,
+              displayName,
+              photoURL: isChaterMediaUrl(profile.photoURL) ? profile.photoURL : ''
+            },
+            previewText: typeof data.previewText === 'string' ? data.previewText : ''
+          } satisfies IncomingMessageRequest
+        }))
+        if (active) setIncomingRequests(requests.filter((item): item is IncomingMessageRequest => item !== null))
+      })().catch(() => {
+        if (active) setNotice('Your message requests could not be loaded. Check your connection and Firestore Rules.')
+      })
+    }, () => {
+      if (active) setNotice('Your message requests could not be loaded. Publish the latest Firestore Rules and try again.')
+    })
+    return () => { active = false; unsubscribe() }
+  }, [userId])
+
+  const decideMessageRequest = async (request: IncomingMessageRequest, status: 'accepted' | 'rejected') => {
+    if (!userId || !firestoreDb) return
+    try {
+      const batch = writeBatch(firestoreDb)
+      const now = serverTimestamp()
+      batch.update(doc(firestoreDb, 'users', userId, 'messageRequests', request.senderUid), { status, updatedAt: now })
+      batch.update(doc(firestoreDb, 'users', request.senderUid, 'sentMessageRequests', userId), { status, updatedAt: now })
+      await batch.commit()
+      setNotice(status === 'accepted' ? 'Message request accepted.' : 'Message request declined.')
+    } catch {
+      setNotice('Chater could not update this message request. Check your connection and Firestore Rules.')
+    }
+  }
 
   // Saved contacts are subscribed independently from conversations, so adding
   // someone to contacts makes them appear here even before the first message.
@@ -226,6 +293,19 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
   return <section className="conversation-list-section" aria-label="Your conversations">
     <h1 className="a11y-heading">Chats</h1>
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
+    {incomingRequests.length > 0 && <section className="message-request-inbox" aria-label="Message requests">
+      <div className="message-request-inbox-heading"><strong>Message requests</strong><span>{incomingRequests.length} waiting</span></div>
+      {incomingRequests.map(request => <article className="message-request-inbox-item" key={request.id}>
+        <button type="button" className="message-request-person" onClick={() => onOpen(request.user)}>
+          <ConversationAvatar user={request.user}/>
+          <span><strong>{request.user.displayName}</strong><small>{request.previewText || 'Wants to start a conversation'}</small></span>
+        </button>
+        <div className="message-request-inbox-actions">
+          <button type="button" className="message-request-decline" onClick={() => void decideMessageRequest(request, 'rejected')}>Decline</button>
+          <button type="button" className="message-request-accept" onClick={() => void decideMessageRequest(request, 'accepted')}>Accept</button>
+        </div>
+      </article>)}
+    </section>}
     {(busy || contactsBusy) && inboxItems.length === 0 && <p className="conversation-list-loading" role="status">Loading your conversations and contacts…</p>}
     {!busy && !contactsBusy && !notice && inboxItems.length === 0 && <div className="empty-state chat-empty conversation-list-empty">
       <div className="conversation-empty-icon"><MessageCircle size={34}/></div>

@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import {
   addDoc, collection, doc, getDoc, onSnapshot, orderBy,
-  query as firestoreQuery, runTransaction, serverTimestamp, setDoc
+  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
@@ -98,6 +98,8 @@ export default function ConversationScreen({
   const [messagesBusy, setMessagesBusy] = useState(true)
   const [messageSending, setMessageSending] = useState(false)
   const [messageNotice, setMessageNotice] = useState('')
+  const [messageRequestStatus, setMessageRequestStatus] = useState<'none' | 'pending' | 'accepted' | 'rejected'>('none')
+  const [messageRequestFromCurrentUser, setMessageRequestFromCurrentUser] = useState(false)
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
   const [blockBusy, setBlockBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -199,6 +201,29 @@ export default function ConversationScreen({
 
   useEffect(() => {
     if (!firestoreDb) {
+      setMessageRequestStatus('none')
+      return
+    }
+    const requestCollection = currentUserId === target.uid ? 'messageRequests' : 'sentMessageRequests'
+    const requestRef = doc(firestoreDb, 'users', currentUserId, requestCollection, target.uid)
+    return onSnapshot(requestRef, snapshot => {
+      if (!snapshot.exists()) {
+        setMessageRequestStatus('none')
+        setMessageRequestFromCurrentUser(false)
+        return
+      }
+      const data = snapshot.data() as Record<string, unknown>
+      const status = data.status
+      setMessageRequestStatus(status === 'pending' || status === 'accepted' || status === 'rejected' ? status : 'none')
+      setMessageRequestFromCurrentUser(data.senderUid === currentUserId)
+    }, () => {
+      setMessageRequestStatus('none')
+      setMessageNotice('Your message request status could not be loaded. Check your connection and Firestore Rules.')
+    })
+  }, [currentUserId, target.uid])
+
+  useEffect(() => {
+    if (!firestoreDb) {
       setMessagesBusy(false)
       setMessageNotice('Chater cannot connect to its message database right now.')
       return
@@ -247,9 +272,15 @@ export default function ConversationScreen({
       const db = firestoreDb
       const conversationRef = doc(db, 'conversations', conversationId)
       const messageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
+      const incomingRequestRef = doc(db, 'users', currentUserId, 'messageRequests', target.uid)
+      const outgoingRequestRef = doc(db, 'users', currentUserId, 'sentMessageRequests', target.uid)
       const participants = [currentUserId, target.uid].sort()
-      await runTransaction(db, async transaction => {
-        const conversationSnapshot = await transaction.get(conversationRef)
+      const result = await runTransaction(db, async transaction => {
+        const [conversationSnapshot, incomingRequestSnapshot, outgoingRequestSnapshot] = await Promise.all([
+          transaction.get(conversationRef),
+          transaction.get(incomingRequestRef),
+          transaction.get(outgoingRequestRef)
+        ])
         const messageSummary = text.replace(/\\s+/g, ' ').slice(0, 180)
         const latestMessage = {
           lastMessageText: messageSummary,
@@ -257,7 +288,32 @@ export default function ConversationScreen({
           lastMessageAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         }
-        if (conversationSnapshot.exists()) {
+        if (!conversationSnapshot.exists()) {
+          const requestSnapshot = incomingRequestSnapshot.exists() ? incomingRequestSnapshot : outgoingRequestSnapshot
+          if (!requestSnapshot.exists()) {
+            const requestData = {
+              senderUid: currentUserId,
+              recipientUid: target.uid,
+              conversationId,
+              previewText: messageSummary,
+              status: 'pending',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            }
+            transaction.set(doc(db, 'users', target.uid, 'messageRequests', currentUserId), requestData)
+            transaction.set(doc(db, 'users', currentUserId, 'sentMessageRequests', target.uid), requestData)
+            return 'requested'
+          }
+          const requestStatus = requestSnapshot.data()?.status
+          if (requestStatus === 'pending') return 'pending'
+          if (requestStatus === 'rejected') return 'rejected'
+          if (requestStatus !== 'accepted') throw new Error('This message request is not available.')
+          transaction.set(conversationRef, {
+            participants,
+            createdAt: serverTimestamp(),
+            ...latestMessage
+          })
+        } else {
           const existingParticipants = conversationSnapshot.data()?.participants
           if (!Array.isArray(existingParticipants) ||
             existingParticipants.length !== 2 ||
@@ -265,12 +321,6 @@ export default function ConversationScreen({
             throw new Error('This conversation is not available for these accounts.')
           }
           transaction.update(conversationRef, latestMessage)
-        } else {
-          transaction.set(conversationRef, {
-            participants,
-            createdAt: serverTimestamp(),
-            ...latestMessage
-          })
         }
         transaction.set(messageRef, {
           senderId: currentUserId,
@@ -278,7 +328,21 @@ export default function ConversationScreen({
           text,
           createdAt: serverTimestamp()
         })
+        return 'sent'
       })
+      if (result === 'requested') {
+        setMessageDraft('')
+        setMessageNotice('Your message request has been sent. The recipient must accept it before the conversation can begin.')
+        return
+      }
+      if (result === 'pending') {
+        setMessageNotice('Your message request is still waiting for the recipient.')
+        return
+      }
+      if (result === 'rejected') {
+        setMessageNotice('This message request was declined. You cannot send another message in this conversation.')
+        return
+      }
       setMessageDraft('')
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error
@@ -289,6 +353,24 @@ export default function ConversationScreen({
         : error instanceof Error && error.message
           ? error.message
           : 'Your message could not be sent. Check your connection and try again.')
+    } finally {
+      setMessageSending(false)
+    }
+  }
+
+  const handleMessageRequestDecision = async (status: 'accepted' | 'rejected') => {
+    if (!firestoreDb || messageRequestFromCurrentUser || messageRequestStatus !== 'pending') return
+    setMessageSending(true)
+    setMessageNotice('')
+    try {
+      const batch = writeBatch(firestoreDb)
+      const now = serverTimestamp()
+      batch.update(doc(firestoreDb, 'users', currentUserId, 'messageRequests', target.uid), { status, updatedAt: now })
+      batch.update(doc(firestoreDb, 'users', target.uid, 'sentMessageRequests', currentUserId), { status, updatedAt: now })
+      await batch.commit()
+      setMessageNotice(status === 'accepted' ? 'Message request accepted. You can now chat with this person.' : 'Message request declined.')
+    } catch {
+      setMessageNotice('Chater could not update this message request. Check your connection and Firestore Rules.')
     } finally {
       setMessageSending(false)
     }
@@ -579,7 +661,22 @@ export default function ConversationScreen({
 
     <div className="conversation-thread" role="log" aria-label="Messages" aria-live="polite" style={conversationThreadStyle}>
       {messagesBusy && <p className="conversation-thread-notice" role="status">Loading messages…</p>}
-      {!messagesBusy && messages.length === 0 && <div className="conversation-start-note"><strong>No messages yet</strong><p>Start the conversation. There are no message requests or approval steps on Chater.</p></div>}
+      {!messagesBusy && messages.length === 0 && messageRequestStatus === 'pending' && (
+        <div className="message-request-state">
+          <strong>{messageRequestFromCurrentUser ? 'Message request sent' : 'Message request'}</strong>
+          <p>{messageRequestFromCurrentUser ? 'Your request is waiting for this person. You can send messages after they accept.' : target.displayName + ' wants to start a conversation with you.'}</p>
+          {!messageRequestFromCurrentUser && <div className="message-request-actions">
+            <button type="button" className="secondary-button" disabled={messageSending} onClick={() => void handleMessageRequestDecision('rejected')}>Decline</button>
+            <button type="button" className="primary-button" disabled={messageSending} onClick={() => void handleMessageRequestDecision('accepted')}>{messageSending ? 'Saving…' : 'Accept request'}</button>
+          </div>}
+        </div>
+      )}
+      {!messagesBusy && messages.length === 0 && messageRequestStatus === 'rejected' && (
+        <div className="message-request-state"><strong>Message request declined</strong><p>This conversation cannot continue unless the recipient changes their decision.</p></div>
+      )}
+      {!messagesBusy && messages.length === 0 && messageRequestStatus !== 'pending' && messageRequestStatus !== 'rejected' && (
+        <div className="conversation-start-note"><strong>{messageRequestStatus === 'accepted' ? 'Request accepted' : 'No messages yet'}</strong><p>{messageRequestStatus === 'accepted' ? 'You can now start your conversation.' : 'Send a message request. The other person must accept before a private conversation begins.'}</p></div>
+      )}
       {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">No matching messages found.</p>}
       {filteredMessages.map(message => {
         const sent = message.senderId === currentUserId
@@ -594,19 +691,21 @@ export default function ConversationScreen({
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
-      : <form className="conversation-entry-composer live-conversation-composer" onSubmit={handleSendMessage}>
-          <textarea
-            aria-label="Message"
-            placeholder="Write a message…"
-            rows={1}
-            maxLength={4000}
-            value={messageDraft}
-            onChange={event=>setMessageDraft(event.target.value)}
-            disabled={messageSending}
-          />
-          <button type="submit" aria-label="Send message" disabled={messageSending || !isValidChatMessage(messageDraft)}>
-            <ArrowUpRight size={19}/>
-          </button>
-        </form>}
+      : messageRequestStatus === 'pending' || messageRequestStatus === 'rejected'
+        ? <div className="conversation-blocked-state"><Flag size={19}/><p>{messageRequestStatus === 'pending' ? 'A message request must be accepted before messaging is enabled.' : 'This request was declined. Messaging is disabled for this conversation.'}</p></div>
+        : <form className="conversation-entry-composer live-conversation-composer" onSubmit={handleSendMessage}>
+            <textarea
+              aria-label="Message"
+              placeholder={messageRequestStatus === 'accepted' ? 'Write a message…' : 'Write a message request…'}
+              rows={1}
+              maxLength={4000}
+              value={messageDraft}
+              onChange={event=>setMessageDraft(event.target.value)}
+              disabled={messageSending}
+            />
+            <button type="submit" aria-label="Send message" disabled={messageSending || !isValidChatMessage(messageDraft)}>
+              <ArrowUpRight size={19}/>
+            </button>
+          </form>}
   </section>
 }

@@ -60,9 +60,9 @@ Contact discovery uses the browser Contact Picker only after the user presses **
 The GitHub Pages workflow publishes the web app only; it does not publish Firestore Security Rules. To enable adding and removing contacts in the live app, open Firebase Console for project `chater-8f834`, select **Firestore Database → Rules**, replace the rules with the current repository `firestore.rules` file, and select **Publish**. The nested contact rules restrict each contact list to its owner. Do not use permissive test rules or make contact subcollections publicly readable.
 
 
-## Direct messaging and blocking (Tasks 48–50)
+## Private messaging requests and blocking (Tasks 48–50)
 
-Chater now supports direct one-to-one conversations without message requests. Either signed-in participant can start a thread and send a text message; the recipient can reply at any time or block the sender. Messages are stored in Firestore at `conversations/{conversationId}/messages/{messageId}`, and the inbox subscribes to each account's conversation documents.
+New one-to-one conversations begin with a private message request. The sender's request is stored under `users/{senderUid}/sentMessageRequests/{recipientUid}` and the recipient's copy under `users/{recipientUid}/messageRequests/{senderUid}`. The recipient can accept or decline from the Chats inbox or the conversation screen. Only after acceptance can Chater create the shared conversation and allow messages. Existing conversations remain usable. Firestore Rules enforce the acceptance state and keep each request list private.
 
 A block is stored privately at `users/{uid}/blocked/{targetUid}`. Firestore rules check both accounts' block lists before allowing a new conversation or message. A member cannot bypass a block by reopening a profile or using another screen.
 

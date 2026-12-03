@@ -13,6 +13,24 @@ service cloud.firestore {
       return !isBlocked(firstUid, secondUid) && !isBlocked(secondUid, firstUid);
     }
 
+    function hasAcceptedMessageRequest(conversationId, firstUid, secondUid) {
+      return (
+        exists(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid))
+        && get(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid)).data.status == 'accepted'
+        && get(/databases/$(database)/documents/users/$(firstUid)/sentMessageRequests/$(secondUid)).data.conversationId == conversationId
+        && exists(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid))
+        && get(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid)).data.status == 'accepted'
+        && get(/databases/$(database)/documents/users/$(secondUid)/messageRequests/$(firstUid)).data.conversationId == conversationId
+      ) || (
+        exists(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid))
+        && get(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid)).data.status == 'accepted'
+        && get(/databases/$(database)/documents/users/$(secondUid)/sentMessageRequests/$(firstUid)).data.conversationId == conversationId
+        && exists(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid))
+        && get(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid)).data.status == 'accepted'
+        && get(/databases/$(database)/documents/users/$(firstUid)/messageRequests/$(secondUid)).data.conversationId == conversationId
+      );
+    }
+
     match /usernames/{username} {
       // Usernames are public identifiers; reads support availability checks.
       allow read: if true;
@@ -61,6 +79,72 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.resource.data.uid == request.auth.uid;
       allow delete: if signedIn() && request.auth.uid == userId;
+
+      // Incoming message requests are private to the recipient. The sender
+      // creates matching inbound and outbound documents in one atomic batch.
+      match /messageRequests/{senderUid} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && request.auth.uid == senderUid
+          && senderUid != userId
+          && canMessage(senderUid, userId)
+          && request.resource.data.keys().hasOnly([
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.senderUid == senderUid
+          && request.resource.data.recipientUid == userId
+          && request.resource.data.conversationId is string
+          && request.resource.data.conversationId.size() <= 200
+          && request.resource.data.previewText is string
+          && request.resource.data.previewText.size() <= 180
+          && request.resource.data.status == 'pending'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if signedIn()
+          && request.auth.uid == userId
+          && resource.data.recipientUid == userId
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status in ['accepted', 'rejected']
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // The sender can read the outgoing request status; only its recipient
+      // can accept or decline it.
+      match /sentMessageRequests/{recipientUid} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && recipientUid != userId
+          && canMessage(userId, recipientUid)
+          && request.resource.data.keys().hasOnly([
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'status', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.senderUid == userId
+          && request.resource.data.recipientUid == recipientUid
+          && request.resource.data.conversationId is string
+          && request.resource.data.conversationId.size() <= 200
+          && request.resource.data.previewText is string
+          && request.resource.data.previewText.size() <= 180
+          && request.resource.data.status == 'pending'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if signedIn()
+          && request.auth.uid == resource.data.recipientUid
+          && resource.data.senderUid == userId
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status in ['accepted', 'rejected']
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
 
       // The owner alone can read and manage their private Chater contact list.
       match /contacts/{contactUid} {
@@ -176,6 +260,11 @@ service cloud.firestore {
           request.resource.data.participants[0],
           request.resource.data.participants[1]
         )
+        && hasAcceptedMessageRequest(
+          conversationId,
+          request.resource.data.participants[0],
+          request.resource.data.participants[1]
+        )
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && request.resource.data.lastMessageAt == request.time
@@ -226,7 +315,12 @@ service cloud.firestore {
           && request.auth.uid in conversationAfterWrite().participants
           && request.resource.data.recipientId in conversationAfterWrite().participants
           && conversationAfterWrite().participants.size() == 2
-          && canMessage(request.auth.uid, request.resource.data.recipientId);
+          && canMessage(request.auth.uid, request.resource.data.recipientId)
+          && hasAcceptedMessageRequest(
+            conversationId,
+            conversationAfterWrite().participants[0],
+            conversationAfterWrite().participants[1]
+          );
 
         allow update: if false;
         allow delete: if signedIn()
