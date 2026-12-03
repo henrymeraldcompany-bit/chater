@@ -191,6 +191,7 @@ export default function GroupsScreen({
   const [groups, setGroups] = useState<ChaterGroup[]>([])
   const [activeGroup, setActiveGroup] = useState<ChaterGroup | null>(null)
   const [messages, setMessages] = useState<GroupMessage[]>([])
+  const [mutedGroupIds, setMutedGroupIds] = useState<string[]>([])
   const [groupTypingUsers, setGroupTypingUsers] = useState<string[]>([])
   const [groupReadReceipts, setGroupReadReceipts] = useState<{ uid: string; lastReadMessageId: string }[]>([])
   const [activeMessageReactions, setActiveMessageReactions] = useState<GroupReaction[]>([])
@@ -905,6 +906,24 @@ export default function GroupsScreen({
     }
   }
 
+  const toggleCurrentGroupMute = async () => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !userId) return
+    const muted = mutedGroupIds.includes(group.id)
+    setBusy(true)
+    try {
+      await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
+        muted: !muted,
+        updatedAt: serverTimestamp()
+      }, { merge: true })
+      setNotice(!muted ? 'Group muted for this account.' : 'Group unmuted for this account.')
+      setGroupMenuOpen(false)
+    } catch {
+      setNotice('Group notification preference could not be saved.')
+    } finally { setBusy(false) }
+  }
+
   const forwardGroupMessageTo = async (destination: ChaterGroup) => {
     const db = firestoreDb
     const source = activeGroup
@@ -1481,6 +1500,7 @@ export default function GroupsScreen({
             <button type="button" role="menuitem" onClick={() => { setDetailsOpen(true); setGroupMenuOpen(false) }}><Users size={18}/>Group info</button>
             <button type="button" role="menuitem" onClick={() => { setMessageSearchOpen(true); setMessageSearch(''); setGroupMenuOpen(false) }}><Search size={18}/>Search</button>
             <button type="button" role="menuitem" onClick={() => { setGroupThemeOpen(true); setGroupMenuOpen(false) }}><Palette size={18}/>Chat theme</button>
+             <button type="button" role="menuitem" onClick={() => void toggleCurrentGroupMute()} disabled={busy}>{mutedGroupIds.includes(activeGroup.id) ? <Bell size={18}/> : <BellOff size={18}/ >}{mutedGroupIds.includes(activeGroup.id) ? 'Unmute group' : 'Mute group'}</button>
             <button type="button" role="menuitem" onClick={() => { setWorkspaceToolsOpen(true); setGroupMenuOpen(false) }}><LayoutGrid size={18}/>Group tools</button>
             <button type="button" role="menuitem" onClick={exportGroupChat}><Download size={18}/>Export chat</button>
           </div>}
