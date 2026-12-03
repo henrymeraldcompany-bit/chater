@@ -1789,6 +1789,10 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onCl
   const [momentReplies,setMomentReplies] = useState<{id:string;uid:string;displayName:string;text:string;createdAt:number}[]>([])
   const [momentReplyDraft,setMomentReplyDraft] = useState('')
   const [momentReplyBusy,setMomentReplyBusy] = useState(false)
+  const [momentReportOpen,setMomentReportOpen] = useState(false)
+  const [momentReportReason,setMomentReportReason] = useState<'spam'|'harassment'|'inappropriate'|'other'>('spam')
+  const [momentReportBusy,setMomentReportBusy] = useState(false)
+  const [momentReportNotice,setMomentReportNotice] = useState('')
   const [reactionBusy,setReactionBusy] = useState(false)
   const touchStart = useRef<{x:number;y:number}|null>(null)
   const imageElapsedRef = useRef(0)
@@ -1864,6 +1868,29 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onCl
       setDeleteNotice('Your reply could not be sent. Check your connection and try again.')
     } finally {
       setMomentReplyBusy(false)
+    }
+  }
+
+  const submitMomentReport = async (event: ReactFormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const db = firestoreDb
+    if (!db || !moment || !userId || moment.uid === userId || momentReportBusy) return
+    setMomentReportBusy(true)
+    setMomentReportNotice('')
+    try {
+      await addDoc(collection(db, 'reports'), {
+        reporterUid: userId,
+        reportedUid: moment.uid,
+        momentId: moment.id,
+        reason: momentReportReason,
+        createdAt: serverTimestamp()
+      })
+      setMomentReportOpen(false)
+      setMomentReportNotice('Thank you. Your Moment report has been submitted for review.')
+    } catch {
+      setMomentReportNotice('Your report could not be submitted. Check your connection and try again.')
+    } finally {
+      setMomentReportBusy(false)
     }
   }
 
@@ -2043,6 +2070,17 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onCl
     <button type="button" className="moment-story-tap moment-story-tap-left" aria-label="Previous Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
     <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
     {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
+    {moment.uid !== userId && <button type="button" className="moment-report-trigger" onClick={() => { setMomentReportOpen(true); setIsPaused(true) }}>Report Moment</button>}
+    {momentReportOpen && <form className="moment-report-dialog" role="dialog" aria-modal="true" aria-label="Report Moment" onSubmit={submitMomentReport}>
+      <strong>Report this Moment</strong>
+      <p>Choose the reason that best describes the content.</p>
+      <label>Reason<select value={momentReportReason} onChange={event => setMomentReportReason(event.target.value as typeof momentReportReason)}>
+        <option value="spam">Spam</option><option value="harassment">Harassment or bullying</option><option value="inappropriate">Inappropriate content</option><option value="other">Something else</option>
+      </select></label>
+      <div><button type="button" className="secondary-button" disabled={momentReportBusy} onClick={() => { setMomentReportOpen(false); setIsPaused(false) }}>Cancel</button><button type="submit" className="primary-button" disabled={momentReportBusy}>{momentReportBusy ? 'Sending…' : 'Submit report'}</button></div>
+    </form>}
+    {momentReportNotice && <p className="moment-report-notice" role="status">{momentReportNotice}</p>}
+
     {deleteConfirmOpen && <div className="moment-delete-confirm" role="group" aria-label="Confirm Moment deletion">
       <strong>Delete this Moment?</strong>
       <p>It will be removed from your Moments and Cloudflare storage.</p>
