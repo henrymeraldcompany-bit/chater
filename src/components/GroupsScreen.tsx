@@ -1504,7 +1504,7 @@ export default function GroupsScreen({
             <button type="button" role="menuitem" onClick={() => { setDetailsOpen(true); setGroupMenuOpen(false) }}><Users size={18}/>Group info</button>
             <button type="button" role="menuitem" onClick={() => { setMessageSearchOpen(true); setMessageSearch(''); setGroupMenuOpen(false) }}><Search size={18}/>Search</button>
             <button type="button" role="menuitem" onClick={() => { setGroupThemeOpen(true); setGroupMenuOpen(false) }}><Palette size={18}/>Chat theme</button>
-             <button type="button" role="menuitem" onClick={() => void toggleCurrentGroupMute()} disabled={busy}>{mutedGroupIds.includes(activeGroup.id) ? <Bell size={18}/> : <BellOff size={18}/ >}{mutedGroupIds.includes(activeGroup.id) ? 'Unmute group' : 'Mute group'}</button>
+             <button type="button" role="menuitem" onClick={() => void toggleCurrentGroupMute()} disabled={busy}>{mutedGroupIds.includes(activeGroup.id) ? <Bell size={18}/> : <BellOff size={18} />}{mutedGroupIds.includes(activeGroup.id) ? 'Unmute group' : 'Mute group'}</button>
             <button type="button" role="menuitem" onClick={() => { setWorkspaceToolsOpen(true); setGroupMenuOpen(false) }}><LayoutGrid size={18}/>Group tools</button>
             <button type="button" role="menuitem" onClick={exportGroupChat}><Download size={18}/>Export chat</button>
           </div>}
