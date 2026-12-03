@@ -200,6 +200,7 @@ export default function GroupsScreen({
   const [editMembersCanAddMembers, setEditMembersCanAddMembers] = useState(true)
   const [editMembersCanChangePhoto, setEditMembersCanChangePhoto] = useState(true)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [transferOwnerTarget, setTransferOwnerTarget] = useState<GroupMember | null>(null)
   const [editInfoOpen, setEditInfoOpen] = useState(false)
   const [editGroupName, setEditGroupName] = useState('')
   const [editGroupDescription, setEditGroupDescription] = useState('')
@@ -998,6 +999,42 @@ export default function GroupsScreen({
     }
   }
 
+  const transferGroupOwnership = async (member: GroupMember) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !isOwner || member.uid === userId) return
+    setBusy(true)
+    setMemberLookupNotice('')
+    try {
+      await runTransaction(db, async transaction => {
+        const groupRef = doc(db, 'groups', group.id)
+        const snapshot = await transaction.get(groupRef)
+        if (!snapshot.exists()) throw new Error('This group no longer exists.')
+        const data = snapshot.data() as Record<string, unknown>
+        const memberIds = Array.isArray(data.memberIds)
+          ? data.memberIds.filter((uid): uid is string => typeof uid === 'string')
+          : []
+        const adminIds = Array.isArray(data.adminIds)
+          ? data.adminIds.filter((uid): uid is string => typeof uid === 'string')
+          : []
+        if (data.ownerId !== userId || !memberIds.includes(member.uid)) {
+          throw new Error('Only the current owner can transfer ownership to an existing member.')
+        }
+        transaction.update(groupRef, {
+          ownerId: member.uid,
+          adminIds: [...new Set([...adminIds, userId, member.uid])],
+          updatedAt: serverTimestamp()
+        })
+      })
+      setTransferOwnerTarget(null)
+      setMemberLookupNotice(member.displayName + ' is now the group owner. You remain an administrator.')
+    } catch (error) {
+      setMemberLookupNotice(error instanceof Error ? error.message : 'Chater could not transfer group ownership.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const removeMember = async (member: GroupMember) => {
     const db = firestoreDb
     const group = activeGroup
@@ -1185,6 +1222,7 @@ export default function GroupsScreen({
               <span className="group-member-name"><strong>{formatMemberName(profile, uid)}</strong><small>{uid === activeGroup.ownerId ? 'Owner' : memberIsAdmin ? 'Administrator' : 'Member'}</small></span>
               {isOwner && uid !== userId && <div className="group-member-actions">
                 <button type="button" className="text-button" onClick={() => void changeMemberRole(profile || { uid, username: '', displayName: 'Member', photoURL: '' })}>{memberIsAdmin ? 'Demote' : 'Make admin'}</button>
+                <button type="button" className="text-button" onClick={() => setTransferOwnerTarget(profile || { uid, username: '', displayName: 'Member', photoURL: '' })}>Transfer ownership</button>
                 <button type="button" className="text-button danger-text" onClick={() => void removeMember(profile || { uid, username: '', displayName: 'Member', photoURL: '' })}>Remove</button>
               </div>}
             </div>
@@ -1199,6 +1237,12 @@ export default function GroupsScreen({
           {!isOwner && <button type="button" className="secondary-button" disabled={busy} onClick={() => void leaveGroup()}>Leave group</button>}
           {isOwner && <button type="button" className="secondary-button danger-button" onClick={() => setDeleteConfirmOpen(true)}><Trash2 size={16}/>Delete group</button>}
         </div>
+        {transferOwnerTarget && <div className="group-delete-confirm" role="dialog" aria-modal="true" aria-label="Confirm ownership transfer">
+          <button type="button" className="group-popup-close" aria-label="Close ownership transfer confirmation" onClick={() => setTransferOwnerTarget(null)}><X size={17}/></button>
+          <strong>Transfer group ownership?</strong>
+          <p>{transferOwnerTarget.displayName} will become the owner. You will remain an administrator, and the new owner will control future ownership transfers and member-role changes.</p>
+          <div><button type="button" className="secondary-button" disabled={busy} onClick={() => setTransferOwnerTarget(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={() => void transferGroupOwnership(transferOwnerTarget)}>{busy ? 'Transferring…' : 'Confirm transfer'}</button></div>
+        </div>}
         {deleteConfirmOpen && <div className="group-delete-confirm" role="group" aria-label="Confirm group deletion">
           <button type="button" className="group-popup-close" aria-label="Close delete confirmation" onClick={() => setDeleteConfirmOpen(false)}><X size={17}/></button>
           <strong>Delete this group?</strong><p>This permanently removes the group and its Chater group messages for every member.</p>
