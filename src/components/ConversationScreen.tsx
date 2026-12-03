@@ -221,14 +221,20 @@ export default function ConversationScreen({
     }
     const incomingRef = doc(firestoreDb, 'users', currentUserId, 'messageRequests', target.uid)
     const outgoingRef = doc(firestoreDb, 'users', currentUserId, 'sentMessageRequests', target.uid)
+    const readRequestSnapshot = (snapshot: { exists?: () => boolean; data?: () => unknown }) => {
+      if (typeof snapshot.exists === 'function' && !snapshot.exists()) return null
+      if (typeof snapshot.data !== 'function') return null
+      const data = snapshot.data()
+      return data && typeof data === 'object' ? data as Record<string, unknown> : null
+    }
     const unsubscribeIncoming = onSnapshot(incomingRef, snapshot => {
-      incoming = snapshot.exists() ? snapshot.data() as Record<string, unknown> : null
+      incoming = readRequestSnapshot(snapshot)
       applyRequestState()
     }, () => {
       setMessageNotice('Incoming message request status could not be loaded. Check your connection and Firestore Rules.')
     })
     const unsubscribeOutgoing = onSnapshot(outgoingRef, snapshot => {
-      outgoing = snapshot.exists() ? snapshot.data() as Record<string, unknown> : null
+      outgoing = readRequestSnapshot(snapshot)
       applyRequestState()
     }, () => {
       setMessageNotice('Sent message request status could not be loaded. Check your connection and Firestore Rules.')
