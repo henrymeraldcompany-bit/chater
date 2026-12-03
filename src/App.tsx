@@ -1715,7 +1715,7 @@ export default function App() {
         </form>
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} onDelete={handleDeleteMoment} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} displayName={authUser?.displayName || authUser?.email || 'Chater member'} onDelete={handleDeleteMoment} onClose={closeMomentViewer}/>}
   </main>
 }
 
@@ -1776,7 +1776,7 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups
   </div>
 }
 
-function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;onDelete:(moment:MomentEntry)=>Promise<void>;onClose:()=>void}) {
+function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onClose:()=>void}) {
   const [groupIndex,setGroupIndex] = useState(initialGroupIndex)
   const [momentIndex,setMomentIndex] = useState(0)
   const [progress,setProgress] = useState(0)
@@ -1850,12 +1850,12 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
     event.preventDefault()
     const db = firestoreDb
     const text = momentReplyDraft.trim()
-    if (!db || !moment || !authUser || !text || text.length > 300 || momentReplyBusy) return
+    if (!db || !moment || !userId || !text || text.length > 300 || momentReplyBusy) return
     setMomentReplyBusy(true)
     try {
       await addDoc(collection(db, 'moments', moment.id, 'replies'), {
-        uid: authUser.uid,
-        displayName: authUser.displayName || 'Chater member',
+        uid: userId,
+        displayName: displayName || 'Chater member',
         text,
         createdAt: serverTimestamp()
       })
