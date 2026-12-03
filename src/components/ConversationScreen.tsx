@@ -130,7 +130,6 @@ export default function ConversationScreen({
   const [chatThemeImageUrl, setChatThemeImageUrl] = useState(() => readChatThemeImage(currentUserId, createConversationId(currentUserId, target.uid)))
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
   const [muted, setMuted] = useState(() => readMutedPreference(currentUserId, createConversationId(currentUserId, target.uid)))
-  const [archived, setArchived] = useState(false)
   const [otherTyping, setOtherTyping] = useState(false)
   const [otherLastReadMessageId, setOtherLastReadMessageId] = useState('')
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
@@ -149,7 +148,6 @@ export default function ConversationScreen({
     setChatTheme(theme)
     setChatThemeImageUrl(image)
     setMuted(readMutedPreference(currentUserId, conversationId))
-    setArchived(false)
     setClearBefore(readChatClearBefore(conversationId))
     lastReadReceiptMessageRef.current = ''
     if (!firestoreDb) return
@@ -158,7 +156,6 @@ export default function ConversationScreen({
       if (!active || !snapshot.exists()) return
       const savedState = snapshot.data() as Record<string, unknown>
       setMuted(savedState.muted === true)
-      setArchived(savedState.archived === true)
       try {
         window.localStorage.setItem('chater:chat-muted:' + currentUserId + ':' + conversationId, String(savedState.muted === true))
       } catch { /* Firestore remains the source of truth. */ }
@@ -983,7 +980,7 @@ export default function ConversationScreen({
     closeMenu()
   }
 
-  const saveConversationState = async (updates: { muted?: boolean; archived?: boolean }) => {
+  const saveConversationState = async (updates: { muted?: boolean }) => {
     if (!firestoreDb) {
       setMessageNotice('Your chat preference could not sync because Chater is offline.')
       return false
@@ -999,7 +996,6 @@ export default function ConversationScreen({
           window.localStorage.setItem('chater:chat-muted:' + currentUserId + ':' + conversationId, String(updates.muted))
         } catch { /* Firestore remains the source of truth. */ }
       }
-      if (typeof updates.archived === 'boolean') setArchived(updates.archived)
       return true
     } catch {
       setMessageNotice('Your chat preference could not sync to your Chater account. Check your connection and Firestore Rules.')
@@ -1012,15 +1008,6 @@ export default function ConversationScreen({
     if (await saveConversationState({ muted: nextMuted })) {
       closeMenu()
       setMessageNotice(nextMuted ? 'This conversation is muted on your Chater account.' : 'This conversation is unmuted on your Chater account.')
-    }
-  }
-
-  const handleArchiveToggle = async () => {
-    const nextArchived = !archived
-    if (await saveConversationState({ archived: nextArchived })) {
-      closeMenu()
-      setMessageNotice(nextArchived ? 'Conversation archived.' : 'Conversation restored to Chats.')
-      if (nextArchived) onClose()
     }
   }
 
@@ -1057,7 +1044,6 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>Report</button>
             <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {isBlocked ? 'Unblock' : 'Block'}</button>
             <button type="button" role="menuitem" onClick={() => void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
-            <button type="button" role="menuitem" onClick={() => void handleArchiveToggle()}><FolderOpen size={18}/>{archived ? 'Unarchive chat' : 'Archive chat'}</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('saved')}><Bookmark size={18}/>Saved messages ({savedMessages.length})</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>Chat theme</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>More <ChevronRight className="conversation-menu-chevron" size={17}/></button>
