@@ -2766,3 +2766,29 @@ body,.app-shell{background:var(--page);color:var(--text)}
   border-radius: 50% !important;
   clip-path: circle(50% at 50% 50%);
 }
+
+
+/* Apply the same circular crop to the group-chat header and Group info photo. */
+.group-conversation-avatar,
+.group-info-photo {
+  position: relative;
+  overflow: hidden !important;
+  border-radius: 50% !important;
+  clip-path: circle(50% at 50% 50%);
+  isolation: isolate;
+}
+.group-conversation-avatar > img,
+.group-info-photo > img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  box-sizing: border-box;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: cover !important;
+  object-position: center center;
+  border-radius: 50% !important;
+  clip-path: circle(50% at 50% 50%);
+}
