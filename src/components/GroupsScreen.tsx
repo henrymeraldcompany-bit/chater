@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { QRCodeSVG } from 'qrcode.react'
 import {
   ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, Flag, History, ImagePlus,
   MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
@@ -1349,7 +1350,13 @@ export default function GroupsScreen({
         <section className="group-invite-settings">
           <div className="group-info-heading"><strong>Group invite link</strong>{activeGroup.inviteEnabled && <span>{activeGroup.invitePolicy === 'open' ? 'Open join' : 'Admin approval'}</span>}</div>
           {activeGroup.inviteEnabled && groupInviteUrl
-            ? <div className="group-invite-link-row"><input aria-label="Group invite link" readOnly value={groupInviteUrl}/><button type="button" className="secondary-button" onClick={() => void copyGroupInvite()}><Copy size={15}/>Copy</button></div>
+            ? <>
+                <div className="group-invite-link-row"><input aria-label="Group invite link" readOnly value={groupInviteUrl}/><button type="button" className="secondary-button" onClick={() => void copyGroupInvite()}><Copy size={15}/>Copy</button></div>
+                <div className="group-invite-qr" aria-label="Scan to join this group">
+                  <QRCodeSVG value={groupInviteUrl} size={184} level="M" includeMargin bgColor="#ffffff" fgColor="#101010" title="Group invitation QR code"/>
+                  <span>Scan to open this group's invitation</span>
+                </div>
+              </>
             : <p className="group-inline-notice">This invite link is currently disabled.</p>}
           {isAdmin && <div className="group-invite-admin-controls">
             <label>Customize invite code<input aria-label="Customize invite code" value={inviteCodeDraft} onChange={event => setInviteCodeDraft(event.target.value)} placeholder="my-group-link" maxLength={32}/></label>
