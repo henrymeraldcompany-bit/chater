@@ -74,6 +74,16 @@ try {
       kind: 'text',
       createdAt: new Date()
     })
+  const validMention = doc(bobDb, 'groups', 'group-one', 'messages', 'mention-valid')
+  await assertSucceeds(setDoc(validMention, {
+    senderId: 'bob', senderName: 'Bob', text: 'Hello @alice', kind: 'text',
+    mentionIds: ['alice'], createdAt: serverTimestamp()
+  }))
+  await assertFails(setDoc(doc(bobDb, 'groups', 'group-one', 'messages', 'mention-invalid'), {
+    senderId: 'bob', senderName: 'Bob', text: 'Hello outsider', kind: 'text',
+    mentionIds: ['charlie'], createdAt: serverTimestamp()
+  }))
+  pass.push('group mentions can reference only current group members')
     await setDoc(doc(db, 'moments', 'moment-one'), {
       uid: 'alice',
       displayName: 'Alice',
