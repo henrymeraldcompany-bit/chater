@@ -25,7 +25,6 @@ export type ChatConversation = {
   lastMessageText: string
   lastMessageSenderId: string
   lastMessageAt: unknown
-  archived?: boolean
   muted?: boolean
   unread?: boolean
 }
