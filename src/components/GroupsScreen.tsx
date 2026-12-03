@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   ArrowLeft, Camera, Check, ChevronRight, Copy, Download, Flag, History, ImagePlus, LayoutGrid,
-  MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
+  MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck, Forward,
   Trash2, Users, X
 } from 'lucide-react'
 import {
@@ -197,6 +197,8 @@ export default function GroupsScreen({
   const [members, setMembers] = useState<GroupMember[]>([])
   const [groupsBusy, setGroupsBusy] = useState(true)
   const [messageDraft, setMessageDraft] = useState('')
+  const [forwardingMessage, setForwardingMessage] = useState<GroupMessage | null>(null)
+  const [mentionIds, setMentionIds] = useState<string[]>([])
   const [replyingTo, setReplyingTo] = useState<GroupMessage | null>(null)
   const longPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
@@ -862,6 +864,7 @@ export default function GroupsScreen({
           text,
           kind: announcementMode && isAdmin ? 'announcement' : 'text',
           createdAt: serverTimestamp(),
+          mentionIds: mentionIds.slice(0, 10),
           ...(replyingTo ? { replyTo: { messageId: replyingTo.id, senderName: replyingTo.senderName, text: replyingTo.text.slice(0, 300) } } : {})
         })
         transaction.update(groupRef, {
@@ -875,6 +878,7 @@ export default function GroupsScreen({
       setGroupTyping(false)
       if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
       setReplyingTo(null)
+      setMentionIds([])
       setAnnouncementMode(false)
     } catch (error) {
       setNotice(error instanceof Error && error.message
@@ -883,6 +887,48 @@ export default function GroupsScreen({
     } finally {
       setBusy(false)
     }
+  }
+
+  const forwardGroupMessageTo = async (destination: ChaterGroup) => {
+    const db = firestoreDb
+    const source = activeGroup
+    const original = forwardingMessage
+    if (!db || !source || !original || destination.id === source.id || !destination.memberIds.includes(userId)) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const groupRef = doc(db, 'groups', destination.id)
+      const messageRef = doc(collection(db, 'groups', destination.id, 'messages'))
+      const forwardedText = ('↪ Forwarded\n' + original.text).slice(0, 4000)
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(groupRef)
+        const data = snapshot.data()
+        if (!snapshot.exists() || !Array.isArray(data?.memberIds) || !data.memberIds.includes(userId)) {
+          throw new Error('You are no longer a member of that group.')
+        }
+        if (data.onlyAdminsCanSend === true && (!Array.isArray(data.adminIds) || !data.adminIds.includes(userId))) {
+          throw new Error('Only administrators can send messages in that group.')
+        }
+        transaction.set(messageRef, {
+          senderId: userId,
+          senderName: displayName.trim() || 'Chater member',
+          text: forwardedText,
+          kind: 'text',
+          mentionIds: [],
+          createdAt: serverTimestamp()
+        })
+        transaction.update(groupRef, {
+          lastMessageText: forwardedText.replace(/\s+/g, ' ').slice(0, 180),
+          lastMessageSenderId: userId,
+          lastMessageAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      })
+      setForwardingMessage(null)
+      setNotice('Message forwarded to ' + destination.name + '.')
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'The message could not be forwarded to that group.')
+    } finally { setBusy(false) }
   }
 
   const submitGroupMessageReport = async (event: FormEvent<HTMLFormElement>) => {
@@ -1591,12 +1637,23 @@ export default function GroupsScreen({
           {selected.senderId === userId && <button type="button" onClick={() => { setEditMessageId(selected.id); setEditMessageDraft(selected.text) }}><Pencil size={17}/>Edit message</button>}
           {isAdmin && <button type="button" onClick={() => void togglePinnedMessage(selected)}><Pin size={17}/>{selected.pinned ? 'Unpin message' : 'Pin message'}</button>}
           {selected.senderId !== userId && <button type="button" onClick={() => { setReportMessageId(selected.id); setReportReason('spam'); setSelectedMessageId('') }}><Flag size={17}/>Report message</button>}
-          <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={17}/>Reply</button>
+          <button type="button" onClick={() => { setForwardingMessage(selected); setSelectedMessageId('') }}><Forward size={17}/>Forward to group</button>
+           <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={17}/>Reply</button>
           {(selected.senderId === userId || isAdmin) && <button type="button" className="danger-text" onClick={() => setPendingDeleteMessageId(selected.id)}><Trash2 size={17}/>Delete message</button>}
           {pendingDeleteMessageId === selected.id && <div className="group-message-delete-confirm"><span>Delete this message?</span><button type="button" disabled={busy} onClick={() => void deleteGroupMessage(selected.id)}>Confirm</button><button type="button" onClick={() => setPendingDeleteMessageId('')}>Cancel</button></div>}
           <button type="button" onClick={() => setSelectedMessageId('')}>Close</button>
         </div>
       })()}
+      {forwardingMessage && <section className="group-message-edit-sheet group-forward-sheet" role="dialog" aria-modal="true" aria-label="Forward group message">
+        <header className="group-popup-header"><strong>Forward message</strong><button type="button" className="icon-button" aria-label="Close forwarding" disabled={busy} onClick={() => setForwardingMessage(null)}><X size={18}/></button></header>
+        <p className="group-forward-preview">{forwardingMessage.text.slice(0, 180)}</p>
+        <div className="group-forward-targets">
+          {groups.filter(group => group.id !== activeGroup.id && group.memberIds.includes(userId)).map(group => <button type="button" key={group.id} disabled={busy} onClick={() => void forwardGroupMessageTo(group)}>
+            <span className="group-list-avatar">{group.name.slice(0, 1).toUpperCase()}</span><span><strong>{group.name}</strong><small>{group.memberIds.length} members</small></span><Forward size={16}/>
+          </button>)}
+          {groups.filter(group => group.id !== activeGroup.id && group.memberIds.includes(userId)).length === 0 && <p className="group-inline-notice">You do not have another group available for forwarding yet.</p>}
+        </div>
+      </section>}
       {reportMessageId && <form className="group-message-edit-sheet group-report-sheet" role="dialog" aria-modal="true" aria-label="Report group message" onSubmit={submitGroupMessageReport}>
         <header className="group-popup-header"><strong>Report message</strong><button type="button" className="icon-button" aria-label="Close report form" onClick={() => setReportMessageId('')}><X size={18}/></button></header>
         <p className="group-inline-notice">Choose the reason that best describes the problem. Group administrators can review this report.</p>
