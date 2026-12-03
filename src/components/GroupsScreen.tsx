@@ -34,6 +34,8 @@ type ChaterGroup = {
   inviteEnabled: boolean
 }
 
+type GroupReaction = { uid: string; emoji: string }
+
 type GroupMessage = {
   id: string
   senderId: string
@@ -189,12 +191,17 @@ export default function GroupsScreen({
   const [groups, setGroups] = useState<ChaterGroup[]>([])
   const [activeGroup, setActiveGroup] = useState<ChaterGroup | null>(null)
   const [messages, setMessages] = useState<GroupMessage[]>([])
+  const [groupTypingUsers, setGroupTypingUsers] = useState<string[]>([])
+  const [groupReadReceipts, setGroupReadReceipts] = useState<{ uid: string; lastReadMessageId: string }[]>([])
+  const [activeMessageReactions, setActiveMessageReactions] = useState<GroupReaction[]>([])
   const [members, setMembers] = useState<GroupMember[]>([])
   const [groupsBusy, setGroupsBusy] = useState(true)
   const [messageDraft, setMessageDraft] = useState('')
   const [replyingTo, setReplyingTo] = useState<GroupMessage | null>(null)
   const longPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
+  const lastGroupReceiptRef = useRef('')
+  const groupTypingTimerRef = useRef<number | null>(null)
   const [messageSearchOpen, setMessageSearchOpen] = useState(false)
   const [messageSearch, setMessageSearch] = useState('')
   const [announcementMode, setAnnouncementMode] = useState(false)
@@ -352,7 +359,7 @@ export default function GroupsScreen({
     )
     const stopMessages = onSnapshot(messagesQuery, snapshot => {
       if (!active) return
-      setMessages(snapshot.docs.map(item => {
+      const nextMessages = snapshot.docs.map(item => {
         const data = item.data() as Record<string, unknown>
         return {
           id: item.id,
@@ -364,7 +371,15 @@ export default function GroupsScreen({
           pinned: data.pinned === true,
           replyTo: data.replyTo && typeof data.replyTo === 'object' ? data.replyTo as GroupMessage['replyTo'] : undefined
         }
-      }).filter(message => message.senderId && message.text))
+      }).filter(message => message.senderId && message.text)
+      setMessages(nextMessages)
+      const latest = nextMessages[nextMessages.length - 1]
+      if (latest && latest.id !== lastGroupReceiptRef.current) {
+        lastGroupReceiptRef.current = latest.id
+        void setDoc(doc(db, 'groups', activeGroupId, 'readReceipts', userId), {
+          uid: userId, lastReadMessageId: latest.id, readAt: serverTimestamp()
+        }, { merge: true }).catch(() => undefined)
+      }
     }, () => {
       if (active) setNotice('Group messages could not be loaded. Check your connection and group permissions.')
     })
@@ -394,6 +409,80 @@ export default function GroupsScreen({
       stopMessages()
     }
   }, [activeGroupId, activeGroupMemberIds, displayName, userId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    lastGroupReceiptRef.current = ''
+    if (!db || !activeGroupId) {
+      setGroupTypingUsers([])
+      setGroupReadReceipts([])
+      return
+    }
+    const stopTyping = onSnapshot(collection(db, 'groups', activeGroupId, 'typing'), snapshot => {
+      const now = Date.now()
+      const names = snapshot.docs.flatMap(item => {
+        const data = item.data() as Record<string, unknown>
+        const updatedAt = data.updatedAt && typeof data.updatedAt === 'object' && 'toMillis' in data.updatedAt
+          ? Number((data.updatedAt as { toMillis: () => number }).toMillis())
+          : 0
+        if (item.id === userId || data.isTyping !== true || !updatedAt || now - updatedAt > 10000) return []
+        return [typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName : 'A member']
+      })
+      setGroupTypingUsers(names)
+    }, () => setGroupTypingUsers([]))
+    const stopReceipts = onSnapshot(collection(db, 'groups', activeGroupId, 'readReceipts'), snapshot => {
+      setGroupReadReceipts(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        return { uid: item.id, lastReadMessageId: typeof data.lastReadMessageId === 'string' ? data.lastReadMessageId : '' }
+      }))
+    }, () => setGroupReadReceipts([]))
+    return () => { stopTyping(); stopReceipts() }
+  }, [activeGroupId, userId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !activeGroupId || !selectedMessageId) { setActiveMessageReactions([]); return }
+    return onSnapshot(collection(db, 'groups', activeGroupId, 'messages', selectedMessageId, 'reactions'), snapshot => {
+      setActiveMessageReactions(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        return { uid: item.id, emoji: typeof data.emoji === 'string' ? data.emoji : '' }
+      }).filter(item => item.emoji))
+    }, () => setActiveMessageReactions([]))
+  }, [activeGroupId, selectedMessageId])
+
+  const setGroupTyping = (isTyping: boolean) => {
+    const db = firestoreDb
+    if (!db || !activeGroupId) return
+    void setDoc(doc(db, 'groups', activeGroupId, 'typing', userId), {
+      uid: userId,
+      displayName: displayName.trim().slice(0, 50) || 'Chater member',
+      isTyping,
+      updatedAt: serverTimestamp()
+    }, { merge: true }).catch(() => undefined)
+  }
+
+  const handleGroupDraftChange = (value: string) => {
+    setMessageDraft(value)
+    if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
+    setGroupTyping(Boolean(value.trim()))
+    if (value.trim()) {
+      groupTypingTimerRef.current = window.setTimeout(() => {
+        setGroupTyping(false)
+        groupTypingTimerRef.current = null
+      }, 1600)
+    }
+  }
+
+  useEffect(() => () => {
+    if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
+    const db = firestoreDb
+    if (db && activeGroupId) {
+      void setDoc(doc(db, 'groups', activeGroupId, 'typing', userId), {
+        uid: userId, displayName: displayName.trim().slice(0, 50) || 'Chater member',
+        isTyping: false, updatedAt: serverTimestamp()
+      }, { merge: true }).catch(() => undefined)
+    }
+  }, [activeGroupId, userId, displayName])
 
   useEffect(() => {
     const db = firestoreDb
@@ -783,6 +872,8 @@ export default function GroupsScreen({
         })
       })
       setMessageDraft('')
+      setGroupTyping(false)
+      if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
       setReplyingTo(null)
       setAnnouncementMode(false)
     } catch (error) {
@@ -1504,7 +1595,7 @@ export default function GroupsScreen({
       {activeGroup.onlyAdminsCanSend && !isAdmin && <p className="group-read-only-note">Only group administrators can send messages here.</p>}
       <form className="conversation-entry-composer live-conversation-composer group-message-composer" onSubmit={sendGroupMessage}>
         {replyingTo && <div className="group-reply-preview"><div><strong>Replying to {replyingTo.senderName}</strong><span>{replyingTo.text}</span></div><button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)}><X size={16}/></button></div>}
-        <textarea aria-label="Group message" rows={1} maxLength={4000} value={messageDraft} onChange={event => setMessageDraft(event.target.value)} placeholder="Message" disabled={busy || (activeGroup.onlyAdminsCanSend && !isAdmin)}/>
+        <textarea aria-label="Group message" rows={1} maxLength={4000} value={messageDraft} onChange={event => handleGroupDraftChange(event.target.value)} placeholder="Message" disabled={busy || (activeGroup.onlyAdminsCanSend && !isAdmin)}/>
         <div className="group-message-send-actions">{isAdmin && <label><input type="checkbox" checked={announcementMode} onChange={event => setAnnouncementMode(event.target.checked)}/>Announcement</label>}<button type="submit" aria-label="Send group message" disabled={busy || !messageDraft.trim() || (activeGroup.onlyAdminsCanSend && !isAdmin)}><Send size={19}/></button></div>
       </form>
     </section>, document.body)
