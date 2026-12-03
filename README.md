@@ -1,27 +1,30 @@
-# Chater
+# Chater from GOZIE
 
 **Connect. Converse. Share.**
 
-Chater is an email-first, username-discoverable messaging platform planned as an installable Progressive Web App.
-
-## Current milestone
-
-Task 1 establishes the React + TypeScript + Vite + Tailwind CSS v4 foundation, PWA manifest/service worker configuration, brand tokens and initial responsive application shell.
+Chater is an Android-friendly, installable Progressive Web App for private conversations, group chats, Moments and community discovery.
 
 ## Brand
 
-- Default theme: dark
-- Accent: Amber Gold `#F4A51C`
-- Supporting accent: Orange `#FF7629`
-- Splash: Chater logo and "from GOZIE" for 1.5 seconds
-- Navigation: Chats, Moments, Communities, Calls, You
+- Name: **Chater from GOZIE**
+- Default appearance: near-black
+- Default accent: Cyan `#00fdff8b`
+- Primary navigation: Chats, Moments, Groups, Calls, You
+- Slogan: **Connect. Converse. Share.**
 
-## Requirements
+## Current technology
 
-- Node.js 20.19+ or 22.12+
-- npm
+- React 19, TypeScript and Vite
+- Firebase Authentication and Cloud Firestore
+- Cloudflare R2 media storage behind an authenticated Worker
+- GitHub Pages for the web application
+- Vitest and Testing Library for automated checks
 
-## Local development
+The application is built for mobile-first use and supports larger tablet and desktop layouts.
+
+## Development
+
+Requirements: Node.js 20.19+ or 22.12+, and npm.
 
 ```bash
 npm install
@@ -36,14 +39,21 @@ npm test
 npm run build
 ```
 
-## Environment
+## Implemented foundation and features
 
-Copy `.env.example` to `.env.local` when Firebase integration is introduced. Never commit private service-account keys or secrets.
+The current development branch contains the responsive app shell, five navigation areas, splash experience, theme and accent customization, account registration and sign-in flows, profile management, username discovery, QR discovery, consent-based contact selection, blocking and reporting, direct text conversations with message requests, group creation and administration, group invitations, group chat, Moments, and R2-backed profile/Moment/wallpaper media.
 
-## Architecture
+Implementation status is tracked in the Chater development roadmap. A visible screen or menu item is not considered complete unless its underlying action and server-side authorization work.
 
-See [docs/architecture.md](docs/architecture.md).
+## Important limitations
 
-## Status
+- Direct and group messages are not end-to-end encrypted.
+- Voice/video calling, push notifications, attachments in conversations, view-once media, and full offline message synchronization are not yet complete.
+- Firestore Security Rules must be validated and published separately from the GitHub Pages frontend deployment.
+- The Cloudflare R2 migration and group work remain on the `cloudflare-r2-storage` development branch until the release gates are passed.
 
-The initial shell is a frontend foundation only. Authentication, live messaging, Moments, communities, calls, encryption and uploads are future implementation tasks and are not represented as operational yet.
+## Deployment
+
+The GitHub Pages deployment workflow publishes the `main` branch. Development changes are tested separately and must not be merged into `main` until the release checks and manual verification are complete.
+
+Never commit Firebase service-account credentials, Cloudflare API tokens, R2 access keys, or private signing keys.

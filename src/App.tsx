@@ -299,6 +299,11 @@ export default function App() {
     const nextWallpaperImage = isChaterMediaUrl(saved.wallpaperImageUrl)
       ? saved.wallpaperImageUrl
       : readSavedWallpaperImage(uid)
+    const nextAccent = typeof saved.accent === 'string' && isValidHexAccent(saved.accent)
+      ? saved.accent.toLowerCase()
+      : readSavedAccent(uid)
+    setAccent(nextAccent)
+    setCustomHex(nextAccent)
     setTheme(nextTheme)
     setWallpaper(nextWallpaper)
     setBubbleStyle(nextBubbleStyle)
@@ -364,14 +369,14 @@ export default function App() {
     setAppearanceNotice('Saving appearance to your account…')
     void setDoc(doc(firestoreDb, 'users', authUser.uid), {
       uid: authUser.uid,
-      preferences: { theme, wallpaper, wallpaperImageUrl, bubbleStyle },
+      preferences: { theme, wallpaper, wallpaperImageUrl, bubbleStyle, accent },
       updatedAt: serverTimestamp()
     }, { merge: true }).then(() => {
       if (appearanceSaveVersion.current === saveVersion) setAppearanceNotice('Appearance saved to your account.')
     }).catch(() => {
       if (appearanceSaveVersion.current === saveVersion) setAppearanceNotice('These appearance changes are active here, but could not sync to your account. Check Firestore rules and connection.')
     })
-  }, [authUser?.uid, preferencesReady, theme, wallpaper, wallpaperImageUrl, bubbleStyle])
+  }, [authUser?.uid, preferencesReady, theme, wallpaper, wallpaperImageUrl, bubbleStyle, accent])
   useEffect(() => { const timer = window.setTimeout(() => setShowSplash(false), 600); return () => window.clearTimeout(timer) }, [])
   useEffect(() => {
     if (!firebaseAuth) return

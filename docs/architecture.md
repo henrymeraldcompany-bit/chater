@@ -1,21 +1,21 @@
-# Chater architecture — foundation
+# Chater architecture
 
 ## Application layers
 
 - **Presentation:** React components and responsive mobile-first styles.
-- **Feature modules:** accounts, usernames, messaging, attachments, Moments, communities, calls, privacy and settings.
+- **Feature modules:** accounts, usernames, messaging, attachments, Moments, groups, calls, privacy and settings.
 - **Services:** typed interfaces for Firebase and future realtime/calling providers.
 - **PWA runtime:** web app manifest, installability metadata, service worker and conservative static-asset caching.
 
-## Planned Firebase integration
+## Connected Firebase and media services
 
 - Firebase Authentication for email/password and email verification.
 - Cloud Firestore for user profiles, username registry, conversations and metadata.
-- Cloud Functions for trusted username reservation, account operations and privileged workflows.
-- Cloud Storage for media and documents with resumable transfers.
+- Trusted backend functions or Workers for rate limits, account operations, abuse prevention and privileged workflows.
+- Cloudflare R2 for user media, accessed through a Firebase-authenticated Worker. Conversation attachments are not implemented yet.
 - Firebase Cloud Messaging for push notifications.
 
-No Firebase project credentials are included in this repository yet.
+Firebase client configuration is included in the frontend. Admin SDK credentials and private service tokens are not included.
 
 ## Security principles
 
@@ -36,14 +36,17 @@ Each major feature should be implemented behind typed service interfaces and tes
 
 ## Direct one-to-one messaging (Tasks 48–49)
 
-Chater uses one deterministic Firestore conversation document per pair of user IDs. Both participants share the same realtime message thread. A signed-in member can start the conversation from any public profile; there is no message-request, accept, or reject state. Either participant may reply whenever they choose.
+A new direct conversation begins with a private message request. The sender's complete first message is held in private request documents while the recipient decides. Accepting or declining updates both copies atomically. Acceptance also creates the shared conversation and writes the original first message in the same transaction.
 
-- Conversation metadata is stored at `conversations/{conversationId}`.
-- Text messages are stored at `conversations/{conversationId}/messages/{messageId}`.
+- Incoming requests: `users/{recipientUid}/messageRequests/{senderUid}`.
+- Outgoing request status: `users/{senderUid}/sentMessageRequests/{recipientUid}`.
+- Conversation metadata: `conversations/{conversationId}`.
+- Text messages: `conversations/{conversationId}/messages/{messageId}`.
 - The conversation ID is derived from the two sorted, URL-encoded Firebase user IDs.
 - Message text is limited to 4,000 characters.
 - Conversation and message reads are restricted to the two participants.
-- Messages are realtime Firestore updates; no private content is copied to a public profile.
+- Firestore Rules require a matching accepted request pair before a new conversation and its first message can be created.
+- Existing conversations remain usable; message requests apply when two accounts have not yet started a conversation.
 
 ## Blocking (Task 50)
 
@@ -65,7 +68,7 @@ Each direct chat includes a top-right options menu for viewing the other member'
 
 ## Account appearance preferences and chat wallpapers
 
-General appearance settings are stored on the signed-in member's Firestore profile in `users/{uid}.preferences` and are cached locally under keys scoped to that UID. This keeps each account's general Dark/Light/System theme, wallpaper choice, optional general wallpaper image URL, and message-bubble style separate on a shared phone.
+General appearance settings are stored on the signed-in member's Firestore profile in `users/{uid}.preferences` and are cached locally under keys scoped to that UID. This keeps each account's accent colour, general Dark/Light/System theme, wallpaper choice, optional general wallpaper image URL, and message-bubble style separate on a shared phone.
 
 - The general wallpaper is inherited by direct conversations using the Default chat theme.
 - A personal conversation can override the general wallpaper with one of the built-in themes or its own uploaded image.
