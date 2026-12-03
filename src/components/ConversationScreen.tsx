@@ -66,9 +66,9 @@ function readChatThemeImage(userId: string, conversationId: string): string {
   }
 }
 
-function readMutedPreference(conversationId: string): boolean {
+function readMutedPreference(userId: string, conversationId: string): boolean {
   try {
-    return window.localStorage.getItem('chater:chat-muted:' + conversationId) === 'true'
+    return window.localStorage.getItem('chater:chat-muted:' + userId + ':' + conversationId) === 'true'
   } catch {
     return false
   }
@@ -122,12 +122,17 @@ export default function ConversationScreen({
   const [chatTheme, setChatTheme] = useState<ChatTheme>(() => readChatTheme(currentUserId, createConversationId(currentUserId, target.uid)))
   const [chatThemeImageUrl, setChatThemeImageUrl] = useState(() => readChatThemeImage(currentUserId, createConversationId(currentUserId, target.uid)))
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
-  const [muted, setMuted] = useState(() => readMutedPreference(createConversationId(currentUserId, target.uid)))
+  const [muted, setMuted] = useState(() => readMutedPreference(currentUserId, createConversationId(currentUserId, target.uid)))
+  const [archived, setArchived] = useState(false)
+  const [otherTyping, setOtherTyping] = useState(false)
+  const [otherLastReadMessageId, setOtherLastReadMessageId] = useState('')
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
   const messageEndRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const chatWallpaperInputRef = useRef<HTMLInputElement | null>(null)
   const messagePressTimerRef = useRef<number | null>(null)
+  const otherTypingTimerRef = useRef<number | null>(null)
+  const lastReadReceiptMessageRef = useRef('')
   const conversationId = createConversationId(currentUserId, target.uid)
   const messageIdsKey = messages.map(message => message.id).join('|')
 
@@ -136,10 +141,23 @@ export default function ConversationScreen({
     const theme = readChatTheme(currentUserId, conversationId)
     setChatTheme(theme)
     setChatThemeImageUrl(image)
-    setMuted(readMutedPreference(conversationId))
+    setMuted(readMutedPreference(currentUserId, conversationId))
+    setArchived(false)
     setClearBefore(readChatClearBefore(conversationId))
+    lastReadReceiptMessageRef.current = ''
     if (!firestoreDb) return
     let active = true
+    void getDoc(doc(firestoreDb, 'users', currentUserId, 'conversationStates', conversationId)).then(snapshot => {
+      if (!active || !snapshot.exists()) return
+      const savedState = snapshot.data() as Record<string, unknown>
+      setMuted(savedState.muted === true)
+      setArchived(savedState.archived === true)
+      try {
+        window.localStorage.setItem('chater:chat-muted:' + currentUserId + ':' + conversationId, String(savedState.muted === true))
+      } catch { /* Firestore remains the source of truth. */ }
+    }).catch(() => {
+      // Keep the device-scoped cached state if the account preference cannot load.
+    })
     void getDoc(doc(firestoreDb, 'users', currentUserId, 'chatPreferences', conversationId)).then(snapshot => {
       if (!active || !snapshot.exists()) return
       const saved = snapshot.data() as Record<string, unknown>
@@ -288,6 +306,67 @@ export default function ConversationScreen({
       setMessageNotice('This conversation could not be loaded. Publish Chater’s latest Firestore rules and try again.')
     })
   }, [conversationId])
+
+  const hasActiveConversation = messages.length > 0 || messageRequestStatus === 'accepted'
+
+  useEffect(() => {
+    if (!firestoreDb || !hasActiveConversation || !messages.length || messageRequestStatus === 'pending' || messageRequestStatus === 'rejected') return
+    const latestMessage = messages[messages.length - 1]
+    if (!latestMessage || lastReadReceiptMessageRef.current === latestMessage.id) return
+    lastReadReceiptMessageRef.current = latestMessage.id
+    void setDoc(doc(firestoreDb, 'conversations', conversationId, 'readReceipts', currentUserId), {
+      uid: currentUserId,
+      lastReadMessageId: latestMessage.id,
+      readAt: serverTimestamp()
+    }, { merge: true }).catch(() => {
+      lastReadReceiptMessageRef.current = ''
+    })
+  }, [conversationId, currentUserId, hasActiveConversation, messageRequestStatus, messages])
+
+  useEffect(() => {
+    if (!firestoreDb || !hasActiveConversation || messageRequestStatus === 'pending' || messageRequestStatus === 'rejected') {
+      setOtherLastReadMessageId('')
+      setOtherTyping(false)
+      return
+    }
+    const receiptRef = doc(firestoreDb, 'conversations', conversationId, 'readReceipts', target.uid)
+    const typingRef = doc(firestoreDb, 'conversations', conversationId, 'typing', target.uid)
+    const unsubscribeReceipt = onSnapshot(receiptRef, snapshot => {
+      const data = snapshot.exists() ? snapshot.data() as Record<string, unknown> : {}
+      setOtherLastReadMessageId(typeof data.lastReadMessageId === 'string' ? data.lastReadMessageId : '')
+    }, () => setOtherLastReadMessageId(''))
+    const unsubscribeTyping = onSnapshot(typingRef, snapshot => {
+      const data = snapshot.exists() ? snapshot.data() as Record<string, unknown> : {}
+      const updatedAt = timestampToMillis(data.updatedAt)
+      const isFresh = updatedAt > 0 && Date.now() - updatedAt < 8000
+      setOtherTyping(data.isTyping === true && isFresh)
+      if (otherTypingTimerRef.current !== null) window.clearTimeout(otherTypingTimerRef.current)
+      if (data.isTyping === true && isFresh) {
+        otherTypingTimerRef.current = window.setTimeout(() => setOtherTyping(false), Math.max(100, 8000 - (Date.now() - updatedAt)))
+      }
+    }, () => setOtherTyping(false))
+    return () => {
+      unsubscribeReceipt()
+      unsubscribeTyping()
+      if (otherTypingTimerRef.current !== null) window.clearTimeout(otherTypingTimerRef.current)
+    }
+  }, [conversationId, hasActiveConversation, messageRequestStatus, target.uid])
+
+  useEffect(() => {
+    if (!firestoreDb) return
+    const typingRef = doc(firestoreDb, 'conversations', conversationId, 'typing', currentUserId)
+    const active = hasActiveConversation && !isBlocked &&
+      messageRequestStatus !== 'pending' && messageRequestStatus !== 'rejected' &&
+      messageDraft.trim().length > 0
+    if (!active) {
+      void setDoc(typingRef, { uid: currentUserId, isTyping: false, updatedAt: serverTimestamp() }, { merge: true }).catch(() => undefined)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void setDoc(typingRef, { uid: currentUserId, isTyping: true, updatedAt: serverTimestamp() }, { merge: true }).catch(() => undefined)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [conversationId, currentUserId, hasActiveConversation, isBlocked, messageDraft, messageRequestStatus])
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
@@ -715,18 +794,45 @@ export default function ConversationScreen({
     closeMenu()
   }
 
-  const handleMuteToggle = () => {
-    const nextMuted = !muted
-    setMuted(nextMuted)
-    try {
-      window.localStorage.setItem('chater:chat-muted:' + conversationId, String(nextMuted))
-    } catch {
-      // The local preference remains active in this view.
+  const saveConversationState = async (updates: { muted?: boolean; archived?: boolean }) => {
+    if (!firestoreDb) {
+      setMessageNotice('Your chat preference could not sync because Chater is offline.')
+      return false
     }
-    closeMenu()
-    setMessageNotice(nextMuted
-      ? 'Muted preference saved. Push notifications are not active in Chater yet.'
-      : 'Chat unmuted. Push notifications are not active in Chater yet.')
+    try {
+      await setDoc(doc(firestoreDb, 'users', currentUserId, 'conversationStates', conversationId), {
+        ...updates,
+        updatedAt: serverTimestamp()
+      }, { merge: true })
+      if (typeof updates.muted === 'boolean') {
+        setMuted(updates.muted)
+        try {
+          window.localStorage.setItem('chater:chat-muted:' + currentUserId + ':' + conversationId, String(updates.muted))
+        } catch { /* Firestore remains the source of truth. */ }
+      }
+      if (typeof updates.archived === 'boolean') setArchived(updates.archived)
+      return true
+    } catch {
+      setMessageNotice('Your chat preference could not sync to your Chater account. Check your connection and Firestore Rules.')
+      return false
+    }
+  }
+
+  const handleMuteToggle = async () => {
+    const nextMuted = !muted
+    if (await saveConversationState({ muted: nextMuted })) {
+      closeMenu()
+      setMessageNotice(nextMuted ? 'This conversation is muted on your Chater account.' : 'This conversation is unmuted on your Chater account.')
+    }
+  }
+
+  const handleArchiveToggle = async () => {
+    const nextArchived = !archived
+    if (await saveConversationState({ archived: nextArchived })) {
+      closeMenu()
+      setMessageNotice(nextArchived ? 'Conversation archived.' : 'Conversation restored to Chats.')
+      if (nextArchived) onClose()
+    }
   }
 
   const visibleMessages = messages.filter(message => timestampToMillis(message.createdAt) > clearBefore)
@@ -761,7 +867,8 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { setSearchOpen(true); setMessageSearch(''); closeMenu() }}><Search size={18}/>Search</button>
             <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>Report</button>
             <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {isBlocked ? 'Unblock' : 'Block'}</button>
-            <button type="button" role="menuitem" onClick={handleMuteToggle}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
+            <button type="button" role="menuitem" onClick={() => void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
+            <button type="button" role="menuitem" onClick={() => void handleArchiveToggle()}><FolderOpen size={18}/>{archived ? 'Unarchive chat' : 'Archive chat'}</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>Chat theme</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>More <ChevronRight className="conversation-menu-chevron" size={17}/></button>
           </>}
@@ -864,6 +971,10 @@ export default function ConversationScreen({
       {filteredMessages.map(message => {
         const sent = message.senderId === currentUserId
         const reactions = messageReactions[message.id] || []
+        const otherReadIndex = messages.findIndex(item => item.id === otherLastReadMessageId)
+        const lastReadOwnMessageId = otherReadIndex >= 0
+          ? messages.slice(0, otherReadIndex + 1).filter(item => item.senderId === currentUserId).at(-1)?.id
+          : ''
         const reactionEmojis = [...new Set(reactions.map(item => item.emoji))]
         return <article
           key={message.id}
@@ -879,6 +990,7 @@ export default function ConversationScreen({
           <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
           <div className="conversation-message-meta">
             {message.editedAt && <small>Edited</small>}
+            {message.id === lastReadOwnMessageId && <small className="conversation-read-receipt">Read</small>}
             <time>{formatMessageTime(message.createdAt)}</time>
           </div>
           {reactionEmojis.length > 0 && <div className="conversation-message-reactions">
@@ -890,6 +1002,7 @@ export default function ConversationScreen({
           </div>}
         </article>
       })}
+      {otherTyping && <p className="conversation-typing-indicator" role="status">{target.displayName} is typing…</p>}
       {selectedMessageId && (() => {
         const selected = visibleMessages.find(message => message.id === selectedMessageId)
         if (!selected) return null
