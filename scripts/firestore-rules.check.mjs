@@ -169,6 +169,26 @@ try {
   }))
   pass.push('Moment replies are member-authored, cannot be tampered with and are unavailable to the Moment owner')
 
+  // Moment replies use the normal private message-request gate when no chat exists.
+  const momentReplyContext = {
+    momentId: 'moment-one', ownerUid: 'alice', mediaType: 'image', caption: 'A test Moment'
+  }
+  const momentReplyRequest = {
+    senderUid: 'bob', recipientUid: 'alice', conversationId: 'alice__bob',
+    previewText: 'Nice photo!', messageText: 'Nice photo!', momentReply: momentReplyContext,
+    status: 'pending', createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  }
+  const momentReplyBatch = writeBatch(bobDb)
+  momentReplyBatch.set(doc(bobDb, 'users', 'alice', 'messageRequests', 'bob'), momentReplyRequest)
+  momentReplyBatch.set(doc(bobDb, 'users', 'bob', 'sentMessageRequests', 'alice'), momentReplyRequest)
+  await assertSucceeds(momentReplyBatch.commit())
+  const invalidMomentReply = { ...momentReplyRequest, senderUid: 'charlie', momentReply: { ...momentReplyContext, ownerUid: 'charlie' } }
+  const invalidMomentReplyBatch = writeBatch(charlieDb)
+  invalidMomentReplyBatch.set(doc(charlieDb, 'users', 'alice', 'messageRequests', 'charlie'), invalidMomentReply)
+  invalidMomentReplyBatch.set(doc(charlieDb, 'users', 'charlie', 'sentMessageRequests', 'alice'), invalidMomentReply)
+  await assertFails(invalidMomentReplyBatch.commit())
+  pass.push('Moment replies enter private message requests only when they reference an active Moment owned by the recipient')
+
   // A sender can create paired private request documents, but cannot read the
   // recipient's inbox copy. The recipient may read both sides of the request.
   const requestText = 'Hello Bob, can we talk?'
@@ -230,6 +250,14 @@ try {
       text: requestText,
       createdAt: now
     })
+  }))
+  await assertSucceeds(setDoc(doc(bobDb, 'conversations', 'alice__bob', 'messages', 'moment-reply'), {
+    senderId: 'bob', recipientId: 'alice', text: 'Nice photo!', createdAt: serverTimestamp(),
+    momentReply: momentReplyContext
+  }))
+  await assertFails(setDoc(doc(bobDb, 'conversations', 'alice__bob', 'messages', 'invalid-moment-reply'), {
+    senderId: 'bob', recipientId: 'alice', text: 'Wrong Moment owner', createdAt: serverTimestamp(),
+    momentReply: { ...momentReplyContext, ownerUid: 'charlie' }
   }))
   await assertSucceeds(getDoc(doc(aliceDb, 'conversations', 'alice__bob')))
   await assertSucceeds(getDoc(doc(bobDb, 'conversations', 'alice__bob')))

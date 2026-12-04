@@ -10,8 +10,3 @@ export function filterActiveMoments<T extends { expiresAt: number }>(
 ): T[] {
   return moments.filter(moment => isMomentActive(moment.expiresAt, now))
 }
-
-/** Only accounts other than the Moment owner may react or reply. */
-export function canEngageWithMoment(momentOwnerUid: string, actingUserId: string): boolean {
-  return Boolean(momentOwnerUid && actingUserId && momentOwnerUid !== actingUserId)
-}

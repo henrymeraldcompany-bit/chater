@@ -6,7 +6,7 @@ import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
-import type { ChatUser } from './lib/chat'
+import { createConversationId, type ChatUser, type MomentReplyContext } from './lib/chat'
 import { CHATER_MEDIA_BASE_URL, deleteChaterMedia, isChaterMediaUrl, uploadChaterMedia } from './lib/media'
 import { canEngageWithMoment, filterActiveMoments, isMomentActive, MOMENT_LIFETIME_MS } from './lib/moments'
 
@@ -569,6 +569,118 @@ export default function App() {
     await deleteChaterMedia(authUser, moment.mediaUrl)
     await deleteDoc(doc(firestoreDb, 'moments', moment.id))
     setMoments(current => current.filter(item => item.id !== moment.id))
+  }
+
+  const handleMomentReply = async (moment: MomentEntry, text: string, replyDisplayName: string): Promise<'sent' | 'requested'> => {
+    const db = firestoreDb
+    const senderUid = authUser?.uid
+    const normalizedText = text.trim()
+    if (!db || !senderUid) throw new Error('Sign in to reply to a Moment.')
+    if (!canEngageWithMoment(moment.uid, senderUid)) throw new Error('You cannot reply to your own Moment.')
+    if (!normalizedText || normalizedText.length > 300) throw new Error('Moment replies must be between 1 and 300 characters.')
+
+    const conversationId = createConversationId(senderUid, moment.uid)
+    const momentRef = doc(db, 'moments', moment.id)
+    const conversationRef = doc(db, 'conversations', conversationId)
+    const incomingRequestRef = doc(db, 'users', senderUid, 'messageRequests', moment.uid)
+    const outgoingRequestRef = doc(db, 'users', senderUid, 'sentMessageRequests', moment.uid)
+    const replyRef = doc(collection(db, 'moments', moment.id, 'replies'))
+    const messageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
+    const previewText = normalizedText.replace(/\s+/g, ' ').slice(0, 180)
+
+    return runTransaction(db, async transaction => {
+      const [momentSnapshot, conversationSnapshot, incomingRequestSnapshot, outgoingRequestSnapshot] = await Promise.all([
+        transaction.get(momentRef),
+        transaction.get(conversationRef),
+        transaction.get(incomingRequestRef),
+        transaction.get(outgoingRequestRef)
+      ])
+      if (!momentSnapshot.exists()) throw new Error('This Moment is no longer available.')
+      const momentData = momentSnapshot.data() as Record<string, unknown>
+      const expiresAt = typeof momentData.expiresAt === 'number' ? momentData.expiresAt : 0
+      if (momentData.uid !== moment.uid || expiresAt <= Date.now()) {
+        throw new Error('This Moment has expired or is no longer available.')
+      }
+
+      const context: MomentReplyContext = {
+        momentId: moment.id,
+        ownerUid: moment.uid,
+        mediaType: momentData.mediaType === 'video' || momentData.mediaType === 'audio' ? momentData.mediaType : 'image',
+        caption: typeof momentData.caption === 'string' ? momentData.caption.slice(0, 180) : ''
+      }
+      const now = serverTimestamp()
+      const momentReplyDocument = {
+        uid: senderUid,
+        displayName: replyDisplayName || authUser?.displayName || 'Chater member',
+        text: normalizedText,
+        createdAt: now
+      }
+      const chatMessage = {
+        senderId: senderUid,
+        recipientId: moment.uid,
+        text: normalizedText,
+        createdAt: now,
+        momentReply: context
+      }
+      const conversationUpdate = {
+        lastMessageText: previewText,
+        lastMessageSenderId: senderUid,
+        lastMessageAt: now,
+        updatedAt: now
+      }
+
+      if (conversationSnapshot.exists()) {
+        const participants = conversationSnapshot.data()?.participants
+        if (!Array.isArray(participants) || participants.length !== 2 ||
+          !participants.includes(senderUid) || !participants.includes(moment.uid)) {
+          throw new Error('This conversation is not available.')
+        }
+        transaction.update(conversationRef, conversationUpdate)
+        transaction.set(messageRef, chatMessage)
+        transaction.set(replyRef, momentReplyDocument)
+        return 'sent' as const
+      }
+
+      const existingRequestSnapshot = incomingRequestSnapshot.exists()
+        ? incomingRequestSnapshot
+        : outgoingRequestSnapshot
+      if (existingRequestSnapshot.exists()) {
+        const requestStatus = existingRequestSnapshot.data()?.status
+        if (requestStatus === 'pending') {
+          throw new Error('A message request is already waiting. Accept it in Chats before sending a Moment reply.')
+        }
+        if (requestStatus === 'rejected') {
+          throw new Error('This message request was declined, so a Moment reply cannot be sent in chat.')
+        }
+        if (requestStatus !== 'accepted') {
+          throw new Error('This conversation is not ready for messages yet.')
+        }
+        transaction.set(conversationRef, {
+          participants: [senderUid, moment.uid].sort(),
+          createdAt: now,
+          ...conversationUpdate
+        })
+        transaction.set(messageRef, chatMessage)
+        transaction.set(replyRef, momentReplyDocument)
+        return 'sent' as const
+      }
+
+      const requestData = {
+        senderUid,
+        recipientUid: moment.uid,
+        conversationId,
+        previewText,
+        messageText: normalizedText,
+        momentReply: context,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now
+      }
+      transaction.set(doc(db, 'users', moment.uid, 'messageRequests', senderUid), requestData)
+      transaction.set(doc(db, 'users', senderUid, 'sentMessageRequests', moment.uid), requestData)
+      transaction.set(replyRef, momentReplyDocument)
+      return 'requested' as const
+    })
   }
 
   const handleScheduleCall = (phone: string, at: string) => {
@@ -1752,7 +1864,7 @@ export default function App() {
         </form>
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} displayName={authUser?.displayName || authUser?.email || 'Chater member'} onDelete={handleDeleteMoment} onMute={muteMomentOwner} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} displayName={authUser?.displayName || authUser?.email || 'Chater member'} onDelete={handleDeleteMoment} onMute={muteMomentOwner} onSendReply={handleMomentReply} onClose={closeMomentViewer}/>}
   </main>
 }
 
@@ -1818,7 +1930,7 @@ function MomentsScreen({groups,userId,photoURL,displayName,mutedOwners,onUnmute,
   </div>
 }
 
-function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMute,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onMute:(uid:string,name:string)=>Promise<void>;onClose:()=>void}) {
+function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMute,onSendReply,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onMute:(uid:string,name:string)=>Promise<void>;onSendReply:(moment:MomentEntry,text:string,displayName:string)=>Promise<'sent'|'requested'>;onClose:()=>void}) {
   const [groupIndex,setGroupIndex] = useState(initialGroupIndex)
   const [momentIndex,setMomentIndex] = useState(0)
   const [progress,setProgress] = useState(0)
@@ -1831,6 +1943,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
   const [momentReplies,setMomentReplies] = useState<{id:string;uid:string;displayName:string;text:string;createdAt:number}[]>([])
   const [momentReplyDraft,setMomentReplyDraft] = useState('')
   const [momentReplyBusy,setMomentReplyBusy] = useState(false)
+  const [momentReplyNotice,setMomentReplyNotice] = useState('')
   const [momentReportOpen,setMomentReportOpen] = useState(false)
   const [momentReportReason,setMomentReportReason] = useState<'spam'|'harassment'|'inappropriate'|'other'>('spam')
   const [momentReportBusy,setMomentReportBusy] = useState(false)
@@ -1856,6 +1969,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
       setMomentReactions([])
       setMomentReplies([])
       setMomentReplyDraft('')
+      setMomentReplyNotice('')
       return
     }
     if (moment?.uid !== userId) {
@@ -1896,20 +2010,18 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
 
   const sendMomentReply = async (event: ReactFormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const db = firestoreDb
     const text = momentReplyDraft.trim()
-    if (!db || !moment || !userId || !canEngageWithMoment(moment.uid, userId) || !text || text.length > 300 || momentReplyBusy) return
+    if (!moment || !userId || !canEngageWithMoment(moment.uid, userId) || !text || text.length > 300 || momentReplyBusy) return
     setMomentReplyBusy(true)
+    setMomentReplyNotice('')
     try {
-      await addDoc(collection(db, 'moments', moment.id, 'replies'), {
-        uid: userId,
-        displayName: displayName || 'Chater member',
-        text,
-        createdAt: serverTimestamp()
-      })
+      const result = await onSendReply(moment, text, displayName || 'Chater member')
       setMomentReplyDraft('')
-    } catch {
-      setDeleteNotice('Your reply could not be sent. Check your connection and try again.')
+      setMomentReplyNotice(result === 'requested'
+        ? 'Sent as a message request. It will appear in chat after they accept.'
+        : 'Sent to their private chat.')
+    } catch (error) {
+      setMomentReplyNotice(error instanceof Error ? error.message : 'Your reply could not be sent. Check your connection and try again.')
     } finally {
       setMomentReplyBusy(false)
     }
@@ -2168,6 +2280,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
       </div>
       <section className="moment-story-replies" aria-label="Moment replies">
         {momentReplies.map(reply => <p key={reply.id}><strong>{reply.displayName}</strong><span>{reply.text}</span></p>)}
+        {momentReplyNotice && <p className="moment-reply-notice" role="status">{momentReplyNotice}</p>}
         {moment.uid !== userId && <form onSubmit={sendMomentReply}>
           <input aria-label="Reply to this Moment" value={momentReplyDraft} onChange={event => setMomentReplyDraft(event.target.value)} maxLength={300} placeholder="Reply to Moment…"/>
           <button type="submit" disabled={momentReplyBusy || !momentReplyDraft.trim()} aria-label="Send Moment reply">{momentReplyBusy ? '…' : 'Send'}</button>

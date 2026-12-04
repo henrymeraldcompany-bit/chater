@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Download,
+  ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, CirclePlay, Download,
   Flag, FolderOpen, Forward, ImagePlus, MessageCircle, MoreVertical, Palette, Pencil,
   Pin, Search, ShieldBan, ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
@@ -9,7 +9,7 @@ import {
   query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
+import { createConversationId, isMomentReplyContext, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'
 
 type ConversationScreenProps = {
@@ -141,6 +141,31 @@ export default function ConversationScreen({
   const lastReadReceiptMessageRef = useRef('')
   const conversationId = createConversationId(currentUserId, target.uid)
   const messageIdsKey = messages.map(message => message.id).join('|')
+
+  // Keep the fixed chat panel inside Android's visible viewport when the
+  // software keyboard opens. visualViewport changes even when 100dvh does not.
+  useEffect(() => {
+    const root = document.documentElement
+    const updateVisibleViewport = () => {
+      const viewport = window.visualViewport
+      const height = Math.max(240, Math.round(viewport?.height ?? window.innerHeight))
+      const offsetTop = Math.max(0, Math.round(viewport?.offsetTop ?? 0))
+      root.style.setProperty('--chater-visual-viewport-height', height + 'px')
+      root.style.setProperty('--chater-visual-viewport-top', offsetTop + 'px')
+    }
+    updateVisibleViewport()
+    const viewport = window.visualViewport
+    viewport?.addEventListener('resize', updateVisibleViewport)
+    viewport?.addEventListener('scroll', updateVisibleViewport)
+    window.addEventListener('resize', updateVisibleViewport)
+    return () => {
+      viewport?.removeEventListener('resize', updateVisibleViewport)
+      viewport?.removeEventListener('scroll', updateVisibleViewport)
+      window.removeEventListener('resize', updateVisibleViewport)
+      root.style.removeProperty('--chater-visual-viewport-height')
+      root.style.removeProperty('--chater-visual-viewport-top')
+    }
+  }, [])
 
   useEffect(() => {
     const image = readChatThemeImage(currentUserId, conversationId)
@@ -302,7 +327,8 @@ export default function ConversationScreen({
           deletedForEveryone: data.deletedForEveryone === true,
           pinned: data.pinned === true,
           ...(data.forwardedFrom && typeof data.forwardedFrom === 'object' ? { forwardedFrom: data.forwardedFrom as NonNullable<ChatMessage['forwardedFrom']> } : {}),
-          ...(data.replyTo && typeof data.replyTo === 'object' ? { replyTo: data.replyTo as NonNullable<ChatMessage['replyTo']> } : {})
+          ...(data.replyTo && typeof data.replyTo === 'object' ? { replyTo: data.replyTo as NonNullable<ChatMessage['replyTo']> } : {}),
+          ...(isMomentReplyContext(data.momentReply) ? { momentReply: data.momentReply } : {})
         }
       }).filter(message => message.senderId && message.recipientId && message.text)
       setMessages(nextMessages)
@@ -587,6 +613,9 @@ export default function ConversationScreen({
         }
         const incomingData = incomingSnapshot.data() as Record<string, unknown>
         if (incomingData.status !== 'pending') return
+        const momentReply = isMomentReplyContext(incomingData.momentReply)
+          ? { momentReply: incomingData.momentReply }
+          : {}
         const now = serverTimestamp()
         transaction.update(incomingRef, { status, updatedAt: now })
         transaction.update(outgoingRef, { status, updatedAt: now })
@@ -608,7 +637,8 @@ export default function ConversationScreen({
             senderId: target.uid,
             recipientId: currentUserId,
             text: initialText,
-            createdAt: now
+            createdAt: now,
+            ...momentReply
           })
         }
       })
@@ -1177,6 +1207,11 @@ export default function ConversationScreen({
         >
           {message.pinned && <small className="conversation-pinned-label"><Pin size={11}/> Pinned</small>}
           {message.forwardedFrom && <small className="conversation-forwarded-label"><Forward size={11}/> Forwarded</small>}
+          {message.momentReply && <small className="conversation-moment-reply-label"><CirclePlay size={12}/> Moment reply</small>}
+          {message.momentReply && <div className="conversation-moment-reply-context">
+            <strong>{message.momentReply.mediaType === 'video' ? 'Video Moment' : message.momentReply.mediaType === 'audio' ? 'Audio Moment' : 'Photo Moment'}</strong>
+            {message.momentReply.caption && <span>{message.momentReply.caption}</span>}
+          </div>}
           {message.replyTo && <div className="conversation-reply-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
           <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
           <div className="conversation-message-meta">

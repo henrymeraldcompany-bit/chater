@@ -21,17 +21,3 @@ describe('Chater Moment expiry', () => {
     expect(filterActiveMoments(moments, 20_000).map(moment => moment.id)).toEqual(['active'])
   })
 })
-
-describe('Moment engagement permissions', () => {
-  it('allows a different signed-in account to engage with a Moment', async () => {
-    const { canEngageWithMoment } = await import('./moments')
-    expect(canEngageWithMoment('alice', 'bob')).toBe(true)
-  })
-
-  it('rejects the Moment owner and missing account identifiers', async () => {
-    const { canEngageWithMoment } = await import('./moments')
-    expect(canEngageWithMoment('alice', 'alice')).toBe(false)
-    expect(canEngageWithMoment('alice', '')).toBe(false)
-    expect(canEngageWithMoment('', 'bob')).toBe(false)
-  })
-})

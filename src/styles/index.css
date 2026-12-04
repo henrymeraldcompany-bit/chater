@@ -1630,6 +1630,11 @@ body,.app-shell{background:var(--page);color:var(--text)}
   gap: 8px;
 }
 .live-conversation-screen {
+  inset: auto 0 auto 0;
+  top: var(--chater-visual-viewport-top, 0px);
+  height: var(--chater-visual-viewport-height, 100dvh);
+  max-height: var(--chater-visual-viewport-height, 100dvh);
+  min-height: 0;
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -3029,3 +3034,13 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-reaction-summary small{font-size:10px;color:#e7f2f5}
 .moment-reaction-empty,.moment-replies-empty{font-size:10px;color:rgba(255,255,255,.68)}
 @media(max-height:620px){.moment-story-bottom{max-height:48vh}.moment-story-media{min-height:110px}}
+
+/* Message composer stays attached to the visible screen area above the Android keyboard. */
+.live-conversation-composer{position:relative;z-index:4;flex-shrink:0;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.conversation-thread{min-height:0;overscroll-behavior-y:contain}
+.conversation-moment-reply-label{display:inline-flex;align-items:center;gap:5px;width:max-content;margin-bottom:2px;color:var(--accent);font-size:10px;font-weight:800;letter-spacing:.2px}
+.conversation-moment-reply-context{display:grid;gap:3px;max-width:100%;padding:7px 9px;border-left:2px solid var(--accent);border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--accent) 9%,var(--panel));color:var(--text-muted);font-size:10px}
+.conversation-moment-reply-context strong{color:var(--text-strong);font-size:10px}
+.conversation-moment-reply-context span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.moment-reply-notice{margin:0;padding:4px 7px;color:var(--accent);font-size:10px;line-height:1.4}
+@media(max-width:759px){.live-conversation-screen{width:100%;max-width:none}.live-conversation-composer{padding-bottom:max(10px,env(safe-area-inset-bottom))}}

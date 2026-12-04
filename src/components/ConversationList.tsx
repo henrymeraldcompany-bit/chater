@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { MessageCircle, Plus, VolumeX } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, where } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
+import { createConversationId, isMomentReplyContext, timestampToMillis, type ChatConversation, type ChatUser, type MomentReplyContext } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'
 
 type ConversationListProps = {
@@ -27,6 +27,7 @@ type IncomingMessageRequest = {
   user: ChatUser
   previewText: string
   messageText: string
+  momentReply?: MomentReplyContext
 }
 
 function formatConversationTime(value: unknown): string {
@@ -168,7 +169,8 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
               photoURL: isChaterMediaUrl(profile.photoURL) ? profile.photoURL : ''
             },
             previewText: typeof data.previewText === 'string' ? data.previewText : '',
-            messageText: typeof data.messageText === 'string' ? data.messageText : ''
+            messageText: typeof data.messageText === 'string' ? data.messageText : '',
+            ...(isMomentReplyContext(data.momentReply) ? { momentReply: data.momentReply } : {})
           } satisfies IncomingMessageRequest
         }))
         if (active) setIncomingRequests(requests.filter((item): item is IncomingMessageRequest => item !== null))
@@ -201,6 +203,9 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
         }
         const incomingData = incomingSnapshot.data() as Record<string, unknown>
         if (incomingData.status !== 'pending') return
+        const momentReply = isMomentReplyContext(incomingData.momentReply)
+          ? { momentReply: incomingData.momentReply }
+          : {}
         const now = serverTimestamp()
         transaction.update(incomingRef, { status, updatedAt: now })
         transaction.update(outgoingRef, { status, updatedAt: now })
@@ -220,7 +225,8 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
             senderId: request.senderUid,
             recipientId: userId,
             text: initialText,
-            createdAt: now
+            createdAt: now,
+            ...momentReply
           })
         }
       })
@@ -364,7 +370,7 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
       {incomingRequests.map(request => <article className="message-request-inbox-item" key={request.id}>
         <button type="button" className="message-request-person" onClick={() => onOpen(request.user)}>
           <ConversationAvatar user={request.user}/>
-          <span><strong>{request.user.displayName}</strong><small>{request.previewText || 'Wants to start a conversation'}</small></span>
+          <span><strong>{request.user.displayName}</strong><small>{request.momentReply ? 'Moment reply · ' : ''}{request.previewText || 'Wants to start a conversation'}</small></span>
         </button>
         <div className="message-request-inbox-actions">
           <button type="button" className="message-request-decline" onClick={() => void decideMessageRequest(request, 'rejected')}>Decline</button>

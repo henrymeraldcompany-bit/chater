@@ -51,6 +51,23 @@ service cloud.firestore {
         && getAfter(requestPath).data.previewText == previewText;
     }
 
+    function isValidMomentReplyContext(context, recipientUid) {
+      return context is map
+        && context.keys().hasOnly(['momentId', 'ownerUid', 'mediaType', 'caption'])
+        && context.keys().hasAll(['momentId', 'ownerUid', 'mediaType', 'caption'])
+        && context.momentId is string
+        && context.momentId.size() > 0
+        && context.ownerUid == recipientUid
+        && context.mediaType in ['image', 'video', 'audio']
+        && context.caption is string
+        && context.caption.size() <= 180
+        && exists(/databases/$(database)/documents/moments/$(context.momentId))
+        && get(/databases/$(database)/documents/moments/$(context.momentId)).data.uid == recipientUid
+        && get(/databases/$(database)/documents/moments/$(context.momentId)).data.mediaType == context.mediaType
+        && get(/databases/$(database)/documents/moments/$(context.momentId)).data.caption == context.caption
+        && get(/databases/$(database)/documents/moments/$(context.momentId)).data.expiresAt > request.time.toMillis();
+    }
+
     match /usernames/{username} {
       // Usernames are public identifiers; reads support availability checks.
       allow read: if true;
@@ -162,13 +179,14 @@ service cloud.firestore {
           && senderUid != userId
           && canMessage(senderUid, userId)
           && request.resource.data.keys().hasOnly([
-            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'momentReply', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.keys().hasAll([
             'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.senderUid == senderUid
           && request.resource.data.recipientUid == userId
+          && (!('momentReply' in request.resource.data) || isValidMomentReplyContext(request.resource.data.momentReply, userId))
           && request.resource.data.conversationId is string
           && request.resource.data.conversationId.size() <= 200
           && request.resource.data.previewText is string
@@ -201,13 +219,14 @@ service cloud.firestore {
           && recipientUid != userId
           && canMessage(userId, recipientUid)
           && request.resource.data.keys().hasOnly([
-            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
+            'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'momentReply', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.keys().hasAll([
             'senderUid', 'recipientUid', 'conversationId', 'previewText', 'messageText', 'status', 'createdAt', 'updatedAt'
           ])
           && request.resource.data.senderUid == userId
           && request.resource.data.recipientUid == recipientUid
+          && (!('momentReply' in request.resource.data) || isValidMomentReplyContext(request.resource.data.momentReply, recipientUid))
           && request.resource.data.conversationId is string
           && request.resource.data.conversationId.size() <= 200
           && request.resource.data.previewText is string
@@ -514,7 +533,7 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
         allow create: if signedIn()
-          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyTo', 'forwardedFrom'])
+          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyTo', 'forwardedFrom', 'momentReply'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId is string
           && request.resource.data.recipientId is string
@@ -534,6 +553,8 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000
+          && (!('momentReply' in request.resource.data)
+            || isValidMomentReplyContext(request.resource.data.momentReply, request.resource.data.recipientId))
           && (!('replyTo' in request.resource.data) || (
             request.resource.data.replyTo is map
             && request.resource.data.replyTo.keys().hasOnly(['messageId', 'senderId', 'senderName', 'text'])
