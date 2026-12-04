@@ -578,10 +578,15 @@ service cloud.firestore {
           && request.resource.data.recipientId in conversationAfterWrite().participants
           && conversationAfterWrite().participants.size() == 2
           && canMessage(request.resource.data.senderId, request.resource.data.recipientId)
-          && hasAcceptedMessageRequest(
-            conversationId,
-            conversationAfterWrite().participants[0],
-            conversationAfterWrite().participants[1]
+          && (
+            // Existing conversations created before message-request gating remain usable.
+            // New conversations still require a recipient-approved request.
+            exists(/databases/$(database)/documents/conversations/$(conversationId))
+            || hasAcceptedMessageRequest(
+              conversationId,
+              conversationAfterWrite().participants[0],
+              conversationAfterWrite().participants[1]
+            )
           );
 
         allow update: if signedIn()

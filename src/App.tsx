@@ -1930,6 +1930,17 @@ function MomentsScreen({groups,userId,photoURL,displayName,mutedOwners,onUnmute,
   </div>
 }
 
+function momentPermissionNotice(error: unknown, action: string): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code?: unknown }).code || '')
+    : ''
+  const message = error instanceof Error ? error.message : ''
+  if (code.endsWith('permission-denied') || /missing or insufficient permissions/i.test(message)) {
+    return `Firebase rejected ${action}. Publish the latest Firestore rules for Moment reactions and replies, then try again.`
+  }
+  return message || `Chater could not ${action}. Check your connection and try again.`
+}
+
 function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMute,onSendReply,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onMute:(uid:string,name:string)=>Promise<void>;onSendReply:(moment:MomentEntry,text:string,displayName:string)=>Promise<'sent'|'requested'>;onClose:()=>void}) {
   const [groupIndex,setGroupIndex] = useState(initialGroupIndex)
   const [momentIndex,setMomentIndex] = useState(0)
@@ -1949,6 +1960,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
   const [momentReportBusy,setMomentReportBusy] = useState(false)
   const [momentReportNotice,setMomentReportNotice] = useState('')
   const [reactionBusy,setReactionBusy] = useState(false)
+  const [momentReactionNotice,setMomentReactionNotice] = useState('')
   const touchStart = useRef<{x:number;y:number}|null>(null)
   const imageElapsedRef = useRef(0)
   const imageStartedAtRef = useRef<number|null>(null)
@@ -1970,8 +1982,10 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
       setMomentReplies([])
       setMomentReplyDraft('')
       setMomentReplyNotice('')
+      setMomentReactionNotice('')
       return
     }
+    setMomentReactionNotice('')
     if (moment?.uid !== userId) {
       void setDoc(doc(db, 'moments', currentMomentId, 'views', userId), {
         uid: userId,
@@ -1983,7 +1997,11 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
         const data = item.data()
         return typeof data.emoji === 'string' ? [{ uid: item.id, emoji: data.emoji }] : []
       }))
-    }, () => setMomentReactions([]))
+      setMomentReactionNotice('')
+    }, error => {
+      setMomentReactions([])
+      setMomentReactionNotice(momentPermissionNotice(error, 'load Moment reactions'))
+    })
     const stopReplies = onSnapshot(collection(db, 'moments', currentMomentId, 'replies'), snapshot => {
       const items = snapshot.docs.map(item => {
         const data = item.data()
@@ -2021,7 +2039,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
         ? 'Sent as a message request. It will appear in chat after they accept.'
         : 'Sent to their private chat.')
     } catch (error) {
-      setMomentReplyNotice(error instanceof Error ? error.message : 'Your reply could not be sent. Check your connection and try again.')
+      setMomentReplyNotice(momentPermissionNotice(error, 'send this Moment reply'))
     } finally {
       setMomentReplyBusy(false)
     }
@@ -2054,6 +2072,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
     const db = firestoreDb
     if (!db || !moment || !userId || !canEngageWithMoment(moment.uid, userId) || reactionBusy) return
     setReactionBusy(true)
+    setMomentReactionNotice('')
     try {
       const reactionRef = doc(db, 'moments', moment.id, 'reactions', userId)
       const current = momentReactions.find(item => item.uid === userId)
@@ -2062,8 +2081,8 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
       } else {
         await setDoc(reactionRef, { uid: userId, emoji, updatedAt: serverTimestamp() })
       }
-    } catch {
-      setDeleteNotice('Your reaction could not be saved. Check your connection and try again.')
+    } catch (error) {
+      setMomentReactionNotice(momentPermissionNotice(error, 'save your Moment reaction'))
     } finally {
       setReactionBusy(false)
     }
@@ -2261,23 +2280,27 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
         }}>{deleteBusy ? 'Deleting…' : 'Delete Moment'}</button>
       </div>
     </div>}
-    <div className="moment-story-bottom" aria-label="Moment engagement">
+    <div className="moment-story-bottom" aria-label="Moment engagement"
+      onTouchStart={event=>event.stopPropagation()} onTouchEnd={event=>event.stopPropagation()}
+      onFocusCapture={()=>setIsPaused(true)}
+      onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setIsPaused(false)}}>
       <div className="moment-story-engagement">
         {moment.uid !== userId ? <div className="moment-reaction-picker" role="group" aria-label="React to Moment">
           {['❤️','😂','😮','👏','🙏'].map(emoji => {
-            const count = momentReactions.filter(item => item.emoji === emoji && item.uid !== userId).length
+            const count = momentReactions.filter(item => item.emoji === emoji).length
             const selected = momentReactions.some(item => item.uid === userId && item.emoji === emoji)
             return <button type="button" key={emoji} className={selected ? 'selected' : ''} aria-pressed={selected} disabled={reactionBusy} onClick={() => void toggleMomentReaction(emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
           })}
         </div> : <div className="moment-reaction-summary" aria-label="Reactions from other users">
           {['❤️','😂','😮','👏','🙏'].map(emoji => {
-            const count = momentReactions.filter(item => item.emoji === emoji && item.uid !== userId).length
+            const count = momentReactions.filter(item => item.emoji === emoji).length
             return count > 0 ? <span key={emoji}>{emoji}<small>{count}</small></span> : null
           })}
           {momentReactions.every(item => item.uid === userId) && <span className="moment-reaction-empty">No reactions yet</span>}
         </div>}
         {moment.uid === userId && <span className="moment-view-count" aria-label={momentViewCount + ' Moment views'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>{momentViewCount} views</span>}
       </div>
+      {momentReactionNotice && <p className="moment-reaction-notice" role="alert">{momentReactionNotice}</p>}
       <section className="moment-story-replies" aria-label="Moment replies">
         {momentReplies.map(reply => <p key={reply.id}><strong>{reply.displayName}</strong><span>{reply.text}</span></p>)}
         {momentReplyNotice && <p className="moment-reply-notice" role="status">{momentReplyNotice}</p>}

@@ -138,3 +138,5 @@ Legend:
 ## Release and deployment note
 
 All changes from this task are on the separate `chater-roadmap-101-200` branch and in draft PR #3. They have not been merged into the live branch or deployed to the public site. The updated Firestore rules must be reviewed and published to Firebase when the development changes are approved. Do not consider a passing development build equivalent to a production release.
+
+**Moment runtime dependency (verified 2026-12-04):** the current `main` branch Firestore rules do not yet contain the Moment `/reactions` and `/replies` permissions or Moment-reply request validation. A preview frontend connected to that Firebase project will receive `permission-denied` for those writes until the reviewed rules from this branch are published to the Firebase project. Emulator tests on this branch do not update the live Firebase project.

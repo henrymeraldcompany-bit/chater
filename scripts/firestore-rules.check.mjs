@@ -153,7 +153,12 @@ try {
   await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'reactions', 'alice'), {
     uid: 'alice', emoji: '❤️', updatedAt: serverTimestamp()
   }))
-  pass.push('Moment reactions are live, validated, user-owned and unavailable to the Moment owner')
+  await assertSucceeds(setDoc(bobMomentReaction, { uid: 'bob', emoji: '😂', updatedAt: serverTimestamp() }))
+  const changedMomentReaction = await getDoc(bobMomentReaction)
+  check(changedMomentReaction.data()?.emoji === '😂', 'The reaction owner should be able to change their reaction.')
+  await assertFails(deleteDoc(doc(aliceDb, 'moments', 'moment-one', 'reactions', 'bob')))
+  await assertSucceeds(deleteDoc(bobMomentReaction))
+  pass.push('Moment reactions are live, changeable and removable only by their author')
 
   const bobMomentReply = doc(bobDb, 'moments', 'moment-one', 'replies', 'reply-one')
   await assertSucceeds(setDoc(bobMomentReply, {
@@ -174,20 +179,34 @@ try {
     momentId: 'moment-one', ownerUid: 'alice', mediaType: 'image', caption: 'A test Moment'
   }
   const momentReplyRequest = {
-    senderUid: 'bob', recipientUid: 'alice', conversationId: 'alice__bob',
+    senderUid: 'charlie', recipientUid: 'alice', conversationId: 'alice__charlie',
     previewText: 'Nice photo!', messageText: 'Nice photo!', momentReply: momentReplyContext,
     status: 'pending', createdAt: serverTimestamp(), updatedAt: serverTimestamp()
   }
-  const momentReplyBatch = writeBatch(bobDb)
-  momentReplyBatch.set(doc(bobDb, 'users', 'alice', 'messageRequests', 'bob'), momentReplyRequest)
-  momentReplyBatch.set(doc(bobDb, 'users', 'bob', 'sentMessageRequests', 'alice'), momentReplyRequest)
-  await assertSucceeds(momentReplyBatch.commit())
-  const invalidMomentReply = { ...momentReplyRequest, senderUid: 'charlie', momentReply: { ...momentReplyContext, ownerUid: 'charlie' } }
-  const invalidMomentReplyBatch = writeBatch(charlieDb)
-  invalidMomentReplyBatch.set(doc(charlieDb, 'users', 'alice', 'messageRequests', 'charlie'), invalidMomentReply)
-  invalidMomentReplyBatch.set(doc(charlieDb, 'users', 'charlie', 'sentMessageRequests', 'alice'), invalidMomentReply)
+  await assertSucceeds(runTransaction(charlieDb, async transaction => {
+    const momentRef = doc(charlieDb, 'moments', 'moment-one')
+    const conversationRef = doc(charlieDb, 'conversations', 'alice__charlie')
+    const incomingRequestRef = doc(charlieDb, 'users', 'charlie', 'messageRequests', 'alice')
+    const outgoingRequestRef = doc(charlieDb, 'users', 'charlie', 'sentMessageRequests', 'alice')
+    const [momentSnapshot, conversationSnapshot, incomingRequestSnapshot, outgoingRequestSnapshot] = await Promise.all([
+      transaction.get(momentRef), transaction.get(conversationRef),
+      transaction.get(incomingRequestRef), transaction.get(outgoingRequestRef)
+    ])
+    check(momentSnapshot.exists(), 'The Moment reply transaction should read the active Moment.')
+    check(!conversationSnapshot.exists(), 'A first-time Moment reply should not create a conversation before acceptance.')
+    check(!incomingRequestSnapshot.exists() && !outgoingRequestSnapshot.exists(), 'A first-time Moment reply should start without an existing request.')
+    transaction.set(doc(charlieDb, 'users', 'alice', 'messageRequests', 'charlie'), momentReplyRequest)
+    transaction.set(doc(charlieDb, 'users', 'charlie', 'sentMessageRequests', 'alice'), momentReplyRequest)
+    transaction.set(doc(collection(charlieDb, 'moments', 'moment-one', 'replies')), {
+      uid: 'charlie', displayName: 'Charlie', text: 'Nice photo!', createdAt: serverTimestamp()
+    })
+  }))
+  const invalidMomentReply = { ...momentReplyRequest, senderUid: 'bob', conversationId: 'alice__bob', momentReply: { ...momentReplyContext, ownerUid: 'bob' } }
+  const invalidMomentReplyBatch = writeBatch(bobDb)
+  invalidMomentReplyBatch.set(doc(bobDb, 'users', 'alice', 'messageRequests', 'bob'), invalidMomentReply)
+  invalidMomentReplyBatch.set(doc(bobDb, 'users', 'bob', 'sentMessageRequests', 'alice'), invalidMomentReply)
   await assertFails(invalidMomentReplyBatch.commit())
-  pass.push('Moment replies enter private message requests only when they reference an active Moment owned by the recipient')
+  pass.push('The complete first-time Moment reply transaction creates the private request and Moment reply together')
 
   // A sender can create paired private request documents, but cannot read the
   // recipient's inbox copy. The recipient may read both sides of the request.
@@ -263,6 +282,24 @@ try {
   await assertSucceeds(getDoc(doc(bobDb, 'conversations', 'alice__bob')))
   await assertFails(getDoc(doc(charlieDb, 'conversations', 'alice__bob')))
   pass.push('acceptance creates the conversation and preserves the original message')
+
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore()
+    const legacyTime = new Date('2025-01-01T00:00:00.000Z')
+    await setDoc(doc(db, 'conversations', 'legacy-alice-bob'), {
+      participants: ['alice', 'bob'],
+      createdAt: legacyTime,
+      updatedAt: legacyTime,
+      lastMessageText: 'An older conversation',
+      lastMessageSenderId: 'alice',
+      lastMessageAt: legacyTime
+    })
+  })
+  await assertSucceeds(setDoc(doc(bobDb, 'conversations', 'legacy-alice-bob', 'messages', 'legacy-moment-reply'), {
+    senderId: 'bob', recipientId: 'alice', text: 'Reply in an older chat',
+    createdAt: serverTimestamp(), momentReply: momentReplyContext
+  }))
+  pass.push('older participant conversations can continue messaging without bypassing first-contact requests')
 
   // A third account cannot bypass the first-contact request requirement.
   await assertFails(runTransaction(charlieDb, async transaction => {

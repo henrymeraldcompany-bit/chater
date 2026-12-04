@@ -3033,6 +3033,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-reaction-summary>span{display:inline-flex;align-items:center;gap:4px}
 .moment-reaction-summary small{font-size:10px;color:#e7f2f5}
 .moment-reaction-empty,.moment-replies-empty{font-size:10px;color:rgba(255,255,255,.68)}
+.moment-reaction-notice{width:min(620px,calc(100% - 24px));margin:2px auto 5px;padding:7px 9px;border:1px solid rgba(255,190,120,.28);border-radius:9px;background:rgba(75,38,15,.35);color:#ffd5ad;font-size:10px;line-height:1.4}
 @media(max-height:620px){.moment-story-bottom{max-height:48vh}.moment-story-media{min-height:110px}}
 
 /* Message composer stays attached to the visible screen area above the Android keyboard. */
