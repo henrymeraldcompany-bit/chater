@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  ArrowLeft, Camera, Check, ChevronRight, Copy, Download, FileText, Flag, History, ImagePlus,
-  MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck,
+  ArrowLeft, Bell, BellOff, Camera, Check, ChevronRight, Copy, Download, Flag, History, ImagePlus, LayoutGrid,
+  MessageCircle, MoreVertical, Palette, Pencil, Pin, Plus, Search, Send, ShieldCheck, Forward,
   Trash2, Users, X
 } from 'lucide-react'
 import {
@@ -12,6 +12,7 @@ import {
   runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
+import GroupWorkspaceTools from './GroupWorkspaceTools'
 import { deleteChaterMedia, isChaterMediaUrl, uploadChaterMedia } from '../lib/media'
 
 type ChaterGroup = {
@@ -32,6 +33,8 @@ type ChaterGroup = {
   invitePolicy: 'approval' | 'open'
   inviteEnabled: boolean
 }
+
+type GroupReaction = { uid: string; emoji: string }
 
 type GroupMessage = {
   id: string
@@ -188,12 +191,20 @@ export default function GroupsScreen({
   const [groups, setGroups] = useState<ChaterGroup[]>([])
   const [activeGroup, setActiveGroup] = useState<ChaterGroup | null>(null)
   const [messages, setMessages] = useState<GroupMessage[]>([])
+  const [mutedGroupIds, setMutedGroupIds] = useState<string[]>([])
+  const [groupTypingUsers, setGroupTypingUsers] = useState<string[]>([])
+  const [groupReadReceipts, setGroupReadReceipts] = useState<{ uid: string; lastReadMessageId: string }[]>([])
+  const [activeMessageReactions, setActiveMessageReactions] = useState<GroupReaction[]>([])
   const [members, setMembers] = useState<GroupMember[]>([])
   const [groupsBusy, setGroupsBusy] = useState(true)
   const [messageDraft, setMessageDraft] = useState('')
+  const [forwardingMessage, setForwardingMessage] = useState<GroupMessage | null>(null)
+  const [mentionIds, setMentionIds] = useState<string[]>([])
   const [replyingTo, setReplyingTo] = useState<GroupMessage | null>(null)
   const longPressTimer = useRef<number | null>(null)
   const longPressTriggered = useRef(false)
+  const lastGroupReceiptRef = useRef('')
+  const groupTypingTimerRef = useRef<number | null>(null)
   const [messageSearchOpen, setMessageSearchOpen] = useState(false)
   const [messageSearch, setMessageSearch] = useState('')
   const [announcementMode, setAnnouncementMode] = useState(false)
@@ -240,6 +251,7 @@ export default function GroupsScreen({
   const [inviteBusyState, setInviteBusyState] = useState(false)
   const [inviteStatus, setInviteStatus] = useState('')
   const [watchJoinRequest, setWatchJoinRequest] = useState(false)
+  const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState(false)
   const photoInputRef = useRef<HTMLInputElement | null>(null)
   const themeImageInputRef = useRef<HTMLInputElement | null>(null)
   const processedInviteRef = useRef('')
@@ -350,7 +362,7 @@ export default function GroupsScreen({
     )
     const stopMessages = onSnapshot(messagesQuery, snapshot => {
       if (!active) return
-      setMessages(snapshot.docs.map(item => {
+      const nextMessages = snapshot.docs.map(item => {
         const data = item.data() as Record<string, unknown>
         return {
           id: item.id,
@@ -362,7 +374,15 @@ export default function GroupsScreen({
           pinned: data.pinned === true,
           replyTo: data.replyTo && typeof data.replyTo === 'object' ? data.replyTo as GroupMessage['replyTo'] : undefined
         }
-      }).filter(message => message.senderId && message.text))
+      }).filter(message => message.senderId && message.text)
+      setMessages(nextMessages)
+      const latest = nextMessages[nextMessages.length - 1]
+      if (latest && latest.id !== lastGroupReceiptRef.current) {
+        lastGroupReceiptRef.current = latest.id
+        void setDoc(doc(db, 'groups', activeGroupId, 'readReceipts', userId), {
+          uid: userId, lastReadMessageId: latest.id, readAt: serverTimestamp()
+        }, { merge: true }).catch(() => undefined)
+      }
     }, () => {
       if (active) setNotice('Group messages could not be loaded. Check your connection and group permissions.')
     })
@@ -395,6 +415,80 @@ export default function GroupsScreen({
 
   useEffect(() => {
     const db = firestoreDb
+    lastGroupReceiptRef.current = ''
+    if (!db || !activeGroupId) {
+      setGroupTypingUsers([])
+      setGroupReadReceipts([])
+      return
+    }
+    const stopTyping = onSnapshot(collection(db, 'groups', activeGroupId, 'typing'), snapshot => {
+      const now = Date.now()
+      const names = snapshot.docs.flatMap(item => {
+        const data = item.data() as Record<string, unknown>
+        const updatedAt = data.updatedAt && typeof data.updatedAt === 'object' && 'toMillis' in data.updatedAt
+          ? Number((data.updatedAt as { toMillis: () => number }).toMillis())
+          : 0
+        if (item.id === userId || data.isTyping !== true || !updatedAt || now - updatedAt > 10000) return []
+        return [typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName : 'A member']
+      })
+      setGroupTypingUsers(names)
+    }, () => setGroupTypingUsers([]))
+    const stopReceipts = onSnapshot(collection(db, 'groups', activeGroupId, 'readReceipts'), snapshot => {
+      setGroupReadReceipts(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        return { uid: item.id, lastReadMessageId: typeof data.lastReadMessageId === 'string' ? data.lastReadMessageId : '' }
+      }))
+    }, () => setGroupReadReceipts([]))
+    return () => { stopTyping(); stopReceipts() }
+  }, [activeGroupId, userId])
+
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !activeGroupId || !selectedMessageId) { setActiveMessageReactions([]); return }
+    return onSnapshot(collection(db, 'groups', activeGroupId, 'messages', selectedMessageId, 'reactions'), snapshot => {
+      setActiveMessageReactions(snapshot.docs.map(item => {
+        const data = item.data() as Record<string, unknown>
+        return { uid: item.id, emoji: typeof data.emoji === 'string' ? data.emoji : '' }
+      }).filter(item => item.emoji))
+    }, () => setActiveMessageReactions([]))
+  }, [activeGroupId, selectedMessageId])
+
+  const setGroupTyping = (isTyping: boolean) => {
+    const db = firestoreDb
+    if (!db || !activeGroupId) return
+    void setDoc(doc(db, 'groups', activeGroupId, 'typing', userId), {
+      uid: userId,
+      displayName: displayName.trim().slice(0, 50) || 'Chater member',
+      isTyping,
+      updatedAt: serverTimestamp()
+    }, { merge: true }).catch(() => undefined)
+  }
+
+  const handleGroupDraftChange = (value: string) => {
+    setMessageDraft(value)
+    if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
+    setGroupTyping(Boolean(value.trim()))
+    if (value.trim()) {
+      groupTypingTimerRef.current = window.setTimeout(() => {
+        setGroupTyping(false)
+        groupTypingTimerRef.current = null
+      }, 1600)
+    }
+  }
+
+  useEffect(() => () => {
+    if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
+    const db = firestoreDb
+    if (db && activeGroupId) {
+      void setDoc(doc(db, 'groups', activeGroupId, 'typing', userId), {
+        uid: userId, displayName: displayName.trim().slice(0, 50) || 'Chater member',
+        isTyping: false, updatedAt: serverTimestamp()
+      }, { merge: true }).catch(() => undefined)
+    }
+  }, [activeGroupId, userId, displayName])
+
+  useEffect(() => {
+    const db = firestoreDb
     if (!db || !userId || !activeGroupId) {
       setGroupAppearance({ color: '', imageUrl: '' })
       return
@@ -402,6 +496,7 @@ export default function GroupsScreen({
     return onSnapshot(doc(db, 'users', userId, 'groupPreferences', activeGroupId), snapshot => {
       if (typeof snapshot.exists !== 'function' || !snapshot.exists()) {
         setGroupAppearance({ color: '', imageUrl: '' })
+        setMutedGroupIds([])
         return
       }
       const saved = snapshot.data() as Record<string, unknown>
@@ -409,7 +504,8 @@ export default function GroupsScreen({
         color: isGroupThemeColor(saved.color) ? saved.color : '',
         imageUrl: isChaterMediaUrl(saved.imageUrl) ? saved.imageUrl : ''
       })
-    }, () => setGroupAppearance({ color: '', imageUrl: '' }))
+      setMutedGroupIds(saved.muted === true ? [activeGroupId] : [])
+    }, () => { setGroupAppearance({ color: '', imageUrl: '' }); setMutedGroupIds([]) })
   }, [activeGroupId, userId])
 
   useEffect(() => {
@@ -621,6 +717,22 @@ export default function GroupsScreen({
     )
   }, [messages, messageSearch])
 
+  const mentionQuery = useMemo(() => {
+    const match = messageDraft.match(/(?:^|\\s)@([a-zA-Z0-9_]*)$/)
+    return match ? match[1].toLowerCase() : null
+  }, [messageDraft])
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return []
+    return members.filter(member => member.uid !== userId
+      && member.username.toLowerCase().includes(mentionQuery))
+      .slice(0, 6)
+  }, [members, mentionQuery, userId])
+
+  const selectGroupMention = (member: GroupMember) => {
+    setMessageDraft(current => current.replace(/(?:^|\\s)@[a-zA-Z0-9_]*$/, match => match.slice(0, 1) + '@' + member.username + ' '))
+    setMentionIds(current => Array.from(new Set([...current, member.uid])).slice(0, 10))
+  }
+
   const visibleGroups = useMemo(() => {
     const search = groupSearch.trim().toLowerCase()
     return groups.filter(group => !search || group.name.toLowerCase().includes(search) || group.description.toLowerCase().includes(search))
@@ -771,6 +883,7 @@ export default function GroupsScreen({
           text,
           kind: announcementMode && isAdmin ? 'announcement' : 'text',
           createdAt: serverTimestamp(),
+          mentionIds: mentionIds.slice(0, 10),
           ...(replyingTo ? { replyTo: { messageId: replyingTo.id, senderName: replyingTo.senderName, text: replyingTo.text.slice(0, 300) } } : {})
         })
         transaction.update(groupRef, {
@@ -781,7 +894,10 @@ export default function GroupsScreen({
         })
       })
       setMessageDraft('')
+      setGroupTyping(false)
+      if (groupTypingTimerRef.current !== null) window.clearTimeout(groupTypingTimerRef.current)
       setReplyingTo(null)
+      setMentionIds([])
       setAnnouncementMode(false)
     } catch (error) {
       setNotice(error instanceof Error && error.message
@@ -790,6 +906,66 @@ export default function GroupsScreen({
     } finally {
       setBusy(false)
     }
+  }
+
+  const toggleCurrentGroupMute = async () => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !userId) return
+    const muted = mutedGroupIds.includes(group.id)
+    setBusy(true)
+    try {
+      await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
+        muted: !muted,
+        updatedAt: serverTimestamp()
+      }, { merge: true })
+      setNotice(!muted ? 'Group muted for this account.' : 'Group unmuted for this account.')
+      setGroupMenuOpen(false)
+    } catch {
+      setNotice('Group notification preference could not be saved.')
+    } finally { setBusy(false) }
+  }
+
+  const forwardGroupMessageTo = async (destination: ChaterGroup) => {
+    const db = firestoreDb
+    const source = activeGroup
+    const original = forwardingMessage
+    if (!db || !source || !original || destination.id === source.id || !destination.memberIds.includes(userId)) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const groupRef = doc(db, 'groups', destination.id)
+      const messageRef = doc(collection(db, 'groups', destination.id, 'messages'))
+      const forwardedText = ('↪ Forwarded\n' + original.text).slice(0, 4000)
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(groupRef)
+        const data = snapshot.data()
+        if (!snapshot.exists() || !Array.isArray(data?.memberIds) || !data.memberIds.includes(userId)) {
+          throw new Error('You are no longer a member of that group.')
+        }
+        if (data.onlyAdminsCanSend === true && (!Array.isArray(data.adminIds) || !data.adminIds.includes(userId))) {
+          throw new Error('Only administrators can send messages in that group.')
+        }
+        transaction.set(messageRef, {
+          senderId: userId,
+          senderName: displayName.trim() || 'Chater member',
+          text: forwardedText,
+          kind: 'text',
+          mentionIds: [],
+          createdAt: serverTimestamp()
+        })
+        transaction.update(groupRef, {
+          lastMessageText: forwardedText.replace(/\s+/g, ' ').slice(0, 180),
+          lastMessageSenderId: userId,
+          lastMessageAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        })
+      })
+      setForwardingMessage(null)
+      setNotice('Message forwarded to ' + destination.name + '.')
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'The message could not be forwarded to that group.')
+    } finally { setBusy(false) }
   }
 
   const submitGroupMessageReport = async (event: FormEvent<HTMLFormElement>) => {
@@ -847,6 +1023,24 @@ export default function GroupsScreen({
       setSelectedMessageId('')
     } catch {
       setNotice('This message could not be edited. Check that the updated Chater group rules are published.')
+    } finally { setBusy(false) }
+  }
+
+  const toggleGroupReaction = async (message: GroupMessage, emoji: string) => {
+    const db = firestoreDb
+    const group = activeGroup
+    if (!db || !group || !group.memberIds.includes(userId)) return
+    setBusy(true)
+    try {
+      const reactionRef = doc(db, 'groups', group.id, 'messages', message.id, 'reactions', userId)
+      const saved = await getDoc(reactionRef)
+      if (saved.exists() && saved.data().emoji === emoji) {
+        await deleteDoc(reactionRef)
+      } else {
+        await setDoc(reactionRef, { userId, emoji, updatedAt: serverTimestamp() })
+      }
+    } catch {
+      setNotice('Your group reaction could not be saved. Check that the latest group rules are published.')
     } finally { setBusy(false) }
   }
 
@@ -932,7 +1126,7 @@ export default function GroupsScreen({
       const previousImage = groupAppearance.imageUrl
       await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
         color: color.toLowerCase(), imageUrl: '', updatedAt: serverTimestamp()
-      })
+      }, { merge: true })
       setGroupAppearance({ color: color.toLowerCase(), imageUrl: '' })
       setGroupThemeColorDraft(color.toLowerCase())
       if (previousImage && mediaUser) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
@@ -957,7 +1151,7 @@ export default function GroupsScreen({
       })
       await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
         color: '', imageUrl: uploaded, updatedAt: serverTimestamp()
-      })
+      }, { merge: true })
       const previousImage = groupAppearance.imageUrl
       setGroupAppearance({ color: '', imageUrl: uploaded })
       if (previousImage && previousImage !== uploaded) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
@@ -975,7 +1169,9 @@ export default function GroupsScreen({
     setGroupThemeBusy(true)
     try {
       const previousImage = groupAppearance.imageUrl
-      await deleteDoc(doc(db, 'users', userId, 'groupPreferences', group.id))
+      await setDoc(doc(db, 'users', userId, 'groupPreferences', group.id), {
+        color: '', imageUrl: '', updatedAt: serverTimestamp()
+      }, { merge: true })
       setGroupAppearance({ color: '', imageUrl: '' })
       setGroupThemeColorDraft('#173b4a')
       if (previousImage && mediaUser) await deleteChaterMedia(mediaUser, previousImage).catch(() => undefined)
@@ -1308,11 +1504,13 @@ export default function GroupsScreen({
             <button type="button" role="menuitem" onClick={() => { setDetailsOpen(true); setGroupMenuOpen(false) }}><Users size={18}/>Group info</button>
             <button type="button" role="menuitem" onClick={() => { setMessageSearchOpen(true); setMessageSearch(''); setGroupMenuOpen(false) }}><Search size={18}/>Search</button>
             <button type="button" role="menuitem" onClick={() => { setGroupThemeOpen(true); setGroupMenuOpen(false) }}><Palette size={18}/>Chat theme</button>
-            <button type="button" role="menuitem" onClick={() => { setNotice('Media, links and documents shared in this group will appear here when group attachments are enabled.'); setGroupMenuOpen(false) }}><FileText size={18}/>Media, links and docs</button>
+             <button type="button" role="menuitem" onClick={() => void toggleCurrentGroupMute()} disabled={busy}>{mutedGroupIds.includes(activeGroup.id) ? <Bell size={18}/> : <BellOff size={18} />}{mutedGroupIds.includes(activeGroup.id) ? 'Unmute group' : 'Mute group'}</button>
+            <button type="button" role="menuitem" onClick={() => { setWorkspaceToolsOpen(true); setGroupMenuOpen(false) }}><LayoutGrid size={18}/>Group tools</button>
             <button type="button" role="menuitem" onClick={exportGroupChat}><Download size={18}/>Export chat</button>
           </div>}
         </div>
       </header>
+      {workspaceToolsOpen && <GroupWorkspaceTools groupId={activeGroup.id} userId={userId} displayName={activeGroup.name} isAdmin={isAdmin} onClose={() => setWorkspaceToolsOpen(false)} />}
       {messageSearchOpen && <div className="conversation-search-bar" role="search">
         <Search size={18}/>
         <input autoFocus aria-label="Search messages" placeholder="Search in this group" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
@@ -1439,6 +1637,7 @@ export default function GroupsScreen({
           <div><button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleteConfirmOpen(false)}>Cancel</button><button type="button" className="primary-button danger-button" disabled={busy} onClick={() => void deleteGroup()}>{busy ? 'Deleting…' : 'Delete group'}</button></div>
         </div>}
       </section>}
+      {groupTypingUsers.length > 0 && <p className="group-typing-indicator" role="status">{groupTypingUsers.length === 1 ? groupTypingUsers[0] + " is typing…" : groupTypingUsers.slice(0, 2).join(" and ") + " are typing…"}</p>}
       <div className="conversation-thread group-message-thread" role="log" aria-label={activeGroup.name + ' messages'} aria-live="polite" data-general-wallpaper={generalWallpaper} style={groupThreadStyle}>
         {messages.some(message => message.pinned) && <button type="button" className="group-pinned-banner" onClick={() => { const pinned = messages.find(message => message.pinned); if (pinned) document.getElementById('group-message-' + pinned.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}><Pin size={15}/><span>{messages.find(message => message.pinned)?.text || 'Pinned message'}</span></button>}
         {messages.length === 0 ? <div className="group-empty-chat"><MessageCircle size={30}/><strong>No group messages yet</strong><span>Send the first message to everyone in this group.</span></div> : filteredGroupMessages.length === 0 ? <p className="group-inline-notice" role="status">No messages match your search.</p> : filteredGroupMessages.map(message => <article
@@ -1456,6 +1655,11 @@ export default function GroupsScreen({
           {message.replyTo && <div className="group-message-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
           {message.senderId !== userId && <span className="group-message-sender">{message.senderName}</span>}
           <p>{message.text}</p><time>{formatGroupTime(message.createdAt)}</time>
+           {message.senderId === userId && (() => {
+             const messageIndex = messages.findIndex(item => item.id === message.id)
+             const seenCount = groupReadReceipts.filter(receipt => receipt.uid !== userId && messages.findIndex(item => item.id === receipt.lastReadMessageId) >= messageIndex).length
+             return seenCount > 0 ? <small className="group-message-seen">Seen by {seenCount}</small> : null
+           })()}
         </article>)}
       </div>
       {selectedMessageId && (() => {
@@ -1463,15 +1667,33 @@ export default function GroupsScreen({
         if (!selected) return null
         return <div className="group-message-action-sheet" role="dialog" aria-label="Message actions">
           <div className="group-message-action-sheet-head"><strong>Message options</strong><button type="button" aria-label="Close message options" onClick={() => setSelectedMessageId('')}><X size={17}/></button></div>
+          <div className="group-reaction-picker" role="group" aria-label="React to message">
+            {['👍', '❤️', '😂', '😮', '🙏'].map(emoji => {
+              const count = activeMessageReactions.filter(item => item.emoji === emoji).length
+              const selectedReaction = activeMessageReactions.some(item => item.uid === userId && item.emoji === emoji)
+              return <button type="button" key={emoji} className={selectedReaction ? 'selected' : ''} aria-pressed={selectedReaction} disabled={busy} onClick={() => void toggleGroupReaction(selected, emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
+            })}
+          </div>
           {selected.senderId === userId && <button type="button" onClick={() => { setEditMessageId(selected.id); setEditMessageDraft(selected.text) }}><Pencil size={17}/>Edit message</button>}
           {isAdmin && <button type="button" onClick={() => void togglePinnedMessage(selected)}><Pin size={17}/>{selected.pinned ? 'Unpin message' : 'Pin message'}</button>}
           {selected.senderId !== userId && <button type="button" onClick={() => { setReportMessageId(selected.id); setReportReason('spam'); setSelectedMessageId('') }}><Flag size={17}/>Report message</button>}
-          <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={17}/>Reply</button>
+          <button type="button" onClick={() => { setForwardingMessage(selected); setSelectedMessageId('') }}><Forward size={17}/>Forward to group</button>
+           <button type="button" onClick={() => { setReplyingTo(selected); setSelectedMessageId('') }}><MessageCircle size={17}/>Reply</button>
           {(selected.senderId === userId || isAdmin) && <button type="button" className="danger-text" onClick={() => setPendingDeleteMessageId(selected.id)}><Trash2 size={17}/>Delete message</button>}
           {pendingDeleteMessageId === selected.id && <div className="group-message-delete-confirm"><span>Delete this message?</span><button type="button" disabled={busy} onClick={() => void deleteGroupMessage(selected.id)}>Confirm</button><button type="button" onClick={() => setPendingDeleteMessageId('')}>Cancel</button></div>}
           <button type="button" onClick={() => setSelectedMessageId('')}>Close</button>
         </div>
       })()}
+      {forwardingMessage && <section className="group-message-edit-sheet group-forward-sheet" role="dialog" aria-modal="true" aria-label="Forward group message">
+        <header className="group-popup-header"><strong>Forward message</strong><button type="button" className="icon-button" aria-label="Close forwarding" disabled={busy} onClick={() => setForwardingMessage(null)}><X size={18}/></button></header>
+        <p className="group-forward-preview">{forwardingMessage.text.slice(0, 180)}</p>
+        <div className="group-forward-targets">
+          {groups.filter(group => group.id !== activeGroup.id && group.memberIds.includes(userId)).map(group => <button type="button" key={group.id} disabled={busy} onClick={() => void forwardGroupMessageTo(group)}>
+            <span className="group-list-avatar">{group.name.slice(0, 1).toUpperCase()}</span><span><strong>{group.name}</strong><small>{group.memberIds.length} members</small></span><Forward size={16}/>
+          </button>)}
+          {groups.filter(group => group.id !== activeGroup.id && group.memberIds.includes(userId)).length === 0 && <p className="group-inline-notice">You do not have another group available for forwarding yet.</p>}
+        </div>
+      </section>}
       {reportMessageId && <form className="group-message-edit-sheet group-report-sheet" role="dialog" aria-modal="true" aria-label="Report group message" onSubmit={submitGroupMessageReport}>
         <header className="group-popup-header"><strong>Report message</strong><button type="button" className="icon-button" aria-label="Close report form" onClick={() => setReportMessageId('')}><X size={18}/></button></header>
         <p className="group-inline-notice">Choose the reason that best describes the problem. Group administrators can review this report.</p>
@@ -1501,7 +1723,12 @@ export default function GroupsScreen({
       {activeGroup.onlyAdminsCanSend && !isAdmin && <p className="group-read-only-note">Only group administrators can send messages here.</p>}
       <form className="conversation-entry-composer live-conversation-composer group-message-composer" onSubmit={sendGroupMessage}>
         {replyingTo && <div className="group-reply-preview"><div><strong>Replying to {replyingTo.senderName}</strong><span>{replyingTo.text}</span></div><button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)}><X size={16}/></button></div>}
-        <textarea aria-label="Group message" rows={1} maxLength={4000} value={messageDraft} onChange={event => setMessageDraft(event.target.value)} placeholder="Message" disabled={busy || (activeGroup.onlyAdminsCanSend && !isAdmin)}/>
+        {mentionSuggestions.length > 0 && <div className="group-mention-suggestions" role="listbox" aria-label="Mention a group member">
+          {mentionSuggestions.map(member => <button type="button" role="option" aria-selected="false" key={member.uid} onClick={() => selectGroupMention(member)}>
+            <span>{member.displayName.slice(0, 1).toUpperCase()}</span><strong>{member.displayName}</strong><small>@{member.username}</small>
+          </button>)}
+        </div>}
+        <textarea aria-label="Group message" rows={1} maxLength={4000} value={messageDraft} onChange={event => handleGroupDraftChange(event.target.value)} placeholder="Message or @mention" disabled={busy || (activeGroup.onlyAdminsCanSend && !isAdmin)}/>
         <div className="group-message-send-actions">{isAdmin && <label><input type="checkbox" checked={announcementMode} onChange={event => setAnnouncementMode(event.target.checked)}/>Announcement</label>}<button type="submit" aria-label="Send group message" disabled={busy || !messageDraft.trim() || (activeGroup.onlyAdminsCanSend && !isAdmin)}><Send size={19}/></button></div>
       </form>
     </section>, document.body)

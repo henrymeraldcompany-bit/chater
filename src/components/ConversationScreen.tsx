@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Download,
+  ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, CirclePlay, Download,
   Flag, FolderOpen, Forward, ImagePlus, MessageCircle, MoreVertical, Palette, Pencil,
   Pin, Search, ShieldBan, ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, orderBy,
   query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
+import { createConversationId, isMomentReplyContext, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'
 
 type ConversationScreenProps = {
@@ -130,7 +130,6 @@ export default function ConversationScreen({
   const [chatThemeImageUrl, setChatThemeImageUrl] = useState(() => readChatThemeImage(currentUserId, createConversationId(currentUserId, target.uid)))
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
   const [muted, setMuted] = useState(() => readMutedPreference(currentUserId, createConversationId(currentUserId, target.uid)))
-  const [archived, setArchived] = useState(false)
   const [otherTyping, setOtherTyping] = useState(false)
   const [otherLastReadMessageId, setOtherLastReadMessageId] = useState('')
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
@@ -143,13 +142,37 @@ export default function ConversationScreen({
   const conversationId = createConversationId(currentUserId, target.uid)
   const messageIdsKey = messages.map(message => message.id).join('|')
 
+  // Keep the fixed chat panel inside Android's visible viewport when the
+  // software keyboard opens. visualViewport changes even when 100dvh does not.
+  useEffect(() => {
+    const root = document.documentElement
+    const updateVisibleViewport = () => {
+      const viewport = window.visualViewport
+      const height = Math.max(240, Math.round(viewport?.height ?? window.innerHeight))
+      const offsetTop = Math.max(0, Math.round(viewport?.offsetTop ?? 0))
+      root.style.setProperty('--chater-visual-viewport-height', height + 'px')
+      root.style.setProperty('--chater-visual-viewport-top', offsetTop + 'px')
+    }
+    updateVisibleViewport()
+    const viewport = window.visualViewport
+    viewport?.addEventListener('resize', updateVisibleViewport)
+    viewport?.addEventListener('scroll', updateVisibleViewport)
+    window.addEventListener('resize', updateVisibleViewport)
+    return () => {
+      viewport?.removeEventListener('resize', updateVisibleViewport)
+      viewport?.removeEventListener('scroll', updateVisibleViewport)
+      window.removeEventListener('resize', updateVisibleViewport)
+      root.style.removeProperty('--chater-visual-viewport-height')
+      root.style.removeProperty('--chater-visual-viewport-top')
+    }
+  }, [])
+
   useEffect(() => {
     const image = readChatThemeImage(currentUserId, conversationId)
     const theme = readChatTheme(currentUserId, conversationId)
     setChatTheme(theme)
     setChatThemeImageUrl(image)
     setMuted(readMutedPreference(currentUserId, conversationId))
-    setArchived(false)
     setClearBefore(readChatClearBefore(conversationId))
     lastReadReceiptMessageRef.current = ''
     if (!firestoreDb) return
@@ -158,7 +181,6 @@ export default function ConversationScreen({
       if (!active || !snapshot.exists()) return
       const savedState = snapshot.data() as Record<string, unknown>
       setMuted(savedState.muted === true)
-      setArchived(savedState.archived === true)
       try {
         window.localStorage.setItem('chater:chat-muted:' + currentUserId + ':' + conversationId, String(savedState.muted === true))
       } catch { /* Firestore remains the source of truth. */ }
@@ -305,7 +327,8 @@ export default function ConversationScreen({
           deletedForEveryone: data.deletedForEveryone === true,
           pinned: data.pinned === true,
           ...(data.forwardedFrom && typeof data.forwardedFrom === 'object' ? { forwardedFrom: data.forwardedFrom as NonNullable<ChatMessage['forwardedFrom']> } : {}),
-          ...(data.replyTo && typeof data.replyTo === 'object' ? { replyTo: data.replyTo as NonNullable<ChatMessage['replyTo']> } : {})
+          ...(data.replyTo && typeof data.replyTo === 'object' ? { replyTo: data.replyTo as NonNullable<ChatMessage['replyTo']> } : {}),
+          ...(isMomentReplyContext(data.momentReply) ? { momentReply: data.momentReply } : {})
         }
       }).filter(message => message.senderId && message.recipientId && message.text)
       setMessages(nextMessages)
@@ -590,6 +613,9 @@ export default function ConversationScreen({
         }
         const incomingData = incomingSnapshot.data() as Record<string, unknown>
         if (incomingData.status !== 'pending') return
+        const momentReply = isMomentReplyContext(incomingData.momentReply)
+          ? { momentReply: incomingData.momentReply }
+          : {}
         const now = serverTimestamp()
         transaction.update(incomingRef, { status, updatedAt: now })
         transaction.update(outgoingRef, { status, updatedAt: now })
@@ -611,7 +637,8 @@ export default function ConversationScreen({
             senderId: target.uid,
             recipientId: currentUserId,
             text: initialText,
-            createdAt: now
+            createdAt: now,
+            ...momentReply
           })
         }
       })
@@ -983,7 +1010,7 @@ export default function ConversationScreen({
     closeMenu()
   }
 
-  const saveConversationState = async (updates: { muted?: boolean; archived?: boolean }) => {
+  const saveConversationState = async (updates: { muted?: boolean }) => {
     if (!firestoreDb) {
       setMessageNotice('Your chat preference could not sync because Chater is offline.')
       return false
@@ -999,7 +1026,6 @@ export default function ConversationScreen({
           window.localStorage.setItem('chater:chat-muted:' + currentUserId + ':' + conversationId, String(updates.muted))
         } catch { /* Firestore remains the source of truth. */ }
       }
-      if (typeof updates.archived === 'boolean') setArchived(updates.archived)
       return true
     } catch {
       setMessageNotice('Your chat preference could not sync to your Chater account. Check your connection and Firestore Rules.')
@@ -1012,15 +1038,6 @@ export default function ConversationScreen({
     if (await saveConversationState({ muted: nextMuted })) {
       closeMenu()
       setMessageNotice(nextMuted ? 'This conversation is muted on your Chater account.' : 'This conversation is unmuted on your Chater account.')
-    }
-  }
-
-  const handleArchiveToggle = async () => {
-    const nextArchived = !archived
-    if (await saveConversationState({ archived: nextArchived })) {
-      closeMenu()
-      setMessageNotice(nextArchived ? 'Conversation archived.' : 'Conversation restored to Chats.')
-      if (nextArchived) onClose()
     }
   }
 
@@ -1057,7 +1074,6 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>Report</button>
             <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {isBlocked ? 'Unblock' : 'Block'}</button>
             <button type="button" role="menuitem" onClick={() => void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
-            <button type="button" role="menuitem" onClick={() => void handleArchiveToggle()}><FolderOpen size={18}/>{archived ? 'Unarchive chat' : 'Archive chat'}</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('saved')}><Bookmark size={18}/>Saved messages ({savedMessages.length})</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>Chat theme</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>More <ChevronRight className="conversation-menu-chevron" size={17}/></button>
@@ -1191,6 +1207,11 @@ export default function ConversationScreen({
         >
           {message.pinned && <small className="conversation-pinned-label"><Pin size={11}/> Pinned</small>}
           {message.forwardedFrom && <small className="conversation-forwarded-label"><Forward size={11}/> Forwarded</small>}
+          {message.momentReply && <small className="conversation-moment-reply-label"><CirclePlay size={12}/> Moment reply</small>}
+          {message.momentReply && <div className="conversation-moment-reply-context">
+            <strong>{message.momentReply.mediaType === 'video' ? 'Video Moment' : message.momentReply.mediaType === 'audio' ? 'Audio Moment' : 'Photo Moment'}</strong>
+            {message.momentReply.caption && <span>{message.momentReply.caption}</span>}
+          </div>}
           {message.replyTo && <div className="conversation-reply-quote"><strong>{message.replyTo.senderName}</strong><span>{message.replyTo.text}</span></div>}
           <p>{message.deletedForEveryone ? 'This message was deleted' : message.text}</p>
           <div className="conversation-message-meta">

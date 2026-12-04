@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Archive, MessageCircle, Plus, VolumeX } from 'lucide-react'
+import { MessageCircle, Plus, VolumeX } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, where } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
+import { createConversationId, isMomentReplyContext, timestampToMillis, type ChatConversation, type ChatUser, type MomentReplyContext } from '../lib/chat'
 import { isChaterMediaUrl } from '../lib/media'
 
 type ConversationListProps = {
@@ -27,6 +27,7 @@ type IncomingMessageRequest = {
   user: ChatUser
   previewText: string
   messageText: string
+  momentReply?: MomentReplyContext
 }
 
 function formatConversationTime(value: unknown): string {
@@ -59,8 +60,7 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [contacts, setContacts] = useState<ChatUser[]>([])
   const [incomingRequests, setIncomingRequests] = useState<IncomingMessageRequest[]>([])
-  const [conversationStates, setConversationStates] = useState<Record<string, { archived: boolean; muted: boolean; readAt: unknown }>>({})
-  const [showArchived, setShowArchived] = useState(false)
+  const [conversationStates, setConversationStates] = useState<Record<string, { muted: boolean; readAt: unknown }>>({})
   const [busy, setBusy] = useState(false)
   const [contactsBusy, setContactsBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -169,7 +169,8 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
               photoURL: isChaterMediaUrl(profile.photoURL) ? profile.photoURL : ''
             },
             previewText: typeof data.previewText === 'string' ? data.previewText : '',
-            messageText: typeof data.messageText === 'string' ? data.messageText : ''
+            messageText: typeof data.messageText === 'string' ? data.messageText : '',
+            ...(isMomentReplyContext(data.momentReply) ? { momentReply: data.momentReply } : {})
           } satisfies IncomingMessageRequest
         }))
         if (active) setIncomingRequests(requests.filter((item): item is IncomingMessageRequest => item !== null))
@@ -202,6 +203,9 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
         }
         const incomingData = incomingSnapshot.data() as Record<string, unknown>
         if (incomingData.status !== 'pending') return
+        const momentReply = isMomentReplyContext(incomingData.momentReply)
+          ? { momentReply: incomingData.momentReply }
+          : {}
         const now = serverTimestamp()
         transaction.update(incomingRef, { status, updatedAt: now })
         transaction.update(outgoingRef, { status, updatedAt: now })
@@ -221,7 +225,8 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
             senderId: request.senderUid,
             recipientId: userId,
             text: initialText,
-            createdAt: now
+            createdAt: now,
+            ...momentReply
           })
         }
       })
@@ -237,11 +242,10 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
       return
     }
     return onSnapshot(collection(firestoreDb, 'users', userId, 'conversationStates'), snapshot => {
-      const next: Record<string, { archived: boolean; muted: boolean; readAt: unknown }> = {}
+      const next: Record<string, { muted: boolean; readAt: unknown }> = {}
       snapshot.docs.forEach(item => {
         const data = item.data() as Record<string, unknown>
         next[item.id] = {
-          archived: data.archived === true,
           muted: data.muted === true,
           readAt: data.readAt
         }
@@ -314,14 +318,13 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
     const state = conversationStates[item.id]
     return {
       ...item,
-      archived: state?.archived === true,
       muted: state?.muted === true,
       unread: item.lastMessageSenderId !== userId &&
         timestampToMillis(item.lastMessageAt) > timestampToMillis(state?.readAt)
     }
   })
-  const visibleConversations = conversationItems.filter(item => item.archived === showArchived)
-  const contactOnlyItems: InboxItem[] = showArchived ? [] : contacts
+  const visibleConversations = conversationItems
+  const contactOnlyItems: InboxItem[] = contacts
     .filter(contact => !conversationUserIds.has(contact.uid))
     .map(contact => ({
       id: 'contact:' + contact.uid,
@@ -362,16 +365,12 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
   return <section className="conversation-list-section" aria-label="Your conversations">
     <h1 className="a11y-heading">Chats</h1>
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
-    <div className="conversation-inbox-filters" role="group" aria-label="Conversation filters">
-      <button type="button" className={!showArchived ? 'active' : ''} aria-pressed={!showArchived} onClick={() => setShowArchived(false)}>Chats</button>
-      <button type="button" className={showArchived ? 'active' : ''} aria-pressed={showArchived} onClick={() => setShowArchived(true)}><Archive size={14}/>Archived</button>
-    </div>
-    {!showArchived && incomingRequests.length > 0 && <section className="message-request-inbox" aria-label="Message requests">
+    {incomingRequests.length > 0 && <section className="message-request-inbox" aria-label="Message requests">
       <div className="message-request-inbox-heading"><strong>Message requests</strong><span>{incomingRequests.length} waiting</span></div>
       {incomingRequests.map(request => <article className="message-request-inbox-item" key={request.id}>
         <button type="button" className="message-request-person" onClick={() => onOpen(request.user)}>
           <ConversationAvatar user={request.user}/>
-          <span><strong>{request.user.displayName}</strong><small>{request.previewText || 'Wants to start a conversation'}</small></span>
+          <span><strong>{request.user.displayName}</strong><small>{request.momentReply ? 'Moment reply · ' : ''}{request.previewText || 'Wants to start a conversation'}</small></span>
         </button>
         <div className="message-request-inbox-actions">
           <button type="button" className="message-request-decline" onClick={() => void decideMessageRequest(request, 'rejected')}>Decline</button>

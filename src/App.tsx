@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type FormEvent as ReactFormEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, where } from 'firebase/firestore'
@@ -6,9 +6,9 @@ import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
-import type { ChatUser } from './lib/chat'
+import { createConversationId, type ChatUser, type MomentReplyContext } from './lib/chat'
 import { CHATER_MEDIA_BASE_URL, deleteChaterMedia, isChaterMediaUrl, uploadChaterMedia } from './lib/media'
-import { filterActiveMoments, isMomentActive, MOMENT_LIFETIME_MS } from './lib/moments'
+import { canEngageWithMoment, filterActiveMoments, isMomentActive, MOMENT_LIFETIME_MS } from './lib/moments'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups'
@@ -265,6 +265,7 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  const [mutedMomentOwners, setMutedMomentOwners] = useState<{uid:string;displayName:string}[]>([])
   const [profilePhotoUrl, setProfilePhotoUrl] = useState('')
   const [profileUsername, setProfileUsername] = useState('')
   const [profileDetails, setProfileDetails] = useState<ProfileDetails>(emptyProfileDetails)
@@ -568,6 +569,118 @@ export default function App() {
     await deleteChaterMedia(authUser, moment.mediaUrl)
     await deleteDoc(doc(firestoreDb, 'moments', moment.id))
     setMoments(current => current.filter(item => item.id !== moment.id))
+  }
+
+  const handleMomentReply = async (moment: MomentEntry, text: string, replyDisplayName: string): Promise<'sent' | 'requested'> => {
+    const db = firestoreDb
+    const senderUid = authUser?.uid
+    const normalizedText = text.trim()
+    if (!db || !senderUid) throw new Error('Sign in to reply to a Moment.')
+    if (!canEngageWithMoment(moment.uid, senderUid)) throw new Error('You cannot reply to your own Moment.')
+    if (!normalizedText || normalizedText.length > 300) throw new Error('Moment replies must be between 1 and 300 characters.')
+
+    const conversationId = createConversationId(senderUid, moment.uid)
+    const momentRef = doc(db, 'moments', moment.id)
+    const conversationRef = doc(db, 'conversations', conversationId)
+    const incomingRequestRef = doc(db, 'users', senderUid, 'messageRequests', moment.uid)
+    const outgoingRequestRef = doc(db, 'users', senderUid, 'sentMessageRequests', moment.uid)
+    const replyRef = doc(collection(db, 'moments', moment.id, 'replies'))
+    const messageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
+    const previewText = normalizedText.replace(/\s+/g, ' ').slice(0, 180)
+
+    return runTransaction(db, async transaction => {
+      const [momentSnapshot, conversationSnapshot, incomingRequestSnapshot, outgoingRequestSnapshot] = await Promise.all([
+        transaction.get(momentRef),
+        transaction.get(conversationRef),
+        transaction.get(incomingRequestRef),
+        transaction.get(outgoingRequestRef)
+      ])
+      if (!momentSnapshot.exists()) throw new Error('This Moment is no longer available.')
+      const momentData = momentSnapshot.data() as Record<string, unknown>
+      const expiresAt = typeof momentData.expiresAt === 'number' ? momentData.expiresAt : 0
+      if (momentData.uid !== moment.uid || expiresAt <= Date.now()) {
+        throw new Error('This Moment has expired or is no longer available.')
+      }
+
+      const context: MomentReplyContext = {
+        momentId: moment.id,
+        ownerUid: moment.uid,
+        mediaType: momentData.mediaType === 'video' || momentData.mediaType === 'audio' ? momentData.mediaType : 'image',
+        caption: typeof momentData.caption === 'string' ? momentData.caption.slice(0, 180) : ''
+      }
+      const now = serverTimestamp()
+      const momentReplyDocument = {
+        uid: senderUid,
+        displayName: replyDisplayName || authUser?.displayName || 'Chater member',
+        text: normalizedText,
+        createdAt: now
+      }
+      const chatMessage = {
+        senderId: senderUid,
+        recipientId: moment.uid,
+        text: normalizedText,
+        createdAt: now,
+        momentReply: context
+      }
+      const conversationUpdate = {
+        lastMessageText: previewText,
+        lastMessageSenderId: senderUid,
+        lastMessageAt: now,
+        updatedAt: now
+      }
+
+      if (conversationSnapshot.exists()) {
+        const participants = conversationSnapshot.data()?.participants
+        if (!Array.isArray(participants) || participants.length !== 2 ||
+          !participants.includes(senderUid) || !participants.includes(moment.uid)) {
+          throw new Error('This conversation is not available.')
+        }
+        transaction.update(conversationRef, conversationUpdate)
+        transaction.set(messageRef, chatMessage)
+        transaction.set(replyRef, momentReplyDocument)
+        return 'sent' as const
+      }
+
+      const existingRequestSnapshot = incomingRequestSnapshot.exists()
+        ? incomingRequestSnapshot
+        : outgoingRequestSnapshot
+      if (existingRequestSnapshot.exists()) {
+        const requestStatus = existingRequestSnapshot.data()?.status
+        if (requestStatus === 'pending') {
+          throw new Error('A message request is already waiting. Accept it in Chats before sending a Moment reply.')
+        }
+        if (requestStatus === 'rejected') {
+          throw new Error('This message request was declined, so a Moment reply cannot be sent in chat.')
+        }
+        if (requestStatus !== 'accepted') {
+          throw new Error('This conversation is not ready for messages yet.')
+        }
+        transaction.set(conversationRef, {
+          participants: [senderUid, moment.uid].sort(),
+          createdAt: now,
+          ...conversationUpdate
+        })
+        transaction.set(messageRef, chatMessage)
+        transaction.set(replyRef, momentReplyDocument)
+        return 'sent' as const
+      }
+
+      const requestData = {
+        senderUid,
+        recipientUid: moment.uid,
+        conversationId,
+        previewText,
+        messageText: normalizedText,
+        momentReply: context,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now
+      }
+      transaction.set(doc(db, 'users', moment.uid, 'messageRequests', senderUid), requestData)
+      transaction.set(doc(db, 'users', senderUid, 'sentMessageRequests', moment.uid), requestData)
+      transaction.set(replyRef, momentReplyDocument)
+      return 'requested' as const
+    })
   }
 
   const handleScheduleCall = (phone: string, at: string) => {
@@ -1285,6 +1398,23 @@ export default function App() {
     if (lastTab !== activeTab) tabHistoryRef.current.push(activeTab)
   }, [activeTab])
 
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !authUser?.uid) {
+      setMutedMomentOwners([])
+      return
+    }
+    return onSnapshot(collection(db, 'users', authUser.uid, 'mutedMoments'), snapshot => {
+      setMutedMomentOwners(snapshot.docs.map(item => {
+        const data = item.data()
+        return {
+          uid: item.id,
+          displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName : 'Chater member'
+        }
+      }))
+    }, () => setMutedMomentOwners([]))
+  }, [authUser?.uid])
+
   const momentGroups = useMemo<MomentGroup[]>(() => {
     const byOwner = new Map<string, MomentEntry[]>()
     moments.forEach(moment => {
@@ -1292,7 +1422,8 @@ export default function App() {
       ownerMoments.push(moment)
       byOwner.set(moment.uid, ownerMoments)
     })
-    const groups = Array.from(byOwner.entries()).map(([uid, entries]) => {
+    const mutedIds = new Set(mutedMomentOwners.map(item => item.uid))
+    const groups = Array.from(byOwner.entries()).filter(([uid]) => uid === authUser?.uid || !mutedIds.has(uid)).map(([uid, entries]) => {
       const ordered = [...entries].sort((left, right) => left.createdAt - right.createdAt)
       const latest = ordered[ordered.length - 1]
       const imagePreview = [...ordered].reverse().find(item => item.mediaType === 'image')
@@ -1316,7 +1447,25 @@ export default function App() {
       moments: []
     }
     return [ownGroup, ...groups.filter(group => group.uid !== authUser?.uid)]
-  }, [moments, authUser?.uid, authUser?.displayName, profilePhotoUrl])
+  }, [moments, authUser?.uid, authUser?.displayName, profilePhotoUrl, mutedMomentOwners])
+  const muteMomentOwner = useCallback(async (ownerUid:string, ownerName:string) => {
+    const db = firestoreDb
+    const currentUid = authUser?.uid
+    if (!db || !currentUid || !ownerUid || ownerUid === currentUid) return
+    await setDoc(doc(db, 'users', currentUid, 'mutedMoments', ownerUid), {
+      ownerUid,
+      displayName: ownerName.slice(0, 80),
+      createdAt: serverTimestamp()
+    })
+    setMomentViewerIndex(null)
+  }, [authUser?.uid])
+  const unmuteMomentOwner = useCallback(async (ownerUid:string) => {
+    const db = firestoreDb
+    const currentUid = authUser?.uid
+    if (!db || !currentUid) return
+    await deleteDoc(doc(db, 'users', currentUid, 'mutedMoments', ownerUid))
+  }, [authUser?.uid])
+
   const closeMomentViewer = useCallback(() => setMomentViewerIndex(null), [])
   useEffect(() => {
     if (showSplash) return
@@ -1432,7 +1581,7 @@ export default function App() {
             onFindPeople={()=>setDialog('search')}
           />
         </>}
-        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
+        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} mutedOwners={mutedMomentOwners} onUnmute={unmuteMomentOwner} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
         {activeTab==='Groups'&&<GroupsScreen
           userId={authUser?.uid || ''}
           displayName={authUser?.displayName || 'Chater member'}
@@ -1715,7 +1864,7 @@ export default function App() {
         </form>
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} onDelete={handleDeleteMoment} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} userId={authUser?.uid || ''} displayName={authUser?.displayName || authUser?.email || 'Chater member'} onDelete={handleDeleteMoment} onMute={muteMomentOwner} onSendReply={handleMomentReply} onClose={closeMomentViewer}/>}
   </main>
 }
 
@@ -1732,7 +1881,7 @@ function formatMomentTime(timestamp: number) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void}) {
+function MomentsScreen({groups,userId,photoURL,displayName,mutedOwners,onUnmute,onAdd,onView}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;mutedOwners:{uid:string;displayName:string}[];onUnmute:(uid:string)=>Promise<void>;onAdd:()=>void;onView:(groupIndex:number)=>void}) {
   const myGroup = groups.find(group => group.uid === userId)
   const people = groups.filter(group => group.uid !== userId)
   const ownCount = myGroup?.moments.length || 0
@@ -1772,11 +1921,27 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups
         })}
       </div>
     </section>
-
+    {mutedOwners.length > 0 && <section className="muted-moments-section" aria-label="Muted Moments accounts">
+      <div><h3>Muted Moments</h3><p>These accounts are hidden from your Moments rail.</p></div>
+      {mutedOwners.map(owner => <div className="muted-moment-owner" key={owner.uid}>
+        <span>{owner.displayName}</span><button type="button" onClick={() => void onUnmute(owner.uid)}>Unmute</button>
+      </div>)}
+    </section>}
   </div>
 }
 
-function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;onDelete:(moment:MomentEntry)=>Promise<void>;onClose:()=>void}) {
+function momentPermissionNotice(error: unknown, action: string): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code?: unknown }).code || '')
+    : ''
+  const message = error instanceof Error ? error.message : ''
+  if (code.endsWith('permission-denied') || /missing or insufficient permissions/i.test(message)) {
+    return `Firebase rejected ${action}. Publish the latest Firestore rules for Moment reactions and replies, then try again.`
+  }
+  return message || `Chater could not ${action}. Check your connection and try again.`
+}
+
+function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMute,onSendReply,onClose}:{groups:MomentGroup[];initialGroupIndex:number;userId:string;displayName:string;onDelete:(moment:MomentEntry)=>Promise<void>;onMute:(uid:string,name:string)=>Promise<void>;onSendReply:(moment:MomentEntry,text:string,displayName:string)=>Promise<'sent'|'requested'>;onClose:()=>void}) {
   const [groupIndex,setGroupIndex] = useState(initialGroupIndex)
   const [momentIndex,setMomentIndex] = useState(0)
   const [progress,setProgress] = useState(0)
@@ -1784,6 +1949,18 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
   const [deleteConfirmOpen,setDeleteConfirmOpen] = useState(false)
   const [deleteBusy,setDeleteBusy] = useState(false)
   const [deleteNotice,setDeleteNotice] = useState('')
+  const [momentViewCount,setMomentViewCount] = useState(0)
+  const [momentReactions,setMomentReactions] = useState<{uid:string;emoji:string}[]>([])
+  const [momentReplies,setMomentReplies] = useState<{id:string;uid:string;displayName:string;text:string;createdAt:number}[]>([])
+  const [momentReplyDraft,setMomentReplyDraft] = useState('')
+  const [momentReplyBusy,setMomentReplyBusy] = useState(false)
+  const [momentReplyNotice,setMomentReplyNotice] = useState('')
+  const [momentReportOpen,setMomentReportOpen] = useState(false)
+  const [momentReportReason,setMomentReportReason] = useState<'spam'|'harassment'|'inappropriate'|'other'>('spam')
+  const [momentReportBusy,setMomentReportBusy] = useState(false)
+  const [momentReportNotice,setMomentReportNotice] = useState('')
+  const [reactionBusy,setReactionBusy] = useState(false)
+  const [momentReactionNotice,setMomentReactionNotice] = useState('')
   const touchStart = useRef<{x:number;y:number}|null>(null)
   const imageElapsedRef = useRef(0)
   const imageStartedAtRef = useRef<number|null>(null)
@@ -1795,6 +1972,121 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
   const group = groups[groupIndex]
   const moment = group?.moments[momentIndex]
   const avatarURL = group?.photoURL || group?.previewURL || ''
+
+  const currentMomentId = moment?.id
+  useEffect(() => {
+    const db = firestoreDb
+    if (!db || !currentMomentId || !userId) {
+      setMomentViewCount(0)
+      setMomentReactions([])
+      setMomentReplies([])
+      setMomentReplyDraft('')
+      setMomentReplyNotice('')
+      setMomentReactionNotice('')
+      return
+    }
+    setMomentReactionNotice('')
+    if (moment?.uid !== userId) {
+      void setDoc(doc(db, 'moments', currentMomentId, 'views', userId), {
+        uid: userId,
+        viewedAt: serverTimestamp()
+      }, { merge: true }).catch(() => undefined)
+    }
+    const stopReactions = onSnapshot(collection(db, 'moments', currentMomentId, 'reactions'), snapshot => {
+      setMomentReactions(snapshot.docs.flatMap(item => {
+        const data = item.data()
+        return typeof data.emoji === 'string' ? [{ uid: item.id, emoji: data.emoji }] : []
+      }))
+      setMomentReactionNotice('')
+    }, error => {
+      setMomentReactions([])
+      setMomentReactionNotice(momentPermissionNotice(error, 'load Moment reactions'))
+    })
+    const stopReplies = onSnapshot(collection(db, 'moments', currentMomentId, 'replies'), snapshot => {
+      const items = snapshot.docs.map(item => {
+        const data = item.data()
+        const timestamp = data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
+        return {
+          id: item.id,
+          uid: typeof data.uid === 'string' ? data.uid : '',
+          displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
+          text: typeof data.text === 'string' ? data.text : '',
+          createdAt: timestamp
+        }
+      }).filter(item => item.uid && item.text).sort((a, b) => a.createdAt - b.createdAt).slice(-4)
+      setMomentReplies(items)
+    }, () => setMomentReplies([]))
+    if (moment?.uid !== userId) {
+      setMomentViewCount(0)
+      return () => { stopReactions(); stopReplies() }
+    }
+    const stopViews = onSnapshot(collection(db, 'moments', currentMomentId, 'views'), snapshot => {
+      setMomentViewCount(snapshot.size)
+    }, () => setMomentViewCount(0))
+    return () => { stopReactions(); stopReplies(); stopViews() }
+  }, [currentMomentId, moment?.uid, userId])
+
+  const sendMomentReply = async (event: ReactFormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const text = momentReplyDraft.trim()
+    if (!moment || !userId || !canEngageWithMoment(moment.uid, userId) || !text || text.length > 300 || momentReplyBusy) return
+    setMomentReplyBusy(true)
+    setMomentReplyNotice('')
+    try {
+      const result = await onSendReply(moment, text, displayName || 'Chater member')
+      setMomentReplyDraft('')
+      setMomentReplyNotice(result === 'requested'
+        ? 'Sent as a message request. It will appear in chat after they accept.'
+        : 'Sent to their private chat.')
+    } catch (error) {
+      setMomentReplyNotice(momentPermissionNotice(error, 'send this Moment reply'))
+    } finally {
+      setMomentReplyBusy(false)
+    }
+  }
+
+  const submitMomentReport = async (event: ReactFormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const db = firestoreDb
+    if (!db || !moment || !userId || moment.uid === userId || momentReportBusy) return
+    setMomentReportBusy(true)
+    setMomentReportNotice('')
+    try {
+      await addDoc(collection(db, 'reports'), {
+        reporterUid: userId,
+        reportedUid: moment.uid,
+        momentId: moment.id,
+        reason: momentReportReason,
+        createdAt: serverTimestamp()
+      })
+      setMomentReportOpen(false)
+      setMomentReportNotice('Thank you. Your Moment report has been submitted for review.')
+    } catch {
+      setMomentReportNotice('Your report could not be submitted. Check your connection and try again.')
+    } finally {
+      setMomentReportBusy(false)
+    }
+  }
+
+  const toggleMomentReaction = async (emoji: string) => {
+    const db = firestoreDb
+    if (!db || !moment || !userId || !canEngageWithMoment(moment.uid, userId) || reactionBusy) return
+    setReactionBusy(true)
+    setMomentReactionNotice('')
+    try {
+      const reactionRef = doc(db, 'moments', moment.id, 'reactions', userId)
+      const current = momentReactions.find(item => item.uid === userId)
+      if (current?.emoji === emoji) {
+        await deleteDoc(reactionRef)
+      } else {
+        await setDoc(reactionRef, { uid: userId, emoji, updatedAt: serverTimestamp() })
+      }
+    } catch (error) {
+      setMomentReactionNotice(momentPermissionNotice(error, 'save your Moment reaction'))
+    } finally {
+      setReactionBusy(false)
+    }
+  }
 
   const nextStory = useCallback(() => {
     if (group && momentIndex < group.moments.length - 1) {
@@ -1866,7 +2158,6 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose, nextStory, previousStory])
 
-  const currentMomentId = moment?.id
   const currentMomentType = moment?.mediaType
   useEffect(() => {
     setProgress(0)
@@ -1950,10 +2241,22 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
               if(audio.duration>0)setProgress((audio.currentTime/audio.duration)*100)
             }} onEnded={nextStory}/><span>Audio Moment</span></div>
           : <img src={moment.mediaUrl} alt={moment.caption || `Moment from ${group.displayName}`}/>}
+      {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
     </div>
     <button type="button" className="moment-story-tap moment-story-tap-left" aria-label="Previous Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
     <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
-    {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
+    {moment.uid !== userId && <button type="button" className="moment-report-trigger" onClick={() => { setMomentReportOpen(true); setIsPaused(true) }}>Report Moment</button>}
+    {moment.uid !== userId && <button type="button" className="moment-mute-trigger" onClick={() => void onMute(moment.uid, group.displayName)}>Mute Moments from {group.displayName}</button>}
+    {momentReportOpen && <form className="moment-report-dialog" role="dialog" aria-modal="true" aria-label="Report Moment" onSubmit={submitMomentReport}>
+      <strong>Report this Moment</strong>
+      <p>Choose the reason that best describes the content.</p>
+      <label>Reason<select value={momentReportReason} onChange={event => setMomentReportReason(event.target.value as typeof momentReportReason)}>
+        <option value="spam">Spam</option><option value="harassment">Harassment or bullying</option><option value="inappropriate">Inappropriate content</option><option value="other">Something else</option>
+      </select></label>
+      <div><button type="button" className="secondary-button" disabled={momentReportBusy} onClick={() => { setMomentReportOpen(false); setIsPaused(false) }}>Cancel</button><button type="submit" className="primary-button" disabled={momentReportBusy}>{momentReportBusy ? 'Sending…' : 'Submit report'}</button></div>
+    </form>}
+    {momentReportNotice && <p className="moment-report-notice" role="status">{momentReportNotice}</p>}
+
     {deleteConfirmOpen && <div className="moment-delete-confirm" role="group" aria-label="Confirm Moment deletion">
       <strong>Delete this Moment?</strong>
       <p>It will be removed from your Moments and Cloudflare storage.</p>
@@ -1977,7 +2280,38 @@ function MomentViewer({groups,initialGroupIndex,userId,onDelete,onClose}:{groups
         }}>{deleteBusy ? 'Deleting…' : 'Delete Moment'}</button>
       </div>
     </div>}
-    <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
+    <div className="moment-story-bottom" aria-label="Moment engagement"
+      onTouchStart={event=>event.stopPropagation()} onTouchEnd={event=>event.stopPropagation()}
+      onFocusCapture={()=>setIsPaused(true)}
+      onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setIsPaused(false)}}>
+      <div className="moment-story-engagement">
+        {moment.uid !== userId ? <div className="moment-reaction-picker" role="group" aria-label="React to Moment">
+          {['❤️','😂','😮','👏','🙏'].map(emoji => {
+            const count = momentReactions.filter(item => item.emoji === emoji).length
+            const selected = momentReactions.some(item => item.uid === userId && item.emoji === emoji)
+            return <button type="button" key={emoji} className={selected ? 'selected' : ''} aria-pressed={selected} disabled={reactionBusy} onClick={() => void toggleMomentReaction(emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
+          })}
+        </div> : <div className="moment-reaction-summary" aria-label="Reactions from other users">
+          {['❤️','😂','😮','👏','🙏'].map(emoji => {
+            const count = momentReactions.filter(item => item.emoji === emoji).length
+            return count > 0 ? <span key={emoji}>{emoji}<small>{count}</small></span> : null
+          })}
+          {momentReactions.every(item => item.uid === userId) && <span className="moment-reaction-empty">No reactions yet</span>}
+        </div>}
+        {moment.uid === userId && <span className="moment-view-count" aria-label={momentViewCount + ' Moment views'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>{momentViewCount} views</span>}
+      </div>
+      {momentReactionNotice && <p className="moment-reaction-notice" role="alert">{momentReactionNotice}</p>}
+      <section className="moment-story-replies" aria-label="Moment replies">
+        {momentReplies.map(reply => <p key={reply.id}><strong>{reply.displayName}</strong><span>{reply.text}</span></p>)}
+        {momentReplyNotice && <p className="moment-reply-notice" role="status">{momentReplyNotice}</p>}
+        {moment.uid !== userId && <form onSubmit={sendMomentReply}>
+          <input aria-label="Reply to this Moment" value={momentReplyDraft} onChange={event => setMomentReplyDraft(event.target.value)} maxLength={300} placeholder="Reply to Moment…"/>
+          <button type="submit" disabled={momentReplyBusy || !momentReplyDraft.trim()} aria-label="Send Moment reply">{momentReplyBusy ? '…' : 'Send'}</button>
+        </form>}
+        {moment.uid === userId && momentReplies.length === 0 && <p className="moment-replies-empty">Replies from other people will appear here</p>}
+      </section>
+      <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
+    </div>
   </div>
 }
 function CallsScreen({scheduledCalls,onStartCall,onScheduleCall}:{scheduledCalls:ScheduledCall[];onStartCall:()=>void;onScheduleCall:()=>void}) {

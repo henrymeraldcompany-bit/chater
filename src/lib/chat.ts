@@ -5,6 +5,22 @@ export type ChatUser = {
   photoURL: string
 }
 
+export type MomentReplyContext = {
+  momentId: string
+  ownerUid: string
+  mediaType: 'image' | 'video' | 'audio'
+  caption: string
+}
+
+export function isMomentReplyContext(value: unknown): value is MomentReplyContext {
+  if (!value || typeof value !== 'object') return false
+  const context = value as Record<string, unknown>
+  return typeof context.momentId === 'string' && context.momentId.length > 0 &&
+    typeof context.ownerUid === 'string' && context.ownerUid.length > 0 &&
+    (context.mediaType === 'image' || context.mediaType === 'video' || context.mediaType === 'audio') &&
+    typeof context.caption === 'string' && context.caption.length <= 180
+}
+
 export type ChatMessage = {
   id: string
   senderId: string
@@ -17,6 +33,7 @@ export type ChatMessage = {
   pinned?: boolean
   replyTo?: { messageId: string; senderId: string; senderName: string; text: string }
   forwardedFrom?: { messageId: string; senderId: string }
+  momentReply?: MomentReplyContext
 }
 
 export type ChatConversation = {
@@ -25,7 +42,6 @@ export type ChatConversation = {
   lastMessageText: string
   lastMessageSenderId: string
   lastMessageAt: unknown
-  archived?: boolean
   muted?: boolean
   unread?: boolean
 }
