@@ -8,7 +8,7 @@ import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
 import type { ChatUser } from './lib/chat'
 import { CHATER_MEDIA_BASE_URL, deleteChaterMedia, isChaterMediaUrl, uploadChaterMedia } from './lib/media'
-import { filterActiveMoments, isMomentActive, MOMENT_LIFETIME_MS } from './lib/moments'
+import { canEngageWithMoment, filterActiveMoments, isMomentActive, MOMENT_LIFETIME_MS } from './lib/moments'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups'
@@ -1858,10 +1858,12 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
       setMomentReplyDraft('')
       return
     }
-    void setDoc(doc(db, 'moments', currentMomentId, 'views', userId), {
-      uid: userId,
-      viewedAt: serverTimestamp()
-    }, { merge: true }).catch(() => undefined)
+    if (moment?.uid !== userId) {
+      void setDoc(doc(db, 'moments', currentMomentId, 'views', userId), {
+        uid: userId,
+        viewedAt: serverTimestamp()
+      }, { merge: true }).catch(() => undefined)
+    }
     const stopReactions = onSnapshot(collection(db, 'moments', currentMomentId, 'reactions'), snapshot => {
       setMomentReactions(snapshot.docs.flatMap(item => {
         const data = item.data()
@@ -1896,7 +1898,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
     event.preventDefault()
     const db = firestoreDb
     const text = momentReplyDraft.trim()
-    if (!db || !moment || !userId || !text || text.length > 300 || momentReplyBusy) return
+    if (!db || !moment || !userId || !canEngageWithMoment(moment.uid, userId) || !text || text.length > 300 || momentReplyBusy) return
     setMomentReplyBusy(true)
     try {
       await addDoc(collection(db, 'moments', moment.id, 'replies'), {
@@ -1938,7 +1940,7 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
 
   const toggleMomentReaction = async (emoji: string) => {
     const db = firestoreDb
-    if (!db || !moment || !userId || reactionBusy) return
+    if (!db || !moment || !userId || !canEngageWithMoment(moment.uid, userId) || reactionBusy) return
     setReactionBusy(true)
     try {
       const reactionRef = doc(db, 'moments', moment.id, 'reactions', userId)
@@ -2108,10 +2110,10 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
               if(audio.duration>0)setProgress((audio.currentTime/audio.duration)*100)
             }} onEnded={nextStory}/><span>Audio Moment</span></div>
           : <img src={moment.mediaUrl} alt={moment.caption || `Moment from ${group.displayName}`}/>}
+      {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
     </div>
     <button type="button" className="moment-story-tap moment-story-tap-left" aria-label="Previous Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
     <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
-    {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
     {moment.uid !== userId && <button type="button" className="moment-report-trigger" onClick={() => { setMomentReportOpen(true); setIsPaused(true) }}>Report Moment</button>}
     {moment.uid !== userId && <button type="button" className="moment-mute-trigger" onClick={() => void onMute(moment.uid, group.displayName)}>Mute Moments from {group.displayName}</button>}
     {momentReportOpen && <form className="moment-report-dialog" role="dialog" aria-modal="true" aria-label="Report Moment" onSubmit={submitMomentReport}>
@@ -2147,24 +2149,33 @@ function MomentViewer({groups,initialGroupIndex,userId,displayName,onDelete,onMu
         }}>{deleteBusy ? 'Deleting…' : 'Delete Moment'}</button>
       </div>
     </div>}
-    <section className="moment-story-replies" aria-label="Moment replies">
-      {momentReplies.map(reply => <p key={reply.id}><strong>{reply.displayName}</strong><span>{reply.text}</span></p>)}
-      <form onSubmit={sendMomentReply}>
-        <input aria-label="Reply to this Moment" value={momentReplyDraft} onChange={event => setMomentReplyDraft(event.target.value)} maxLength={300} placeholder="Reply to Moment…"/>
-        <button type="submit" disabled={momentReplyBusy || !momentReplyDraft.trim()} aria-label="Send Moment reply">{momentReplyBusy ? '…' : 'Send'}</button>
-      </form>
-    </section>
-    <div className="moment-story-engagement">
-      <div className="moment-reaction-picker" role="group" aria-label="React to Moment">
-        {['❤️','😂','😮','👏','🙏'].map(emoji => {
-          const count = momentReactions.filter(item => item.emoji === emoji).length
-          const selected = momentReactions.some(item => item.uid === userId && item.emoji === emoji)
-          return <button type="button" key={emoji} className={selected ? 'selected' : ''} aria-pressed={selected} disabled={reactionBusy} onClick={() => void toggleMomentReaction(emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
-        })}
+    <div className="moment-story-bottom" aria-label="Moment engagement">
+      <div className="moment-story-engagement">
+        {moment.uid !== userId ? <div className="moment-reaction-picker" role="group" aria-label="React to Moment">
+          {['❤️','😂','😮','👏','🙏'].map(emoji => {
+            const count = momentReactions.filter(item => item.emoji === emoji && item.uid !== userId).length
+            const selected = momentReactions.some(item => item.uid === userId && item.emoji === emoji)
+            return <button type="button" key={emoji} className={selected ? 'selected' : ''} aria-pressed={selected} disabled={reactionBusy} onClick={() => void toggleMomentReaction(emoji)}>{emoji}{count > 0 && <small>{count}</small>}</button>
+          })}
+        </div> : <div className="moment-reaction-summary" aria-label="Reactions from other users">
+          {['❤️','😂','😮','👏','🙏'].map(emoji => {
+            const count = momentReactions.filter(item => item.emoji === emoji && item.uid !== userId).length
+            return count > 0 ? <span key={emoji}>{emoji}<small>{count}</small></span> : null
+          })}
+          {momentReactions.every(item => item.uid === userId) && <span className="moment-reaction-empty">No reactions yet</span>}
+        </div>}
+        {moment.uid === userId && <span className="moment-view-count" aria-label={momentViewCount + ' Moment views'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>{momentViewCount} views</span>}
       </div>
-      {moment.uid === userId && <span className="moment-view-count" aria-label={momentViewCount + ' Moment views'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>{momentViewCount} views</span>}
+      <section className="moment-story-replies" aria-label="Moment replies">
+        {momentReplies.map(reply => <p key={reply.id}><strong>{reply.displayName}</strong><span>{reply.text}</span></p>)}
+        {moment.uid !== userId && <form onSubmit={sendMomentReply}>
+          <input aria-label="Reply to this Moment" value={momentReplyDraft} onChange={event => setMomentReplyDraft(event.target.value)} maxLength={300} placeholder="Reply to Moment…"/>
+          <button type="submit" disabled={momentReplyBusy || !momentReplyDraft.trim()} aria-label="Send Moment reply">{momentReplyBusy ? '…' : 'Send'}</button>
+        </form>}
+        {moment.uid === userId && momentReplies.length === 0 && <p className="moment-replies-empty">Replies from other people will appear here</p>}
+      </section>
+      <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
     </div>
-    <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
   </div>
 }
 function CallsScreen({scheduledCalls,onStartCall,onScheduleCall}:{scheduledCalls:ScheduledCall[];onStartCall:()=>void;onScheduleCall:()=>void}) {

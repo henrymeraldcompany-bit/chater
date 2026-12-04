@@ -95,6 +95,7 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/moments/$(momentId)).data.uid == request.auth.uid;
         allow create, update: if signedIn()
           && request.auth.uid == viewerUid
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.uid != request.auth.uid
           && request.resource.data.keys().hasOnly(['uid', 'viewedAt'])
           && request.resource.data.keys().hasAll(['uid', 'viewedAt'])
           && request.resource.data.uid == request.auth.uid
@@ -108,6 +109,7 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
         allow create, update: if signedIn()
           && request.auth.uid == reactorUid
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.uid != request.auth.uid
           && request.resource.data.keys().hasOnly(['uid', 'emoji', 'updatedAt'])
           && request.resource.data.keys().hasAll(['uid', 'emoji', 'updatedAt'])
           && request.resource.data.uid == request.auth.uid
@@ -115,6 +117,7 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
         allow delete: if signedIn() && request.auth.uid == reactorUid
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.uid != request.auth.uid
           && get(/databases/$(database)/documents/moments/$(momentId)).data.expiresAt > request.time.toMillis();
       }
 
@@ -125,6 +128,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'displayName', 'text', 'createdAt'])
           && request.resource.data.keys().hasAll(['uid', 'displayName', 'text', 'createdAt'])
           && request.resource.data.uid == request.auth.uid
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.uid != request.auth.uid
           && request.resource.data.displayName is string
           && request.resource.data.displayName.size() <= 50
           && request.resource.data.text is string

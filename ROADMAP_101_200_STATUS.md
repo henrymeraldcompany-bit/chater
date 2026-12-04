@@ -40,9 +40,9 @@ Legend:
 | 122 Captions | Done | Existing caption field. |
 | 123 Moment privacy settings | Not done | Per-Moment audience controls are not complete. |
 | 124 24-hour expiry | Done | Existing Moment expiry and media cleanup support. |
-| 125 Viewers | Done | Added owner-only live viewer counts. |
-| 126 Reactions | Done | Added live emoji reactions. |
-| 127 Replies | Done | Added live replies. |
+| 125 Viewers | Done | Added owner-only live viewer counts; owners do not count as viewers of their own Moment. |
+| 126 Reactions | Done | Added live emoji reactions beneath the Moment media. Only other accounts can react; the owner sees a read-only reaction summary. Firestore rules reject owner writes and deletes. |
+| 127 Replies | Done | Added live replies beneath the Moment media. Only other accounts see the reply composer; Firestore rules reject owner replies. |
 | 128 Muting | Done | Added persistent per-account Moment mutes and an Unmute list. |
 | 129 Reporting | Done | Added a Moment report form and owner/expiry-validated private report writes with emulator coverage. |
 

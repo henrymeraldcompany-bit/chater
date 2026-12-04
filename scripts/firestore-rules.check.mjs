@@ -134,6 +134,9 @@ try {
   // Moment viewer records are self-written; view lists remain private to the owner.
   const bobMomentView = doc(bobDb, 'moments', 'moment-one', 'views', 'bob')
   await assertSucceeds(setDoc(bobMomentView, { uid: 'bob', viewedAt: serverTimestamp() }))
+  await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'views', 'alice'), {
+    uid: 'alice', viewedAt: serverTimestamp()
+  }))
   await assertSucceeds(getDocs(collection(aliceDb, 'moments', 'moment-one', 'views')))
   await assertFails(getDoc(bobMomentView))
   await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'views', 'charlie'), {
@@ -147,7 +150,10 @@ try {
   await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'reactions', 'bob'), {
     uid: 'bob', emoji: '🔥', updatedAt: serverTimestamp()
   }))
-  pass.push('Moment reactions are live, validated and user-owned')
+  await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'reactions', 'alice'), {
+    uid: 'alice', emoji: '❤️', updatedAt: serverTimestamp()
+  }))
+  pass.push('Moment reactions are live, validated, user-owned and unavailable to the Moment owner')
 
   const bobMomentReply = doc(bobDb, 'moments', 'moment-one', 'replies', 'reply-one')
   await assertSucceeds(setDoc(bobMomentReply, {
@@ -158,7 +164,10 @@ try {
     uid: 'bob', displayName: 'Bob', text: 'Spoofed reply', createdAt: serverTimestamp()
   }))
   await assertFails(updateDoc(bobMomentReply, { text: 'Edited without permission' }))
-  pass.push('Moment replies are member-authored and cannot be tampered with')
+  await assertFails(setDoc(doc(aliceDb, 'moments', 'moment-one', 'replies', 'owner-reply'), {
+    uid: 'alice', displayName: 'Alice', text: 'Reply to my own Moment', createdAt: serverTimestamp()
+  }))
+  pass.push('Moment replies are member-authored, cannot be tampered with and are unavailable to the Moment owner')
 
   // A sender can create paired private request documents, but cannot read the
   // recipient's inbox copy. The recipient may read both sides of the request.
