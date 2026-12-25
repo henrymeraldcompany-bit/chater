@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Download, File, Image as ImageIcon, Mic, Music2, Play, Video, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { ChatAttachment } from '../lib/chat'
 import { fetchPrivateAttachment, fileSizeLabel } from '../lib/attachments'
 import { attachmentMediaMime, decodeWaveform, formatMediaTime, voiceDuration, voiceName } from '../lib/mediaPresentation'
+import { MediaDataSaverContext, browserPrefersReducedData, shouldAutoloadMedia } from '../lib/mediaDataPreference'
 import WaveformPlayer, { Waveform } from './WaveformPlayer'
 export default function PrivateAttachment({attachment,scope,id,message,senderPhoto='',sent=false}:{attachment:ChatAttachment;scope:'notes'|'direct'|'group';id:string;message?:string;senderPhoto?:string;sent?:boolean}){
+ const preference=useContext(MediaDataSaverContext)
+ const dataSaver=preference??browserPrefersReducedData()
+ const canAutoload=shouldAutoloadMedia(dataSaver,attachment.size)
  const mime=attachmentMediaMime(attachment)
  const image=mime.startsWith('image/'),video=mime.startsWith('video/'),audio=mime.startsWith('audio/')
  const voice=audio&&voiceName.test(attachment.name)
@@ -40,12 +44,11 @@ export default function PrivateAttachment({attachment,scope,id,message,senderPho
  useEffect(()=>()=>{request.current?.abort();request.current=null;if(urlRef.current)URL.revokeObjectURL(urlRef.current);urlRef.current='';blobRef.current=null},[])
  useEffect(()=>{
   if(!(image||video||audio)||!ref.current)return
-  const connection=(navigator as Navigator&{connection?:{saveData?:boolean}}).connection
-  if(connection?.saveData||typeof IntersectionObserver==='undefined')return
+  if(!canAutoload||typeof IntersectionObserver==='undefined')return
   const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();void load()}},{rootMargin:'120px'})
   observer.observe(ref.current)
   return()=>observer.disconnect()
- },[image,video,audio,load])
+ },[image,video,audio,load,canAutoload])
  useEffect(()=>{
   if(!open)return
   const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false)}
@@ -64,10 +67,10 @@ export default function PrivateAttachment({attachment,scope,id,message,senderPho
   finally{setBusy(false)}
  }
  const openMedia=()=>{if(url)setOpen(true);else {void load();setOpen(true)}}
- if(audio)return <div ref={ref} className={'private-voice-message '+(sent?'voice-sent':'voice-received')}><span className="voice-message-avatar">{senderPhoto?<img src={senderPhoto} alt=""/>:voice?<Mic size={22}/>:<Music2 size={22}/>}<span className="voice-avatar-badge">{voice?<Mic size={12}/>:<Music2 size={12}/>}</span></span><div className="voice-message-body">{!voice&&<strong>{attachment.name}</strong>}{url?<WaveformPlayer url={url} peaks={peaks} duration={duration} voice={voice} autoPlay={autoPlay} onError={()=>setNotice('Unable to play this audio. Download it to try another player.')}/>:<div className="waveform-player"><button type="button" className="wave-play" disabled={busy} aria-label="Play voice message" onClick={()=>void load(true)}>{busy?<Download size={21}/>:<Play size={22} fill="currentColor"/>}</button><div className="waveform-content"><Waveform peaks={[]}/><span className="waveform-time">{duration?formatMediaTime(duration):busy?'Loading…':fileSizeLabel(attachment.size)}</span></div></div>}{notice&&<span className="media-error" role="status">{notice} <button type="button" className="text-button" onClick={()=>void download()}>Download</button></span>}</div></div>
+ if(audio)return <div ref={ref} className={'private-voice-message '+(sent?'voice-sent':'voice-received')}><span className="voice-message-avatar">{senderPhoto?<img src={senderPhoto} alt=""/>:voice?<Mic size={22}/>:<Music2 size={22}/>}<span className="voice-avatar-badge">{voice?<Mic size={12}/>:<Music2 size={12}/>}</span></span><div className="voice-message-body">{!voice&&<strong>{attachment.name}</strong>}{url?<WaveformPlayer url={url} peaks={peaks} duration={duration} voice={voice} autoPlay={autoPlay} onError={()=>setNotice('Unable to play this audio. Download it to try another player.')}/>:<div className="waveform-player"><button type="button" className="wave-play" disabled={busy} aria-label="Play voice message" onClick={()=>void load(true)}>{busy?<Download size={21}/>:<Play size={22} fill="currentColor"/>}</button><div className="waveform-content"><Waveform peaks={[]}/><span className="waveform-time">{busy?'Loading…':!canAutoload?(duration?formatMediaTime(duration)+' · ':'')+fileSizeLabel(attachment.size):duration?formatMediaTime(duration):fileSizeLabel(attachment.size)}</span></div></div>}{notice&&<span className="media-error" role="status">{notice} <button type="button" className="text-button" onClick={()=>void download()}>Download</button></span>}</div></div>
  if(image||video)return <div ref={ref} className={'private-inline-media '+(video?'inline-video':'inline-photo')}>
   <button type="button" className="inline-media-open" aria-label={video?'Open video':'Open photo'} onClick={openMedia}>
-   {url?(image?<img src={url} alt={attachment.name} onError={()=>setNotice('Unable to preview this image.')}/>:<video src={url} preload="metadata" muted playsInline onLoadedMetadata={e=>{const d=e.currentTarget.duration;if(Number.isFinite(d)&&d>0){setDuration(d);try{e.currentTarget.currentTime=Math.min(.1,d/2)}catch{/* optional still frame */}}}} onError={()=>setNotice('Unable to preview this video.')}/>):<span className="inline-media-placeholder">{video?<Video size={36}/>:<ImageIcon size={36}/>}<span>{busy?'Loading…':fileSizeLabel(attachment.size)}</span></span>}
+   {url?(image?<img src={url} alt={attachment.name} onError={()=>setNotice('Unable to preview this image.')}/>:<video src={url} preload="metadata" muted playsInline onLoadedMetadata={e=>{const d=e.currentTarget.duration;if(Number.isFinite(d)&&d>0){setDuration(d);try{e.currentTarget.currentTime=Math.min(.1,d/2)}catch{/* optional still frame */}}}} onError={()=>setNotice('Unable to preview this video.')}/>):<span className="inline-media-placeholder">{video?<Video size={36}/>:<ImageIcon size={36}/>}<span>{busy?'Loading…':!canAutoload?'Tap to load · '+fileSizeLabel(attachment.size):fileSizeLabel(attachment.size)}</span></span>}
    {video&&<span className="inline-media-play"><Play size={25} fill="currentColor"/></span>}
    {!url&&!busy&&<span className="inline-media-fetch"><Download size={20}/></span>}
    {video&&duration>0&&<span className="inline-video-time">{formatMediaTime(duration)}</span>}

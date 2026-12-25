@@ -153,7 +153,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload and provider free-tier cap; usage display/cleanup pending |
-| 142 | Add media compression and low-data options. | Open | Not yet verified as implemented. |
+| 142 | Add media compression and low-data options. | Partial | R15 per-device tap-to-load control and 1 MiB automatic preview limit; compression pending |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Open | Not yet verified as implemented. |
@@ -197,7 +197,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 179 | Add voice transcription. | Open | Not yet verified as implemented. |
 | 180 | Add optional message translation. | Open | Not yet verified as implemented. |
 | 181 | Add optional AI assistance with consent. | Open | Not yet verified as implemented. |
-| 182 | Add low-data mode. | Open | Not yet verified as implemented. |
+| 182 | Add low-data mode. | Partial | R15 shared direct/group/saved chat media data saver; Moments, calls and physical network QA pending |
 | 183 | Add scheduled messages. | Open | Not yet verified as implemented. |
 | 184 | Add group task lists. | Open | Not yet verified as implemented. |
 | 185 | Add group reminders. | Open | Not yet verified as implemented. |
