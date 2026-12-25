@@ -36,7 +36,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  },[view,events,now])
  const changeView=(next:EventView)=>{
   if(next===view)return
-  setView(next);setCutoff(Date.now());setPages([]);setEvents([]);setReady(false);setLoading(true);setNotice('');setShowAttendees('');setConfirmCancel('');setCreating(false)
+  const current=Date.now();setNow(current);setView(next);setCutoff(current);setPages([]);setEvents([]);setReady(false);setLoading(true);setNotice('');setShowAttendees('');setConfirmCancel('');setCreating(false)
  }
  useEffect(()=>{
   if(!db){setLoading(false);return}
@@ -65,7 +65,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   },'Group event created.')
  }
  const respond=(event:GroupEvent,choice:EventRsvp|null)=>{
-  if(!db||event.cancelled||event.startAt<=Date.now())return
+  if(!db||view!=='upcoming'||event.cancelled||event.startAt<=Date.now())return
   void run(()=>updateDoc(doc(db,'groups',groupId,'events',event.id),new FieldPath('rsvps',uid),choice===null?deleteField():choice),choice===null?'Response removed.':'Response saved.')
  }
  const cancel=(event:GroupEvent)=>{
@@ -99,7 +99,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   </form>}
   {ready&&!sorted.length&&!creating&&<div className="empty-state"><CalendarDays size={36}/><h3>{view==='upcoming'?'No upcoming events':view==='past'?'No past events':'No cancelled events'}</h3><p>{view==='upcoming'?'Make your next group plan here.':'Older events appear here when available.'}</p></div>}
   <div className="group-poll-list">{sorted.map(event=>{
-   const past=event.startAt<=now,closed=event.cancelled||past,mine=event.rsvps[uid]
+   const past=view==='past'||event.startAt<=Math.max(now,cutoff),closed=view!=='upcoming'||event.cancelled||past,mine=event.rsvps[uid]
    const formatted=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(event.startAt))
    return <article className="group-poll-card" key={event.id}>
     <div className="group-poll-title"><h3>{event.title}</h3><span>{event.cancelled?'Cancelled':past?'Past':'Upcoming'}</span></div>

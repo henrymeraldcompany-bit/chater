@@ -107,8 +107,8 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 95 | Restrict who can send messages. | Verified increment | R3 admin-only posting |
 | 96 | Add approval for new participants. | Verified increment | R39 invite-link join requests require current administrator approval |
 | 97 | Add group announcement messages. | Verified increment | R44 private admin-published notices, member-only reads, bounded history and explicit irreversible archive. Push remains pending. |
-| 98 | Add group activity and administration logs. | Open | Not yet verified as implemented. |
-| 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal with attribution; reports and moderation audit logs pending |
+| 98 | Add group activity and administration logs. | Partial | R45 immutable report review decisions with administrator and server time; comprehensive group activity log pending. |
+| 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal; R45 private per-message reports and administrator review queue; complete audit, escalation and retention pending |
 | 100 | Add protection against invitation spam. | Partial | Basic invitation authorization; rate/spam defenses pending |
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
 | 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |

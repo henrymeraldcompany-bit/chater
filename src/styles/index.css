@@ -2433,3 +2433,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-announcement-entry{align-self:flex-start;margin:8px 12px 0;flex-shrink:0}
 .group-announcement-card p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:10px 0;color:var(--text-strong)}
 .group-announcement-card h3{overflow-wrap:anywhere}
+
+.group-report-preview{padding:10px;border:1px solid var(--border);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.group-editor select{width:100%;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text-strong);font:inherit}

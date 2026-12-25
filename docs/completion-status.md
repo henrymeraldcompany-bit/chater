@@ -506,3 +506,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   contexts, forged authorship, unverified and outsider denial, immutable
   content, bounded history, and access after removal. Push notifications
   and trusted archival retention are separate remaining work.
+
+### R45 — private group message reports
+- Members may explicitly report another member's still-visible message
+  using the message action menu and a predefined reason. The report records
+  the exact message and sender, the authenticated reporter and server time,
+  without duplicating the original message. One deterministic report per
+  member/message prevents repeat submissions.
+- Current administrators access Group reports in group settings. The
+  pending queue and all-report history use bounded 20-record cursor pages
+  and confirmed snapshots. Admins can explicitly inspect the current
+  message or jump to it when loaded, and mark a report reviewed or
+  dismissed with confirmation. Review decisions are final and attributed;
+  they do not automatically delete messages or change membership.
+- Firestore permits only verified current group members to create reports
+  about actual other-member messages. Only the reporter or current admins
+  can read the record; only admins can list and review it. Forged sender,
+  duplicate, self-report, outsider, unbounded query, member review and
+  rewriting a final decision are rejected. Existing moderation actions
+  remain unchanged. Report records are not a full group administration
+  audit; message edits/deletions may change what can be reviewed, and
+  platform escalation, notifications and trusted retention remain pending.
+- Also corrected the existing event history UI: switching to Past or
+  Cancelled immediately disables RSVP and cancellation controls, even
+  before the next periodic time update; server restrictions are unchanged.

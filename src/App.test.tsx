@@ -545,6 +545,13 @@ describe('Chater Groups', () => {
     fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
     fireEvent.click(screen.getByRole('button',{name:'React 👍'}))
     await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.test-owner':'👍'}))
+    fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
+    fireEvent.click(screen.getByRole('button',{name:'Report message'}))
+    expect(screen.getByRole('dialog',{name:'Report group message'})).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Report reason'),{target:{value:'Other'}})
+    fireEvent.click(screen.getByRole('button',{name:'Submit report'}))
+    await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({messageId:'one',reporterUid:'test-owner',reportedUid:'peer',reason:'Other',status:'pending'})))
+    expect(await screen.findByText('Report sent privately to group administrators.')).toBeInTheDocument()
   })
   it('shows aggregate delivery and each original recipient status without inventing a read', async()=>{
     const stamp=Date.now()-1000

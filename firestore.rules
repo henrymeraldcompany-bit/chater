@@ -609,6 +609,34 @@ service cloud.firestore {
       // only the creator or an active administrator can permanently close.
       // Private administrator announcements. Content stays immutable;
       // archive records the current administrator and server time.
+      match /reports/{reportId} {
+        function reportAdmin() {
+          return member() && request.auth.uid in groupData().adminIds;
+        }
+        function validGroupReport() {
+          let d = request.resource.data;
+          let path = /databases/$(database)/documents/groups/$(groupId)/messages/$(d.messageId);
+          return d.keys().hasAll(['messageId','reporterUid','reportedUid','reason','createdAt','status'])
+            && d.keys().hasOnly(['messageId','reporterUid','reportedUid','reason','createdAt','status'])
+            && d.messageId is string && d.messageId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && d.reporterUid == request.auth.uid && reportId == d.messageId + '__' + request.auth.uid
+            && d.reportedUid is string && d.reportedUid != request.auth.uid
+            && exists(path) && get(path).data.senderId == d.reportedUid
+            && !('deletedAt' in get(path).data)
+            && d.reason in ['Harassment or bullying','Spam or scam','Hateful or abusive content','Inappropriate content','Other']
+            && d.createdAt == request.time && d.status == 'pending';
+        }
+        allow get: if member() && (reportAdmin() || resource.data.reporterUid == request.auth.uid);
+        allow list: if reportAdmin() && request.query.limit <= 20;
+        allow create: if member() && validGroupReport();
+        allow update: if reportAdmin() && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt'])
+          && request.resource.data.status in ['reviewed','dismissed']
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.reviewedAt == request.time;
+        allow delete: if false;
+      }
+
       match /announcements/{announcementId} {
         function announcementAdmin() {
           return member() && request.auth.uid in groupData().adminIds;
