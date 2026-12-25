@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
-import { addDoc, arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
+import { addDoc, arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
 import SavedMessagesScreen from './components/SavedMessagesScreen'
-import { createConversationId, isValidChatMessage, normalizeChatMessage, type ChatUser } from './lib/chat'
+import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatUser } from './lib/chat'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
@@ -276,6 +276,47 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  // Delivery is acknowledged by the recipient's running client only after
+  // it has actually fetched the inbound message, not by the sender.
+  useEffect(()=>{
+    if(!authUser?.emailVerified||!firestoreDb)return
+    const uid=authUser.uid, db=firestoreDb
+    let stopped=false
+    const handled=new Map<string,string>()
+    const stop=onSnapshot(firestoreQuery(collection(db,'conversations'),where('participants','array-contains',uid)),snapshot=>{
+      for(const thread of snapshot.docs){
+        const data=thread.data(), id=data.lastMessageId
+        if(typeof id!=='string'||!id||handled.get(thread.id)===id)continue
+        handled.set(thread.id,id)
+        void (async()=>{
+          try{
+            const presence=doc(db,'conversations',thread.id,'presence',uid)
+            const previous=await getDoc(presence)
+            const delivered=previous.data()?.deliveredAt
+            // Fetch the entire incoming range before acknowledging its latest item.
+            // A summary alone does not prove the earlier messages reached this client.
+            const messageCollection=collection(db,'conversations',thread.id,'messages')
+            const received=await getDocsFromServer(delivered
+              ?firestoreQuery(messageCollection,where('createdAt','>',delivered),orderBy('createdAt','asc'))
+              :firestoreQuery(messageCollection,orderBy('createdAt','asc')))
+            const message=received.docs.filter(item=>{
+              const value=item.data()
+              return value.recipientId===uid&&value.senderId!==uid&&timestampToMillis(value.createdAt)>0&&!item.metadata?.hasPendingWrites
+            }).at(-1)
+            const inbound=message?.data()
+            if(stopped||!message||!inbound)return
+            await runTransaction(db,async tx=>{
+              const previous=await tx.get(presence)
+              if(stopped||timestampToMillis(previous.data()?.deliveredAt)>=timestampToMillis(inbound.createdAt))return
+              tx.set(presence,{deliveredAt:inbound.createdAt,deliveredMessageId:message.id},{merge:true})
+            })
+          }catch{if(handled.get(thread.id)===id)handled.delete(thread.id)}
+        })()
+      }
+    },()=>undefined)
+    return()=>{stopped=true;stop()}
+  },[authUser?.uid,authUser?.emailVerified])
+
   useEffect(()=>{
     if(!authUser||!firestoreDb){setMutedMoments([]);setSeenMomentIds([]);setShowMutedMoments(false);return}
     const uid=authUser.uid

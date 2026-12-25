@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download,
+  ArrowLeft, ArrowUpRight, Check, CheckCheck, Clock, Plus, ChevronLeft, ChevronRight, Download,
   Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Star, Paperclip,
   ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
@@ -9,7 +9,7 @@ import {
   query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
+import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
 import { ATTACHMENT_LIMIT, ATTACHMENT_EXTENSIONS, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 
@@ -120,7 +120,19 @@ export default function ConversationScreen({
   const lastTypingRef=useRef(0)
   const typingTimer=useRef<number|null>(null)
   const peerTypingTimer=useRef<number|null>(null)
-  const emojiOptions = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+  const [peerDeliveredAt,setPeerDeliveredAt] = useState(0)
+  const [reactionAnchor,setReactionAnchor] = useState({top:80,left:12})
+  const [allReactions,setAllReactions] = useState(false)
+  const pressRef=useRef<{timer:number;x:number;y:number}|null>(null)
+  const stopPress=()=>{if(pressRef.current){window.clearTimeout(pressRef.current.timer);pressRef.current=null}}
+  const openActions=(message:ChatMessage, element:HTMLElement)=>{
+    stopPress()
+    const rect=element.getBoundingClientRect()
+    const width=Math.min(340,window.innerWidth-24)
+    setReactionAnchor({left:Math.max(12,Math.min(rect.left,window.innerWidth-width-12)),top:Math.max(12,Math.min(rect.top>72?rect.top-62:rect.bottom+8,window.innerHeight-164))})
+    setAllReactions(false);setActionMessage(message)
+  }
+  useEffect(()=>()=>{if(pressRef.current)window.clearTimeout(pressRef.current.timer)},[])
 
   const [messagesBusy, setMessagesBusy] = useState(true)
   const [messageSending, setMessageSending] = useState(false)
@@ -260,6 +272,7 @@ export default function ConversationScreen({
           recipientId: typeof data.recipientId === 'string' ? data.recipientId : '',
           text: typeof data.text === 'string' ? data.text : '',
           createdAt: data.createdAt,
+          pending: item.metadata?.hasPendingWrites === true,
           replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
           momentReplyId: typeof data.momentReplyId === 'string' ? data.momentReplyId : undefined,
           attachment: data.attachment && typeof data.attachment==='object' && 'ticketId' in data.attachment ? data.attachment as ChatAttachment : undefined,
@@ -299,28 +312,30 @@ export default function ConversationScreen({
 
   const hasThread=messages.length>0
   useEffect(()=>{
-    if(!firestoreDb||isBlocked||!hasThread){setPeerReadAt(0);setPeerTyping(false);return}
+    if(!firestoreDb||isBlocked||!hasThread){setPeerReadAt(0);setPeerDeliveredAt(0);setPeerTyping(false);return}
     const ref=doc(firestoreDb,'conversations',conversationId,'presence',target.uid)
     const stop=onSnapshot(ref,snapshot=>{
       if(typeof snapshot.data!=='function')return
       const data=snapshot.data()
-      setPeerReadAt(timestampToMillis(data?.readAt))
+      setPeerReadAt(data?.readMessageId?timestampToMillis(data.readAt):0)
+      setPeerDeliveredAt(data?.deliveredMessageId?timestampToMillis(data.deliveredAt):0)
       const ttl=7000-(Date.now()-timestampToMillis(data?.typingAt))
       setPeerTyping(data?.typing===true&&ttl>0)
       if(peerTypingTimer.current!==null)window.clearTimeout(peerTypingTimer.current)
       if(data?.typing&&ttl>0)peerTypingTimer.current=window.setTimeout(()=>setPeerTyping(false),ttl)
-    },()=>{setPeerReadAt(0);setPeerTyping(false)})
+    },()=>{setPeerReadAt(0);setPeerDeliveredAt(0);setPeerTyping(false)})
     return()=>{stop();if(peerTypingTimer.current!==null)window.clearTimeout(peerTypingTimer.current)}
   },[conversationId,target.uid,isBlocked,hasThread])
 
   useEffect(()=>{
     if(!firestoreDb||isBlocked||!readReceiptsEnabled)return
     const db=firestoreDb
-    const latest=messages.reduce((max,message)=>message.senderId!==currentUserId?Math.max(max,timestampToMillis(message.createdAt)):max,0)
+    const inbound=messages.filter(message=>message.recipientId===currentUserId&&!message.pending&&timestampToMillis(message.createdAt)>0).at(-1)
+    const latest=timestampToMillis(inbound?.createdAt)
     const mark=()=>{
-      if(document.visibilityState==='hidden'||latest<=lastReadRef.current)return
+      if(!inbound||document.visibilityState==='hidden'||latest<=lastReadRef.current)return
       lastReadRef.current=latest
-      void setDoc(doc(db,'conversations',conversationId,'presence',currentUserId),{readAt:serverTimestamp()},{merge:true})
+      void setDoc(doc(db,'conversations',conversationId,'presence',currentUserId),{readAt:inbound.createdAt,readMessageId:inbound.id},{merge:true})
         .catch(()=>{if(lastReadRef.current===latest)lastReadRef.current=0})
     }
     mark();document.addEventListener('visibilitychange',mark)
@@ -708,16 +723,23 @@ export default function ConversationScreen({
       {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">No matching messages found.</p>}
       {filteredMessages.map(message => {
         const sent = message.senderId === currentUserId
-        return <article key={message.id} className={sent ? 'chat-message chat-message-sent' : 'chat-message chat-message-received'}>
+        const receipt=messageReceipt(message,peerDeliveredAt,peerReadAt,readReceiptsEnabled)
+        const counts=Object.values(message.reactions||{}).filter(emoji=>REACTION_EMOJIS.includes(emoji)).reduce<Record<string,number>>((out,emoji)=>{out[emoji]=(out[emoji]||0)+1;return out},{})
+        const hasReactions=!message.deletedAt&&Object.keys(counts).length>0
+        return <article key={message.id} className={'chat-message direct-chat-bubble '+(sent?'chat-message-sent':'chat-message-received')+(hasReactions?' has-reactions':'')}
+          onContextMenu={event=>{event.preventDefault();openActions(message,event.currentTarget)}}
+          onPointerDown={event=>{if(event.button!==0||(event.target as HTMLElement).closest('button,a,input'))return;const element=event.currentTarget;stopPress();pressRef.current={x:event.clientX,y:event.clientY,timer:window.setTimeout(()=>openActions(message,element),450)}}}
+          onPointerMove={event=>{const press=pressRef.current;if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>10)stopPress()}}
+          onPointerUp={stopPress} onPointerCancel={stopPress} onPointerLeave={stopPress}>
           {message.replyToId && !message.deletedAt && <blockquote className="chat-reply-quote">{(() => {
             const source = messages.find(item=>item.id===message.replyToId)
             return source && !source.deletedAt && !hiddenIds.includes(source.id) ? (source.senderId === currentUserId ? 'You: ' : target.displayName + ': ') + (source.text||source.attachment?.name||'Message') : 'Original message unavailable'
           })()}</blockquote>}
           {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
           {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id}/>}
-          {(!!message.text||!!message.deletedAt)&&<p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>}
-          {!message.deletedAt && message.reactions && Object.keys(message.reactions).length>0 && <span className="chat-reactions">{Object.values(message.reactions).filter(emoji=>emojiOptions.includes(emoji)).join(' ')}</span>}
-          <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" aria-label={readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'Read':'Sent'}>{readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'✓✓':'✓'}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={()=>setActionMessage(message)}><MoreVertical size={15}/></button></div>
+          <div className="chat-bubble-body">{(!!message.text||!!message.deletedAt)&&<p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>}
+          <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" data-receipt={receipt} aria-label={receipt==='pending'?'Sending':receipt==='sent'?'Sent':receipt==='delivered'?'Delivered':'Read'}>{receipt==='pending'?<Clock size={14}/>:receipt==='sent'?<Check size={16}/>:<CheckCheck size={17}/>}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={event=>openActions(message,event.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
+          {hasReactions&&<button type="button" className="chat-reactions" aria-label="Message reactions" onClick={event=>openActions(message,event.currentTarget.closest('article')!)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}
         </article>
       })}
       <div ref={messageEndRef}/>
@@ -730,7 +752,7 @@ export default function ConversationScreen({
     </section></div>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
-      {!actionMessage.deletedAt && !isBlocked && <div className="chat-reaction-picker">{emojiOptions.map(emoji=><button type="button" aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}</div>}
+      {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
       {!actionMessage.deletedAt && !isBlocked && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
       {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>

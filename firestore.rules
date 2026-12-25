@@ -489,16 +489,33 @@ service cloud.firestore {
           return !exists(p) || get(p).data.readReceipts != false;
         }
         function validPresence() {
-          return request.resource.data.keys().hasOnly(['readAt','typing','typingAt'])
-            && (!('readAt' in request.resource.data) || request.resource.data.readAt is timestamp)
-            && (!('typing' in request.resource.data) || (request.resource.data.typing is bool && request.resource.data.typingAt is timestamp));
+          let data = request.resource.data;
+          return data.keys().hasOnly(['readAt','readMessageId','deliveredAt','deliveredMessageId','typing','typingAt'])
+            && (!('readAt' in data) || data.readAt is timestamp)
+            && (!('deliveredAt' in data) || data.deliveredAt is timestamp)
+            && (!('typing' in data) || (data.typing is bool && data.typingAt is timestamp));
+        }
+        function inboundReceipt(id, stamp) {
+          let msg = get(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(id)).data;
+          return id is string && stamp is timestamp && msg.recipientId == uid
+            && msg.senderId != uid && msg.createdAt == stamp;
+        }
+        function validRead() {
+          return canSendReadReceipt() && inboundReceipt(request.resource.data.readMessageId, request.resource.data.readAt);
+        }
+        function validDelivery() {
+          return inboundReceipt(request.resource.data.deliveredMessageId, request.resource.data.deliveredAt);
         }
         allow read: if presenceAllowed();
         allow create: if presenceAllowed() && uid == request.auth.uid && validPresence()
-          && (!('readAt' in request.resource.data) || (canSendReadReceipt() && request.resource.data.readAt == request.time))
+          && (!request.resource.data.keys().hasAny(['readAt','readMessageId']) || validRead())
+          && (!request.resource.data.keys().hasAny(['deliveredAt','deliveredMessageId']) || validDelivery())
           && (!('typingAt' in request.resource.data) || request.resource.data.typingAt == request.time);
         allow update: if presenceAllowed() && uid == request.auth.uid && validPresence()
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['readAt']) || (canSendReadReceipt() && request.resource.data.readAt == request.time))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['readAt','readMessageId']) ||
+            (validRead() && (!('readMessageId' in resource.data) || request.resource.data.readAt >= resource.data.readAt)))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['deliveredAt','deliveredMessageId']) ||
+            (validDelivery() && (!('deliveredMessageId' in resource.data) || request.resource.data.deliveredAt >= resource.data.deliveredAt)))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['typing','typingAt']) || request.resource.data.typingAt == request.time);
         allow delete: if verified() && request.auth.uid == uid && uid in participants();
       }
@@ -571,7 +588,7 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
             && after is map
             && after.diff(before).affectedKeys().hasOnly([request.auth.uid])
-            && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍', '❤️', '😂', '😮', '😢', '🙏']);
+            && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍','❤️','😂','😮','😢','🙏','🔥','😍','🥰','😊','🤣','😁','👏','🙌','💯','🎉','💙','💚','💜','💔','😅','🤔','😎','😴','😡','😭','😬','🤯','😱','🤗','😇','🤩','🤝','👀','✅','❌','⭐','✨','💪','👎','🫶','🥳','😋','🤭','🫡','💀','🙈','😤']);
         }
         allow update: if ownEdit() || ownRetraction() || ownReaction();
         allow delete: if signedIn()

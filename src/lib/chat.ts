@@ -17,6 +17,7 @@ export type ChatMessage = {
   editedAt?: unknown
   deletedAt?: unknown
   reactions?: Record<string, string>
+  pending?: boolean
 }
 
 export type ChatAttachment = {ticketId:string;name:string;mime:string;size:number}
@@ -61,4 +62,13 @@ export function timestampToMillis(value: unknown): number {
     }
   }
   return 0
+}
+
+export const REACTION_EMOJIS = ['👍','❤️','😂','😮','😢','🙏','🔥','😍','🥰','😊','🤣','😁','👏','🙌','💯','🎉','💙','💚','💜','💔','😅','🤔','😎','😴','😡','😭','😬','🤯','😱','🤗','😇','🤩','🤝','👀','✅','❌','⭐','✨','💪','👎','🫶','🥳','😋','🤭','🫡','💀','🙈','😤']
+
+export function messageReceipt(message: ChatMessage, deliveredAt: number, readAt: number, showRead: boolean): 'pending'|'sent'|'delivered'|'read' {
+  const stamp = timestampToMillis(message.createdAt)
+  if (message.pending || !stamp) return 'pending'
+  if (showRead && readAt >= stamp) return 'read'
+  return Math.max(deliveredAt, readAt) >= stamp ? 'delivered' : 'sent'
 }

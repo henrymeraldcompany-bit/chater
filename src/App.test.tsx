@@ -11,6 +11,7 @@ vi.mock('firebase/firestore', () => ({
   getFirestore: vi.fn(() => ({})),
   getDoc: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
   getDocs: vi.fn(async () => ({ docs: [] })),
+  getDocsFromServer: vi.fn(async () => ({ docs: [] })),
   query: vi.fn((...parts: unknown[]) => ({ parts })),
   orderBy: vi.fn((...parts: unknown[]) => ({ parts })),
   onSnapshot: vi.fn((_reference: unknown, next: (snapshot: { docs: unknown[] }) => void) => { next({ docs: [] }); return vi.fn() }),
@@ -145,6 +146,30 @@ describe('Chater direct-message rules', () => {
     expect(screen.getByRole('button',{name:'Unstar message'})).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button',{name:'Delete for me'}))
     expect(screen.queryByText('A test message')).not.toBeInTheDocument()
+  })
+
+  it('shows actual sent, delivered and read states and opens the expanded reaction picker', async () => {
+    const now=Date.now()
+    let presence:(snapshot:unknown)=>void=()=>undefined
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{
+      next({docs:[
+        {id:'read',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Read message',createdAt:now-3000})},
+        {id:'delivered',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Delivered message',createdAt:now-2000})},
+        {id:'sent',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Sent message',createdAt:now-1000})},
+        {id:'pending',metadata:{hasPendingWrites:true},data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Pending message',createdAt:now})}
+      ]});return vi.fn()
+    }) as never)
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{presence=next;return vi.fn()}) as never)
+    render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await screen.findByText('Read message')
+    act(()=>presence({data:()=>({readAt:now-3000,readMessageId:'read',deliveredAt:now-2000,deliveredMessageId:'delivered'})}))
+    for(const [name,state] of [['Read message','read'],['Delivered message','delivered'],['Sent message','sent'],['Pending message','pending']]){
+      expect(screen.getByText(name).closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt',state)
+    }
+    fireEvent.contextMenu(screen.getByText('Read message').closest('article')!)
+    fireEvent.click(screen.getByRole('button',{name:'More reactions'}))
+    fireEvent.click(screen.getByRole('button',{name:'React 🔥'}))
+    await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'🔥'}))
   })
 
   it('lets the recipient block a sender from the conversation screen', async () => {

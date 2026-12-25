@@ -82,6 +82,8 @@ try {
  await assertSucceeds(writeBatch(bob).update(message(bob,'third'),{text:'Edited',editedAt:serverTimestamp()}).update(thread(bob),{lastMessageText:'Message edited'}).commit());
  await assertSucceeds(updateDoc(message(alice,'third'),{'reactions.alice':'👍'}));
  await assertFails(updateDoc(message(alice,'third'),{'reactions.bob':'❤️'}));
+ await assertSucceeds(updateDoc(message(alice,'third'),{'reactions.alice':'🔥'}));
+ await assertFails(updateDoc(message(alice,'third'),{'reactions.alice':'not-an-emoji'}));
  await assertSucceeds(updateDoc(message(alice,'third'),{'reactions.alice':deleteField()}));
  await assertSucceeds(runTransaction(alice,async tx=>{
   await tx.get(thread(alice));
@@ -92,7 +94,14 @@ try {
  await assertSucceeds(writeBatch(alice).update(message(alice,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}).update(thread(alice),{lastMessageText:'Message deleted'}).commit());
  await assertFails(updateDoc(message(alice,'quoted'),{text:'Recovered',editedAt:serverTimestamp()}));
  const presence=(db,uid)=>doc(db,'conversations',id,'presence',uid);
- await assertSucceeds(setDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ const firstStamp=(await getDoc(message(bob,'first'))).data().createdAt;
+ const quotedStamp=(await getDoc(message(bob,'quoted'))).data().createdAt;
+ await assertSucceeds(setDoc(presence(bob,'bob'),{deliveredAt:firstStamp,deliveredMessageId:'first'}));
+ await assertSucceeds(updateDoc(presence(bob,'bob'),{readAt:firstStamp,readMessageId:'first'}));
+ await assertFails(updateDoc(presence(bob,'bob'),{deliveredAt:serverTimestamp(),deliveredMessageId:'first'}));
+ await assertFails(updateDoc(presence(bob,'bob'),{deliveredAt:(await getDoc(message(bob,'third'))).data().createdAt,deliveredMessageId:'third'}));
+ await assertSucceeds(updateDoc(presence(bob,'bob'),{deliveredAt:quotedStamp,deliveredMessageId:'quoted'}));
+ await assertFails(updateDoc(presence(bob,'bob'),{deliveredAt:firstStamp,deliveredMessageId:'first'}));
  await assertSucceeds(getDoc(presence(alice,'bob')));
  await assertFails(getDoc(presence(cathy,'bob')));
  await assertFails(updateDoc(presence(alice,'bob'),{readAt:serverTimestamp()}));
@@ -100,15 +109,19 @@ try {
  await assertSucceeds(updateDoc(presence(alice,'alice'),{typing:false,typingAt:serverTimestamp()}));
  await assertSucceeds(setDoc(doc(alice,'users','alice','blocked','bob'),{uid:'bob',createdAt:serverTimestamp()}));
  await assertFails(getDoc(presence(bob,'alice')));
- await assertFails(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ await assertFails(updateDoc(presence(bob,'bob'),{readAt:quotedStamp,readMessageId:'quoted'}));
  await assertSucceeds(deleteDoc(doc(alice,'users','alice','blocked','bob')));
  const privacy=db=>doc(db,'users','bob','settings','privacy');
  await assertSucceeds(setDoc(privacy(bob),{readReceipts:false,updatedAt:serverTimestamp()}));
  await assertFails(getDoc(privacy(alice)));
- await assertFails(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ await assertFails(updateDoc(presence(bob,'bob'),{readAt:quotedStamp,readMessageId:'quoted'}));
  await assertSucceeds(updateDoc(presence(bob,'bob'),{typing:true,typingAt:serverTimestamp()}));
+ await assertSucceeds(send(alice,'alice','bob','privacy-delivery','Delivery with read receipts off'));
+ const privateStamp=(await getDoc(message(bob,'privacy-delivery'))).data().createdAt;
+ await assertSucceeds(updateDoc(presence(bob,'bob'),{deliveredAt:privateStamp,deliveredMessageId:'privacy-delivery'}));
+ await assertFails(updateDoc(presence(bob,'bob'),{readAt:privateStamp,readMessageId:'privacy-delivery'}));
  await assertSucceeds(setDoc(privacy(bob),{readReceipts:true,updatedAt:serverTimestamp()}));
- await assertSucceeds(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(presence(bob,'bob'),{readAt:quotedStamp,readMessageId:'quoted'}));
  console.log('Presence regression: receipt and typing ownership, participant access and blocking passed.');
  // An attachment ticket is private, rate limited and destination scoped.
  const ticket=(db,uid,key)=>doc(db,'users',uid,'attachmentTickets',key);
