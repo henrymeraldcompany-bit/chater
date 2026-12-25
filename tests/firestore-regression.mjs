@@ -110,6 +110,30 @@ try {
  await assertSucceeds(setDoc(privacy(bob),{readReceipts:true,updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
  console.log('Presence regression: receipt and typing ownership, participant access and blocking passed.');
+ // An attachment ticket is private, rate limited and destination scoped.
+ const ticket=(db,uid,key)=>doc(db,'users',uid,'attachmentTickets',key);
+ const rate=(db,uid)=>doc(db,'users',uid,'settings','uploadRate');
+ const ticketData=(scope,targetUid,conversationId)=>({scope,targetUid,conversationId,name:'qa.txt',mime:'text/plain',size:4,createdAt:serverTimestamp()});
+ const noteMeta={ticketId:'note-token',name:'qa.txt',mime:'text/plain',size:4};
+ await assertFails(setDoc(ticket(alice,'alice','bad'),ticketData('notes','alice','')));
+ await assertSucceeds(writeBatch(alice).set(rate(alice,'alice'),{lastAt:serverTimestamp(),ticketId:'note-token'}).set(ticket(alice,'alice','note-token'),ticketData('notes','alice','')).commit());
+ await assertFails(getDoc(ticket(bob,'alice','note-token')));
+ const note=(db,uid)=>doc(db,'users',uid,'notes','note-token');
+ await assertSucceeds(setDoc(note(alice,'alice'),{text:'',attachment:noteMeta,createdAt:serverTimestamp()}));
+ await assertFails(getDoc(note(bob,'alice')));
+ await assertFails(deleteDoc(rate(alice,'alice')));
+ const fileMeta={ticketId:'file-token',name:'qa.txt',mime:'text/plain',size:4};
+ await assertSucceeds(writeBatch(bob).set(rate(bob,'bob'),{lastAt:serverTimestamp(),ticketId:'file-token'}).set(ticket(bob,'bob','file-token'),ticketData('direct','alice',id)).commit());
+ await assertFails(runTransaction(alice,async tx=>{
+  await tx.get(thread(alice));tx.update(thread(alice),summary('alice','Forged file','fake-file'));tx.set(message(alice,'fake-file'),{senderId:'alice',recipientId:'bob',text:'',attachment:fileMeta,createdAt:serverTimestamp()});
+ }));
+ await assertSucceeds(runTransaction(bob,async tx=>{
+  await tx.get(thread(bob));tx.update(thread(bob),summary('bob','Attachment: qa.txt','attached'));tx.set(message(bob,'attached'),{senderId:'bob',recipientId:'alice',text:'',attachment:fileMeta,createdAt:serverTimestamp()});
+ }));
+ await assertSucceeds(getDoc(message(alice,'attached')));
+ await assertFails(getDoc(message(cathy,'attached')));
+ await assertSucceeds(writeBatch(bob).update(message(bob,'attached'),{text:'',deletedAt:serverTimestamp(),reactions:{},attachment:deleteField()}).update(thread(bob),{lastMessageText:'Message deleted'}).commit());
+ console.log('Attachment regression: rate-bound tickets, private notes, destination-bound direct files and retraction passed.');
  // Group membership is invitation-only, admins control membership and
  // posting permissions, and a removed member loses access immediately.
  const group=db=>doc(db,'groups','demo-group');

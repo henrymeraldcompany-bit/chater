@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download,
-  Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Star,
+  Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Star, Paperclip,
   ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
@@ -9,7 +9,9 @@ import {
   query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatMessage, type ChatUser } from '../lib/chat'
+import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
+import { ATTACHMENT_LIMIT, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
+import PrivateAttachment from './PrivateAttachment'
 
 type ConversationScreenProps = {
   currentUserId: string
@@ -97,6 +99,13 @@ export default function ConversationScreen({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const draftKey = 'chater:draft:' + currentUserId + ':' + createConversationId(currentUserId, target.uid)
   const localMessageKey = 'chater:message-actions:' + currentUserId + ':' + createConversationId(currentUserId, target.uid)
+  const [file,setFile]=useState<File|null>(null)
+  const [readyAttachment,setReadyAttachment]=useState<ChatAttachment|null>(null)
+  const [uploadProgress,setUploadProgress]=useState<number|null>(null)
+  const [mediaOpen,setMediaOpen]=useState(false)
+  const attachmentInputRef=useRef<HTMLInputElement|null>(null)
+  const uploadAbortRef=useRef<AbortController|null>(null)
+  useEffect(()=>()=>uploadAbortRef.current?.abort(),[])
   const [messageDraft, setMessageDraft] = useState(() => { try { return localStorage.getItem(draftKey) || '' } catch { return '' } })
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const [editMessage, setEditMessage] = useState<ChatMessage | null>(null)
@@ -196,7 +205,9 @@ export default function ConversationScreen({
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
       let handled = true
-      if (confirmRetract) {
+      if (mediaOpen) {
+        setMediaOpen(false)
+      } else if (confirmRetract) {
         setConfirmRetract(null)
       } else if (actionMessage) {
         setActionMessage(null)
@@ -220,7 +231,7 @@ export default function ConversationScreen({
 
     window.addEventListener('chater:android-back', handleAndroidBack)
     return () => window.removeEventListener('chater:android-back', handleAndroidBack)
-  }, [actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen])
+  }, [mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen])
 
   useEffect(() => {
     if (!firestoreDb) {
@@ -251,11 +262,12 @@ export default function ConversationScreen({
           createdAt: data.createdAt,
           replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
           momentReplyId: typeof data.momentReplyId === 'string' ? data.momentReplyId : undefined,
+          attachment: data.attachment && typeof data.attachment==='object' && 'ticketId' in data.attachment ? data.attachment as ChatAttachment : undefined,
           editedAt: data.editedAt,
           deletedAt: data.deletedAt,
           reactions: typeof data.reactions === 'object' && data.reactions !== null ? data.reactions as Record<string,string> : {}
         }
-      }).filter(message => message.senderId && message.recipientId && (message.text || message.deletedAt))
+      }).filter(message => message.senderId && message.recipientId && (message.text || message.attachment || message.deletedAt))
       setMessages(nextMessages)
       setMessagesBusy(false)
       }, () => {
@@ -334,7 +346,7 @@ export default function ConversationScreen({
 
   const handleSendMessage = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!firestoreDb || isBlocked || messageSending || !isValidChatMessage(messageDraft)) return
+    if (!firestoreDb || isBlocked || messageSending || (!isValidChatMessage(messageDraft)&&!file&&!readyAttachment)) return
     const text = normalizeChatMessage(messageDraft)
     setMessageSending(true)
     setMessageNotice('')
@@ -345,13 +357,22 @@ export default function ConversationScreen({
         try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}
         return
       }
+      let attachment=readyAttachment
+      if(file&&!attachment){
+        const controller=new AbortController()
+        uploadAbortRef.current=controller;setUploadProgress(0)
+        try{
+          attachment=await uploadPrivateAttachment(file,currentUserId,'direct',target.uid,conversationId,controller.signal,setUploadProgress)
+          setReadyAttachment(attachment)
+        }finally{uploadAbortRef.current=null;setUploadProgress(null)}
+      }
       const db = firestoreDb
       const conversationRef = doc(db, 'conversations', conversationId)
       const messageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
       const participants = [currentUserId, target.uid].sort()
       await runTransaction(db, async transaction => {
         const conversationSnapshot = await transaction.get(conversationRef)
-        const messageSummary = text.replace(/\s+/g, ' ').slice(0, 180)
+        const messageSummary = (text || (attachment ? 'Attachment: '+attachment.name : '')).replace(/\s+/g, ' ').slice(0, 180)
         const latestMessage = {
           lastMessageText: messageSummary,
           lastMessageId: messageRef.id,
@@ -379,11 +400,13 @@ export default function ConversationScreen({
           recipientId: target.uid,
           text,
           ...(replyTo ? {replyToId: replyTo.id} : {}),
+          ...(attachment ? {attachment} : {}),
           createdAt: serverTimestamp()
         })
       })
       setMessageDraft('')
       setReplyTo(null)
+      setFile(null);setReadyAttachment(null)
       signalTyping('')
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error
@@ -406,7 +429,7 @@ export default function ConversationScreen({
       const threadRef = doc(db, 'conversations', conversationId)
       const thread = await tx.get(threadRef)
       const ref = doc(db, 'conversations', conversationId, 'messages', message.id)
-      tx.update(ref, text === undefined ? {text: '', deletedAt: serverTimestamp(), reactions: {}} : {text, editedAt: serverTimestamp()})
+      tx.update(ref, text === undefined ? {text: '', deletedAt: serverTimestamp(), reactions: {}, attachment: deleteField()} : {text, editedAt: serverTimestamp()})
       if (thread.exists() && thread.data()?.lastMessageId === message.id) {
         tx.update(threadRef, {lastMessageText: text === undefined ? 'Message deleted' : 'Message edited'})
       }
@@ -489,7 +512,7 @@ export default function ConversationScreen({
     const exported = messages.map(message => {
       const sender = message.senderId === currentUserId ? 'You' : target.displayName
       const timestamp = formatMessageTime(message.createdAt)
-      return '[' + timestamp + '] ' + sender + ': ' + message.text
+      return '[' + timestamp + '] ' + sender + ': ' + (message.deletedAt?'[Deleted message]':message.text) + (message.attachment?' [Attachment: '+message.attachment.name+']':'')
     }).join('\n')
     const file = new Blob([exported || 'No messages in this conversation.'], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(file)
@@ -575,7 +598,7 @@ export default function ConversationScreen({
 
   const visibleMessages = messages.filter(message => !hiddenIds.includes(message.id) && (!clearBefore || timestampToMillis(message.createdAt) > clearBefore) && (!starredOnly || starredIds.includes(message.id)))
   const filteredMessages = searchOpen && messageSearch.trim()
-    ? visibleMessages.filter(message => message.text.toLowerCase().includes(messageSearch.trim().toLowerCase()))
+    ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
     : visibleMessages
 
   const activeWallpaperImage = chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
@@ -618,7 +641,7 @@ export default function ConversationScreen({
           </>}
           {menuPage === 'more' && <>
             <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
-            <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('Media, links, and documents will appear here when chat attachments are available.') }}><FolderOpen size={18}/>Media, links, and docs</button>
+            <button type="button" role="menuitem" onClick={() => { closeMenu(); setMediaOpen(true) }}><FolderOpen size={18}/>Media, links, and docs</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setClearConfirmOpen(true) }}><Trash2 size={18}/>Clear chat</button>
             <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>Export chat</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('To add Chater to your home screen, open your browser menu and choose “Add to Home screen”. Individual chat shortcuts are not supported yet.') }}><Smartphone size={18}/>Add shortcut</button>
@@ -688,10 +711,11 @@ export default function ConversationScreen({
         return <article key={message.id} className={sent ? 'chat-message chat-message-sent' : 'chat-message chat-message-received'}>
           {message.replyToId && !message.deletedAt && <blockquote className="chat-reply-quote">{(() => {
             const source = messages.find(item=>item.id===message.replyToId)
-            return source && !source.deletedAt && !hiddenIds.includes(source.id) ? (source.senderId === currentUserId ? 'You: ' : target.displayName + ': ') + source.text : 'Original message unavailable'
+            return source && !source.deletedAt && !hiddenIds.includes(source.id) ? (source.senderId === currentUserId ? 'You: ' : target.displayName + ': ') + (source.text||source.attachment?.name||'Message') : 'Original message unavailable'
           })()}</blockquote>}
           {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
-          <p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>
+          {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id}/>}
+          {(!!message.text||!!message.deletedAt)&&<p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>}
           {!message.deletedAt && message.reactions && Object.keys(message.reactions).length>0 && <span className="chat-reactions">{Object.values(message.reactions).filter(emoji=>emojiOptions.includes(emoji)).join(' ')}</span>}
           <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" aria-label={readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'Read':'Sent'}>{readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'✓✓':'✓'}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={()=>setActionMessage(message)}><MoreVertical size={15}/></button></div>
         </article>
@@ -699,6 +723,11 @@ export default function ConversationScreen({
       <div ref={messageEndRef}/>
     </div>
 
+    {mediaOpen&&<div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setMediaOpen(false)}}><section className="chat-action-sheet media-browser" role="dialog" aria-label="Media, links, and docs"><div className="groups-heading"><h3>Media, links, and docs</h3><button type="button" className="icon-button" aria-label="Close media browser" onClick={()=>setMediaOpen(false)}><X size={18}/></button></div>
+      {visibleMessages.filter(message=>message.attachment&&!message.deletedAt).map(message=><PrivateAttachment key={message.id} attachment={message.attachment!} scope="direct" id={conversationId} message={message.id}/>)}
+      {visibleMessages.flatMap(message=>(message.deletedAt?[]:message.text.match(/https?:\/\/[^\s<>"']+/g)||[])).map((link,index)=><a key={index+':'+link} href={link} target="_blank" rel="noopener noreferrer">{link}</a>)}
+      {!visibleMessages.some(message=>message.attachment||/https?:\/\//.test(message.text))&&<p>No media, links or documents in this chat.</p>}
+    </section></div>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className="chat-reaction-picker">{emojiOptions.map(emoji=><button type="button" aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}</div>}
@@ -711,11 +740,14 @@ export default function ConversationScreen({
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
     </section></div>}
     {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
+    {(file||readyAttachment)&&<div className="chat-composer-context"><span>{readyAttachment?.name||file?.name}<small>{uploadProgress!==null?'Uploading '+uploadProgress+'%':fileSizeLabel(readyAttachment?.size||file?.size||0)+' · Private attachment'}</small></span><button type="button" aria-label={uploadProgress!==null?'Cancel upload':'Remove attachment'} onClick={()=>{if(uploadAbortRef.current)uploadAbortRef.current.abort();else{setFile(null);setReadyAttachment(null)}}}><X size={18}/></button></div>}
     {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
       : <form className="conversation-entry-composer live-conversation-composer" onSubmit={handleSendMessage}>
+          <input ref={attachmentInputRef} type="file" hidden aria-label="Choose private attachment" onChange={event=>{const chosen=event.target.files?.[0];event.currentTarget.value='';if(!chosen)return;if(chosen.size>ATTACHMENT_LIMIT||chosen.size===0){setMessageNotice('Choose a file up to 10 MB.');return}setFile(chosen);setReadyAttachment(null);setMessageNotice('')}}/>
+          <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={messageSending||!!editMessage} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
           <textarea
             aria-label="Message"
             placeholder="Write a message…"
@@ -725,7 +757,7 @@ export default function ConversationScreen({
             onChange={event=>{setMessageDraft(event.target.value);signalTyping(event.target.value)}}
             disabled={messageSending}
           />
-          <button type="submit" aria-label="Send message" disabled={messageSending || !isValidChatMessage(messageDraft)}>
+          <button type="submit" aria-label="Send message" disabled={messageSending || (!isValidChatMessage(messageDraft)&&!file&&!readyAttachment)}>
             <ArrowUpRight size={19}/>
           </button>
         </form>}

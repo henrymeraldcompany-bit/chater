@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import Worker,{signedDownload,validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
+const env={CLOUDINARY_API_KEY:'test-key',CLOUDINARY_API_SECRET:'test-secret'};
+assert.equal(new URL(await signedDownload(env,'uid','id',123456)).searchParams.get('signature'),'3689934658c53fe98823579b650df2ab6d522d99');
+assert.equal(validAttachment({ticketId:'id',name:'test.txt',mime:'text/plain',size:4}),true);
+assert.ok(!validAttachment({ticketId:'../other',name:'bad',mime:'text/html',size:1}));
+await assert.rejects(()=>readBounded(new Request('https://example.test/',{method:'POST',body:'large'}),2));
+
+const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+const jwk=await crypto.subtle.exportKey('jwk',key.publicKey);
+jwk.kid='qa-only';
+const b64=value=>Buffer.from(value).toString('base64url');
+const now=Math.floor(Date.now()/1000);
+async function testToken(uid) {
+ const prefix=b64(JSON.stringify({alg:'RS256',kid:'qa-only'}))+'.'+b64(JSON.stringify({aud:'chater-8f834',iss:'https://securetoken.google.com/chater-8f834',sub:uid,exp:now+60,iat:now,auth_time:now,email_verified:true}));
+ const signature=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key.privateKey,new TextEncoder().encode(prefix));
+ return prefix+'.'+b64(new Uint8Array(signature));
+}
+const alice=await testToken('alice'), stranger=await testToken('stranger');
+const str=stringValue=>({stringValue}),int=value=>({integerValue:String(value)});
+let uploaded=false,downloads=0,deleted=0;
+const ticketFields={scope:str('notes'),targetUid:str('alice'),name:str('test.txt'),mime:str('text/plain'),size:int(4),createdAt:{timestampValue:new Date().toISOString()}};
+const attachmentFields={ticketId:str('test-ticket'),name:str('test.txt'),mime:str('text/plain'),size:int(4)};
+globalThis.fetch=async(input,init={})=>{
+ const url=String(input);
+ if(url.includes('googleapis.com/service_accounts/v1/jwk'))return Response.json({keys:[jwk]});
+ if(url.includes('firestore.googleapis.com')){
+  if(init.headers.authorization!=='Bearer '+alice)return new Response('',{status:403});
+  if(url.endsWith('/users/alice/attachmentTickets/test-ticket'))return Response.json({fields:ticketFields});
+  if(url.endsWith('/users/alice/notes/test-ticket'))return uploaded?Response.json({fields:{text:str('note'),attachment:{mapValue:{fields:attachmentFields}}}}):new Response('',{status:404});
+  return new Response('',{status:404});
+ }
+ if(url.includes('/raw/upload')){
+  assert.equal(init.headers.authorization,'Basic '+btoa('test-key:test-secret'));
+  assert.equal(init.body.get('type'),'authenticated');
+  assert.equal(init.body.get('public_id'),'chater/chat-media/alice/test-ticket.bin');
+  assert.equal(init.body.get('file').size,4);
+  uploaded=true;return Response.json({type:'authenticated',resource_type:'raw',public_id:'chater/chat-media/alice/test-ticket.bin',bytes:4});
+ }
+ if(url.includes('/raw/download')){
+  assert.equal(new URL(url).searchParams.get('type'),'authenticated');downloads++;return new Response('test');
+ }
+ if(url.includes('/resources/raw/authenticated')&&init.method==='DELETE'){deleted++;return Response.json({deleted:{'chater/chat-media/alice/test-ticket.bin':'deleted'}});}
+ throw Error('Unexpected request '+url);
+};
+const request=(path,token,method='GET',body)=>new Request('https://app.example'+path,{method,headers:token?{authorization:'Bearer '+token}:{},...(body?{body}:{})});
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=test-ticket',null,'POST','test'),env)).status,401);
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=test-ticket',alice,'POST','wrong'),env)).status,400);
+const upload=await Worker.fetch(request('/attachment-upload?ticket=test-ticket',alice,'POST','test'),env);
+assert.equal(upload.status,200);assert.deepEqual(await upload.json(),{ok:true,attachment:{ticketId:'test-ticket',name:'test.txt',mime:'text/plain',size:4}});
+const blocked=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',stranger),env);
+assert.equal(blocked.status,404);assert.equal(downloads,0);
+const file=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',alice),env);
+assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'application/octet-stream');assert.equal(await file.text(),'test');assert.equal(downloads,1);
+assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',stranger,'POST'),env)).status,404);
+assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',alice,'POST'),env)).status,200);assert.equal(deleted,1);
+console.log('Attachment worker tests passed: signed delivery parity, verified token, bounded body, authenticated upload, owner-only proxy and cleanup.');

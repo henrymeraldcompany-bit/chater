@@ -13,10 +13,13 @@ export type ChatMessage = {
   createdAt: unknown
   replyToId?: string
   momentReplyId?: string
+  attachment?: ChatAttachment
   editedAt?: unknown
   deletedAt?: unknown
   reactions?: Record<string, string>
 }
+
+export type ChatAttachment = {ticketId:string;name:string;mime:string;size:number}
 
 export type ChatConversation = {
   id: string

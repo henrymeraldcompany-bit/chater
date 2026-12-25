@@ -37,6 +37,16 @@ service cloud.firestore {
       );
     }
 
+    function attachmentMatches(uid, file, scope, targetUid, conversationId) {
+      let ticket = get(/databases/$(database)/documents/users/$(uid)/attachmentTickets/$(file.ticketId)).data;
+      return file is map && file.keys().hasOnly(['ticketId','name','mime','size'])
+        && file.keys().hasAll(['ticketId','name','mime','size'])
+        && file.ticketId is string
+        && ticket.scope == scope && ticket.targetUid == targetUid && ticket.conversationId == conversationId
+        && ticket.name == file.name && ticket.mime == file.mime && ticket.size == file.size
+        && request.time <= ticket.createdAt + duration.value(15,'m');
+    }
+
     match /usernames/{username} {
       // Usernames are public identifiers; reads support availability checks.
       allow read: if true;
@@ -106,6 +116,53 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.resource.data.uid == request.auth.uid;
       allow delete: if signedIn() && request.auth.uid == userId;
+
+      match /settings/uploadRate {
+        allow read: if verified() && request.auth.uid == userId;
+        allow create: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['lastAt','ticketId'])
+          && request.resource.data.lastAt == request.time && request.resource.data.ticketId is string;
+        allow update: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['lastAt','ticketId'])
+          && request.resource.data.lastAt == request.time && request.resource.data.ticketId is string
+          && request.time >= resource.data.lastAt + duration.value(3,'s');
+      }
+
+      match /attachmentTickets/{ticketId} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create: if verified() && request.auth.uid == userId
+          && ticketId.matches('^[A-Za-z0-9_-]{1,160}$')
+          && request.resource.data.keys().hasOnly(['scope','targetUid','conversationId','name','mime','size','createdAt'])
+          && request.resource.data.keys().hasAll(['scope','targetUid','conversationId','name','mime','size','createdAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160
+          && request.resource.data.mime is string && request.resource.data.mime.size() <= 100
+          && request.resource.data.size is int && request.resource.data.size > 0 && request.resource.data.size <= 10485760
+          && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)/settings/uploadRate).data.lastAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)/settings/uploadRate).data.ticketId == ticketId
+          && ((request.resource.data.scope == 'notes'
+                && request.resource.data.targetUid == userId && request.resource.data.conversationId == '')
+            || (request.resource.data.scope == 'direct' && request.resource.data.targetUid is string
+                && request.resource.data.targetUid != userId
+                && exists(/databases/$(database)/documents/users/$(request.resource.data.targetUid))
+                && (request.resource.data.conversationId == userId + '__' + request.resource.data.targetUid
+                 || request.resource.data.conversationId == request.resource.data.targetUid + '__' + userId)
+                && canMessage(userId,request.resource.data.targetUid)));
+        allow update: if false;
+      }
+
+      match /notes/{noteId} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['text','createdAt','attachment'])
+          && request.resource.data.keys().hasAll(['text','createdAt'])
+          && request.resource.data.text is string && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time
+          && (('attachment' in request.resource.data && noteId == request.resource.data.attachment.ticketId
+              && attachmentMatches(userId,request.resource.data.attachment,'notes',userId,''))
+              || (!('attachment' in request.resource.data) && request.resource.data.text.size() > 0));
+        allow update: if false;
+      }
 
       match /mutedMoments/{ownerUid} {
         allow read, delete: if verified() && request.auth.uid == userId;
@@ -455,14 +512,16 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
         allow create: if verified()
-          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId', 'momentReplyId'])
+          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId', 'momentReplyId', 'attachment'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.recipientId is string
           && request.resource.data.recipientId != request.auth.uid
           && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000
+          && (('attachment' in request.resource.data &&
+            attachmentMatches(request.auth.uid,request.resource.data.attachment,'direct',request.resource.data.recipientId,conversationId))
+            || (!('attachment' in request.resource.data) && request.resource.data.text.size() > 0))
           && (!('replyToId' in request.resource.data)
             || (request.resource.data.replyToId is string
               && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.replyToId))))
@@ -489,7 +548,7 @@ service cloud.firestore {
             && !('deletedAt' in resource.data)
             && request.time <= resource.data.createdAt + duration.value(15, 'm')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
-            && request.resource.data.text is string && request.resource.data.text.size() > 0
+            && request.resource.data.text is string && (request.resource.data.text.size() > 0 || 'attachment' in resource.data)
             && request.resource.data.text.size() <= 4000
             && request.resource.data.editedAt == request.time;
         }
@@ -498,8 +557,9 @@ service cloud.firestore {
           return activeParticipant() && request.auth.uid == resource.data.senderId
             && !('deletedAt' in resource.data)
             && request.time <= resource.data.createdAt + duration.value(2, 'd')
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'deletedAt', 'reactions'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'deletedAt', 'reactions', 'attachment'])
             && request.resource.data.text == ''
+            && !('attachment' in request.resource.data)
             && request.resource.data.deletedAt == request.time
             && request.resource.data.get('reactions', {}) == {};
         }

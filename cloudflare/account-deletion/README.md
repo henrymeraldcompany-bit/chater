@@ -43,3 +43,13 @@ The frontend must call `/delete-media` after password reauthentication and befor
 ## Safety behavior
 
 If token verification or Cloudinary cleanup fails, the Worker returns an error and the frontend must stop account deletion. It never accepts a user ID or folder path from the request body. It derives both folders from the verified Firebase token subject.
+
+## Private attachments
+
+The same Worker now provides:
+- POST /attachment-upload?ticket=... — a verified Firebase token, scoped Firestore ticket and bounded 10 MiB raw body are required. Uploads use Cloudinary authenticated delivery and a server-derived UID/ticket public ID.
+- GET /attachment-download?scope=notes&id=... or scope=direct&id=CONVERSATION&message=MESSAGE — the Worker must successfully read the actual note or message via the caller's Firebase token. It then streams a one-minute signed Cloudinary download, not a public URL.
+- POST /attachment-delete-note?scope=notes&id=... — deletes only an authenticated file referenced by the caller's own saved note.
+- Account deletion also cleans authenticated raw media with the caller's UID prefix.
+
+The Upload Rate document is updated atomically with a unique upload ticket; current attachments are capped at 10 MiB on the existing free raw-storage plan. This is a preliminary rate guard, not abuse-proof production infrastructure. Files remain subject to storage/bandwidth credit limits. Signed download access depends on Firestore membership rules and is not end-to-end encryption. The backend must retain the existing Cloudinary secret bindings on deployment. Do not expose them in the repository.

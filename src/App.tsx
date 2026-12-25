@@ -6,6 +6,7 @@ import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
+import SavedMessagesScreen from './components/SavedMessagesScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, type ChatUser } from './lib/chat'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
@@ -199,6 +200,7 @@ function ProfileAvatar({ photoURL, displayName, className = '' }: { photoURL?: s
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true)
+  const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('Chats')
   const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
   const [filter, setFilter] = useState<Filter>('All')
@@ -424,6 +426,7 @@ export default function App() {
       if (!user) {
         setPreferencesReady(true)
         setAuthUser(null)
+        setSavedMessagesOpen(false)
         setTheme(readSavedTheme())
         setWallpaper(readSavedWallpaper())
         setWallpaperImageUrl(readSavedWallpaperImage())
@@ -1223,18 +1226,22 @@ export default function App() {
     await Promise.all(ownedMoments.map(moment => deleteDoc(doc(db, 'moments', moment.id))))
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
-    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, mutedMomentSnapshot, conversationsSnapshot] = await Promise.all([
+    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, mutedMomentSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([
       getDocs(collection(db, 'users', authUser.uid, 'contacts')),
       getDocs(collection(db, 'users', authUser.uid, 'blocked')),
       getDocs(collection(db, 'users', authUser.uid, 'chatPreferences')),
       getDocs(collection(db, 'users', authUser.uid, 'mutedMoments')),
+      getDocs(collection(db, 'users', authUser.uid, 'notes')),
+      getDocs(collection(db, 'users', authUser.uid, 'attachmentTickets')),
       getDocs(firestoreQuery(collection(db, 'conversations'), where('participants', 'array-contains', authUser.uid)))
     ])
     await Promise.all([
       ...contactSnapshot.docs.map(contact => deleteDoc(doc(db, 'users', authUser.uid, 'contacts', contact.id))),
       ...blockedSnapshot.docs.map(block => deleteDoc(doc(db, 'users', authUser.uid, 'blocked', block.id))),
       ...chatPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'chatPreferences', preference.id))),
-      ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id)))
+      ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id))),
+      ...noteSnapshot.docs.map(note => deleteDoc(doc(db,'users',authUser.uid,'notes',note.id))),
+      ...ticketSnapshot.docs.map(ticket => deleteDoc(doc(db,'users',authUser.uid,'attachmentTickets',ticket.id)))
     ])
     // Conversation messages are shared by the two participants. Account
     // deletion removes these threads and their messages rather than leaving
@@ -1445,6 +1452,7 @@ export default function App() {
       <div key={activeTab} className={`content-wrap tab-slide tab-slide-${slideDirection}`}>
         {activeTab==='Chats' && <>
           <div className="filter-row" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} className={filter===item?'filter-chip selected':'filter-chip'} onClick={()=>setFilter(item)}>{item}</button>)}</div>
+          {authUser&&filter==='All'&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
           {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid}/>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
@@ -1700,6 +1708,7 @@ export default function App() {
         <button type="button" className="primary-button public-profile-message" onClick={openConversationEntry} disabled={!authUser || publicProfile.uid === authUser.uid}><MessageCircle size={18}/>Message</button>
       </div>
     </section>}
+    {savedMessagesOpen&&authUser&&<SavedMessagesScreen key={authUser.uid} uid={authUser.uid} onClose={()=>setSavedMessagesOpen(false)}/>}
     {conversationTarget && authUser && <ConversationScreen
       key={authUser.uid + ":" + conversationTarget.uid}
       currentUserId={authUser.uid}

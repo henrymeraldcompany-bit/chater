@@ -38,12 +38,20 @@ The original 236-task roadmap is the scope; later product decisions take precede
 - Reply writes are atomic with the conversation summary; Firestore rejects unrelated/unverified viewers, forged replies and foreign view/like records. Owner and viewer privacy tested in isolated emulator.
 - Moment removal deletes metadata and viewer records; the existing public Cloudinary URL may remain accessible outside Chater. Authenticated media delivery/retention, server expiry gate/cleanup, more audience choices and advanced composer features remain pending.
 
+## Release 6 — Private attachments and Saved Messages
+
+- Actual authenticated file uploads to Cloudinary raw/authenticated storage, with server-verified Firebase identity, a destination-bound and rate-bound attachment ticket, 10 MiB file cap (current free raw-asset limit), real upload progress, cancellation and retry.
+- Attachment records are permitted only in the correct private direct conversation or owner's Saved Messages. Download performs a Firestore authorized read using the caller's token, then streams a short-lived signed Cloudinary download through the Worker; no public delivery URLs or service secrets are shipped.
+- Direct-chat file messages and previews, media/links/docs browser, private notes and file notes, and private note deletion. Account-deletion cleanup also covers authenticated raw assets. Current media is transport/access controlled, not audited end-to-end encryption.
+- 67 frontend tests, signed Cloudinary URL parity and Worker unit tests, plus isolated Firestore upload-ticket/owner/participant/forgery/retraction tests. Existing Worker secret bindings preserved; anonymous endpoints deny access.
+- Larger video, group attachments, multiple/resumable transfers, media compression and abandoned-upload retention are remaining tasks. Avoid claiming unlimited capacity; Cloudinary free credits are shared.
+
 ## Remaining work / release order
 
 - Private contact/profile settings and username integrity, conversation menus, cross-device message/inbox preferences, exact unread counts, forwarding, scheduled messages, disappearing/view-once, and notification controls.
 - Groups: photos, invite links/QR and configurable approval, activity logs, reply/reaction/mention, search/media, polls/events and moderation.
 - Moments: audience choices, server expiry and media cleanup, reshare, reporting, multi-media/voice/music/camera editing and advanced composer.
-- Authenticated media storage and delivery: safe upload validation, retry/cancel, attachment previews and download; do not upload confidential chat media to unsigned public URLs. Keep existing Cloudinary profile assets; no paid service activation without approval.
+- Media: migrate legacy public Moments and wallpaper assets to safe authenticated delivery, group attachments, voice notes, multiple/resumable uploads, compression, larger video, usage indicators and orphan retention. Keep existing Cloudinary profile assets; no paid service activation without approval.
 - Real WebRTC voice/video, signaling and reliability; secure TURN service if necessary; call history and invitations. Do not describe dialer placeholders as calls.
 - Push, offline synchronization, data controls, complete settings, moderation/admin, account cleanup, accessibility/device QA and security review. E2EE requires an established reviewed protocol; do not claim encryption that is not implemented.
 - Work through every remaining item in the original numbered roadmap; update this tracker with actual test/deployment evidence and open blockers. Never mark a feature complete just because its button exists.

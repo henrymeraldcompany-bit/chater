@@ -2116,3 +2116,15 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-controls p{font-size:12px;margin:0;color:#fff}
 
 .moment-person-ring.moment-seen{border-color:#a1a1a1!important;background:#73737388!important}.moment-action-row{flex-wrap:wrap}
+.chat-attach-button{display:grid!important;place-items:center;flex:0 0 40px;width:40px;height:40px;background:transparent!important;color:var(--accent)!important;border:0;cursor:pointer;box-shadow:none!important}
+.private-attachment{border:1px solid #8885;border-radius:10px;padding:8px;min-width:150px;max-width:100%;display:grid;gap:7px;background:#7772}
+.private-attachment-file{display:flex;gap:8px;align-items:center;min-width:0}
+.private-attachment-file span{min-width:0;display:grid;gap:3px}
+.private-attachment-file strong{overflow-wrap:anywhere;font-size:13px}
+.private-attachment-file small{font-size:10px;opacity:.8}
+.private-attachment-actions{display:flex;gap:6px;flex-wrap:wrap}
+.private-attachment-actions button,.private-media-preview button{border:1px solid #8886;background:transparent;border-radius:8px;padding:6px 8px;font-size:12px;display:flex;align-items:center;gap:4px}
+.private-media-preview img,.private-media-preview video,.private-media-preview audio{max-width:100%;max-height:280px;display:block}
+.media-browser{max-height:75vh;overflow:auto;display:grid;gap:9px}
+.media-browser a{overflow-wrap:anywhere;font-size:13px;color:var(--accent)}
+.saved-messages-entry{margin:0 0 12px;width:100%;justify-content:flex-start}

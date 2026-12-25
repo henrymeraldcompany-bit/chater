@@ -41,7 +41,7 @@ async function getFirebaseJwks() {
   return cachedJwks;
 }
 
-async function verifyFirebaseToken(token) {
+async function verifyFirebaseToken(token, requireRecent = true) {
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("Invalid sign-in token.");
   const header = decodeJsonPart(parts[0]);
@@ -60,7 +60,7 @@ async function verifyFirebaseToken(token) {
     claims.iat > now + 60 ||
     !Number.isFinite(claims.auth_time) ||
     claims.auth_time > now + 60 ||
-    now - claims.auth_time > 10 * 60 ||
+    (requireRecent && now - claims.auth_time > 10 * 60) ||
     claims.email_verified !== true
   ) {
     throw new Error("Your sign-in session is not recent or verified. Sign in again and retry.");
@@ -205,6 +205,153 @@ async function deleteCloudinaryAssets(env, assets) {
   return deletedCount;
 }
 
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const firestoreBase = "https://firestore.googleapis.com/v1/projects/" + FIREBASE_PROJECT_ID + "/databases/(default)/documents/";
+const safeSegment = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value);
+const mediaId = (uid, ticket) => "chater/chat-media/" + uid + "/" + ticket + ".bin";
+
+async function readMemberDoc(token, parts) {
+  if (parts.some(part => !safeSegment(part))) return null;
+  const response = await fetch(firestoreBase + parts.map(encodeURIComponent).join("/"), {
+    headers: {authorization: "Bearer " + token}, cache: "no-store"
+  });
+  if (!response.ok) return null;
+  const value = await response.json();
+  return value.fields || {};
+}
+function readString(fields, key) { return fields?.[key]?.stringValue; }
+function readNumber(fields, key) { return Number(fields?.[key]?.integerValue); }
+function readAttachment(fields) {
+  const data = fields?.attachment?.mapValue?.fields;
+  if (!data) return null;
+  return {ticketId: readString(data,"ticketId"), name: readString(data,"name"), mime:readString(data,"mime"), size:readNumber(data,"size")};
+}
+function validAttachment(meta) {
+  return meta && safeSegment(meta.ticketId)
+    && typeof meta.name === "string" && meta.name.length > 0 && meta.name.length <= 160
+    && typeof meta.mime === "string" && /^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/.test(meta.mime) && meta.mime.length <= 100
+    && Number.isInteger(meta.size) && meta.size > 0 && meta.size <= MAX_ATTACHMENT_BYTES;
+}
+async function readBounded(request, max) {
+  if (Number(request.headers.get("content-length") || 0) > max || !request.body) throw new Error("File is too large or missing.");
+  const reader = request.body.getReader(), chunks = [];
+  let total = 0;
+  for (;;) {
+    const result = await reader.read();
+    if (result.done) break;
+    total += result.value.byteLength;
+    if (total > max) {await reader.cancel(); throw new Error("File is too large.");}
+    chunks.push(result.value);
+  }
+  return new Blob(chunks, {type:"application/octet-stream"});
+}
+async function signedDownload(env, uid, ticket, now = Math.floor(Date.now()/1000)) {
+  if (!env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) throw new Error("Media storage is unavailable.");
+  const params = {timestamp: String(now), public_id:mediaId(uid,ticket), type:"authenticated", expires_at:String(now+60)};
+  const toSign=Object.keys(params).sort().map(key=>key+"="+params[key]).join("&")+env.CLOUDINARY_API_SECRET;
+  const digest=await crypto.subtle.digest("SHA-1",new TextEncoder().encode(toSign));
+  const signature=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+  return "https://api.cloudinary.com/v1_1/"+CLOUDINARY_CLOUD_NAME+"/raw/download?"+new URLSearchParams({...params,signature,api_key:env.CLOUDINARY_API_KEY});
+}
+async function authenticateAttachment(request) {
+  const token=(request.headers.get("authorization")||"").match(/^Bearer\s+(.+)$/i)?.[1];
+  if(!token)return null;
+  try { const claims=await verifyFirebaseToken(token,false);return safeSegment(claims.sub)?{token,uid:claims.sub}:null; }
+  catch {return null;}
+}
+async function uploadAttachment(request, env, url) {
+  const actor=await authenticateAttachment(request);
+  if(!actor)return json({error:"Sign in to upload an attachment."},401);
+  const ticket=url.searchParams.get("ticket");
+  if(!safeSegment(ticket))return json({error:"Invalid attachment ticket."},400);
+  const fields=await readMemberDoc(actor.token,["users",actor.uid,"attachmentTickets",ticket]);
+  const meta={ticketId:ticket,name:readString(fields,"name"),mime:readString(fields,"mime"),size:readNumber(fields,"size")};
+  const created=Date.parse(fields?.createdAt?.timestampValue||"");
+  if(!fields||!validAttachment(meta)||!Number.isFinite(created)||Date.now()-created>15*60000||created>Date.now()+60000)
+    return json({error:"Attachment ticket is missing or expired."},403);
+  let file;
+  try {file=await readBounded(request,MAX_ATTACHMENT_BYTES);}
+  catch {return json({error:"Attachments are limited to 10 MB."},413);}
+  if(file.size!==meta.size)return json({error:"File size does not match the approved ticket."},400);
+  try {
+    const form=new FormData();
+    form.append("file",file,"attachment.bin");
+    form.append("public_id",mediaId(actor.uid,ticket));
+    form.append("asset_folder","chater/chat-media/"+actor.uid);
+    form.append("type","authenticated");
+    form.append("overwrite","false");
+    const response=await fetch("https://api.cloudinary.com/v1_1/"+CLOUDINARY_CLOUD_NAME+"/raw/upload",{method:"POST",headers:{authorization:cloudinaryAuth(env)},body:form});
+    const uploaded=await response.json().catch(()=>({}));
+    if(!response.ok||uploaded.type!=="authenticated"||uploaded.resource_type!=="raw"||uploaded.public_id!==mediaId(actor.uid,ticket)||Number(uploaded.bytes)!==meta.size)
+      return json({error:"Storage could not confirm a private upload."},502);
+    return json({ok:true,attachment:meta});
+  }catch{return json({error:"Private attachment storage is temporarily unavailable."},502);}
+}
+async function lookupAttachment(actor,url) {
+  const scope=url.searchParams.get("scope"),id=url.searchParams.get("id"),message=url.searchParams.get("message");
+  if(scope==="notes"&&safeSegment(id)){
+    const fields=await readMemberDoc(actor.token,["users",actor.uid,"notes",id]);
+    if(!fields)return null;
+    return {scope,uid:actor.uid,attachment:readAttachment(fields)};
+  }
+  if(scope==="direct"&&safeSegment(id)&&safeSegment(message)){
+    const fields=await readMemberDoc(actor.token,["conversations",id,"messages",message]);
+    if(!fields||fields.deletedAt)return null;
+    const sender=readString(fields,"senderId");
+    if(!safeSegment(sender))return null;
+    return {scope,uid:sender,attachment:readAttachment(fields)};
+  }
+  return null;
+}
+async function downloadAttachment(request,env,url) {
+  const actor=await authenticateAttachment(request);
+  if(!actor)return json({error:"Sign in to download an attachment."},401);
+  const reference=await lookupAttachment(actor,url);
+  if(!reference||!validAttachment(reference.attachment))return json({error:"Attachment unavailable or access denied."},404);
+  try {
+    const media=await fetch(await signedDownload(env,reference.uid,reference.attachment.ticketId),{cache:"no-store"});
+    if(!media.ok||!media.body)return json({error:"Private media storage could not retrieve this file."},502);
+    // Never serve untrusted uploads as active HTML on the application origin.
+    // The client may safely opt into a limited set of blob previews.
+    return new Response(media.body,{headers:{
+      "content-type":"application/octet-stream",
+      "content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(reference.attachment.name).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16)),
+      "cache-control":"private, no-store",
+      "x-content-type-options":"nosniff",
+      "access-control-allow-origin":ALLOWED_ORIGIN,
+      "access-control-expose-headers":"Content-Disposition",
+      "vary":"Origin"
+    }});
+  }catch{return json({error:"Private media storage is temporarily unavailable."},502);}
+}
+async function deleteNoteAttachment(request,env,url) {
+  const actor=await authenticateAttachment(request);
+  if(!actor)return json({error:"Sign in to remove a saved attachment."},401);
+  const reference=await lookupAttachment(actor,url);
+  if(!reference||reference.scope!=="notes"||reference.uid!==actor.uid||!validAttachment(reference.attachment))
+    return json({error:"Private note attachment unavailable."},404);
+  try{
+    await deleteCloudinaryAssets(env,[{resource_type:"raw",type:"authenticated",public_id:mediaId(actor.uid,reference.attachment.ticketId)}]);
+    return json({ok:true});
+  }catch{return json({error:"The private file could not be removed."},502);}
+}
+async function listPrivateChatAssets(env,uid) {
+  const assets=[],prefix="chater/chat-media/"+uid+"/";
+  let cursor;
+  do{
+    const query=new URLSearchParams({prefix,max_results:"500"});
+    if(cursor)query.set("next_cursor",cursor);
+    const result=await cloudinaryRequest(env,"/resources/raw/authenticated?"+query);
+    for(const asset of result.resources||[]){
+      if(typeof asset.public_id!=="string"||!asset.public_id.startsWith(prefix))throw new Error("Unexpected private asset outside this account.");
+      assets.push({public_id:asset.public_id,resource_type:"raw",type:"authenticated"});
+    }
+    cursor=result.next_cursor;
+    if(assets.length>10000)throw new Error("Too many private attachments for one deletion request.");
+  }while(cursor);
+  return assets;
+}
+
 async function handleMediaDeletion(request, env) {
   const authorization = request.headers.get("authorization") || "";
   const match = authorization.match(/^Bearer\s+(.+)$/i);
@@ -237,6 +384,7 @@ async function handleMediaDeletion(request, env) {
     // Wallpaper uploads use the verified account UID as their public-ID prefix,
     // covering the general theme and every nested personal-chat wallpaper folder.
     allAssets.push(...await listLegacyPrefixAssets(env, "chater/wallpapers/" + uid));
+    allAssets.push(...await listPrivateChatAssets(env, uid));
     const unique = new Map();
     for (const asset of allAssets) {
       unique.set(asset.resource_type + "/" + asset.type + "/" + asset.public_id, asset);
@@ -258,11 +406,16 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "chater-account-deletion" });
+      return json({ ok: true, service: "chater-account-deletion", privateAttachments: true });
     }
+    if(request.method==="POST"&&url.pathname==="/attachment-upload")return uploadAttachment(request,env,url);
+    if(request.method==="GET"&&url.pathname==="/attachment-download")return downloadAttachment(request,env,url);
+    if(request.method==="POST"&&url.pathname==="/attachment-delete-note")return deleteNoteAttachment(request,env,url);
     if (request.method !== "POST" || url.pathname !== "/delete-media") {
       return json({ error: "Not found." }, 404);
     }
     return handleMediaDeletion(request, env);
   },
 };
+
+export { signedDownload, validAttachment, readBounded };
