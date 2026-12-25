@@ -56,6 +56,10 @@ vi.mock('firebase/auth', async (importOriginal) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(null);return vi.fn()})
+  vi.mocked(getDoc).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
+  vi.mocked(getDocs).mockResolvedValue({docs:[]} as never)
+  vi.mocked(reload).mockResolvedValue(undefined)
   vi.mocked(onSnapshot).mockImplementation(((_reference: unknown,optionsOrNext:unknown,next?: (snapshot:unknown)=>void)=>{const callback=typeof optionsOrNext==='function'?optionsOrNext:next;callback?.({docs:[],empty:true,metadata:{fromCache:false}});return vi.fn()}) as never)
 })
 
@@ -402,6 +406,46 @@ describe('Chater application shell', () => {
     expect(screen.getByLabelText('Chater from GOZIE')).toBeInTheDocument()
     expect(screen.getByText('GOZIE')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Chater logo' })).toHaveAttribute('src', expect.stringContaining('icons/chater.svg'))
+  })
+
+  it('restores a verified SDK account after 150 ms even when profile synchronization is indefinitely slow',async()=>{
+    const user={uid:'fast-user',emailVerified:true,displayName:'Fast User',photoURL:null}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(reload).mockImplementation(()=>new Promise(()=>undefined))
+    vi.mocked(getDoc).mockImplementation(()=>new Promise(()=>undefined))
+    localStorage.setItem('chater:preferences:theme:fast-user','light')
+    vi.useFakeTimers();render(<App/>)
+    act(()=>vi.advanceTimersByTime(150));vi.useRealTimers()
+    expect(screen.getByRole('button',{name:'Saved messages · Just for you'})).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('data-theme','light')
+    expect(reload).not.toHaveBeenCalled()
+    expect(vi.mocked(onSnapshot).mock.calls.some(args=>JSON.stringify(args[0]).includes('"moments"'))).toBe(false)
+    expect(setDoc).not.toHaveBeenCalled()
+  })
+
+  it('never restores an unverified account when verification fails on refresh',async()=>{
+    const user={uid:'unverified-user',emailVerified:false,displayName:'Unverified',photoURL:null}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(reload).mockRejectedValue({code:'auth/network-request-failed'})
+    openApp()
+    await screen.findByText('Conversations start here.')
+    expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
+    expect(reload).toHaveBeenCalledWith(user)
+  })
+
+  it('does not let a delayed old profile response appear after sign-out',async()=>{
+    const user={uid:'old-user',emailVerified:true,displayName:'Old account',photoURL:null}
+    let callback:(u:unknown)=>void=()=>undefined
+    let resolveProfile:(p:unknown)=>void=()=>undefined
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,next)=>{if(typeof next==='function'){callback=next as (u:unknown)=>void;callback(user)}return vi.fn()})
+    vi.mocked(getDoc).mockImplementation(()=>new Promise(resolve=>{resolveProfile=resolve}) as never)
+    openApp()
+    expect(screen.getByRole('button',{name:'Saved messages · Just for you'})).toBeInTheDocument()
+    await act(async()=>{await callback(null)})
+    await act(async()=>resolveProfile({exists:()=>true,data:()=>({username:'old_secret',about:'Should not leak',preferences:{theme:'light'}})}))
+    expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
+    expect(localStorage.getItem('chater:profile:username:old-user')).toBeNull()
+    expect(document.documentElement).toHaveAttribute('data-theme','dark')
   })
 
   it('uses the original Chater logo in both responsive app headers', () => {
@@ -1208,7 +1252,8 @@ describe('Chater application shell', () => {
       { id: 'other-1', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/one.jpg', mediaType: 'image', caption: 'First update', createdAt: timestamp(1000), expiresAt: Date.now() + 86400000 }) },
       { id: 'other-2', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/two.jpg', mediaType: 'image', caption: 'Second update', createdAt: timestamp(2000), expiresAt: Date.now() + 86400000 }) }
     ]
-    vi.mocked(onSnapshot).mockImplementation(((reference: { parts?: unknown[] }, next: (snapshot: unknown) => void) => {
+    vi.mocked(onSnapshot).mockImplementation(((reference: { parts?: unknown[] }, optionsOrNext: unknown, onNext?: (snapshot: unknown) => void) => {
+      const next=(typeof optionsOrNext==='function'?optionsOrNext:onNext) as (snapshot:unknown)=>void
       const serialized=JSON.stringify(reference)
       const isConversationQuery = serialized.includes('array-contains') && serialized.includes('conversations')
       const isOtherMoments = serialized.includes('moments') && serialized.includes('other-user') && serialized.includes('==')

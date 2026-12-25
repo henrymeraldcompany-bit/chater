@@ -10,6 +10,7 @@ import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth,
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { addDoc, arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
+import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
@@ -206,7 +207,11 @@ function ProfileAvatar({ photoURL, displayName, className = '' }: { photoURL?: s
 }
 
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true)
+  const [minimumSplashDone,setMinimumSplashDone]=useState(false)
+  const [authReady,setAuthReady]=useState(!firebaseAuth)
+  const showSplash=!(minimumSplashDone&&authReady)
+  const authEpoch=useRef(0)
+  const profileEditVersion=useRef(0)
   const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('Chats')
   const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
@@ -229,7 +234,7 @@ export default function App() {
   const [accountSwitching,setAccountSwitching]=useState(false)
   const accountSwitchingRef=useRef(false)
   const handleAccountSwitch=async(operation:()=>Promise<void>)=>{
-    accountSwitchingRef.current=true;setAccountSwitching(true)
+    accountSwitchingRef.current=true;authEpoch.current++;setAccountSwitching(true)
     try{await operation();window.location.reload()}
     catch(error){accountSwitchingRef.current=false;setAccountSwitching(false);throw error}
   }
@@ -323,6 +328,8 @@ export default function App() {
             const presence=doc(db,'conversations',thread.id,'presence',uid)
             const previous=await getDoc(presence)
             const delivered=previous.data()?.deliveredAt
+            const latest=timestampToMillis(data.lastMessageAt)
+            if(latest&&timestampToMillis(delivered)>=latest)return
             // Fetch the entire incoming range before acknowledging its latest item.
             // A summary alone does not prove the earlier messages reached this client.
             const messageCollection=collection(db,'conversations',thread.id,'messages')
@@ -399,6 +406,8 @@ export default function App() {
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
   const wallpaperInputRef = useRef<HTMLInputElement | null>(null)
   const appearanceSaveVersion = useRef(0)
+  const appearanceBaseline=useRef<{uid:string;signature:string}|null>(null)
+  const [profileSyncPending,setProfileSyncPending]=useState(false)
   const applyAppearancePreferences = (uid: string, profile: Record<string, unknown>) => {
     const saved = profile.preferences && typeof profile.preferences === 'object'
       ? profile.preferences as Record<string, unknown>
@@ -413,9 +422,10 @@ export default function App() {
       ? saved.bubbleStyle as BubbleStyle
       : readSavedBubbleStyle(uid)
     const nextWallpaperImage = typeof saved.wallpaperImageUrl === 'string' &&
-      /^https:\/\/res\.cloudinary\.com\//i.test(saved.wallpaperImageUrl)
+      (saved.wallpaperImageUrl===''||/^https:\/\/res\.cloudinary\.com\//i.test(saved.wallpaperImageUrl))
       ? saved.wallpaperImageUrl
       : readSavedWallpaperImage(uid)
+    appearanceBaseline.current={uid,signature:JSON.stringify({theme:nextTheme,wallpaper:nextWallpaper,wallpaperImageUrl:nextWallpaperImage,bubbleStyle:nextBubbleStyle})}
     setTheme(nextTheme)
     setWallpaper(nextWallpaper)
     setBubbleStyle(nextBubbleStyle)
@@ -477,6 +487,9 @@ export default function App() {
   }, [wallpaper, wallpaperImageUrl, authUser?.uid, preferencesReady])
   useEffect(() => {
     if (!authUser || !firestoreDb || !preferencesReady) return
+    const signature=JSON.stringify({theme,wallpaper,wallpaperImageUrl,bubbleStyle})
+    if(appearanceBaseline.current?.uid===authUser.uid&&appearanceBaseline.current.signature===signature)return
+    appearanceBaseline.current={uid:authUser.uid,signature}
     const saveVersion = ++appearanceSaveVersion.current
     setAppearanceNotice('Saving appearance to your account…')
     void setDoc(doc(firestoreDb, 'users', authUser.uid), {
@@ -489,86 +502,80 @@ export default function App() {
       if (appearanceSaveVersion.current === saveVersion) setAppearanceNotice('These appearance changes are active here, but could not sync to your account. Check Firestore rules and connection.')
     })
   }, [authUser?.uid, preferencesReady, theme, wallpaper, wallpaperImageUrl, bubbleStyle])
-  useEffect(() => { const timer = window.setTimeout(() => setShowSplash(false), 600); return () => window.clearTimeout(timer) }, [])
-  useEffect(() => {
-    if (!firebaseAuth) return
-    return onAuthStateChanged(firebaseAuth, async user => {
-      if (registrationInProgress.current || loginInProgress.current || accountSwitchingRef.current) return
+  // The SDK's initial auth callback is the source of truth, not a self-managed
+  // local token or guessed account. A verified session opens immediately; profile
+  // synchronization is independent and never keeps Chats behind a network wait.
+  const openVerifiedSession=(user:User,epoch:number)=>{
+    if(!user.emailVerified||epoch!==authEpoch.current)return
+    const uid=user.uid
+    const current=()=>authEpoch.current===epoch&&observedUser.current?.uid===uid&&!accountSwitchingRef.current
+    const appearanceVersion=appearanceSaveVersion.current,profileVersion=profileEditVersion.current
+    observedUser.current=user
+    setAuthUser(user)
+    setAuthReady(true)
+    setProfileSyncPending(!!firestoreDb)
+    const savedAccent=readSavedAccent(uid)
+    setAccent(savedAccent);setCustomHex(savedAccent)
+    setProfilePhotoUrl(user.photoURL||'');setProfileDetails(emptyProfileDetails)
+    let localUsername=''
+    try{localUsername=window.localStorage.getItem(`chater:profile:username:${uid}`)||''}catch{/* optional cache */}
+    setProfileUsername(localUsername)
+    applyAppearancePreferences(uid,{})
+    performance.mark?.('chater:auth-ready')
+    const db=firestoreDb
+    if(!db)return
+    // No duplicate reload(user) for a verified session. The SDK handles token
+    // restoration/refresh; the backend continues to enforce every permission.
+    void getDoc(doc(db,'users',uid)).then(snapshot=>{
+      if(!current())return
+      const stored=(snapshot.data()||{}) as Record<string,unknown>
+      if(appearanceSaveVersion.current===appearanceVersion)applyAppearancePreferences(uid,stored)
+      if(profileEditVersion.current===profileVersion){
+        const resolved=typeof stored.username==='string'?stored.username:localUsername
+        const name=typeof stored.displayName==='string'?stored.displayName:(user.displayName||'')
+        setProfileDetails({about:typeof stored.about==='string'?stored.about:'',location:typeof stored.location==='string'?stored.location:'',occupation:typeof stored.occupation==='string'?stored.occupation:''})
+        setProfileUsername(resolved)
+        if(resolved)try{localStorage.setItem(`chater:profile:username:${uid}`,resolved)}catch{/* optional cache */}
+        // Repair legacy metadata only when it is missing/outdated, not on
+        // every refresh. The username transaction still checks ownership.
+        if(resolved&&(stored.username!==resolved||stored.usernameLower!==resolved.toLowerCase()||(name&&stored.displayNameLower!==normalizeContactDisplayName(name))))
+          void syncLegacyUsername(uid,resolved,name).catch(()=>undefined)
+        if(user.photoURL&&stored.photoURL!==user.photoURL)void setDoc(doc(db,'users',uid),{uid,photoURL:user.photoURL,updatedAt:serverTimestamp()},{merge:true}).catch(()=>undefined)
+      }
+      performance.mark?.('chater:profile-synchronized')
+    }).catch(()=>{/* The verified SDK session and local appearance remain usable. */}).finally(()=>{if(current())setProfileSyncPending(false)})
+  }
+  const openVerifiedRef=useRef(openVerifiedSession);openVerifiedRef.current=openVerifiedSession
+  useEffect(()=>{const timer=window.setTimeout(()=>setMinimumSplashDone(true),150);return()=>window.clearTimeout(timer)},[])
+  useEffect(()=>{
+    if(!firebaseAuth)return
+    let alive=true
+    const unsubscribe=onAuthStateChanged(firebaseAuth,async user=>{
+      if(!alive||registrationInProgress.current||loginInProgress.current||accountSwitchingRef.current)return
+      const epoch=++authEpoch.current
       if(user&&observedUser.current&&user.uid!==observedUser.current.uid){setAccountSwitching(true);window.location.reload();return}
-      if (!user) {
-        setPreferencesReady(true)
-        setAuthUser(null)
-        setScheduledCalls([])
-        setSavedMessagesOpen(false)
-        setTheme(readSavedTheme())
-        setWallpaper(readSavedWallpaper())
-        setWallpaperImageUrl(readSavedWallpaperImage())
-        setBubbleStyle(readSavedBubbleStyle())
-        setAppearanceNotice('')
-        setConversationTarget(null)
-        setPublicProfile(null)
-        setBlockedUserIds([])
-        const savedAccent = readSavedAccent()
-        setAccent(savedAccent)
-        setCustomHex(savedAccent)
-        setProfilePhotoUrl('')
-        setProfileUsername('')
-        setProfileDetails(emptyProfileDetails)
-        setSavedContacts([])
-        setContactMatches([])
-        setContactSyncExpanded(false)
+      if(!user){
+        if(observedUser.current)clearInboxProfileCache(observedUser.current.uid)
+        observedUser.current=null;appearanceBaseline.current=null
+        setAuthReady(true);setProfileSyncPending(false);setPreferencesReady(true);setAuthUser(null)
+        setScheduledCalls([]);setSavedMessagesOpen(false)
+        setTheme(readSavedTheme());setWallpaper(readSavedWallpaper());setWallpaperImageUrl(readSavedWallpaperImage());setBubbleStyle(readSavedBubbleStyle())
+        setAppearanceNotice('');setConversationTarget(null);setPublicProfile(null);setBlockedUserIds([])
+        const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent)
+        setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setSavedContacts([]);setContactMatches([]);setContactSyncExpanded(false)
         return
       }
-      try {
-        await reload(user)
-        if (!user.emailVerified) {
-          setAuthUser(null)
-          setProfilePhotoUrl('')
-          setProfileDetails(emptyProfileDetails)
-          await signOut(firebaseAuth)
-          return
-        }
-        setPreferencesReady(false)
-        setAuthUser(user)
-        const savedAccent = readSavedAccent(user.uid)
-        setAccent(savedAccent)
-        setCustomHex(savedAccent)
-        setProfilePhotoUrl(user.photoURL || '')
-        const profileSnapshot = firestoreDb ? await getDoc(doc(firestoreDb, 'users', user.uid)) : null
-        const storedProfile = (profileSnapshot?.data() || {}) as Record<string, unknown>
-        applyAppearancePreferences(user.uid, storedProfile)
-        if (user.photoURL && storedProfile.photoURL !== user.photoURL && firestoreDb) {
-          void setDoc(doc(firestoreDb, 'users', user.uid), {
-            uid: user.uid,
-            photoURL: user.photoURL,
-            updatedAt: serverTimestamp()
-          }, { merge: true }).catch(() => undefined)
-        }
-        const storedUsername = storedProfile.username
-        setProfileDetails({
-          about: typeof storedProfile.about === 'string' ? storedProfile.about : '',
-          location: typeof storedProfile.location === 'string' ? storedProfile.location : '',
-          occupation: typeof storedProfile.occupation === 'string' ? storedProfile.occupation : ''
-        })
-        const localUsername = window.localStorage.getItem(`chater:profile:username:${user.uid}`) || ''
-        const resolvedUsername = typeof storedUsername === 'string' ? storedUsername : localUsername
-        if (resolvedUsername) void syncLegacyUsername(user.uid, resolvedUsername, typeof storedProfile.displayName === 'string' ? storedProfile.displayName : (user.displayName || '')).catch(() => undefined)
-        setProfileUsername(resolvedUsername)
-        if (resolvedUsername) window.localStorage.setItem(`chater:profile:username:${user.uid}`, resolvedUsername)
-      } catch {
-        // Keep the authenticated session if only the Firestore profile lookup is denied.
-        applyAppearancePreferences(user.uid, {})
-        setAuthUser(user)
-        const savedAccent = readSavedAccent(user.uid)
-        setAccent(savedAccent)
-        setCustomHex(savedAccent)
-        setProfilePhotoUrl(user.photoURL || '')
-        setProfileDetails(emptyProfileDetails)
-        const localUsername = window.localStorage.getItem(`chater:profile:username:${user.uid}`) || ''
-        setProfileUsername(localUsername)
+      // Only unverified SDK users require an additional verification lookup.
+      // Never open an unverified session merely because this lookup fails.
+      if(!user.emailVerified){
+        try{await reload(user)}catch{if(alive&&epoch===authEpoch.current){setAuthUser(null);setAuthReady(true);setLoginNotice('Could not verify this account. Check your connection and sign in again.')}return}
+        if(!alive||epoch!==authEpoch.current)return
+        if(!user.emailVerified){setAuthUser(null);setAuthReady(true);await signOut(firebaseAuth).catch(()=>undefined);return}
       }
+      if(alive&&epoch===authEpoch.current)openVerifiedRef.current(user,epoch)
     })
-  }, [])
+    return()=>{alive=false;authEpoch.current++;unsubscribe()}
+  },[])
   useEffect(() => {
     if (!authUser || !firestoreDb) {
       setBlockedUserIds([])
@@ -581,7 +588,7 @@ export default function App() {
     })
   }, [authUser?.uid])
   useEffect(() => {
-    if (!authUser || !firestoreDb) { setMoments([]); return }
+    if (!authUser || !firestoreDb || activeTab!=='Moments') { setMoments([]); return }
     const db = firestoreDb
     const uid = authUser.uid
     const activeOwners = new Map<string,()=>void>()
@@ -625,7 +632,7 @@ export default function App() {
     // Expired records disappear from the active feed even when no server change occurs.
     const expiryTimer=window.setInterval(publish,15000)
     return()=>{active=false;stop();for(const unsubscribe of activeOwners.values())unsubscribe();window.clearInterval(expiryTimer)}
-  }, [authUser?.uid, blockedUserIds])
+  }, [authUser?.uid, blockedUserIds,activeTab])
 
 
   const handleShareMoment = async (file: File, caption: string) => {
@@ -803,13 +810,18 @@ export default function App() {
     if (!/^[a-z0-9_]{3,20}$/.test(normalized)) {
       throw new Error('Username must be 3–20 characters using lowercase letters, numbers or underscores.')
     }
-    if (normalized === profileUsername) return
-    const oldUsername = profileUsername
-    const oldRef = oldUsername ? doc(firestoreDb, 'usernames', oldUsername) : null
-    const newRef = doc(firestoreDb, 'usernames', normalized)
-    const userRef = doc(firestoreDb, 'users', authUser.uid)
-    await runTransaction(firestoreDb, async transaction => {
+    if (normalized === profileUsername&&!profileSyncPending) return
+    profileEditVersion.current++
+    const db=firestoreDb
+    const newRef = doc(db, 'usernames', normalized)
+    const userRef = doc(db, 'users', authUser.uid)
+    await runTransaction(db, async transaction => {
+      const currentProfile=await transaction.get(userRef)
+      const currentUsername=currentProfile.data()?.username
+      const oldUsername=typeof currentUsername==='string'?currentUsername:''
+      const oldRef=oldUsername?doc(db,'usernames',oldUsername):null
       const newSnapshot = await transaction.get(newRef)
+      if(oldUsername===normalized&&newSnapshot.data()?.uid===authUser.uid)return
       const oldSnapshot = oldRef ? await transaction.get(oldRef) : null
       if (newSnapshot.exists()) {
         throw Object.assign(new Error('That username is already taken. Choose another username.'), { code: 'chater/username-taken' })
@@ -1226,12 +1238,13 @@ export default function App() {
     const normalized = nextName.trim().replace(/\s+/g, ' ')
     if (normalized.length < 2 || normalized.length > 50) throw new Error('Your profile name must be 2–50 characters.')
     if (normalized === (authUser.displayName || '')) return
+    profileEditVersion.current++
     await updateProfile(authUser, { displayName: normalized })
     const db = firestoreDb
     if (db) {
       await runTransaction(db, async transaction => {
         transaction.set(doc(db, 'users', authUser.uid), {
-          uid: authUser.uid, ...(profileUsername ? { username: profileUsername, usernameLower: profileUsername.toLowerCase() } : {}), displayName: normalized, displayNameLower: normalizeContactDisplayName(normalized), updatedAt: serverTimestamp()
+          uid: authUser.uid, displayName: normalized, displayNameLower: normalizeContactDisplayName(normalized), updatedAt: serverTimestamp()
         }, { merge: true })
       })
     }
@@ -1248,10 +1261,10 @@ export default function App() {
     if (normalized.location.length > 60) throw new Error('Location must be 60 characters or fewer.')
     if (normalized.occupation.length > 60) throw new Error('Occupation must be 60 characters or fewer.')
     const db = firestoreDb
+    profileEditVersion.current++
     try {
       await setDoc(doc(db, 'users', authUser.uid), {
         uid: authUser.uid,
-        ...(profileUsername ? { username: profileUsername } : {}),
         ...normalized,
         updatedAt: serverTimestamp()
       }, { merge: true })
@@ -1265,6 +1278,7 @@ export default function App() {
     }
   }
   const handleAccountDeletion = async (password: string) => {
+    profileEditVersion.current++
     if (!authUser || !firebaseAuth || !authUser.email) throw new Error('Sign in with an email account before deleting it.')
     if (!firestoreDb) throw new Error('Chater cannot connect to the account database. Try again when connected.')
     const credential = EmailAuthProvider.credential(authUser.email, password)
@@ -1349,6 +1363,7 @@ export default function App() {
       throw new Error('Your profile records were removed, but Firebase could not finish deleting the sign-in account. Sign in again and contact support to complete deletion.')
     }
     try {
+      clearInboxProfileCache(authUser.uid)
       window.localStorage.removeItem(`chater:profile:username:${authUser.uid}`)
       window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${authUser.uid}`)
     } catch { /* Account deletion remains complete even if local cleanup is unavailable. */ }
@@ -1364,6 +1379,7 @@ export default function App() {
   }
   const handleProfilePhotoUpload = async (file: File) => {
     if (!authUser) { setPhotoNotice('Create an account first to save your profile picture.'); return }
+    profileEditVersion.current++
     setPhotoBusy(true)
     setPhotoNotice('')
     try {
@@ -1548,7 +1564,7 @@ export default function App() {
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
-        {activeTab==='You'&&<ProfileScreen user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
+        {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
     </section>
     {activeTab==='Chats'&&<button className="compose-button" aria-label="Start a new chat" onClick={()=>setDialog('new-chat')}><Plus size={25}/></button>}
@@ -1583,7 +1599,7 @@ export default function App() {
     <button className="primary-button" type="submit" disabled={securityBusy||!authUser}>{securityBusy?'Updating password…':'Change password'}</button>
   </form>
   {securityNotice&&<p className={securityNoticeType==='success'?'dialog-notice security-success':'dialog-notice'} role="status">{securityNotice}</p>}
-</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, and Moment records, then delete your sign-in account. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
+</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{authEpoch.current++;if(authUser)clearInboxProfileCache(authUser.uid);if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, and Moment records, then delete your sign-in account. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
       e.preventDefault()
       setRegistrationNotice('')
       const validUsername=/^[a-z0-9_]{3,20}$/.test(registrationUsername)
@@ -1661,40 +1677,14 @@ export default function App() {
       loginInProgress.current = true
       try {
         const credential = await signInWithEmailAndPassword(firebaseAuth, loginEmail.trim(), loginPassword)
-        await reload(credential.user)
+        if(!credential.user.emailVerified)await reload(credential.user)
         if (!credential.user.emailVerified) {
           await sendEmailVerification(credential.user).catch(() => undefined)
           await signOut(firebaseAuth)
           setLoginNotice('Your email is not verified yet. We have sent another verification email if possible. Check your inbox and Spam or Junk folder, open the verification link, then return here and sign in again.')
           return
         }
-        setPreferencesReady(false)
-        setAuthUser(credential.user)
-        const savedAccent = readSavedAccent(credential.user.uid)
-        setAccent(savedAccent)
-        setCustomHex(savedAccent)
-        setProfilePhotoUrl(credential.user.photoURL || '')
-        // Authentication has already succeeded. A profile-read failure must never
-        // keep the sign-in dialog open or make a successful sign-in look unsuccessful.
-        let storedProfile: Record<string, unknown> = {}
-        try {
-          const profileSnapshot = firestoreDb ? await getDoc(doc(firestoreDb, 'users', credential.user.uid)) : null
-          storedProfile = (profileSnapshot?.data() || {}) as Record<string, unknown>
-        } catch {
-          // The profile can be repaired/loaded later; Firebase Auth remains valid.
-        }
-        applyAppearancePreferences(credential.user.uid, storedProfile)
-        const storedUsername = storedProfile.username
-        const localUsername = window.localStorage.getItem(`chater:profile:username:${credential.user.uid}`) || ''
-        const resolvedUsername = typeof storedUsername === 'string' ? storedUsername : localUsername
-        if (resolvedUsername) void syncLegacyUsername(credential.user.uid, resolvedUsername, typeof storedProfile.displayName === 'string' ? storedProfile.displayName : (credential.user.displayName || '')).catch(() => undefined)
-        setProfileUsername(resolvedUsername)
-        setProfileDetails({
-          about: typeof storedProfile.about === 'string' ? storedProfile.about : '',
-          location: typeof storedProfile.location === 'string' ? storedProfile.location : '',
-          occupation: typeof storedProfile.occupation === 'string' ? storedProfile.occupation : ''
-        })
-        if (resolvedUsername) window.localStorage.setItem(`chater:profile:username:${credential.user.uid}`, resolvedUsername)
+        openVerifiedSession(credential.user,++authEpoch.current)
         setLoginPassword('')
         setDialog(null)
       } catch(error) {
@@ -2362,7 +2352,7 @@ function ScheduleComposer({uid,blocked,onSave}:{uid?:string;blocked:string[];onS
     <button className="primary-button dialog-action" type="submit" disabled={!selection||!validTime||blocked.includes(selection.target.uid)}>Save call reminder</button>
   </form>
 }
-function ProfileScreen({user,photoURL,username,details,onShowQr,onUsernameChange,onDisplayNameChange,onDetailsChange,onPhotoUpload,photoBusy,photoNotice,onSettings,onSecurity,onRegister,onLogin}:{user:User|null;photoURL:string;username:string;details:ProfileDetails;onShowQr:()=>void;onUsernameChange:(username:string)=>Promise<void>;onDisplayNameChange:(name:string)=>Promise<void>;onDetailsChange:(details:ProfileDetails)=>Promise<void>;onPhotoUpload:(file:File)=>void;photoBusy:boolean;photoNotice:string;onSettings:()=>void;onSecurity:()=>void;onRegister:()=>void;onLogin:()=>void;}) {
+function ProfileScreen({profileSyncPending,user,photoURL,username,details,onShowQr,onUsernameChange,onDisplayNameChange,onDetailsChange,onPhotoUpload,photoBusy,photoNotice,onSettings,onSecurity,onRegister,onLogin}:{profileSyncPending:boolean;user:User|null;photoURL:string;username:string;details:ProfileDetails;onShowQr:()=>void;onUsernameChange:(username:string)=>Promise<void>;onDisplayNameChange:(name:string)=>Promise<void>;onDetailsChange:(details:ProfileDetails)=>Promise<void>;onPhotoUpload:(file:File)=>void;photoBusy:boolean;photoNotice:string;onSettings:()=>void;onSecurity:()=>void;onRegister:()=>void;onLogin:()=>void;}) {
   const [editingProfile,setEditingProfile] = useState(false)
   const [nameDraft,setNameDraft] = useState(user?.displayName || '')
   const [usernameDraft,setUsernameDraft] = useState(username)
@@ -2382,7 +2372,7 @@ function ProfileScreen({user,photoURL,username,details,onShowQr,onUsernameChange
           <input type="file" accept="image/*" disabled={photoBusy} onChange={e=>{const file=e.target.files?.[0];if(file)onPhotoUpload(file);e.currentTarget.value=''}}/>
         </label>}
       </div>
-      {user && <button className="profile-edit-trigger" type="button" aria-label="Edit your profile" title="Edit your profile" onClick={()=>{
+      {user && <button disabled={profileSyncPending} className="profile-edit-trigger" type="button" aria-label="Edit your profile" title="Edit your profile" onClick={()=>{
         setNameDraft(user.displayName || '')
         setUsernameDraft(username)
         setDetailsDraft(details)
@@ -2393,6 +2383,7 @@ function ProfileScreen({user,photoURL,username,details,onShowQr,onUsernameChange
     {!user ? <><h2>Your name</h2><p className="profile-handle">@yourusername</p></> : <>
       <h2>{user.displayName || 'Your name'}</h2>
       <p className="profile-handle">{username ? `@${username}` : user.email}</p>
+      {profileSyncPending&&<p className="accent-help" role="status">Updating profile…</p>}
       {!editingProfile ? <>
         {details.about ? <p className="profile-bio">{details.about}</p> : <p className="profile-details-empty">Add a short description to introduce yourself.</p>}
         {(details.location || details.occupation) && <dl className="profile-detail-list">

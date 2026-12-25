@@ -35,7 +35,8 @@ describe('ConversationList saved contacts', () => {
       exists: () => true,
       data: () => contactProfile
     } as never)
-    vi.mocked(onSnapshot).mockImplementation(((reference: { path: string }, next: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
+    vi.mocked(onSnapshot).mockImplementation(((reference: { path: string }, _options:unknown, next: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
+      void _options
       if (reference.path === 'conversations') {
         next({ docs: [] })
       } else {
@@ -71,7 +72,8 @@ describe('ConversationList saved contacts', () => {
 
   it('shows unread conversations and correctly filters favorites and archived chats', async () => {
     vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Ada Lovelace',username:'ada',photoURL:''})} as never)
-    vi.mocked(onSnapshot).mockImplementation(((reference:{path:string},next:(s:unknown)=>void)=>{
+    vi.mocked(onSnapshot).mockImplementation(((reference:{path:string},_options:unknown,next:(s:unknown)=>void)=>{
+      void _options
       next({docs:reference.path==='conversations'?[{id:'thread',data:()=>({participants:['signed-in-user','ada-user'],lastMessageText:'Incoming',lastMessageSenderId:'ada-user',lastMessageAt:Date.now()})}]:[]})
       return vi.fn()
     }) as never)
@@ -101,7 +103,8 @@ describe('ConversationList saved contacts', () => {
       exists: () => true,
       data: () => contactProfile
     } as never)
-    vi.mocked(onSnapshot).mockImplementation(((reference: { path: string }, next: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
+    vi.mocked(onSnapshot).mockImplementation(((reference: { path: string }, _options:unknown, next: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
+      void _options
       if (reference.path === 'conversations') {
         next({ docs: [{
           id: 'conversation-id',
@@ -132,5 +135,21 @@ describe('ConversationList saved contacts', () => {
       expect(screen.getAllByRole('button', { name: 'Open conversation with Ada Lovelace' })).toHaveLength(1)
       expect(screen.getByText('You: Hello')).toBeInTheDocument()
     })
+  })
+  it('renders authorized chats immediately without waiting for a slow profile and shares profile requests',async()=>{
+    let complete:(v:unknown)=>void=()=>undefined
+    vi.mocked(getDoc).mockImplementation(()=>new Promise(resolve=>{complete=resolve}) as never)
+    const now=Date.now()
+    vi.mocked(onSnapshot).mockImplementation(((reference:{path:string},options:unknown,next:(s:unknown)=>void)=>{
+      void options
+      next({docs:reference.path==='conversations'?[{id:'thread',data:()=>({participants:['signed-in-user','peer'],lastMessageText:'Already delivered',lastMessageSenderId:'peer',lastMessageAt:now})}]:[{id:'peer',data:()=>({uid:'peer'})}]})
+      return vi.fn()
+    }) as never)
+    localStorage.setItem('chater:inbox-public-profiles:signed-in-user',JSON.stringify([{at:now-180000,profile:{uid:'peer',username:'peer_user',displayName:'Cached Peer',photoURL:''}}]))
+    render(<ConversationList userId="signed-in-user" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    expect(screen.getByRole('button',{name:'Open conversation with Cached Peer'})).toHaveTextContent('Already delivered')
+    expect(getDoc).toHaveBeenCalledTimes(1)
+    complete({exists:()=>true,data:()=>({username:'peer_user',displayName:'Updated Peer'})})
+    expect(await screen.findByRole('button',{name:'Open conversation with Updated Peer'})).toBeInTheDocument()
   })
 })

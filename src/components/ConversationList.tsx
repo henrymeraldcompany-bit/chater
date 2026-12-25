@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Archive, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
+import {createInboxProfileCache,emptyInboxProfile} from '../lib/inboxProfiles'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 
 type ConversationListProps = {
@@ -64,6 +65,15 @@ export default function ConversationList({ userId, search, filter='All', activeU
   const [busy, setBusy] = useState(false)
   const [contactsBusy, setContactsBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const profileCache=useMemo(()=>{
+    const db=firestoreDb
+    if(!userId||!db)return null
+    return createInboxProfileCache(userId,async id=>{
+      const snapshot=await getDoc(doc(db,'users',id))
+      return snapshot.exists()?snapshot.data() as Record<string,unknown>:null
+    })
+  },[userId])
+  useEffect(()=>{profileCache?.resume();return()=>profileCache?.dispose()},[profileCache])
   useEffect(()=>{
     if (!userId||!activeUserId) return
     const found=conversations.find(item=>item.user.uid===activeUserId)
@@ -78,134 +88,65 @@ export default function ConversationList({ userId, search, filter='All', activeU
 
 
   useEffect(() => {
-    if (!userId || !firestoreDb) {
-      setConversations([])
+    if (!userId || !firestoreDb || !profileCache) {setConversations([]);setBusy(false);return}
+    const db=firestoreDb
+    let active=true,revision=0
+    setBusy(true);setNotice('')
+    const q=firestoreQuery(collection(db,'conversations'),where('participants','array-contains',userId))
+    const unsubscribe=onSnapshot(q,{includeMetadataChanges:true},snapshot=>{
+      if(!active||snapshot.metadata?.fromCache&&snapshot.empty)return
+      const stamp=++revision
+      const rows:ChatConversation[]=[]
+      for(const item of snapshot.docs){
+        const data=item.data() as Record<string,unknown>
+        const participants=Array.isArray(data.participants)?data.participants.filter((value):value is string=>typeof value==='string'):[]
+        const other=participants.find(id=>id!==userId)
+        if(!other||participants.length!==2||!participants.includes(userId))continue
+        const clearedBefore=readChatClearBefore(createConversationId(userId,other))
+        const isCleared=clearedBefore>0&&timestampToMillis(data.lastMessageAt)<=clearedBefore
+        rows.push({id:item.id,user:profileCache.peek(other)||emptyInboxProfile(other),
+          lastMessageText:isCleared?'':typeof data.lastMessageText==='string'?data.lastMessageText:'',
+          lastMessageSenderId:isCleared?'':typeof data.lastMessageSenderId==='string'?data.lastMessageSenderId:'',
+          lastMessageAt:isCleared?null:data.lastMessageAt})
+      }
+      // Server-authorized conversation rows render now, not after every public
+      // profile network request finishes. Existing names arrive from the cache.
+      setConversations(rows.sort((a,b)=>timestampToMillis(b.lastMessageAt)-timestampToMillis(a.lastMessageAt)))
       setBusy(false)
-      return
-    }
-    const db = firestoreDb
-    let active = true
-    setBusy(true)
-    setNotice('')
-    const conversationsQuery = firestoreQuery(
-      collection(db, 'conversations'),
-      where('participants', 'array-contains', userId)
-    )
-    const unsubscribe = onSnapshot(conversationsQuery, snapshot => {
-      void (async () => {
-        const items = await Promise.all(snapshot.docs.map(async item => {
-          const data = item.data() as Record<string, unknown>
-          const participants = Array.isArray(data.participants)
-            ? data.participants.filter((value): value is string => typeof value === 'string')
-            : []
-          const otherUid = participants.find(uid => uid !== userId)
-          if (!otherUid || participants.length !== 2) return null
-          let profile: Record<string, unknown> = {}
-          try {
-            const profileSnapshot = await getDoc(doc(db, 'users', otherUid))
-            if (profileSnapshot.exists()) profile = profileSnapshot.data() as Record<string, unknown>
-          } catch {
-            // Keep the conversation visible even if a profile read is temporarily unavailable.
-          }
-          const username = typeof profile.username === 'string' ? profile.username : ''
-          const displayName = typeof profile.displayName === 'string' && profile.displayName.trim()
-            ? profile.displayName.trim()
-            : username || 'Chater member'
-          const clearedBefore = readChatClearBefore(createConversationId(userId, otherUid))
-          const messageTime = timestampToMillis(data.lastMessageAt)
-          const isClearedOnThisDevice = clearedBefore > 0 && messageTime <= clearedBefore
-          return {
-            id: item.id,
-            user: {
-              uid: otherUid,
-              username,
-              displayName,
-              photoURL: typeof profile.photoURL === 'string' ? profile.photoURL : ''
-            },
-            lastMessageText: isClearedOnThisDevice ? '' : typeof data.lastMessageText === 'string' ? data.lastMessageText : '',
-            lastMessageSenderId: isClearedOnThisDevice ? '' : typeof data.lastMessageSenderId === 'string' ? data.lastMessageSenderId : '',
-            lastMessageAt: isClearedOnThisDevice ? null : data.lastMessageAt
-          } satisfies ChatConversation
-        }))
-        if (!active) return
-        setConversations(items.filter((item): item is ChatConversation => item !== null)
-          .sort((left, right) => timestampToMillis(right.lastMessageAt) - timestampToMillis(left.lastMessageAt)))
-        setBusy(false)
-      })().catch(() => {
-        if (active) {
-          setBusy(false)
-          setNotice('Your conversations could not be loaded. Check your connection and try again.')
-        }
+      performance.mark?.('chater:inbox-conversations-ready')
+      for(const row of rows)void profileCache.load(row.user.uid).then(user=>{
+        if(active&&stamp===revision&&user)setConversations(current=>current.map(item=>item.id===row.id?{...item,user}:item))
       })
-    }, () => {
-      if (!active) return
-      setBusy(false)
-      setNotice('Your conversations could not be loaded. Publish Chater’s latest Firestore rules and try again.')
+    },()=>{
+      if(active){setBusy(false);setNotice('Your conversations could not be loaded. Check your connection and try again.')}
     })
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [userId])
+    return()=>{active=false;unsubscribe()}
+  },[userId,profileCache])
 
-  // Saved contacts are subscribed independently from conversations, so adding
-  // someone to contacts makes them appear here even before the first message.
-  useEffect(() => {
-    if (!userId || !firestoreDb) {
-      setContacts([])
-      setContactsBusy(false)
-      return
-    }
-    const db = firestoreDb
-    let active = true
+  // Saved contacts hydrate independently and share the same in-flight profile
+  // requests with conversation rows, so a contact is fetched at most once.
+  useEffect(()=>{
+    if(!userId||!firestoreDb||!profileCache){setContacts([]);setContactsBusy(false);return}
+    const db=firestoreDb
+    let active=true,revision=0
     setContactsBusy(true)
-    const unsubscribe = onSnapshot(collection(db, 'users', userId, 'contacts'), snapshot => {
-      void (async () => {
-        const contactUsers = await Promise.all(snapshot.docs.map(async link => {
-          const linkData = link.data() as Record<string, unknown>
-          const contactUid = typeof linkData.uid === 'string' ? linkData.uid : link.id
-          if (!contactUid || contactUid === userId) return null
-          try {
-            const profileSnapshot = await getDoc(doc(db, 'users', contactUid))
-            if (!profileSnapshot.exists()) return null
-            const profile = profileSnapshot.data() as Record<string, unknown>
-            const username = typeof profile.username === 'string' ? profile.username.trim().toLowerCase() : ''
-            const displayName = typeof profile.displayName === 'string' && profile.displayName.trim()
-              ? profile.displayName.trim()
-              : username || 'Chater member'
-            return {
-              uid: contactUid,
-              username,
-              displayName,
-              photoURL: typeof profile.photoURL === 'string' ? profile.photoURL : ''
-            } satisfies ChatUser
-          } catch {
-            return null
-          }
-        }))
-        if (!active) return
-        const uniqueContacts = new Map<string, ChatUser>()
-        contactUsers.forEach(contact => {
-          if (contact) uniqueContacts.set(contact.uid, contact)
-        })
-        setContacts([...uniqueContacts.values()].sort((left, right) => left.displayName.localeCompare(right.displayName)))
-        setContactsBusy(false)
-      })().catch(() => {
-        if (active) {
-          setContactsBusy(false)
-          setNotice('Your saved contacts could not be loaded. Check your connection and try again.')
-        }
+    const stop=onSnapshot(collection(db,'users',userId,'contacts'),{includeMetadataChanges:true},snapshot=>{
+      if(!active||snapshot.metadata?.fromCache&&snapshot.empty)return
+      const stamp=++revision
+      const ids=[...new Set(snapshot.docs.map(link=>{const d=link.data();return typeof d.uid==='string'?d.uid:link.id}).filter(id=>!!id&&id!==userId))]
+      const cached=ids.flatMap(id=>{const profile=profileCache.peek(id);return profile?[profile]:[]})
+      setContacts(cached)
+      let remaining=ids.length
+      setContactsBusy(remaining>cached.length)
+      performance.mark?.('chater:inbox-contacts-ready')
+      for(const id of ids)void profileCache.load(id).then(profile=>{
+        if(!active||stamp!==revision)return
+        if(--remaining===0)setContactsBusy(false)
+        setContacts(current=>{const next=current.filter(entry=>entry.uid!==id);if(profile)next.push(profile);return next})
       })
-    }, () => {
-      if (!active) return
-      setContactsBusy(false)
-      setNotice('Your saved contacts could not be loaded. Publish Chater’s latest Firestore rules and try again.')
-    })
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [userId])
+    },()=>{if(active){setContactsBusy(false);setNotice('Your saved contacts could not be loaded. Check your connection and try again.')}})
+    return()=>{active=false;stop()}
+  },[userId,profileCache])
 
   const conversationUserIds = new Set(conversations.map(item => item.user.uid))
   const contactOnlyItems: InboxItem[] = contacts
