@@ -373,3 +373,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Authenticated synthetic Worker tests and isolated member/admin rules tests
   verify the privacy boundary. UI and client tests cover admin-only selection,
   actual upload reference, stale pointer handling and authenticated fetch.
+
+### R38 — group photo mobile data and privacy refinement
+- Group list images now request only when they enter a 160 px viewport
+  preload margin; offscreen rows remain placeholder icons. The mounted
+  thread owns one temporary private object URL shared by header and
+  settings instead of requesting the same current photo twice.
+- A changed photo or account requires a fresh authorized download; old
+  requests abort and object URLs are revoked on replacement or unmount.
+  No persistent cache or public URL was added; Worker membership and
+  current-reference checks remain unchanged.
+- The isolated 30-row test requests zero images until visibility, then six
+  at first visibility and four more on the next simulated scroll. A real
+  local Chromium synthetic fixture at 390×680 with simulated 3G
+  (400 kbps download, 150 ms latency) made nine initial requests for
+  30 rows, then 20 unique requests after scrolling directly to row 19.
+  This is fixture evidence, not a measurement of production traffic.
