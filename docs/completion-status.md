@@ -409,3 +409,20 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   non-admin denial and actual approved membership. No real invite was sent.
 - QR generation, optional approval-free joins and retention of resolved
   request history remain separate roadmap work.
+
+### R40 — invitation replacement recovery and bounded active queue
+- Opening the replacement link shows when an applicant's existing pending
+  request belongs to the older link. An explicit Withdraw old request action
+  is followed by a separate Request with this link action; no automatic
+  submission or weakened approval is permitted.
+- The default administrator queue filters pending records by current link
+  code **before** applying its 20-document limit, using two simple equality
+  filters (Firestore's automatic single-field indexes can be merged). A
+  separate All pending view supports declining stale requests, with no
+  stale approvals. Source changes and unconfirmed snapshots disable
+  controls until the matching queue has a confirmed server result.
+- An isolated 20-stale-plus-one-current fixture confirms the old query would
+  hide the valid request, while the filtered query finds it. Existing
+  requester withdrawal, resubmission and admin-only admission rules are
+  unchanged; outsider queries remain denied. UI tests cover the replacement
+  journey without any automatic requests and the two bounded views.

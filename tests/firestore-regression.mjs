@@ -222,7 +222,18 @@ try {
  await assertSucceeds(updateDoc(joinRequest(cathy,'cathy'),{status:'withdrawn',respondedAt:serverTimestamp(),respondedBy:'cathy'}));
  await assertSucceeds(createLink(alice,code2));
  await assertFails(getDoc(linkDoc(cathy,code1)));
+ // Twenty stale requests precede the current applicant in default ID order.
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore()
+  await Promise.all(Array.from({length:20},(_,i)=>setDoc(joinRequest(db,'a-stale-'+String(i).padStart(2,'0')),{requesterId:'a-stale-'+i,code:code1,status:'pending',requestedAt:serverTimestamp()})))
+ })
  await assertSucceeds(requestLink(cathy,'cathy',code2));
+ const pending=collection(alice,'groups','link-group','joinRequests');
+ const allPending=await assertSucceeds(getDocs(query(pending,where('status','==','pending'),limit(20))));
+ if(allPending.size!==20||allPending.docs.some(d=>d.id==='cathy'))throw Error('Overflow fixture did not reproduce stale request hiding')
+ const currentPending=await assertSucceeds(getDocs(query(pending,where('status','==','pending'),where('code','==',code2),limit(20))));
+ if(currentPending.size!==1||currentPending.docs[0].id!=='cathy')throw Error('Current invite request hidden by stale queue')
+ await assertFails(getDocs(query(collection(bob,'groups','link-group','joinRequests'),where('status','==','pending'),where('code','==',code2),limit(20))));
  await assertSucceeds(approveLink(alice,'alice','cathy'));
  await assertSucceeds(getDoc(linkGroup(cathy)));
  console.log('Group invite link regression: private admin settings, verified preview, explicit approval, revocation, replacement and denied bypass passed.');

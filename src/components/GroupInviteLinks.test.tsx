@@ -2,7 +2,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {GroupInviteLinks,GroupJoinLink} from './GroupInviteLinks'
 import {setGroupInviteLink,loadGroupLink,requestGroupJoin,withdrawGroupJoin,resolveGroupJoin} from '../lib/groupInviteLinks'
-const f=vi.hoisted(()=>({code:'a'.repeat(48),setting:{code:'',expiresAt:0,createdBy:''},requests:[] as {id:string;code:string}[],status:'',statusCallback:null as null|((snapshot:unknown)=>void)}))
+const f=vi.hoisted(()=>({code:'a'.repeat(48),setting:{code:'',expiresAt:0,createdBy:''},requests:[] as {id:string;code:string}[],status:'',requestCode:'',statusCallback:null as null|((snapshot:unknown)=>void)}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/groupInviteLinks',()=>({
  isInviteCode:(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{48}$/.test(v),
@@ -12,18 +12,22 @@ vi.mock('../lib/groupInviteLinks',()=>({
  requestGroupJoin:vi.fn(async()=>undefined),withdrawGroupJoin:vi.fn(async()=>undefined),resolveGroupJoin:vi.fn(async()=>undefined)
 }))
 vi.mock('firebase/firestore',()=>({
- doc:vi.fn((_db,...path)=>path),collection:vi.fn((_db,...path)=>path),query:vi.fn(ref=>ref),where:vi.fn(),limit:vi.fn(),
+ doc:vi.fn((_db,...path)=>path),collection:vi.fn((_db,...path)=>path),query:vi.fn((ref:unknown[],...filters:unknown[])=>({ref,filters})),where:vi.fn((...args)=>['where',...args]),limit:vi.fn(n=>['limit',n]),
  getDoc:vi.fn(async()=>({data:()=>({displayName:'QA Member'})})),
- onSnapshot:vi.fn((ref:unknown[],_options:unknown,next:(snapshot:unknown)=>void)=>{
+ onSnapshot:vi.fn((ref:unknown[]|{ref:unknown[];filters:unknown[][]},_options:unknown,next:(snapshot:unknown)=>void)=>{
   const meta={fromCache:false,hasPendingWrites:false}
-  if(ref.includes('inviteSettings'))next({data:()=>f.setting,metadata:meta})
-  else if(ref.at(-1)==='joinRequests')next({docs:f.requests.map(x=>({id:x.id,data:()=>({code:x.code})})),metadata:meta})
-  else{f.statusCallback=next;next({data:()=>({status:f.status}),metadata:meta})}
+  if(!Array.isArray(ref)){
+   const code=ref.filters.find(filter=>filter[0]==='where'&&filter[1]==='code')?.[3]
+   const cap=Number(ref.filters.find(filter=>filter[0]==='limit')?.[1]||20)
+   const requests=f.requests.filter(x=>!code||x.code===code).slice(0,cap)
+   next({docs:requests.map(x=>({id:x.id,data:()=>({code:x.code})})),metadata:meta})
+  }else if(ref.includes('inviteSettings'))next({data:()=>f.setting,metadata:meta})
+  else{f.statusCallback=next;next({data:()=>({status:f.status,code:f.requestCode}),metadata:meta})}
   return vi.fn()
  })
 }))
 describe('Group link management and approval',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.setting={code:'',expiresAt:0,createdBy:''};f.requests=[];f.status='';f.statusCallback=null})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.setting={code:'',expiresAt:0,createdBy:''};f.requests=[];f.status='';f.requestCode='';f.statusCallback=null})
  it('creates a private expiring invite and only copies or revokes by explicit action',async()=>{
   const view=render(<GroupInviteLinks groupId="g" uid="alice" name="Campus group" adminIds={['alice']}/>)
   fireEvent.click(screen.getByRole('button',{name:'Create invite link'}))
@@ -39,11 +43,42 @@ describe('Group link management and approval',()=>{
   f.setting={code:f.code,expiresAt:Date.now()+86400000,createdBy:'alice'}
   f.requests=[{id:'bob',code:f.code},{id:'cathy',code:'b'.repeat(48)}]
   render(<GroupInviteLinks groupId="g" uid="alice" name="Campus group" adminIds={['alice']}/>)
+  await waitFor(()=>expect(screen.getAllByText('QA Member')).toHaveLength(1))
+  expect(screen.getByRole('button',{name:'Approve'})).toBeEnabled()
+  fireEvent.click(screen.getByRole('button',{name:'All pending'}))
   await waitFor(()=>expect(screen.getAllByText('QA Member')).toHaveLength(2))
   const buttons=screen.getAllByRole('button',{name:'Approve'})
   expect(buttons[0]).toBeEnabled();expect(buttons[1]).toBeDisabled()
   fireEvent.click(buttons[0])
   await waitFor(()=>expect(resolveGroupJoin).toHaveBeenCalledWith('alice','g','bob',true))
+ })
+ it('keeps current approvals visible with twenty older pending requests ahead',async()=>{
+  f.setting={code:f.code,expiresAt:Date.now()+86400000,createdBy:'alice'}
+  f.requests=[...Array.from({length:20},(_,i)=>({id:'a-stale-'+i,code:'b'.repeat(48)})),{id:'zz-active',code:f.code}]
+  render(<GroupInviteLinks groupId="g" uid="alice" name="Campus group" adminIds={['alice']}/>)
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Approve'})).toBeEnabled())
+  expect(screen.queryByText(/This link is no longer active/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Approve'}))
+  await waitFor(()=>expect(resolveGroupJoin).toHaveBeenCalledWith('alice','g','zz-active',true))
+  fireEvent.click(screen.getByRole('button',{name:'All pending'}))
+  await waitFor(()=>expect(screen.getAllByRole('button',{name:'Approve'})).toHaveLength(20))
+  expect(screen.getAllByRole('button',{name:'Approve'}).every(button=>(button as HTMLButtonElement).disabled)).toBe(true)
+  expect(screen.getByText('Showing up to 20 pending requests. Resolve these to load more.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Current link'}))
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Approve'})).toBeEnabled())
+ })
+ it('explains old pending request recovery when opening a replacement link',async()=>{
+  f.status='pending';f.requestCode='b'.repeat(48)
+  render(<GroupJoinLink code={f.code} uid="bob" onClose={vi.fn()} onSignIn={vi.fn()} onOpen={vi.fn()}/>)
+  await screen.findByText(/older link and cannot be approved/)
+  expect(requestGroupJoin).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Withdraw old request'}))
+  await waitFor(()=>expect(withdrawGroupJoin).toHaveBeenCalledWith('bob','g'))
+  expect(requestGroupJoin).not.toHaveBeenCalled()
+  act(()=>f.statusCallback?.({data:()=>({status:'withdrawn',code:f.requestCode}),metadata:{fromCache:false,hasPendingWrites:false}}))
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Request with this link'})).toBeEnabled())
+  fireEvent.click(screen.getByRole('button',{name:'Request with this link'}))
+  await waitFor(()=>expect(requestGroupJoin).toHaveBeenCalledWith('bob',expect.objectContaining({groupId:'g'}),f.code))
  })
  it('does not autojoin: preview requests membership only on explicit click',async()=>{
   const onOpen=vi.fn()
