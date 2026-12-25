@@ -56,7 +56,7 @@ vi.mock('firebase/auth', async (importOriginal) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(onSnapshot).mockImplementation(((_reference: unknown,next:(snapshot:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
+  vi.mocked(onSnapshot).mockImplementation(((_reference: unknown,optionsOrNext:unknown,next?: (snapshot:unknown)=>void)=>{const callback=typeof optionsOrNext==='function'?optionsOrNext:next;callback?.({docs:[],empty:true,metadata:{fromCache:false}});return vi.fn()}) as never)
 })
 
 afterEach(() => {
@@ -1294,14 +1294,52 @@ describe('Chater application shell', () => {
     expect(screen.queryByText('Keypad')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Schedule' }))
     expect(screen.getByRole('heading', { name: 'Schedule a call' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Phone number')).not.toBeInTheDocument()
   })
 
-  it('opens the phone call action from the Calls floating button', () => {
+  it('opens only the Chater calling action from the Calls floating button', () => {
     openApp()
     fireEvent.click(screen.getAllByRole('button', { name: 'Calls' })[0])
     fireEvent.click(screen.getAllByRole('button', { name: 'Make a call' }).find(button => button.classList.contains('compose-button'))!)
     expect(screen.getByRole('heading', { name: 'Make a call' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Phone number')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Phone number')).not.toBeInTheDocument()
+    expect(screen.queryByText('Phone call')).not.toBeInTheDocument()
+    expect(document.querySelector('a[href^="tel:"]')).toBeNull()
+    expect(screen.getByText('Sign in to make voice or video calls with Chater contacts.')).toBeInTheDocument()
+  })
+
+  it('offers authenticated Chater contacts and schedules only an in-app call',async()=>{
+    const user={uid:'call-user',email:'caller@example.com',emailVerified:true,photoURL:null,displayName:'Call User'}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(getDocs).mockImplementation(async(ref)=>{
+      const p=JSON.stringify(ref)
+      return {docs:p.includes('conversations')&&p.includes('array-contains')?[{data:()=>({participants:['call-user','peer-user']})}]:[]} as never
+    })
+    vi.mocked(getDoc).mockImplementation(async(ref)=>JSON.stringify(ref).includes('peer-user')?{exists:()=>true,data:()=>({displayName:'Test peer',username:'peer_user'})} as never:{exists:()=>false,data:()=>undefined} as never)
+    const legacyKey='chater:scheduled-calls:call-user'
+    const legacy=JSON.stringify([{id:'old',phone:'+1234567890',at:'2030-01-02T10:00:00Z'}])
+    localStorage.setItem(legacyKey,legacy)
+    openApp()
+    fireEvent.click(screen.getAllByRole('button',{name:'Calls'})[0])
+    fireEvent.click(screen.getByRole('button',{name:'Call'}))
+    expect(await screen.findByRole('button',{name:'Voice call Test peer'})).toBeInTheDocument()
+    expect(screen.getByRole('button',{name:'Video call Test peer'})).toBeInTheDocument()
+    expect(screen.queryByLabelText('Phone number')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Close'}))
+    fireEvent.click(screen.getByRole('button',{name:'Schedule'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Schedule video call with Test peer'}))
+    fireEvent.change(screen.getByLabelText('Date'),{target:{value:'2030-01-02'}})
+    fireEvent.change(screen.getByLabelText('Time'),{target:{value:'10:00'}})
+    fireEvent.click(screen.getByRole('button',{name:'Save call reminder'}))
+    expect(await screen.findByRole('button',{name:'Remove reminder for Test peer'})).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('chater:scheduled-chater-calls:call-user')||'[]')[0]).toMatchObject({target:{uid:'peer-user'},kind:'video'})
+    expect(localStorage.getItem(legacyKey)).toBe(legacy)
+    expect(screen.queryByText('+1234567890')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Remove reminder for Test peer'}))
+    expect(localStorage.getItem('chater:scheduled-chater-calls:call-user')).toBe('[]')
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(null);return vi.fn()})
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
+    vi.mocked(getDocs).mockResolvedValue({docs:[]} as never)
   })
 
   it('moves between tabs with a horizontal swipe', () => {

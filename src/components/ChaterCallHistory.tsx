@@ -19,7 +19,7 @@ export default function ChaterCallHistory({uid,blocked,onCall,onStartCall}:{uid:
   setNotice('');setStreams([null,null])
   const stop=(['callerId','calleeId'] as const).map((field,i)=>onSnapshot(query(collection(db,'calls'),where(field,'==',uid),orderBy('createdAt','desc'),limit(PAGE)),{includeMetadataChanges:true},snapshot=>{
    // Initial cache data is not enough to claim an empty history.
-   if(snapshot.metadata.fromCache&&snapshot.empty)return
+   if(snapshot.metadata?.fromCache&&snapshot.empty)return
    const rows=snapshot.docs.map(item=>readCall(item.id,item.data())).filter((c):c is CallSignal=>!!c)
    setStreams(previous=>i===0?[rows,previous[1]]:[previous[0],rows])
    setNow(Date.now())

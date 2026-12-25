@@ -2290,3 +2290,6 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .call-history-copy small{color:var(--text-muted);font-size:12px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .call-history-row .icon-button{flex:none;width:44px;height:44px;color:var(--accent)}
 .call-history-row .icon-button:disabled{opacity:.45}
+
+.scheduled-call-actions{display:flex;gap:4px;align-items:center}
+.scheduled-call-actions .icon-button{width:44px;height:44px}
