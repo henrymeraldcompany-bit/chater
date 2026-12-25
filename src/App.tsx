@@ -1,6 +1,7 @@
+import ChaterCallHistory from './components/ChaterCallHistory'
 import ChaterCalls from './components/ChaterCalls'
 import ChaterCallPicker from './components/ChaterCallPicker'
-import type { CallRequest } from './lib/calls'
+import type { CallKind, CallRequest } from './lib/calls'
 import AccountSwitcher from './components/AccountSwitcher'
 import { accountSlotStore } from './lib/accountSlots'
 import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/mediaDataPreference'
@@ -1542,7 +1543,7 @@ export default function App() {
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
-        {activeTab==='Calls'&&<CallsScreen scheduledCalls={scheduledCalls} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
+        {activeTab==='Calls'&&<CallsScreen uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
         {activeTab==='You'&&<ProfileScreen user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
     </section>
@@ -2159,7 +2160,7 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
     </div>
   </div>
 }
-function CallsScreen({scheduledCalls,onStartCall,onScheduleCall}:{scheduledCalls:ScheduledCall[];onStartCall:()=>void;onScheduleCall:()=>void}) {
+function CallsScreen({uid,blocked,onCall,scheduledCalls,onStartCall,onScheduleCall}:{uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;scheduledCalls:ScheduledCall[];onStartCall:()=>void;onScheduleCall:()=>void}) {
   const [showFavorites,setShowFavorites]=useState(false)
   const actions = [
     {label:'Call',icon:PhoneCall,action:onStartCall},
@@ -2176,7 +2177,7 @@ function CallsScreen({scheduledCalls,onStartCall,onScheduleCall}:{scheduledCalls
       <div className="recent-calls-heading"><h2 id="recent-calls-heading">{showFavorites?'Favorites':'Recent'}</h2>{showFavorites&&<button type="button" className="text-button" onClick={()=>setShowFavorites(false)}>Back to recent</button>}</div>
       {showFavorites
         ? <div className="recent-calls-empty"><div className="recent-calls-icon"><Heart size={26}/></div><strong>No favorite contacts yet</strong><p>Contacts you mark as favorites will appear here.</p></div>
-        : <><div className="recent-calls-empty"><div className="recent-calls-icon"><Phone size={26}/></div><strong>No recent calls</strong><p>Call history will appear here in a future update. You can make a Chater call from a chat now.</p><button type="button" className="secondary-button" onClick={onStartCall}>Make a call</button></div>
+        : <>{uid?<ChaterCallHistory key={uid} uid={uid} blocked={blocked} onCall={onCall} onStartCall={onStartCall}/>:<p className="accent-help">Sign in to see your call history.</p>}
           {scheduledCalls.length>0&&<div className="scheduled-calls-list"><h3>Scheduled calls</h3>{scheduledCalls.map(item=><div className="scheduled-call-item" key={item.id}><span><strong>{item.phone}</strong><small>{new Date(item.at).toLocaleString()}</small></span><CalendarDays size={18}/></div>)}</div>}
         </>}
     </section>

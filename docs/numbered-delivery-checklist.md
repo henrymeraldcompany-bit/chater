@@ -164,7 +164,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 149 | Add camera controls. | Partial | R18 video camera enable/disable and local preview; device QA pending |
 | 150 | Add speaker and audio-device controls. | Open | Not yet verified as implemented. |
 | 151 | Add call invitations. | Partial | R18 authenticated in-app ringing, accept/decline and expiry; background push pending |
-| 152 | Add call history. | Open | Not yet verified as implemented. |
+| 152 | Add call history. | Partial | R19 private recent history, incoming/outgoing type, explicit callback and truthful connection confirmation; older pagination and history removal pending. |
 | 153 | Add missed-call notifications. | Open | Not yet verified as implemented. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
 | 155 | Add screen sharing where supported. | Open | Not yet verified as implemented. |

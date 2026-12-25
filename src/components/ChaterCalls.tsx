@@ -3,7 +3,7 @@ import {Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
 import {timestampToMillis} from '../lib/chat'
 import {firestoreDb} from '../lib/firebase'
-import {acceptCallSignal,callIsFresh,createCallSignal,endCallSignal,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
+import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCallSignal,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
 
 type Phase='incoming'|'preparing'|'ringing'|'connecting'|'connected'|'ended'
 type Session={id:string|null;peerId:string;name:string;photo:string;kind:CallKind;phase:Phase;incoming?:CallSignal;notice?:string}
@@ -16,6 +16,7 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
  const remote=useRef<MediaStream|null>(null)
  const unsubscribe=useRef<(()=>void)|null>(null)
  const remoteAnswerApplied=useRef(false)
+ const connectionConfirmed=useRef(false)
  const accepting=useRef(false)
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null)
  const generation=useRef(0)
@@ -34,7 +35,7 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
  const stopMedia=useCallback(()=>{
   clearTimer();unsubscribe.current?.();unsubscribe.current=null
   if(peer.current){peer.current.ontrack=null;peer.current.onconnectionstatechange=null;peer.current.close();peer.current=null}
-  local.current?.getTracks().forEach(track=>track.stop());local.current=null;remote.current=null;remoteAnswerApplied.current=false;accepting.current=false
+  local.current?.getTracks().forEach(track=>track.stop());local.current=null;remote.current=null;remoteAnswerApplied.current=false;connectionConfirmed.current=false;accepting.current=false
  },[clearTimer])
  const finish=useCallback((notice:string,sendState?:'ended'|'declined')=>{
   const id=active.current?.id
@@ -60,6 +61,12 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
    }
   },()=>finish('Call signaling lost. Check your connection.'))
  },[db,finish,patch,arm])
+ const confirmConnection=useCallback(()=>{
+  const current=active.current
+  if(!db||!current?.id||connectionConfirmed.current||accepting.current||peer.current?.connectionState!=='connected')return
+  connectionConfirmed.current=true
+  void confirmCallConnected(db,current.id,!current.incoming).catch(()=>{if(active.current?.id===current.id)connectionConfirmed.current=false})
+ },[db])
  const prepare=useCallback(async(kind:CallKind,epoch:number)=>{
   if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==='undefined')throw Error('Voice and video calls are not supported in this browser.')
   const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:kind==='video'?{facingMode:'user',width:{ideal:640},height:{ideal:480}}:false})
@@ -76,12 +83,13 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
   }
   pc.onconnectionstatechange=()=>{
    if(epoch!==generation.current)return
-   if(pc.connectionState==='connected'){clearTimer();patch({phase:'connected',notice:undefined});setConnectedAt(previous=>previous||Date.now());setNow(Date.now())}
+   if(pc.connectionState==='connected'){clearTimer();patch({phase:'connected',notice:undefined});setConnectedAt(previous=>previous||Date.now());setNow(Date.now());confirmConnection()}
+   else if(pc.connectionState==='closed')finish('Connection closed.','ended')
    else if(pc.connectionState==='failed')finish('Connection failed. Try another network; some networks require a relay.','ended')
    else if(pc.connectionState==='disconnected'){patch({phase:'connecting',notice:'Reconnecting…'});arm(15000,'Connection lost.')}
   }
   return pc
- },[arm,clearTimer,finish,patch])
+ },[arm,clearTimer,finish,patch,confirmConnection])
  const outgoing=useCallback(async(req:CallRequest)=>{
   if(!db||active.current){return}
   if(blockedRef.current.includes(req.target.uid))return
@@ -100,20 +108,22 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
  useEffect(()=>{
   if(!db)return
   const q=query(collection(db,'calls'),where('calleeId','==',uid),where('state','==','ringing'))
-  return onSnapshot(q,snapshot=>{
-   if(active.current)return
+  let alive=true
+  const stop=onSnapshot(q,snapshot=>{
+   if(!alive||active.current)return
    const candidates=snapshot.docs.map(d=>readCall(d.id,d.data())).filter((c):c is CallSignal=>!!c&&!!c.offer&&callIsFresh(c)&&!blockedRef.current.includes(c.callerId))
    const candidate=candidates[0];if(!candidate)return
    const present=(call:CallSignal)=>{
-   if(active.current||!call.offer||!callIsFresh(call)||blockedRef.current.includes(call.callerId))return
+   if(!alive||active.current||!call.offer||!callIsFresh(call)||blockedRef.current.includes(call.callerId))return
    const epoch=++generation.current
    setConnectedAt(0);update({id:call.id,peerId:call.callerId,name:'Chater member',photo:'',kind:call.kind,phase:'incoming',incoming:call})
-   track(call.id,false);clearTimer();timer.current=setTimeout(()=>finish('Missed call.','declined'),Math.max(1000,90000-(Date.now()-timestampToMillis(call.createdAt))))
+   track(call.id,false);clearTimer();timer.current=setTimeout(()=>finish('Missed call.','ended'),Math.max(1000,90000-(Date.now()-timestampToMillis(call.createdAt))))
    void getDoc(doc(db,'users',call.callerId)).then(profile=>{if(epoch===generation.current&&profile.exists()){const d=profile.data();patch({name:String(d.displayName||d.username||'Chater member'),photo:String(d.photoURL||'')})}}).catch(()=>undefined)
    }
    if(snapshot.metadata?.fromCache){void getDocFromServer(doc(db,'calls',candidate.id)).then(snap=>{const call=snap.exists()?readCall(snap.id,snap.data()):null;if(call)present(call)}).catch(()=>undefined)}
    else present(candidate)
   },()=>undefined)
+  return()=>{alive=false;stop()}
  },[db,uid,update,track,patch,clearTimer,finish])
  const accept=async()=>{
   const current=active.current
@@ -127,8 +137,10 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
    const answer=await gatheredDescription(pc,'answer')
    if(generation.current!==epoch)return
    await acceptCallSignal(db,current.id,answer)
+   accepting.current=false
    if(generation.current!==epoch)return
-   if(pc.connectionState!=='connected'){patch({phase:'connecting'});arm(35000,'Could not connect. This network may require a call relay.')}
+   if(pc.connectionState==='connected')confirmConnection()
+   else{patch({phase:'connecting'});arm(35000,'Could not connect. This network may require a call relay.')}
   }catch(error){if(epoch===generation.current){
     try {const latest=await getDocFromServer(doc(db,'calls',current.id));if(latest.data()?.state==='accepted'){finish('Answered on another device.');return}}catch{/* Existing call can be closed if it is still ringing. */}
     finish(error instanceof Error?error.message:'Could not accept the call.','declined')
@@ -141,6 +153,13 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
   if(localVideo.current&&local.current)localVideo.current.srcObject=local.current
   if(remoteMedia.current&&remote.current){remoteMedia.current.srcObject=remote.current;void remoteMedia.current.play().catch(()=>undefined)}
  },[mediaVersion,session?.phase])
+ // Page navigation/reload stops capture promptly. Network writes during pagehide
+ // are best-effort only; the remote peer still has its bounded disconnect timeout.
+ useEffect(()=>{
+  const pagehide=()=>{if(active.current&&active.current.phase!=='ended')finish('Call ended when this page closed.','ended')}
+  window.addEventListener('pagehide',pagehide)
+  return()=>window.removeEventListener('pagehide',pagehide)
+ },[finish])
  useEffect(()=>()=>{const id=active.current?.id;generation.current++;stopMedia();if(db&&id&&active.current?.phase!=='ended')void endCallSignal(db,id).catch(()=>undefined)},[db,stopMedia])
  if(!session)return null
  const duration=connectedAt?Math.max(0,Math.floor((now-connectedAt)/1000)):0

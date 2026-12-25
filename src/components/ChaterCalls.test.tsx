@@ -1,7 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import ChaterCalls from './ChaterCalls'
-import {createCallSignal,endCallSignal,acceptCallSignal} from '../lib/calls'
+import {createCallSignal,endCallSignal,acceptCallSignal,confirmCallConnected} from '../lib/calls'
 const state=vi.hoisted(()=>({incoming:null as null|((snapshot:unknown)=>void),signal:null as null|((snapshot:unknown)=>void)}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
@@ -9,7 +9,7 @@ vi.mock('firebase/firestore',()=>({
  getDoc:vi.fn(async()=>({exists:()=>true,data:()=>({displayName:'QA member'})})),getDocFromServer:vi.fn(),
  onSnapshot:vi.fn((ref:unknown,next:(s:unknown)=>void)=>{if(JSON.stringify(ref).includes('calleeId'))state.incoming=next;else state.signal=next;return vi.fn()})
 }))
-vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib/calls')>(),createCallSignal:vi.fn(async()=> 'qa-call'),acceptCallSignal:vi.fn(async()=>undefined),endCallSignal:vi.fn(async()=>undefined),gatheredDescription:vi.fn(async()=> 'v=0 synthetic SDP')}))
+vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib/calls')>(),createCallSignal:vi.fn(async()=> 'qa-call'),confirmCallConnected:vi.fn(async()=>undefined),acceptCallSignal:vi.fn(async()=>undefined),endCallSignal:vi.fn(async()=>undefined),gatheredDescription:vi.fn(async()=> 'v=0 synthetic SDP')}))
 const target={uid:'peer',username:'peer',displayName:'QA peer',photoURL:''}
 const track={enabled:true,stop:vi.fn()}
 let lastPeer:FakePeer|null=null
@@ -38,6 +38,7 @@ describe('Chater call controls',()=>{
   expect(lastPeer?.setRemoteDescription).toHaveBeenCalledWith({type:'answer',sdp:'v=0 answer'})
   act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
   await screen.findByText('0:0'+'0')
+  expect(confirmCallConnected).toHaveBeenCalledWith({},'qa-call',true)
   fireEvent.click(screen.getByRole('button',{name:'Mute microphone'}))
   expect(track.enabled).toBe(false)
   fireEvent.click(screen.getByRole('button',{name:'End call'}))
@@ -61,5 +62,23 @@ describe('Chater call controls',()=>{
   await screen.findByText('Call declined.')
   expect(media).not.toHaveBeenCalled()
   expect(endCallSignal).toHaveBeenCalledWith({},'qa-call','declined')
+ })
+
+ it('releases old account tracks and ends the signal on a keyed account switch',async()=>{
+ const {rerender}=render(<ChaterCalls key="alice" uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()}/>)
+ await screen.findByText('Calling…')
+ rerender(<ChaterCalls key="bob" uid="bob" blocked={[]} request={null} consume={vi.fn()}/>)
+ expect(track.stop).toHaveBeenCalled()
+ expect(endCallSignal).toHaveBeenCalledWith({},'qa-call')
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+ it('releases active capture on page navigation without waiting for the network',async()=>{
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()}/>)
+  await screen.findByText('Calling…')
+  act(()=>window.dispatchEvent(new Event('pagehide')))
+  expect(track.stop).toHaveBeenCalled()
+  expect(endCallSignal).toHaveBeenCalledWith({},'qa-call','ended')
+  expect(screen.getByText('Call ended when this page closed.')).toBeInTheDocument()
  })
 })

@@ -291,6 +291,15 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','answer','answeredAt'])
           && request.resource.data.state == 'accepted' && validSdp(request.resource.data.answer)
           && request.resource.data.answeredAt == request.time)
+        || (resource.data.state == 'accepted'
+          && ((request.auth.uid == resource.data.callerId
+            && !resource.data.keys().hasAny(['callerConnectedAt'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['callerConnectedAt'])
+            && request.resource.data.callerConnectedAt == request.time)
+          || (request.auth.uid == resource.data.calleeId
+            && !resource.data.keys().hasAny(['calleeConnectedAt'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['calleeConnectedAt'])
+            && request.resource.data.calleeConnectedAt == request.time)))
         || (resource.data.state in ['ringing','accepted']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','endedAt','offer','answer'])
           && (request.resource.data.state == 'ended' ||

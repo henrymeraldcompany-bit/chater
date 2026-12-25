@@ -1,6 +1,6 @@
 // Run against a local Firestore emulator only. No live project or credentials.
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
-import {doc, collection, getDoc, getDocs, query, where, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
+import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 const projectId = 'demo-chater';
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -288,15 +288,26 @@ try {
  await assertFails(offerCall(alice,'call-rate-limit','alice','bob'));
  await assertFails(getDoc(call(cathy,'call-one')));
  await assertSucceeds(getDoc(call(bob,'call-one')));
+ await assertFails(updateDoc(call(alice,'call-one'),{callerConnectedAt:serverTimestamp()}));
  await assertSucceeds(getDocs(query(collection(bob,'calls'),where('calleeId','==','bob'),where('state','==','ringing'))));
  await assertFails(getDocs(query(collection(cathy,'calls'),where('calleeId','==','bob'),where('state','==','ringing'))));
  await assertFails(updateDoc(call(alice,'call-one'),{state:'accepted',answer:'forged',answeredAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(call(bob,'call-one'),{state:'accepted',answer:'v=0 answer fixture',answeredAt:serverTimestamp()}));
  await assertFails(updateDoc(call(bob,'call-one'),{offer:'tampered'}));
+ await assertFails(updateDoc(call(alice,'call-one'),{calleeConnectedAt:serverTimestamp()}));
+ await assertFails(updateDoc(call(cathy,'call-one'),{callerConnectedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(call(alice,'call-one'),{callerConnectedAt:serverTimestamp()}));
+ await assertFails(updateDoc(call(alice,'call-one'),{callerConnectedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(call(bob,'call-one'),{calleeConnectedAt:serverTimestamp()}));
+ const outgoingHistory=await assertSucceeds(getDocs(query(collection(alice,'calls'),where('callerId','==','alice'),orderBy('createdAt','desc'),limit(40))));
+ const incomingHistory=await assertSucceeds(getDocs(query(collection(bob,'calls'),where('calleeId','==','bob'),orderBy('createdAt','desc'),limit(40))));
+ if(outgoingHistory.docs[0]?.id!=='call-one'||incomingHistory.docs[0]?.id!=='call-one')throw Error('Actual call missing from participant history');
+ await assertFails(getDocs(query(collection(cathy,'calls'),where('calleeId','==','bob'),orderBy('createdAt','desc'),limit(40))));
  await assertFails(updateDoc(call(alice,'call-one'),{state:'ended',endedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(call(alice,'call-one'),{state:'ended',endedAt:serverTimestamp(),offer:deleteField(),answer:deleteField()}));
  const ended=(await getDoc(call(bob,'call-one'))).data();
- if(ended.offer||ended.answer||ended.state!=='ended')throw Error('Call signal was not cleaned up');
+ if(ended.offer||ended.answer||ended.state!=='ended'||!ended.callerConnectedAt||!ended.calleeConnectedAt)throw Error('Call signal or connection history was not correctly retained');
+ await assertFails(updateDoc(call(bob,'call-one'),{calleeConnectedAt:serverTimestamp()}));
  await assertFails(updateDoc(call(bob,'call-one'),{state:'accepted',answer:'reopened',answeredAt:serverTimestamp()}));
  await env.withSecurityRulesDisabled(async ctx=>setDoc(call(ctx.firestore(),'expired-call'),{callerId:'alice',calleeId:'bob',conversationId:id,kind:'video',state:'ringing',offer:'fixture',createdAt:new Date(Date.now()-100000)}));
  await assertFails(updateDoc(call(bob,'expired-call'),{state:'accepted',answer:'late',answeredAt:serverTimestamp()}));
