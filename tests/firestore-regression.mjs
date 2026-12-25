@@ -218,6 +218,36 @@ try {
  await assertFails(deleteDoc(poll(alice,'one')));
  await assertSucceeds(updateDoc(poll(bob,'two'),{closed:true,closedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(poll(alice,'open'),pollData('alice')));
+ const event=(db,key)=>doc(db,'groups','demo-group','events',key);
+ const eventData=uid=>({title:'Meetup',description:'Test',location:'Hall',startAt:Date.now()+3600000,createdBy:uid,createdAt:serverTimestamp(),cancelled:false,rsvps:{}});
+ await assertSucceeds(setDoc(event(alice,'one'),eventData('alice')));
+ await assertFails(setDoc(event(bob,'past'),{...eventData('bob'),startAt:Date.now()-1000}));
+ await assertFails(setDoc(event(bob,'long'),{...eventData('bob'),startAt:Date.now()+366*86400000}));
+ await assertFails(setDoc(event(bob,'forged'),eventData('alice')));
+ await assertFails(setDoc(event(cathy,'outside'),eventData('cathy')));
+ await assertFails(setDoc(event(bob,'preset'),{...eventData('bob'),rsvps:{alice:'going'}}));
+ await assertSucceeds(getDoc(event(bob,'one')));
+ await assertSucceeds(getDocs(query(collection(bob,'groups','demo-group','events'),orderBy('createdAt','desc'),limit(20))));
+ await assertFails(getDocs(collection(bob,'groups','demo-group','events')));
+ await assertFails(getDoc(event(cathy,'one')));
+ await assertFails(updateDoc(event(bob,'one'),{'rsvps.alice':'going'}));
+ await assertFails(updateDoc(event(bob,'one'),{'rsvps.bob':'forged'}));
+ await assertFails(updateDoc(event(cathy,'one'),{'rsvps.cathy':'going'}));
+ await assertSucceeds(updateDoc(event(alice,'one'),{'rsvps.alice':'going'}));
+ await assertSucceeds(updateDoc(event(bob,'one'),{'rsvps.bob':'maybe'}));
+ const attendance=(await getDoc(event(alice,'one'))).data().rsvps;
+ if(attendance.alice!=='going'||attendance.bob!=='maybe')throw Error('Independent RSVP integrity failed');
+ await assertSucceeds(updateDoc(event(bob,'one'),{'rsvps.bob':deleteField()}));
+ await assertFails(updateDoc(event(bob,'one'),{title:'Tampered'}));
+ await assertFails(updateDoc(event(bob,'one'),{cancelled:true,cancelledAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(event(alice,'one'),{cancelled:true,cancelledAt:serverTimestamp()}));
+ await assertFails(updateDoc(event(bob,'one'),{'rsvps.bob':'going'}));
+ await assertFails(updateDoc(event(alice,'one'),{cancelled:false,cancelledAt:deleteField()}));
+ await assertFails(deleteDoc(event(alice,'one')));
+ await assertSucceeds(setDoc(event(alice,'open'),eventData('alice')));
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(event(ctx.firestore(),'past'),{...eventData('alice'),startAt:Date.now()-1000}));
+ await assertFails(updateDoc(event(bob,'past'),{'rsvps.bob':'going'}));
+
 
  const sendGroup=(db,sender,key,text)=>writeBatch(db).set(groupMessage(db,key),{senderId:sender,text,createdAt:serverTimestamp()}).update(group(db),{lastMessageText:text,lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
  await assertSucceeds(sendGroup(bob,'bob','one','Hi group'));
@@ -313,6 +343,8 @@ try {
  await assertSucceeds(updateDoc(group(alice),{adminOnly:true,updatedAt:serverTimestamp()}));
  await assertFails(sendGroup(bob,'bob','two','Not an admin'));
  await assertFails(setDoc(poll(bob,'admin-only'),pollData('bob')));
+ await assertFails(setDoc(event(bob,'admin-only'),eventData('bob')));
+ await assertSucceeds(updateDoc(event(bob,'open'),{'rsvps.bob':'declined'}));
  await assertSucceeds(updateDoc(poll(bob,'open'),{'votes.bob':1}));
  await assertFails(forwardGroup(bob,'bob','admin-only-forward'));
  await assertFails(updateDoc(groupPresence(bob,'bob'),{typing:true,typingAt:serverTimestamp()}));
@@ -325,6 +357,9 @@ try {
  await assertSucceeds(updateDoc(group(alice),{memberIds:arrayRemove('bob'),adminIds:arrayRemove('bob'),updatedAt:serverTimestamp()}));
  await assertFails(getDoc(groupMessage(bob,'one')));
  await assertFails(getDoc(poll(bob,'open')));
+ await assertFails(getDoc(event(bob,'open')));
+ await assertFails(updateDoc(event(bob,'open'),{'rsvps.bob':'going'}));
+ console.log('Group events regression: valid future schedule, member-only reads and RSVP ownership, cancellation and removed member denial passed.');
  await assertFails(updateDoc(poll(bob,'open'),{'votes.bob':0}));
  console.log('Group polls regression: actual member votes, independent keys, bounded queries, immutable questions and close permissions passed.');
  await assertFails(getDoc(groupPresence(bob,'bob')));

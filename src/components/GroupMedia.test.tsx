@@ -10,7 +10,7 @@ vi.mock('firebase/firestore',()=>({
  onSnapshot:vi.fn((ref:unknown,options:unknown,callback?:(s:unknown)=>void)=>{
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
-  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
+  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({data:()=>({memberIds:['alice','bob']})}),set:f.set,update:f.update})),
@@ -27,6 +27,17 @@ describe('Group media composer',()=>{
   expect(screen.getByRole('button',{name:'Create poll'})).toBeEnabled()
   fireEvent.click(screen.getByRole('button',{name:'Close group polls'}))
   expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Keep this draft')
+ })
+ it('opens events via group settings and returns to the preserved composer',async()=>{
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:'Draft'}})
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group events'}))
+  expect(screen.getByRole('region',{name:'Group events'})).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Create event'})).toBeEnabled()
+  fireEvent.click(screen.getByRole('button',{name:'Close group events'}))
+  expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Draft')
  })
  it('opens the group shared media browser from group settings',async()=>{
   render(<GroupsScreen uid="alice"/>)

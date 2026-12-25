@@ -290,3 +290,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   in aggregate), both Worker suites, and isolated Firestore rules regression
   passed, including nonmember, forgery, removed member, admin-only, close
   and vote-integrity cases; no actual user's poll was created for testing.
+
+## Release 33 — Group events and confirmed attendance
+- Group settings → Group events opens a real event board. Members can create
+  an event with a title, future start time (up to one year), optional place and
+  description. The selected local time becomes an actual UTC instant stored
+  in the event; readers see it in their own device time zone.
+- Current verified members can respond Going, Maybe or Can't go, change or
+  remove their own response, and view real current-member attendance lists.
+  The creator or an administrator may confirm permanent cancellation before
+  the start; cancelled and past events are read-only. Admin-only posting
+  restricts event creation, not attendance responses.
+- The board listens to a maximum of 20 latest-created event documents only
+  when opened; pending/offline snapshots cannot be represented as confirmed
+  attendance. Group message drafts are preserved and read receipts pause while
+  viewing events. No real message or push reminder is sent automatically.
+- Firestore requires a verified current group member, bounded queries, a
+  future and bounded server-validated instant, immutable details, server
+  timestamps, a bounded RSVP map with only the caller's own valid selection,
+  and creator/admin cancellation. Removed members lose access. Older event
+  browsing, event editing, push reminders and trusted retention remain open.
+- UI, helper, group-entry, Worker and isolated Firestore permission tests cover
+  creation, time validation, independent RSVP, current-member counts,
+  cancellation and revoked membership. Production users' events are untouched
+  for testing.
