@@ -183,6 +183,50 @@ try {
  console.log('Attachment regression: rate-bound tickets, private notes, destination-bound direct files and retraction passed.');
  // Group membership is invitation-only, admins control membership and
  // posting permissions, and a removed member loses access immediately.
+ const linkGroup=db=>doc(db,'groups','link-group');
+ const linkSettings=db=>doc(db,'groups','link-group','inviteSettings','current');
+ const linkDoc=(db,code)=>doc(db,'groupInviteLinks',code);
+ const joinRequest=(db,uid)=>doc(db,'groups','link-group','joinRequests',uid);
+ const code1='a'.repeat(48), code2='b'.repeat(48), expiry=Date.now()+86400000;
+ await assertSucceeds(setDoc(linkGroup(alice),{name:'Link group',description:'',ownerId:'alice',memberIds:['alice'],adminIds:['alice'],adminOnly:false,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),lastMessageId:'',lastMessageText:'',lastMessageAt:serverTimestamp()}));
+ function createLink(db,code,uid='alice',expiresAt=expiry){
+  return writeBatch(db).set(linkDoc(db,code),{groupId:'link-group',groupName:'Link group',createdBy:uid,createdAt:serverTimestamp(),expiresAt}).set(linkSettings(db),{code,expiresAt,createdBy:uid,updatedAt:serverTimestamp()}).commit()
+ }
+ await assertSucceeds(createLink(alice,code1));
+ await assertFails(getDoc(linkSettings(bob)));
+ await assertSucceeds(getDoc(linkDoc(bob,code1)));
+ await assertFails(getDoc(linkDoc(unverified,code1)));
+ await assertFails(getDocs(collection(bob,'groupInviteLinks')));
+ await assertFails(getDoc(linkGroup(bob)));
+ await assertFails(updateDoc(linkGroup(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ const requestLink=(db,uid,code)=>setDoc(joinRequest(db,uid),{requesterId:uid,code,status:'pending',requestedAt:serverTimestamp()});
+ await assertSucceeds(requestLink(bob,'bob',code1));
+ await assertFails(requestLink(cathy,'bob',code1));
+ await assertFails(getDoc(joinRequest(cathy,'bob')));
+ await assertFails(getDocs(query(collection(bob,'groups','link-group','joinRequests'),limit(20))));
+ await assertSucceeds(getDocs(query(collection(alice,'groups','link-group','joinRequests'),where('status','==','pending'),limit(20))));
+ function approveLink(db,admin,uid){
+  return writeBatch(db).update(joinRequest(db,uid),{status:'approved',respondedBy:admin,respondedAt:serverTimestamp()}).update(linkGroup(db),{memberIds:arrayUnion(uid),updatedAt:serverTimestamp()}).commit();
+ }
+ await assertFails(approveLink(bob,'bob','bob'));
+ await assertFails(updateDoc(linkGroup(alice),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(joinRequest(alice,'bob'),{status:'approved',respondedBy:'alice',respondedAt:serverTimestamp()}));
+ await assertSucceeds(approveLink(alice,'alice','bob'));
+ await assertSucceeds(getDoc(linkGroup(bob)));
+ await assertFails(createLink(bob,code2,'bob'));
+ await assertFails(setDoc(linkSettings(bob),{code:'',expiresAt:0,createdBy:'',updatedAt:serverTimestamp()}));
+ await assertSucceeds(requestLink(cathy,'cathy',code1));
+ await assertSucceeds(setDoc(linkSettings(alice),{code:'',expiresAt:0,createdBy:'',updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(linkDoc(cathy,code1)));
+ await assertFails(approveLink(alice,'alice','cathy'));
+ await assertSucceeds(updateDoc(joinRequest(cathy,'cathy'),{status:'withdrawn',respondedAt:serverTimestamp(),respondedBy:'cathy'}));
+ await assertSucceeds(createLink(alice,code2));
+ await assertFails(getDoc(linkDoc(cathy,code1)));
+ await assertSucceeds(requestLink(cathy,'cathy',code2));
+ await assertSucceeds(approveLink(alice,'alice','cathy'));
+ await assertSucceeds(getDoc(linkGroup(cathy)));
+ console.log('Group invite link regression: private admin settings, verified preview, explicit approval, revocation, replacement and denied bypass passed.');
+
  const group=db=>doc(db,'groups','demo-group');
  const invite=(db,uid)=>doc(db,'groupInvites','demo-group__'+uid);
  const groupMessage=(db,key)=>doc(db,'groups','demo-group','messages',key);

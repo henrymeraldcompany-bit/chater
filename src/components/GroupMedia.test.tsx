@@ -5,6 +5,7 @@ import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
 const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number}}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
+vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:()=> '4 B'}))
 vi.mock('firebase/firestore',()=>({

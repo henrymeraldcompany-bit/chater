@@ -370,6 +370,40 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function groupLinkPath(code) {
+      return /databases/$(database)/documents/groupInviteLinks/$(code);
+    }
+    function groupLinkSettings(groupId) {
+      return /databases/$(database)/documents/groups/$(groupId)/inviteSettings/current;
+    }
+    function activeGroupLink(code, groupId) {
+      let link = get(groupLinkPath(code)).data;
+      let g = get(/databases/$(database)/documents/groups/$(groupId)).data;
+      let settings = get(groupLinkSettings(groupId)).data;
+      return code is string && code.matches('^[a-f0-9]{48}$')
+        && link.groupId == groupId && settings.code == code
+        && link.expiresAt > request.time.toMillis() && settings.expiresAt == link.expiresAt
+        && settings.createdBy == link.createdBy
+        && link.createdBy in g.adminIds;
+    }
+
+    match /groupInviteLinks/{code} {
+      function linkGroup() {
+        return get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data;
+      }
+      allow get: if verified() && activeGroupLink(code, resource.data.groupId);
+      allow list, update, delete: if false;
+      allow create: if verified() && code.matches('^[a-f0-9]{48}$')
+        && request.resource.data.keys().hasOnly(['groupId','groupName','createdBy','createdAt','expiresAt'])
+        && request.resource.data.groupId is string && request.resource.data.groupName == linkGroup().name
+        && request.auth.uid in linkGroup().adminIds && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time && request.resource.data.expiresAt is int
+        && request.resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.expiresAt <= request.time.toMillis()+604860000
+        && getAfter(groupLinkSettings(request.resource.data.groupId)).data.code == code
+        && getAfter(groupLinkSettings(request.resource.data.groupId)).data.expiresAt == request.resource.data.expiresAt;
+    }
+
     // Groups are visible only to current verified members. Joining is
     // invitation-based, and permission changes are enforced on the server.
     match /groups/{groupId} {
@@ -440,6 +474,23 @@ service cloud.firestore {
           && getAfter(p).data.status == 'accepted'
           && getAfter(p).data.respondedAt == request.time;
       }
+      function approvedLinkRequest(added) {
+        let p = /databases/$(database)/documents/groups/$(groupId)/joinRequests/$(added);
+        let before = get(p).data;
+        let after = getAfter(p).data;
+        return before.requesterId == added && before.status == 'pending'
+          && activeGroupLink(before.code,groupId)
+          && after.status == 'approved' && after.respondedAt == request.time && after.respondedBy == request.auth.uid;
+      }
+      function approveLinkJoin() {
+        let members = request.resource.data.memberIds;
+        return isGroupAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds','updatedAt'])
+          && members.size() == resource.data.memberIds.size()+1
+          && members == resource.data.memberIds.concat([members[resource.data.memberIds.size()]])
+          && !(members[resource.data.memberIds.size()] in resource.data.memberIds)
+          && approvedLinkRequest(members[resource.data.memberIds.size()]);
+      }
       function appendGroupMessage() {
         let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.lastMessageId);
         return verified() && request.auth.uid in resource.data.memberIds
@@ -469,7 +520,7 @@ service cloud.firestore {
         && request.resource.data.lastMessageId == ''
         && request.resource.data.lastMessageAt == request.time;
       allow update: if verified() && validShape(request.resource.data)
-        && (editInfo() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview());
+        && (editInfo() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview() || approveLinkJoin());
       // A sole owner may close a group; if no messages were ever written the
       // empty document can be removed outright. Otherwise keep history sealed
       // until trusted background retention cleanup is implemented.
@@ -480,6 +531,59 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
         && resource.data.memberIds == [request.auth.uid] && resource.data.lastMessageId == '';
+
+      // The current link is admin-only, never exposed in the group document.
+      match /inviteSettings/{settingId} {
+        function validLinkSettings() {
+          let s = request.resource.data;
+          let p = groupLinkPath(s.code);
+          return s.keys().hasOnly(['code','expiresAt','createdBy','updatedAt'])
+            && s.code is string && s.expiresAt is int && s.updatedAt == request.time
+            && ((s.code == '' && s.expiresAt == 0 && s.createdBy == '')
+              || (s.code.matches('^[a-f0-9]{48}$') && s.createdBy == request.auth.uid && !exists(p)
+                 && getAfter(p).data.groupId == groupId && getAfter(p).data.createdBy == request.auth.uid
+                 && getAfter(p).data.createdAt == request.time && getAfter(p).data.expiresAt == s.expiresAt));
+        }
+        allow get: if settingId == 'current' && member() && request.auth.uid in groupData().adminIds;
+        allow create, update: if settingId == 'current' && member() && request.auth.uid in groupData().adminIds && validLinkSettings();
+        allow list, delete: if false;
+      }
+
+      // Possession of a live link only submits a request. It never grants
+      // membership; an active admin must approve in the same atomic write.
+      match /joinRequests/{requesterId} {
+        function admin() {return member() && request.auth.uid in groupData().adminIds;}
+        function validRequest() {
+          let d = request.resource.data;
+          return verified() && request.auth.uid == requesterId && !(requesterId in groupData().memberIds)
+            && exists(/databases/$(database)/documents/users/$(requesterId))
+            && d.keys().hasOnly(['requesterId','code','status','requestedAt'])
+            && d.requesterId == requesterId && d.status == 'pending' && d.requestedAt == request.time
+            && activeGroupLink(d.code,groupId)
+            && canMessage(requesterId,get(groupLinkPath(d.code)).data.createdBy);
+        }
+        function validAdminResponse() {
+          let d = request.resource.data;
+          return admin() && resource.data.status == 'pending'
+            && d.diff(resource.data).affectedKeys().hasOnly(['status','respondedAt','respondedBy'])
+            && d.status in ['approved','declined'] && d.respondedAt == request.time && d.respondedBy == request.auth.uid
+            && (d.status == 'declined' || (activeGroupLink(resource.data.code,groupId)
+                && !(requesterId in groupData().memberIds)
+                && requesterId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+                && canMessage(requesterId,request.auth.uid)));
+        }
+        allow get: if verified() && (request.auth.uid == requesterId || admin());
+        allow list: if admin() && request.query.limit <= 20;
+        allow create: if validRequest();
+        allow update: if validAdminResponse()
+          || (verified() && request.auth.uid == requesterId && resource.data.status == 'pending'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','respondedAt','respondedBy'])
+              && request.resource.data.status == 'withdrawn' && request.resource.data.respondedAt == request.time
+              && request.resource.data.respondedBy == requesterId)
+          || (validRequest() && resource.data.status != 'pending'
+              && (resource.data.status == 'withdrawn' || resource.data.respondedAt + duration.value(1,'d') <= request.time));
+        allow delete: if false;
+      }
 
       // One shared pointer, never a duplicate of message contents. Current
       // group administrators alone can change it; all current members may read.

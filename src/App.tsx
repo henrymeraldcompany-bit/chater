@@ -19,6 +19,8 @@ import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
+import {GroupJoinLink} from './components/GroupInviteLinks'
+import {inviteCodeFromHash} from './lib/groupInviteLinks'
 import SavedMessagesScreen from './components/SavedMessagesScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatUser } from './lib/chat'
 
@@ -220,6 +222,9 @@ export default function App() {
   const profileEditVersion=useRef(0)
   const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('Chats')
+  const [inviteLinkCode,setInviteLinkCode]=useState(()=>inviteCodeFromHash(window.location.hash))
+  useEffect(()=>{const read=()=>setInviteLinkCode(inviteCodeFromHash(window.location.hash));window.addEventListener('hashchange',read);return()=>window.removeEventListener('hashchange',read)},[])
+  const dismissInviteLink=()=>{const url=new URL(window.location.href);if(inviteCodeFromHash(url.hash)){url.hash='';window.history.replaceState(window.history.state,'',url.href)}setInviteLinkCode('')}
   const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
   const [filter, setFilter] = useState<Filter>('All')
   const [query, setQuery] = useState('')
@@ -1626,6 +1631,7 @@ export default function App() {
     </section>
     {activeTab==='Chats'&&<button className="compose-button" aria-label="Start a new chat" onClick={()=>setDialog('new-chat')}><Plus size={25}/></button>}
     {activeTab==='Moments'&&<button className="compose-button compose-moment" aria-label="Add a moment" onClick={()=>{setMomentNotice('');setDialog(authUser?'moment':'login')}}><Camera size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
+    {inviteLinkCode&&!dialog&&<GroupJoinLink key={inviteLinkCode+':'+(authUser?.uid||'guest')} code={inviteLinkCode} uid={authUser?.uid||null} onClose={dismissInviteLink} onSignIn={()=>setDialog('login')} onOpen={()=>{dismissInviteLink();openTab('Groups')}}/>}
     {dialog==='moment' && authUser && <MomentComposer busy={momentBusy} notice={momentNotice} onClose={()=>setDialog(null)} onShare={handleShareMoment}/>}
 
     {activeTab==='Calls'&&<button className="compose-button compose-call" aria-label="Make a call" onClick={()=>setDialog('call')}><Phone size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}

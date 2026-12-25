@@ -389,3 +389,23 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   (400 kbps download, 150 ms latency) made nine initial requests for
   30 rows, then 20 unique requests after scrolling directly to row 19.
   This is fixture evidence, not a measurement of production traffic.
+
+### R39 — revocable group invite links and admin admission
+- Group admins can generate a high-entropy 192-bit invite link, share it
+  explicitly, replace it or revoke it. Only the current link is valid for 7
+  days; the current code is stored in a separate admin-only settings document,
+  not in group metadata. Links use a URL fragment so the code is not attached
+  to ordinary HTTP requests. Verified holders can read only the minimal
+  invitation preview; collection listing, revoked/expired links and links
+  issued by an administrator who lost their role are denied.
+- Opening a link never joins a group automatically. A signed-in verified
+  requester must explicitly request membership (or withdraw). Current
+  administrators view a bounded pending queue and explicitly approve/decline.
+  An atomic request resolution and exact single-member append is required for
+  admission; a direct outsider write, forged request or stale/revoked-link
+  approval is denied. Existing direct invitations continue to work.
+- UI and isolated Firestore tests exercise creation, private settings,
+  preview, revocation/replacement, withdrawal, self-approval denial,
+  non-admin denial and actual approved membership. No real invite was sent.
+- QR generation, optional approval-free joins and retention of resolved
+  request history remain separate roadmap work.

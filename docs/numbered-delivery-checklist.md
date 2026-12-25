@@ -86,9 +86,9 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 74 | Add group name and description. | Verified increment | R3 group name and description |
 | 75 | Add group profile picture. | Verified increment | R37 group-owned private R2 photo, admin change and member-only download, stale pointer denial |
 | 76 | Add and remove group participants. | Verified increment | R3 verified member invitations and removal |
-| 77 | Add group invitation links. | Open | Not yet verified as implemented. |
-| 78 | Add invitation link revocation. | Open | Not yet verified as implemented. |
-| 79 | Add invitation approval controls. | Partial | Direct invitation acceptance; share link approval pending |
+| 77 | Add group invitation links. | Verified increment | R39 seven-day random invite links with verified preview and explicit join request |
+| 78 | Add invitation link revocation. | Verified increment | R39 revoke or replace the current link; stale preview and approval denied |
+| 79 | Add invitation approval controls. | Verified increment | R39 explicit admin approve/decline of link requests; atomic admission |
 | 80 | Add group QR-code invitations. | Open | Not yet verified as implemented. |
 | 81 | Add group member search. | Verified increment | R12 in-group name and username search |
 | 82 | Add group member lists. | Verified increment | R3 member list |
@@ -105,7 +105,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 93 | Restrict who can edit group information. | Verified increment | R3 admin-only group info edits |
 | 94 | Restrict who can add participants. | Verified increment | R3 admin invitation constraints |
 | 95 | Restrict who can send messages. | Verified increment | R3 admin-only posting |
-| 96 | Add approval for new participants. | Verified increment | R3 explicit invitation acceptance; shareable link approval still pending |
+| 96 | Add approval for new participants. | Verified increment | R39 invite-link join requests require current administrator approval |
 | 97 | Add group announcement messages. | Open | Not yet verified as implemented. |
 | 98 | Add group activity and administration logs. | Open | Not yet verified as implemented. |
 | 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal with attribution; reports and moderation audit logs pending |
