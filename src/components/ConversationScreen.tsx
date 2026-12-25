@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
+  ArrowLeft, ArrowUpRight, Phone, Video, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
   Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Star, Paperclip,
   ShieldCheck, Smartphone, Forward, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
@@ -26,6 +26,7 @@ type ConversationScreenProps = {
   onBlock: (targetUid: string) => Promise<void>
   onUnblock: (targetUid: string) => Promise<void>
   onViewContact?: () => void
+  onCall?: (kind:'voice'|'video')=>void
   generalWallpaper?: string
   generalWallpaperImageUrl?: string
   onWallpaperUpload?: (file: File, conversationId: string) => Promise<string>
@@ -97,6 +98,7 @@ export default function ConversationScreen({
   onBlock,
   onUnblock,
   onViewContact,
+  onCall,
   generalWallpaper = 'default',
   generalWallpaperImageUrl = '',
   onWallpaperUpload
@@ -667,6 +669,7 @@ export default function ConversationScreen({
         {target.photoURL ? <img src={target.photoURL} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
       </span>
       <div><strong>{target.displayName}</strong><span>{peerTyping&&!isBlocked?'typing…':'@'+target.username}</span></div>
+      {onCall&&!isBlocked&&messages.some(m=>!m.pending)&&<span className="conversation-call-buttons"><button type="button" className="icon-button" aria-label="Voice call" onClick={()=>onCall('voice')}><Phone size={19}/></button><button type="button" className="icon-button" aria-label="Video call" onClick={()=>onCall('video')}><Video size={21}/></button></span>}
       <div className="conversation-menu-anchor" ref={menuRef}>
         <button
           type="button"

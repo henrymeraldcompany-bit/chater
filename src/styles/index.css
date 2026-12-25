@@ -2259,3 +2259,21 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .active-account{border-color:color-mix(in srgb,var(--accent) 35%,var(--border))}
 .account-add{display:flex;justify-content:center;align-items:center;gap:6px}
 .account-switching-overlay{position:fixed;inset:0;z-index:99999;display:grid;place-content:center;background:var(--panel);color:var(--text);font-weight:700}
+
+.conversation-call-buttons{display:flex;gap:2px;flex:none;align-items:center}
+.conversation-call-buttons .icon-button{width:36px;height:36px;min-width:36px;color:var(--accent)}
+.chater-call-overlay{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;justify-content:space-between;background:var(--page);color:var(--text-strong);padding:calc(28px + env(safe-area-inset-top)) 16px calc(26px + env(safe-area-inset-bottom));text-align:center}
+.chater-call-main{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;min-height:0;gap:12px}
+.chater-call-main h2{font-size:1.35rem;margin:8px 0 0}
+.chater-call-main p{color:var(--text-muted);max-width:320px;margin:0}
+.chater-call-avatar{width:110px;height:110px;border-radius:50%;display:grid;place-items:center;overflow:hidden;background:color-mix(in srgb,var(--accent) 18%,var(--panel));font-size:42px;color:var(--accent);border:2px solid var(--accent)}
+.chater-call-avatar img{width:100%;height:100%;object-fit:cover}
+.chater-call-video{width:min(100%,650px);min-height:160px;max-height:60vh;aspect-ratio:3/4;position:relative;background:#111;border-radius:18px;overflow:hidden}
+.chater-call-video>video:first-child{width:100%;height:100%;object-fit:contain}
+.chater-call-self{position:absolute;right:12px;bottom:12px;width:27%;max-width:130px;border-radius:10px;background:#222;object-fit:cover;transform:scaleX(-1)}
+.chater-call-actions{display:flex;gap:18px;justify-content:center;padding:12px;flex-wrap:wrap}
+.chater-call-actions button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:74px;height:74px;border-radius:50%;border:1px solid var(--border);color:var(--text-strong);background:var(--panel);font-size:.75rem}
+.chater-call-actions .call-end{background:#ba3039;color:white;border:none}.chater-call-actions .call-accept{background:var(--accent);color:var(--accent-contrast,#091113);border:none}
+.chater-call-picker{display:grid;gap:9px;padding:10px 0;border-bottom:1px solid var(--border);max-height:46dvh;overflow:auto}
+.chater-call-picker-row{display:flex;gap:7px;align-items:center;min-width:0;padding:8px 0;border-bottom:1px solid var(--border)}
+.chater-call-picker-row .icon-button{flex:none;color:var(--accent)}

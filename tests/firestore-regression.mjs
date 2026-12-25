@@ -278,5 +278,29 @@ try {
  if((await getDoc(mediaMsg(cathy,'group-file-message'))).data().attachment)throw Error('Private attachment remained on tombstone');
  console.log('Group attachment regression: scoped tickets, nonmember denial, immutable metadata and retraction passed.');
  console.log('Group regression: invitation-only admission, role enforcement, real group messages and immediate removal passed.');
+ // Private call signaling: an established direct conversation, rate-bound offer, receiver-only answer, terminal SDP removal.
+ const call=(db,key)=>doc(db,'calls',key);
+ const callRate=(db,uid)=>doc(db,'users',uid,'settings','callRate');
+ const offerCall=(db,key,caller,callee,threadId=id)=>writeBatch(db).set(callRate(db,caller),{lastAt:serverTimestamp(),callId:key}).set(call(db,key),{callerId:caller,calleeId:callee,conversationId:threadId,kind:'voice',state:'ringing',offer:'v=0 fixture',createdAt:serverTimestamp()}).commit();
+ await assertFails(offerCall(cathy,'not-established','cathy','alice','alice__cathy'));
+ await assertFails(offerCall(alice,'forged-caller','bob','alice'));
+ await assertSucceeds(offerCall(alice,'call-one','alice','bob'));
+ await assertFails(offerCall(alice,'call-rate-limit','alice','bob'));
+ await assertFails(getDoc(call(cathy,'call-one')));
+ await assertSucceeds(getDoc(call(bob,'call-one')));
+ await assertSucceeds(getDocs(query(collection(bob,'calls'),where('calleeId','==','bob'),where('state','==','ringing'))));
+ await assertFails(getDocs(query(collection(cathy,'calls'),where('calleeId','==','bob'),where('state','==','ringing'))));
+ await assertFails(updateDoc(call(alice,'call-one'),{state:'accepted',answer:'forged',answeredAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(call(bob,'call-one'),{state:'accepted',answer:'v=0 answer fixture',answeredAt:serverTimestamp()}));
+ await assertFails(updateDoc(call(bob,'call-one'),{offer:'tampered'}));
+ await assertFails(updateDoc(call(alice,'call-one'),{state:'ended',endedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(call(alice,'call-one'),{state:'ended',endedAt:serverTimestamp(),offer:deleteField(),answer:deleteField()}));
+ const ended=(await getDoc(call(bob,'call-one'))).data();
+ if(ended.offer||ended.answer||ended.state!=='ended')throw Error('Call signal was not cleaned up');
+ await assertFails(updateDoc(call(bob,'call-one'),{state:'accepted',answer:'reopened',answeredAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(call(ctx.firestore(),'expired-call'),{callerId:'alice',calleeId:'bob',conversationId:id,kind:'video',state:'ringing',offer:'fixture',createdAt:new Date(Date.now()-100000)}));
+ await assertFails(updateDoc(call(bob,'expired-call'),{state:'accepted',answer:'late',answeredAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(call(bob,'expired-call'),{state:'declined',endedAt:serverTimestamp(),offer:deleteField()}));
+ console.log('Call signaling regression: established participant, rate, receiver-only answer, expiry, terminal cleanup passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

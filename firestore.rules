@@ -117,6 +117,20 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid;
       allow delete: if signedIn() && request.auth.uid == userId;
 
+      match /settings/callRate {
+        function rateMatchesCall() {
+          let p = /databases/$(database)/documents/calls/$(request.resource.data.callId);
+          return request.resource.data.callId is string && !exists(p)
+            && getAfter(p).data.callerId == userId && getAfter(p).data.createdAt == request.time;
+        }
+        allow read: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['lastAt','callId'])
+          && request.resource.data.lastAt == request.time && rateMatchesCall()
+          && (resource == null || request.time >= resource.data.lastAt + duration.value(10,'s'));
+        allow delete: if false;
+      }
+
       match /settings/uploadRate {
         allow read: if verified() && request.auth.uid == userId;
         allow create: if verified() && request.auth.uid == userId
@@ -248,6 +262,43 @@ service cloud.firestore {
           'spam', 'harassment', 'impersonation', 'inappropriate', 'other'
         ]
         && request.resource.data.createdAt == request.time;
+    }
+
+    // Private WebRTC signaling. Only established chat participants can call.
+    match /calls/{callId} {
+      function party(c) {
+        return verified() && (request.auth.uid == c.callerId || request.auth.uid == c.calleeId);
+      }
+      function validSdp(s) {return s is string && s.size() > 0 && s.size() <= 65536;}
+      function established(c) {
+        let t = get(/databases/$(database)/documents/conversations/$(c.conversationId)).data;
+        return t.participants.size() == 2 && c.callerId in t.participants && c.calleeId in t.participants
+          && c.callerId != c.calleeId && canMessage(c.callerId,c.calleeId);
+      }
+      allow get, list: if party(resource.data);
+      allow create: if verified() && request.resource.data.keys().hasOnly(['callerId','calleeId','conversationId','kind','state','offer','createdAt'])
+        && request.resource.data.keys().hasAll(['callerId','calleeId','conversationId','kind','state','offer','createdAt'])
+        && request.resource.data.callerId == request.auth.uid
+        && request.resource.data.calleeId is string && request.resource.data.conversationId is string
+        && established(request.resource.data) && request.resource.data.kind in ['voice','video']
+        && request.resource.data.state == 'ringing' && validSdp(request.resource.data.offer)
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/callRate).data.callId == callId
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/callRate).data.lastAt == request.time;
+      allow update: if party(resource.data) && (
+        (resource.data.state == 'ringing' && request.auth.uid == resource.data.calleeId
+          && established(resource.data) && request.time <= resource.data.createdAt + duration.value(90,'s')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','answer','answeredAt'])
+          && request.resource.data.state == 'accepted' && validSdp(request.resource.data.answer)
+          && request.resource.data.answeredAt == request.time)
+        || (resource.data.state in ['ringing','accepted']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','endedAt','offer','answer'])
+          && (request.resource.data.state == 'ended' ||
+            (resource.data.state == 'ringing' && request.auth.uid == resource.data.calleeId && request.resource.data.state == 'declined'))
+          && request.resource.data.endedAt == request.time
+          && !request.resource.data.keys().hasAny(['offer','answer']))
+      );
+      allow delete: if false;
     }
 
     // Groups are visible only to current verified members. Joining is
