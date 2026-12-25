@@ -187,3 +187,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Direct chats and group settings share a real Media, links, and docs browser with photo/video, links, documents and audio tabs, search by file name/link/sender, newest-first day grouping, counts, combined visible attachment sizes and a direct jump to the original message.
 - Browse up to 24 entries at a time, with Show more for earlier entries. No extra Firestore subscription or eager bulk download; private files load only when the user expands a specific item and use the existing authenticated message-bound attachment proxy, retaining the device's data-saver preference. External links open only on explicit click with no opener or referrer. Retracted, pending, hidden and locally cleared direct messages are excluded; permission failures clear group messages. Read receipts pause while browsing and while jumping to older messages.
 - Frontend regression includes categorization, unsafe and duplicate URLs, explicit authenticated group/direct message targets, bounded rendering, live retraction removal, search, original-message navigation and group settings entry. Combined sizes reflect available shared attachment metadata, not a storage quota or orphan-file cleanup. Full physical-device acceptance and trusted storage retention remain pending.
+
+## Release 27 — Restored Cloudflare R2 uploads and reliable app updates
+
+- Recovered the exact previously implemented R2 media gateway from the
+  `chater-roadmap-101-200` and `cloudflare-r2-storage` branches. The supplied
+  Cloudflare preview URL is associated with the same original Chater repository,
+  not the separate Claude ZIP. Restored the authenticated client uploads for
+  profile photos, general and personal wallpaper, and Moments in current main,
+  keeping current chat, calls, account switching and appearance features.
+- New private direct/group/note files use the existing `chater-media` R2 bucket
+  through the existing member-authorized private attachment gateway. Old
+  attachment reads remain backward-compatible during migration; no new upload
+  uses the former provider. Account deletion covers both storage providers until
+  legacy copies and references have been verified. Existing user media is not
+  deleted during the cutover.
+- Current public media URL behavior remains compatible with the historical
+  gateway; Moment delivery denies expired records. Private audience-aware
+  wallpaper/Moment serving remains a separate security improvement.
+- Updated the PWA to check for new service workers on foreground/reconnect and
+  periodically while visible, bypass HTTP caching for worker updates, and show
+  a user-controlled refresh notice rather than reloading during a conversation
+  or call. Online navigation prefers the current server HTML and falls back to
+  its precached shell when offline. Round voice avatars are preserved regardless
+  of the portrait photo's original aspect ratio.
+- Stage 1: verified current R2 gateway and tests; all new uploads move to R2.
+  Stage 2: verify transfer of each known legacy object before converting old
+  URLs and retiring the legacy credential bindings. Original files are held
+  intact while copied; no paid subscription or new bucket created.

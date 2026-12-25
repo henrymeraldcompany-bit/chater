@@ -10,6 +10,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false,
       includeAssets: ['icons/chater.svg'],
       manifest: {
         id: './',
@@ -27,7 +28,17 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallback: 'index.html',
+        // Online launches request the current HTML. The matching, precached
+        // app shell is still available when the network is offline or slow.
+        navigateFallback: null,
+        skipWaiting: true,
+        clientsClaim: true,
+        directoryIndex: null,
+        runtimeCaching: [{
+          urlPattern: ({request,url,sameOrigin})=>request.mode==='navigate'&&sameOrigin&&url.pathname.startsWith('/chater/'),
+          handler:'NetworkOnly',
+          options:{fetchOptions:{cache:'reload'},precacheFallback:{fallbackURL:'/chater/index.html'}}
+        }],
         importScripts: ['call-push.js'],
         globPatterns: ['**/*.{js,css,html,svg,woff2}']
       }

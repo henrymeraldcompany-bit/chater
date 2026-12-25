@@ -298,7 +298,7 @@ describe('Chater direct-message rules', () => {
 
   it('uploads and saves a custom image theme for one personal conversation', async () => {
     const target = { uid: 'other-user', username: 'other_user', displayName: 'Other User', photoURL: '' }
-    const imageUrl = 'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/wallpapers/test-user/chats/conversation/background.png'
+    const imageUrl = 'https://chater-media.henrymeraldcompany.workers.dev/media/users/test-user/wallpapers/chats/conversation/background.png'
     const onWallpaperUpload = vi.fn(async () => imageUrl)
     render(<ConversationScreen
       currentUserId="signed-in-user"
@@ -578,7 +578,7 @@ describe('Chater application shell', () => {
         usernameLower: 'mee_maw',
         displayName: 'Mee Maw',
         displayNameLower: 'mee maw',
-        photoURL: 'https://res.cloudinary.com/amzak6nf/image/upload/chater/profiles/target-user/avatar.jpg'
+        photoURL: 'https://chater-media.henrymeraldcompany.workers.dev/media/users/target-user/profile/avatar.jpg'
       })
     }
     vi.mocked(getDocs)
@@ -589,7 +589,7 @@ describe('Chater application shell', () => {
     expect(screen.getByRole('button', { name: 'Clear search' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('Mee Maw')).toBeInTheDocument())
     expect(screen.getByText('@mee_maw')).toBeInTheDocument()
-    expect(document.querySelector('.username-search-result img')).toHaveAttribute('src', 'https://res.cloudinary.com/amzak6nf/image/upload/chater/profiles/target-user/avatar.jpg')
+    expect(document.querySelector('.username-search-result img')).toHaveAttribute('src', 'https://chater-media.henrymeraldcompany.workers.dev/media/users/target-user/profile/avatar.jpg')
     const searchIcon = screen.getByRole('button', { name: 'Search people' })
     expect(searchIcon).toHaveClass('people-search-icon')
     expect(document.querySelector('.people-search-submit')).not.toBeInTheDocument()
@@ -833,8 +833,8 @@ describe('Chater application shell', () => {
   })
 
   it('uploads a custom image for the general chat theme and saves its URL to the account', async () => {
-    const user = { uid: 'wallpaper-user', email: 'wallpaper@example.com', emailVerified: true, photoURL: null, displayName: 'Wallpaper User' }
-    const imageUrl = 'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/wallpapers/wallpaper-user/general/background.png'
+    const user = { getIdToken:vi.fn(async()=> 'test-token'),uid: 'wallpaper-user', email: 'wallpaper@example.com', emailVerified: true, photoURL: null, displayName: 'Wallpaper User' }
+    const imageUrl = 'https://chater-media.henrymeraldcompany.workers.dev/media/users/wallpaper-user/wallpapers/general/background.png'
     vi.mocked(onAuthStateChanged).mockImplementation((_auth, callback) => { if (typeof callback === 'function') callback(user as never); return vi.fn() })
     vi.mocked(reload).mockResolvedValue(undefined)
     vi.mocked(getDoc).mockResolvedValue({
@@ -843,7 +843,7 @@ describe('Chater application shell', () => {
     } as never)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ secure_url: imageUrl })
+      json: async () => ({ success:true,url: imageUrl })
     }))
 
     openApp()
@@ -862,30 +862,30 @@ describe('Chater application shell', () => {
       { merge: true }
     ))
     expect(fetch).toHaveBeenCalledWith(
-      'https://api.cloudinary.com/v1_1/amzak6nf/image/upload',
+      'https://chater-media.henrymeraldcompany.workers.dev/upload',
       expect.objectContaining({ method: 'POST' })
     )
   })
 
-  it('applies a selected wallpaper immediately while the Cloudinary upload is pending and retries a failure',async()=>{
-    const user={uid:'wallpaper-fast',emailVerified:true,displayName:'Wallpaper Fast',photoURL:null}
+  it('applies a selected wallpaper immediately while the R2 upload is pending and retries a failure',async()=>{
+    const user={getIdToken:vi.fn(async()=> 'test-token'),uid:'wallpaper-fast',emailVerified:true,displayName:'Wallpaper Fast',photoURL:null}
     vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
     let resolveUpload:(v:unknown)=>void=()=>undefined
-    const upload=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{resolveUpload=resolve})).mockResolvedValueOnce({ok:true,json:async()=>({secure_url:'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/wallpapers/wallpaper-fast/general/ok.png'})})
+    const upload=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{resolveUpload=resolve})).mockResolvedValueOnce({ok:true,json:async()=>({success:true,url:'https://chater-media.henrymeraldcompany.workers.dev/media/users/wallpaper-fast/wallpapers/general/ok.png'})})
     vi.stubGlobal('fetch',upload)
     openApp()
     fireEvent.click(screen.getAllByRole('button',{name:'Settings'})[0])
     const file=new File(['small photo'],'small.png',{type:'image/png'})
     fireEvent.change(screen.getByLabelText('Choose general wallpaper image'),{target:{files:[file]}})
     await waitFor(()=>expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('data:image/png;base64,'))
-    const form=upload.mock.calls[0]![1].body as FormData
-    expect(form.get('public_id')).toMatch(/^chater\/wallpapers\/wallpaper-fast\/general\//)
-    expect(form.has('use_asset_folder_as_public_id_prefix')).toBe(false)
-    await act(async()=>resolveUpload({ok:false,json:async()=>({error:{message:'Synthetic offline failure'}})}))
+    const request=upload.mock.calls[0]![1]
+    expect(request.body).toBe(file)
+    expect(request.headers).toMatchObject({'X-Chater-Media-Category':'wallpaper','X-Chater-Media-Scope':'general',Authorization:'Bearer test-token'})
+    await act(async()=>resolveUpload({ok:false,json:async()=>({error:'Synthetic offline failure'})}))
     expect(await screen.findByRole('button',{name:'Retry sync'})).toBeInTheDocument()
     expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('data:image/png;base64,')
     fireEvent.click(screen.getByRole('button',{name:'Retry sync'}))
-    await waitFor(()=>expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('res.cloudinary.com'))
+    await waitFor(()=>expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('chater-media.henrymeraldcompany.workers.dev'))
     expect(localStorage.getItem('chater:pending-wallpaper:wallpaper-fast:general')).toBeNull()
   })
 
@@ -1072,7 +1072,7 @@ describe('Chater application shell', () => {
   })
 
   it('allows a signed-in user to edit and save the complete profile from the pencil control', async () => {
-    const user = { uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
+    const user = { getIdToken:vi.fn(async()=> 'test-token'),uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)
     vi.mocked(reload).mockResolvedValue(undefined)
     vi.mocked(updateProfile).mockResolvedValue(undefined)
@@ -1173,14 +1173,14 @@ describe('Chater application shell', () => {
     expect(screen.getByRole('heading', { name: 'Your name' })).toBeInTheDocument()
   })
 
-  it('uploads a profile picture to Cloudinary and saves its URL to Firebase Auth', async () => {
-    const user = { uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
+  it('uploads a profile picture to Cloudflare R2 and saves its URL to Firebase Auth', async () => {
+    const user = { getIdToken:vi.fn(async()=> 'test-token'),uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)
     vi.mocked(reload).mockResolvedValue(undefined)
     vi.mocked(updateProfile).mockResolvedValue(undefined)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ secure_url: 'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/profiles/test-user/avatar.png' })
+      json: async () => ({ success:true,url: 'https://chater-media.henrymeraldcompany.workers.dev/media/users/test-user/profile/avatar.png' })
     }))
     openApp()
     fireEvent.click(screen.getAllByRole('button', { name: 'You' })[0])
@@ -1192,24 +1192,24 @@ describe('Chater application shell', () => {
 
     const file = new File(['image bytes'], 'avatar.png', { type: 'image/png' })
     fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } })
-    await waitFor(() => expect(document.querySelector('.profile-avatar img')).toHaveAttribute('src', 'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/profiles/test-user/avatar.png'))
+    await waitFor(() => expect(document.querySelector('.profile-avatar img')).toHaveAttribute('src', 'https://chater-media.henrymeraldcompany.workers.dev/media/users/test-user/profile/avatar.png'))
     expect(screen.queryByText('Your profile picture has been updated.')).not.toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith(
-      'https://api.cloudinary.com/v1_1/amzak6nf/image/upload',
+      'https://chater-media.henrymeraldcompany.workers.dev/upload',
       expect.objectContaining({ method: 'POST' })
     )
     expect(updateProfile).toHaveBeenCalledWith(user, {
-      photoURL: 'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/profiles/test-user/avatar.png'
+      photoURL: 'https://chater-media.henrymeraldcompany.workers.dev/media/users/test-user/profile/avatar.png'
     })
   })
 
-  it('shows a clear Cloudinary upload error and resets the uploading state', async () => {
-    const user = { uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
+  it('shows a clear R2 upload error and resets the uploading state', async () => {
+    const user = { getIdToken:vi.fn(async()=> 'test-token'),uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)
     vi.mocked(reload).mockResolvedValue(undefined)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: false,
-      json: async () => ({ error: { message: 'Upload preset is not allowed' } })
+      json: async () => ({ error: 'Storage rejected the file' })
     }))
     openApp()
     fireEvent.click(screen.getAllByRole('button', { name: 'You' })[0])
@@ -1221,12 +1221,12 @@ describe('Chater application shell', () => {
 
     const file = new File(['image bytes'], 'avatar.png', { type: 'image/png' })
     fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } })
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Upload preset is not allowed'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Storage rejected the file'))
     expect(screen.getByLabelText('Add or change profile picture')).toBeEnabled()
   })
 
   it('asks for confirmation before signing out from Chat settings', async () => {
-    const user = { uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
+    const user = { getIdToken:vi.fn(async()=> 'test-token'),uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)
     vi.mocked(reload).mockResolvedValue(undefined)
     vi.mocked(signOut).mockResolvedValue(undefined)

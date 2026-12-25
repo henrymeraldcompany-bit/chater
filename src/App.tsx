@@ -1,6 +1,7 @@
+import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia} from './lib/media'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {useForegroundAvailability} from './lib/availability'
-import {prepareWallpaper,wallpaperForm,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
+import {prepareWallpaper,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
 import CallNotificationSettings from './components/CallNotificationSettings'
 import {reconcileCallPush,deactivateCallPush,notifyIncomingCall} from './lib/callPush'
 import ChaterCalls from './components/ChaterCalls'
@@ -176,7 +177,7 @@ function readSavedWallpaperImage(userId?: string | null): string {
   try {
     const key = userId ? `${WALLPAPER_IMAGE_STORAGE_KEY}:${userId}` : WALLPAPER_IMAGE_STORAGE_KEY
     const saved = window.localStorage.getItem(key) || ''
-    return /^https:\/\/res\.cloudinary\.com\//i.test(saved) ? saved : ''
+    return isStoredWallpaper(saved) ? resolveChaterMedia(saved) : ''
   } catch { return '' }
 }
 const THEME_STORAGE_KEY = 'chater:preferences:theme'
@@ -200,13 +201,11 @@ function EmptyIllustration({ icon: Icon }: { icon: LucideIcon }) {
 }
 
 const firebaseAuth = firebaseApp ? getAuth(firebaseApp) : null
-const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || 'amzak6nf'
-const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || 'chater_profiles'
 const CHATER_ACCOUNT_DELETION_URL = 'https://chater-account-deletion.henrymeraldcompany.workers.dev'
 function ProfileAvatar({ photoURL, displayName, className = '' }: { photoURL?: string | null; displayName?: string | null; className?: string }) {
   const initial = displayName?.trim().charAt(0).toUpperCase()
   return <span className={`profile-avatar ${className}`} aria-label={displayName ? `${displayName} profile picture` : 'Default profile picture'}>
-    {photoURL ? <img src={photoURL} alt="" /> : initial || <UserRound size={20} />}
+    {photoURL ? <img src={resolveChaterMedia(photoURL)} alt="" /> : initial || <UserRound size={20} />}
   </span>
 }
 
@@ -456,8 +455,8 @@ export default function App() {
       ? saved.bubbleStyle as BubbleStyle
       : readSavedBubbleStyle(uid)
     const nextWallpaperImage = typeof saved.wallpaperImageUrl === 'string' &&
-      (saved.wallpaperImageUrl===''||/^https:\/\/res\.cloudinary\.com\//i.test(saved.wallpaperImageUrl))
-      ? saved.wallpaperImageUrl
+      isStoredWallpaper(saved.wallpaperImageUrl)
+      ? resolveChaterMedia(saved.wallpaperImageUrl)
       : readSavedWallpaperImage(uid)
     appearanceBaseline.current={uid,signature:JSON.stringify({theme:nextTheme,wallpaper:nextWallpaper,wallpaperImageUrl:nextWallpaperImage,bubbleStyle:nextBubbleStyle})}
     setTheme(nextTheme)
@@ -654,7 +653,7 @@ export default function App() {
           const expiresAt=typeof data.expiresAt==='number'?data.expiresAt:0
           const savedAt=data.createdAt&&typeof data.createdAt.toMillis==='function'?data.createdAt.toMillis():typeof data.createdAt==='number'?data.createdAt:0
           return {id:item.id,uid:owner,displayName:typeof data.displayName==='string'?data.displayName:'Chater member',
-            mediaUrl:typeof data.mediaUrl==='string'?data.mediaUrl:'',
+            mediaUrl:resolveChaterMedia(data.mediaUrl),
             mediaType:data.mediaType==='audio'?'audio' as const:data.mediaType==='video'?'video' as const:'image' as const,
             caption:typeof data.caption==='string'?data.caption:'',createdAt:savedAt||(expiresAt?expiresAt-86400000:0),expiresAt}
         })
@@ -694,24 +693,15 @@ export default function App() {
     setMomentNotice('')
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 10 * 60 * 1000)
-    let stage: 'Cloudinary upload' | 'Firestore save' = 'Cloudinary upload'
+    let stage: 'R2 upload' | 'Firestore save' = 'R2 upload'
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET)
-      formData.append('folder', 'chater/moments/' + authUser.uid)
-      const response = await fetch(
-        'https://api.cloudinary.com/v1_1/' + CLOUDINARY_CLOUD_NAME + '/' + (isVideo || isAudio ? 'video' : 'image') + '/upload',
-        { method: 'POST', body: formData, signal: controller.signal }
-      )
-      const uploaded = await response.json().catch(() => ({})) as { secure_url?: string; error?: { message?: string } }
-      if (!response.ok || !uploaded.secure_url) throw new Error(uploaded.error?.message || 'The Moment could not be uploaded. Please try again.')
-      const expiresAt = Date.now() + 24 * 60 * 60 * 1000
+      const expiresAt=Date.now()+24*60*60*1000
+      const uploadedUrl=await uploadChaterMedia(authUser,file,{category:'moment',expiresAt,timeoutMs:600000,signal:controller.signal})
       const mediaType: MomentEntry['mediaType'] = isAudio ? 'audio' : isVideo ? 'video' : 'image'
       const data = {
         uid: authUser.uid,
         displayName: authUser.displayName || 'Chater member',
-        mediaUrl: uploaded.secure_url,
+        mediaUrl: uploadedUrl,
         mediaType,
         caption: caption.trim().slice(0, 180),
         createdAt: serverTimestamp(),
@@ -729,7 +719,7 @@ export default function App() {
       setMomentNotice(error instanceof Error && error.name === 'AbortError'
         ? 'The upload took too long. Check your connection and try again.'
         : stage === 'Firestore save'
-          ? `Cloudinary upload succeeded, but Firestore could not save the Moment${errorCode ? ` (${errorCode})` : ''}: ${detail}`
+          ? `R2 upload succeeded, but Firestore could not save the Moment${errorCode ? ` (${errorCode})` : ''}: ${detail}`
           : detail)
     } finally {
       window.clearTimeout(timeout)
@@ -751,20 +741,10 @@ export default function App() {
     try { window.localStorage.setItem('chater:scheduled-chater-calls:'+authUser.uid, JSON.stringify(next)) } catch { /* The change remains in the current session. */ }
   }
 
-  const uploadWallpaperImage = async (file:File,folder:string,signal?:AbortSignal):Promise<string>=>{
+  const uploadWallpaperImage = async (file:File,scope:'general'|'chat',conversationId?:string,signal?:AbortSignal):Promise<string>=>{
+    if(!authUser||!authUser.emailVerified)throw Error('Verify your email to sync a wallpaper.')
     if(!file.type.startsWith('image/'))throw Error('Choose an image file for your wallpaper.')
-    const controller=new AbortController()
-    const onAbort=()=>controller.abort()
-    if(signal?.aborted)throw Error('Wallpaper upload was cancelled.')
-    signal?.addEventListener('abort',onAbort,{once:true})
-    const timeout=window.setTimeout(()=>controller.abort(),45000)
-    try{
-      const response=await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,{method:'POST',body:wallpaperForm(file,CLOUDINARY_UPLOAD_PRESET,folder),signal:controller.signal})
-      const result=await response.json().catch(()=>({})) as {secure_url?:string;error?:{message?:string}}
-      if(!response.ok||!result.secure_url||!result.secure_url.startsWith(`https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/`))throw Error(result.error?.message||'Cloudinary could not sync this wallpaper.')
-      return result.secure_url
-    }catch(error){if(error instanceof Error&&error.name==='AbortError')throw Error('Wallpaper sync timed out. Your local preview is still available; retry when connected.');throw error}
-    finally{window.clearTimeout(timeout);signal?.removeEventListener('abort',onAbort)}
+    return uploadChaterMedia(authUser,file,{category:'wallpaper',scope,conversationId,timeoutMs:45000,signal})
   }
   const updateGeneralPending=(uid:string,pending:PendingWallpaper|null)=>{
     generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
@@ -775,7 +755,7 @@ export default function App() {
     let result=pending.remoteUrl
     if(!result){
       const controller=new AbortController();wallpaperAbort.current=controller
-      result=await uploadWallpaperImage(file||fileFromWallpaperData(pending.dataUrl),`chater/wallpapers/${uid}/general`,controller.signal)
+      result=await uploadWallpaperImage(file||fileFromWallpaperData(pending.dataUrl),'general',undefined,controller.signal)
     }
     if(version!==wallpaperOp.current||observedUser.current?.uid!==uid)return
     updateGeneralPending(uid,{...pending,remoteUrl:result})
@@ -810,36 +790,16 @@ export default function App() {
   }
   const handlePersonalChatWallpaperUpload=async(file:File,conversationId:string):Promise<string>=>{
     if(!authUser)throw Error('Sign in to add a personal chat wallpaper.')
-    return uploadWallpaperImage(file,`chater/wallpapers/${authUser.uid}/chats/${conversationId}`)
+    return uploadWallpaperImage(file,'chat',conversationId)
   }
 
   const uploadPhotoForUser = async (user: User, file: File) => {
-    if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_UPLOAD_PRESET) {
-      throw new Error('Profile picture uploads are not configured yet. Please try again later.')
-    }
-    if (!file.type.startsWith('image/')) throw new Error('Choose an image file.')
-    if (file.size > 5 * 1024 * 1024) throw new Error('Your profile picture must be 5 MB or smaller.')
-
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET)
-    formData.append('folder', `chater/profiles/${user.uid}`)
-
-    const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 45000)
-    try {
-      const response = await fetch(
-        `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
-        { method: 'POST', body: formData, signal: controller.signal }
-      )
-      const result = await response.json().catch(() => ({})) as {
-        secure_url?: string
-        error?: { message?: string }
-      }
-      if (!response.ok || !result.secure_url) {
-        throw new Error(result.error?.message || 'Cloudinary could not upload this picture. Please try again.')
-      }
-      const photoURL = result.secure_url
+    if (!file.type.startsWith('image/'))throw Error('Choose an image file.')
+    if (file.size > 5 * 1024 * 1024)throw Error('Your profile picture must be 5 MB or smaller.')
+    const controller=new AbortController()
+    const timeout=window.setTimeout(()=>controller.abort(),45000)
+    try{
+      const photoURL=await uploadChaterMedia(user,file,{category:'profile',timeoutMs:45000,signal:controller.signal})
       await updateProfile(user, { photoURL })
       if (firestoreDb) {
         await setDoc(doc(firestoreDb, 'users', user.uid), {
@@ -1343,7 +1303,7 @@ export default function App() {
     if(ownGroups.docs.some(item=>item.data().ownerId===authUser.uid && item.data().memberIds.length>1)){
       throw new Error('Transfer ownership of any groups you own before deleting your Chater account.')
     }
-    // Delete this user's Cloudinary media first. If cleanup fails, stop here so
+    // Delete this user's stored media first. If cleanup fails, stop here so
     // the Firestore profile and Firebase sign-in account remain available for retry.
     const idToken = await authUser.getIdToken(true)
     let cleanupResponse: Response
@@ -1642,7 +1602,7 @@ export default function App() {
   <div className="security-divider"/>
   <h4>Online and last seen</h4>
   <label className="group-check"><input type="checkbox" checked={availabilityEnabled} disabled={!authUser||!availabilityPreference||availabilitySaving} onChange={e=>void changeAvailability(e.target.checked)}/> Share my online and last-seen status</label>
-  <p className="accent-help">Only people you have an established chat with can see your availability. Blocked members and strangers cannot see it. Disable this to hide both statuses.</p>
+  <p className="accent-help">Only people you have an established chat with can see your availability. Blocked members and strangers cannot see it. Disable this to hide both statuses. Both people need a current version of Chater; the status appears under the contact name when available.</p>
   <div className="security-divider"/>
   <h4>Read receipts</h4>
   <label className="group-check"><input type="checkbox" checked={readReceiptsEnabled} disabled={!authUser||!readReceiptPreference||receiptSaving} onChange={event=>{
@@ -1927,7 +1887,7 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,
       <div className="moment-card-rail">
         <button type="button" className="moment-person-card my-moment-person-card" onClick={()=>ownCount ? onView(0) : onAdd()}>
           <span className="moment-person-image">
-            {myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={photoURL} alt=""/> : <ProfileAvatar displayName={displayName}/>}
+            {myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={resolveChaterMedia(photoURL)} alt=""/> : <ProfileAvatar displayName={displayName}/>}
           </span>
           <span className="moment-card-shade"/>
           <span className="moment-person-name">My Moments</span>

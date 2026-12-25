@@ -1,3 +1,4 @@
+import {isStoredWallpaper,resolveChaterMedia} from '../lib/media'
 import {usePeerAvailability,formatAvailability} from '../lib/availability'
 import {prepareWallpaper,readPendingWallpaper,storePendingWallpaper,fileFromWallpaperData,type PendingWallpaper} from '../lib/wallpaperUpload'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -68,7 +69,7 @@ function readChatTheme(userId: string, conversationId: string): ChatTheme {
 function readChatThemeImage(userId: string, conversationId: string): string {
   try {
     const stored = window.localStorage.getItem('chater:chat-theme-image:' + userId + ':' + conversationId) || ''
-    return /^https:\/\/res\.cloudinary\.com\//i.test(stored) ? stored : ''
+    return isStoredWallpaper(stored) ? resolveChaterMedia(stored) : ''
   } catch {
     return ''
   }
@@ -215,7 +216,7 @@ export default function ConversationScreen({
       if (!active || revision!==chatWallpaperVersion.current || !snapshot.exists()) return
       const saved = snapshot.data() as Record<string, unknown>
       const savedTheme = chatThemes.some(item => item.id === saved.theme) ? saved.theme as ChatTheme : theme
-      const savedImage = typeof saved.imageUrl === 'string' && (saved.imageUrl===''||/^https:\/\/res\.cloudinary\.com\//i.test(saved.imageUrl)) ? saved.imageUrl : image
+      const savedImage = isStoredWallpaper(saved.imageUrl) ? resolveChaterMedia(saved.imageUrl) : image
       setChatTheme(savedTheme)
       setChatThemeImageUrl(savedImage)
       const pending=readPendingWallpaper(currentUserId,conversationId)
@@ -689,7 +690,7 @@ export default function ConversationScreen({
     <header className="public-profile-toolbar conversation-entry-toolbar">
       <button type="button" className="icon-button" aria-label="Back to chats" onClick={onClose}><ArrowLeft size={21}/></button>
       <span className="profile-avatar conversation-entry-avatar" aria-label={target.displayName + ' profile picture'}>
-        {target.photoURL ? <img src={target.photoURL} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
+        {target.photoURL ? <img src={resolveChaterMedia(target.photoURL)} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
       </span>
       <div><strong>{target.displayName}</strong><span className={!peerTyping&&peerAvailability?.online?'peer-online-status':undefined}>{peerTyping&&!isBlocked?'typing…':peerAvailabilityLabel||'@'+target.username}</span></div>
       {onCall&&!isBlocked&&messages.some(m=>!m.pending)&&<span className="conversation-call-buttons"><button type="button" className="icon-button" aria-label="Voice call" onClick={()=>onCall('voice')}><Phone size={19}/></button><button type="button" className="icon-button" aria-label="Video call" onClick={()=>onCall('video')}><Video size={21}/></button></span>}

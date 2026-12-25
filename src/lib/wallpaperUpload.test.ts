@@ -1,14 +1,8 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {prepareWallpaper,wallpaperForm,storePendingWallpaper,readPendingWallpaper,fileFromWallpaperData,clearAccountPendingWallpapers} from './wallpaperUpload'
+import {prepareWallpaper,storePendingWallpaper,readPendingWallpaper,fileFromWallpaperData,clearAccountPendingWallpapers} from './wallpaperUpload'
 beforeEach(()=>localStorage.clear())
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
-it('uses only Cloudinary-supported unsigned parameters and preserves the cleanup prefix',()=>{
- const file=new File(['image'],'wallpaper.png',{type:'image/png'})
- const form=wallpaperForm(file,'preset','chater/wallpapers/user/general','unique')
- expect(form.get('public_id')).toBe('chater/wallpapers/user/general/unique')
- expect(form.get('asset_folder')).toBe('chater/wallpapers/user/general')
- expect(form.has('use_asset_folder_as_public_id_prefix')).toBe(false)
-})
+
 it('applies small images directly and keeps failed pending photos separate across accounts and chats',async()=>{
  const file=new File(['example'],'wallpaper.png',{type:'image/png'})
  const prepared=await prepareWallpaper(file)

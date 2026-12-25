@@ -1,3 +1,4 @@
+import {isStoredWallpaper,resolveChaterMedia} from './media'
 const MAX_ORIGINAL=30*1024*1024
 export const MAX_WALLPAPER_BYTES=400*1024
 const MAX_EDGE=1600
@@ -8,7 +9,7 @@ const pendingKey=(uid:string,scope:string)=>'chater:pending-wallpaper:'+uid+':'+
 export function readPendingWallpaper(uid:string,scope:string):PendingWallpaper|null{
  try{const p=JSON.parse(localStorage.getItem(pendingKey(uid,scope))||'null')
   if(!p||typeof p.dataUrl!=='string'||p.dataUrl.length>600000||!LOCAL_DATA.test(p.dataUrl))return null
-  return {dataUrl:p.dataUrl,remoteUrl:typeof p.remoteUrl==='string'&&/^https:\/\/res\.cloudinary\.com\//i.test(p.remoteUrl)?p.remoteUrl:undefined}
+  return {dataUrl:p.dataUrl,remoteUrl:isStoredWallpaper(p.remoteUrl)&&p.remoteUrl?resolveChaterMedia(p.remoteUrl):undefined}
  }catch{return null}
 }
 export function storePendingWallpaper(uid:string,scope:string,pending:PendingWallpaper|null){
@@ -62,14 +63,6 @@ export async function prepareWallpaper(file:File):Promise<{file:File;dataUrl:str
   }
   throw Error('This image could not be compressed. Choose a smaller picture.')
  }finally{source.release()}
-}
-/** The account-deletion worker expects this public-id prefix. Both parameters
- * are explicitly permitted for unsigned Cloudinary uploads. */
-export function wallpaperForm(file:File,preset:string,folder:string,id:string=crypto.randomUUID()){
- const data=new FormData()
- data.append('file',file);data.append('upload_preset',preset)
- data.append('public_id',folder+'/'+id);data.append('asset_folder',folder)
- return data
 }
 export function clearAccountPendingWallpapers(uid:string){
  try{const prefix='chater:pending-wallpaper:'+uid+':';const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter((k):k is string=>typeof k==='string'&&k.startsWith(prefix));keys.forEach(k=>localStorage.removeItem(k))}catch{/* optional local images */}

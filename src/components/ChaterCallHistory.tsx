@@ -1,3 +1,4 @@
+import {resolveChaterMedia} from '../lib/media'
 import {useEffect,useMemo,useState} from 'react'
 import {ArrowDownLeft,ArrowUpRight,Phone,Video,UserRound} from 'lucide-react'
 import {collection,doc,getDoc,limit,onSnapshot,orderBy,query,where} from 'firebase/firestore'
@@ -51,7 +52,7 @@ export default function ChaterCallHistory({uid,blocked,onCall,onStartCall}:{uid:
    const name=profile?.displayName||'Chater member';const Direction=incoming?ArrowDownLeft:ArrowUpRight;const Kind=c.kind==='video'?Video:Phone
    const label=callHistoryStatus(c,uid,now);const stamp=timestampToMillis(c.createdAt)
    return <div className="call-history-row" key={c.id}>
-    <span className="profile-avatar">{profile?.photoURL?<img src={profile.photoURL} alt=""/>:<UserRound size={20}/>}</span>
+    <span className="profile-avatar">{profile?.photoURL?<img src={resolveChaterMedia(profile.photoURL)} alt=""/>:<UserRound size={20}/>}</span>
     <span className="call-history-copy"><strong>{name}</strong><small><Direction size={15} aria-hidden="true"/>{incoming?'Incoming':'Outgoing'} · {c.kind==='video'?'Video':'Voice'} · {label}</small><small>{stamp?new Date(stamp).toLocaleString(): 'Time pending'}</small></span>
     <button type="button" className="icon-button" aria-label={`Return ${c.kind} call to ${name}`} title={`Call ${name}`} disabled={!profile||blocked.includes(id)||label==='Ringing'} onClick={()=>{if(profile&&!blocked.includes(id))onCall(profile,c.kind)}}><Kind size={20}/></button>
    </div>

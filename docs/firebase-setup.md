@@ -27,17 +27,14 @@ These are Firebase client configuration values, not Admin SDK credentials. They 
 
 Confirm in the Firebase Console that the project `chater-8f834` has the Cloud Firestore database created in the intended location, and that Email/Password Authentication is enabled when Task 32 begins. Do not weaken Firestore or Storage rules to make the frontend work.
 
-## Profile picture uploads (Cloudinary)
+## Profile picture uploads (Cloudflare R2)
 
-Chater stores profile-picture image files in Cloudinary using an unsigned upload preset. Firebase Authentication remains responsible for accounts and sign-in; the resulting Cloudinary secure URL is saved to the signed-in Firebase user's `photoURL`.
-
-- **Cloud name:** `amzak6nf`
-- **Unsigned upload preset:** `chater_profiles`
-- **Upload endpoint:** `https://api.cloudinary.com/v1_1/amzak6nf/image/upload`
-- **Client-side validation:** image files only, maximum 5 MB.
-- **Folder:** `chater/profiles/{firebase-user-uid}`
-
-The cloud name and unsigned preset name are public client-side configuration. Never put a Cloudinary API secret in frontend code or this repository. The upload preset must remain **Unsigned** for browser uploads. Firebase Storage is not required for Chater profile-picture uploads.
+The original Chater R2 Worker is restored on main. Profile pictures are uploaded
+with the verified Firebase ID token to
+`https://chater-media.henrymeraldcompany.workers.dev/upload` and saved to Firebase
+Auth and the user profile as R2 gateway URLs. The existing bucket is private;
+no S3 keys or upload presets are required in the browser. See
+[media gateway setup](../cloudflare/media/README.md).
 
 ## Email registration prerequisites
 
@@ -71,12 +68,12 @@ The general Appearance settings (Dark, Light, or System), general wallpaper pres
 
 Each direct conversation can also have its own wallpaper. Per-chat theme and image URL are saved in the signed-in owner's private subcollection `users/{uid}/chatPreferences/{conversationId}`. A personal wallpaper overrides the general wallpaper only in that conversation; removing the personal image restores the general theme.
 
-Image wallpapers use the existing Cloudinary unsigned upload preset and are stored in account-specific folders:
-
-- General theme: `chater/wallpapers/{uid}/general`
-- Individual conversation: `chater/wallpapers/{uid}/chats/{conversationId}`
-
-Image files must be no larger than 8 MB. The uploads use an account-scoped public-ID prefix so the secure `chater-account-deletion` Worker also removes wallpaper images when an account is deleted.
+Image wallpapers upload to the authenticated Cloudflare R2 gateway under
+`users/{uid}/wallpapers/general/` or
+`users/{uid}/wallpapers/chats/{conversationId}/`. The client applies an optimized
+local image immediately and retries cloud synchronization when necessary.
+Existing saved legacy references remain available while their data is copied
+and verified in R2. Account preferences and original chat data are retained.
 
 **Publish the latest repository `firestore.rules` file again** in Firebase Console → Firestore Database → Rules → Publish. It contains the owner-only `chatPreferences` rule. The GitHub Pages workflow does not deploy Firestore rules.
 

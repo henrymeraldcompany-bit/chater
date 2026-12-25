@@ -1,3 +1,4 @@
+import {resolveChaterMedia} from '../lib/media'
 import { useEffect, useMemo, useState } from 'react'
 import { Archive, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where } from 'firebase/firestore'
@@ -45,7 +46,7 @@ function readChatClearBefore(conversationId: string): number {
 
 function ConversationAvatar({ user }: { user: ChatUser }) {
   return <span className="profile-avatar conversation-list-avatar" aria-label={user.displayName + ' profile picture'}>
-    {user.photoURL ? <img src={user.photoURL} alt="" /> : user.displayName.trim().charAt(0).toUpperCase()}
+    {user.photoURL ? <img src={resolveChaterMedia(user.photoURL)} alt="" /> : user.displayName.trim().charAt(0).toUpperCase()}
   </span>
 }
 

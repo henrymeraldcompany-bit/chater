@@ -2335,3 +2335,14 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .shared-media-item>.private-inline-media,.shared-media-item>.private-voice-message,.shared-media-item>.private-attachment{margin:6px 0;max-width:100%}
 .group-media-entry{width:100%;margin:12px 0}
 .shared-media-summary{font-size:11px;color:var(--text-muted);margin:2px 0}
+
+/* Keep profile images round even when portrait photos have intrinsic sizing. */
+.voice-message-avatar{flex:0 0 43px;min-width:43px;max-width:43px;min-height:43px;max-height:43px;aspect-ratio:1;isolation:isolate}
+.voice-message-avatar>img{display:block;width:43px;height:43px;min-width:0;min-height:0;max-width:43px;max-height:43px;aspect-ratio:1;object-fit:cover;object-position:center}
+.app-update-notice{position:fixed;z-index:150;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(calc(100% - 20px),460px);display:flex;align-items:center;gap:9px;padding:10px 12px;background:var(--dialog);color:var(--text);border:1px solid var(--accent);border-radius:14px;box-shadow:0 5px 22px #0005}
+.app-update-notice>svg{color:var(--accent);flex:none}
+.app-update-notice>div{display:grid;gap:3px;flex:1;min-width:0}
+.app-update-notice strong{font-size:13px}
+.app-update-notice small{font-size:11px;color:var(--text-muted)}
+.app-update-notice .secondary-button{min-height:36px;padding:6px 9px}
+.app-update-notice .icon-button{width:28px;flex:none}

@@ -1,0 +1,156 @@
+export const CHATER_MEDIA_BASE_URL = (
+  import.meta.env.VITE_CHATER_MEDIA_URL ||
+  'https://chater-media.henrymeraldcompany.workers.dev'
+).replace(/\/$/, '')
+
+export type ChaterMediaCategory = 'profile' | 'moment' | 'wallpaper' | 'group'
+export type ChaterWallpaperScope = 'general' | 'chat' | 'group'
+
+type TokenUser = {
+  uid: string
+  getIdToken(forceRefresh?: boolean): Promise<string>
+}
+
+type ChaterMediaUploadOptions = {
+  category: ChaterMediaCategory
+  scope?: ChaterWallpaperScope
+  conversationId?: string
+  groupId?: string
+  expiresAt?: number
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+type ChaterMediaUploadResponse = {
+  success?: boolean
+  url?: string
+  objectKey?: string
+  error?: string
+}
+
+export function isChaterMediaUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value) return false
+  try {
+    const candidate = new URL(value)
+    const configured = new URL(CHATER_MEDIA_BASE_URL)
+    return candidate.protocol === 'https:' &&
+      candidate.origin === configured.origin &&
+      candidate.pathname.startsWith('/media/users/')
+  } catch {
+    return false
+  }
+}
+
+export async function deleteChaterMedia(user: TokenUser, mediaUrl: string): Promise<void> {
+  if (!isChaterMediaUrl(mediaUrl)) {
+    throw new Error('This is not a Chater Cloudflare R2 media URL.')
+  }
+
+  let objectKey: string
+  try {
+    const url = new URL(mediaUrl)
+    const rawKey = url.pathname.slice('/media/'.length)
+    objectKey = rawKey.split('/').map(decodeURIComponent).join('/')
+  } catch {
+    throw new Error('Chater could not identify this stored media file.')
+  }
+
+  const allowedKey = /^users\/[A-Za-z0-9_-]{1,128}\/(?:profile\/[A-Za-z0-9_.-]+|moments\/[A-Za-z0-9_.-]+|groups\/[A-Za-z0-9_-]{1,128}\/avatar\/[A-Za-z0-9_.-]+|wallpapers\/(?:general\/[A-Za-z0-9_.-]+|chats\/[A-Za-z0-9_%-]{1,512}\/[A-Za-z0-9_.-]+|groups\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_.-]+))$/
+  if (
+    !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid) ||
+    !objectKey.startsWith('users/' + user.uid + '/') ||
+    !allowedKey.test(objectKey) ||
+    objectKey.includes('..') ||
+    objectKey.length > 1200
+  ) {
+    throw new Error('You can only remove media uploaded to your own Chater account.')
+  }
+
+  const token = await user.getIdToken()
+  const response = await fetch(CHATER_MEDIA_BASE_URL + '/object', {
+    method: 'DELETE',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ objectKey }),
+  })
+  const result = await response.json().catch(() => ({})) as { success?: boolean; error?: string }
+  if (!response.ok || result.success !== true) {
+    throw new Error(result.error || 'Chater could not delete this file from Cloudflare R2. Please try again.')
+  }
+}
+
+export async function uploadChaterMedia(
+  user: TokenUser,
+  file: File,
+  options: ChaterMediaUploadOptions,
+): Promise<string> {
+  if(options.signal?.aborted)throw new DOMException('Upload cancelled','AbortError')
+  const token = await user.getIdToken()
+  const headers: Record<string, string> = {
+    Authorization: 'Bearer ' + token,
+    'Content-Type': file.type,
+    'X-Chater-Media-Category': options.category,
+  }
+  if (options.scope) headers['X-Chater-Media-Scope'] = options.scope
+  if (options.conversationId) headers['X-Chater-Conversation-Id'] = options.conversationId
+  if (options.groupId) headers['X-Chater-Group-Id'] = options.groupId
+  if (options.category === 'moment' && options.expiresAt) headers['X-Chater-Moment-Expires-At'] = String(options.expiresAt)
+
+  const controller = new AbortController()
+  const abort=()=>controller.abort()
+  options.signal?.addEventListener('abort',abort,{once:true})
+  if(options.signal?.aborted)abort()
+  const timeout = window.setTimeout(abort, options.timeoutMs ?? 60_000)
+  try {
+    const response = await fetch(CHATER_MEDIA_BASE_URL + '/upload', {
+      method: 'POST',
+      headers,
+      body: file,
+      signal: controller.signal,
+    })
+    const result = await response.json().catch(() => ({})) as ChaterMediaUploadResponse
+    if (!response.ok || !result.success || !isChaterMediaUrl(result.url) || !new URL(result.url).pathname.startsWith('/media/users/'+encodeURIComponent(user.uid)+'/')) {
+      throw new Error(result.error || 'Chater could not upload this file to Cloudflare R2. Please try again.')
+    }
+    return result.url
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('The upload took too long. Check your connection and try again.')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+    options.signal?.removeEventListener('abort',abort)
+  }
+}
+
+/** Historical uploaded URLs remain valid references; new uploads are R2 only. */
+export function migratedChaterMedia(value:unknown):string {
+ if(typeof value!=='string'||!value)return ''
+ if(isChaterMediaUrl(value))return value
+ try{
+  const url=new URL(value)
+  if(url.origin!=='https://res.cloudinary.com'||!url.pathname.startsWith('/amzak6nf/'))return value
+  const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  const base=parts.indexOf('chater')
+  if(base<0||parts[2]!=='upload')return value
+  const category=parts[base+1],uid=parts[base+2],tail=parts.slice(base+3)
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(uid)||!tail.every(part=>/^[A-Za-z0-9_.%-]+$/.test(part)&&!part.includes('..')))return value
+  const kind=category==='profiles'?'profile':category==='moments'?'moments':category==='wallpapers'?'wallpapers':''
+  if(!kind||!tail.length)return value
+  tail[tail.length-1]='legacy-'+tail[tail.length-1]
+  return CHATER_MEDIA_BASE_URL+'/media/'+['users',uid,kind,...tail].map(encodeURIComponent).join('/')
+ }catch{return value}
+}
+// During the verified-copy stage, preserve old URLs rather than pointing
+// anyone at a destination that has not yet been confirmed. This switch is
+// removed after the migration inventory has been independently verified.
+export const LEGACY_COPY_VERIFIED=false
+export function resolveChaterMedia(value:unknown):string{
+ return LEGACY_COPY_VERIFIED?migratedChaterMedia(value):typeof value==='string'?value:''
+}
+export function isStoredWallpaper(value:unknown):value is string {
+ return typeof value==='string'&&(value===''||isChaterMediaUrl(value)||migratedChaterMedia(value)!==value)
+}
