@@ -1,0 +1,258 @@
+# Chater numbered delivery checklist
+
+This retains the 236 original feature numbers. Statuses distinguish prior reported builds from tested increments and remaining work. “Verified increment” is not a claim of comprehensive production acceptance. See completion-status.md for tests and deployment evidence; update this table whenever a new increment is verified. R1–R9 refer to the releases in that tracker.
+
+| ID | Feature | Status | Evidence / remaining |
+|---:|---|---|---|
+| | **PHASE 1 — CURRENT FOUNDATION** | | |
+| 1 | Create Chater GitHub repository. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 2 | Set up React, TypeScript and Vite. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 3 | Establish the initial design system. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 4 | Build responsive application layout. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 5 | Create the 1.5-second splash screen. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 6 | Add the five primary navigation sections. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 7 | Create the initial Chats screen. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 8 | Create the initial Moments screen. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 9 | Create the initial Groups screen. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 10 | Create the initial Calls screen. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 11 | Create the initial profile screen. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 12 | Add initial settings and discovery dialogs. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 13 | Configure automated quality checks. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 14 | Configure GitHub Pages deployment. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 15 | Publish the initial website. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 16 | Change the orange accent to lime. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 17 | Change the lime accent to cyan. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 18 | Replace Communities with Groups. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 19 | Verify the latest Groups and cyan updates. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| | **PHASE 2 — BRANDING AND DESIGN** | | |
+| 20 | Finalize the original Chater logo. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 21 | Add the correct logo throughout the application. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 22 | Finalize typography and visual identity. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 23 | Improve mobile and desktop layouts. | Partial | Historical foundation; verify and finish. |
+| 24 | Add at least 10 preset accent colours. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 25 | Add custom HEX colour selection. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 26 | Save each user's preferred accent colour. | Partial | Historical foundation; verify and finish. |
+| 27 | Add light, dark and system themes. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 28 | Add chat wallpaper customization. | Partial | Historical foundation; verify and finish. |
+| 29 | Add message bubble customization. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 30 | Add accessibility and reduced-motion support. | Partial | Baseline accessibility and keyboard controls; comprehensive audit remaining |
+| | **PHASE 3 — ACCOUNT AND AUTHENTICATION** | | |
+| 31 | Set up Firebase project. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 32 | Configure Firebase Authentication. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 33 | Implement email registration. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 34 | Implement email verification. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 35 | Implement secure login and logout. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 36 | Implement forgotten-password recovery. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 37 | Implement globally unique usernames. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 38 | Make usernames editable. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 39 | Implement profile names and profile pictures. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 40 | Add profile descriptions and personal details. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 41 | Implement account deletion. | Partial | Existing deletion plus group membership and private attachment cleanup; shared-chat deletion and retention need redesign |
+| 42 | Implement account security settings. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 43 | Add session and linked-device management. | Superseded | Later product decision superseded original requirement. |
+| | **PHASE 4 — USER DISCOVERY AND CONTACTS** | | |
+| 44 | Build global username search. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 45 | Build user profile discovery. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 46 | Add QR-code username discovery. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 47 | Implement contact synchronization with consent. | Partial | Consent-based contact names; full device compatibility unverified |
+| 48 | Implement message requests. | Superseded | Later product decision superseded original requirement. |
+| 49 | Implement accept and reject requests. | Superseded | Later product decision superseded original requirement. |
+| 50 | Implement user blocking. | Verified increment | R1 two-way block and unblocking rules tested |
+| 51 | Implement user reporting. | Partial | Reporting UI exists; moderation dashboard and end-to-end review pending |
+| 52 | Add privacy controls for discovery. | Partial | Historical foundation; verify and finish. |
+| | **PHASE 5 — PRIVATE MESSAGING** | | |
+| 53 | Build real-time one-to-one messaging. | Verified increment | R1 direct messaging and atomic preview rules tested |
+| 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; push/offline delivery pending |
+| 55 | Implement sent and read receipts. | Verified increment | R7 exact receipt state transitions and permissions tested; recipient must run client |
+| 56 | Implement typing indicators. | Verified increment | R4 typing ownership and expiration tested |
+| 57 | Implement online and last-seen preferences. | Open | Not yet verified as implemented. |
+| 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation |
+| 59 | Implement message reactions. | Verified increment | R2/R7/R8 reactions, picker and details |
+| 60 | Implement message forwarding. | Open | Not yet verified as implemented. |
+| 61 | Implement message editing. | Verified increment | R2 sender-only editing and preview update |
+| 62 | Implement message deletion. | Verified increment | R2 timed retraction and device hide |
+| 63 | Implement message pinning. | Partial | Chat pinning is local; pin individual messages pending |
+| 64 | Implement chat archiving. | Partial | R4 archive locally; cross-device sync pending |
+| 65 | Implement chat muting. | Partial | R4 local mute; notifications pending |
+| 66 | Implement disappearing messages. | Open | Not yet verified as implemented. |
+| 67 | Implement view-once media. | Open | Not yet verified as implemented. |
+| 68 | Implement chat search. | Partial | Direct chat text/file search and quote navigation; global content search pending |
+| 69 | Implement unread-message counters. | Partial | R4 local unread marker; exact counter and sync pending |
+| 70 | Add smart chat folders. | Partial | R4 basic filters; custom folders pending |
+| 71 | Add scheduled messages. | Open | Not yet verified as implemented. |
+| 72 | Add private notes and saved messages. | Verified increment | R6 private notes and attachments, live private upload/download/delete |
+| | **PHASE 6 — COMPLETE GROUP SYSTEM** | | |
+| 73 | Create a group. | Verified increment | R3 live group creation |
+| 74 | Add group name and description. | Verified increment | R3 group name and description |
+| 75 | Add group profile picture. | Open | Not yet verified as implemented. |
+| 76 | Add and remove group participants. | Verified increment | R3 verified member invitations and removal |
+| 77 | Add group invitation links. | Open | Not yet verified as implemented. |
+| 78 | Add invitation link revocation. | Open | Not yet verified as implemented. |
+| 79 | Add invitation approval controls. | Partial | Direct invitation acceptance; share link approval pending |
+| 80 | Add group QR-code invitations. | Open | Not yet verified as implemented. |
+| 81 | Add group member search. | Open | Not yet verified as implemented. |
+| 82 | Add group member lists. | Verified increment | R3 member list |
+| 83 | Add group information screen. | Verified increment | R3 group settings/info |
+| 84 | Add group exit functionality. | Verified increment | R3 member exit |
+| 85 | Add group deletion functionality. | Partial | Disband closes populated group; trusted retention cleanup pending |
+| 86 | Implement group creator ownership. | Verified increment | R3 owner-only operation |
+| 87 | Implement multiple group administrators. | Verified increment | R3 multiple admins |
+| 88 | Promote members to administrators. | Verified increment | R3 promote with permission rules |
+| 89 | Demote administrators. | Verified increment | R3 demote with permission rules |
+| 90 | Transfer group ownership. | Verified increment | R3 transfer ownership |
+| 91 | Add administrator permissions. | Partial | R3 basic admin privileges; granular permissions pending |
+| 92 | Add member permissions. | Partial | R3 membership privileges; granular controls pending |
+| 93 | Restrict who can edit group information. | Verified increment | R3 admin-only group info edits |
+| 94 | Restrict who can add participants. | Verified increment | R3 admin invitation constraints |
+| 95 | Restrict who can send messages. | Verified increment | R3 admin-only posting |
+| 96 | Add approval for new participants. | Verified increment | R3 explicit invitation acceptance; shareable link approval still pending |
+| 97 | Add group announcement messages. | Open | Not yet verified as implemented. |
+| 98 | Add group activity and administration logs. | Open | Not yet verified as implemented. |
+| 99 | Add group moderation and reporting. | Open | Not yet verified as implemented. |
+| 100 | Add protection against invitation spam. | Partial | Basic invitation authorization; rate/spam defenses pending |
+| 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
+| 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |
+| 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
+| 104 | Implement group message forwarding. | Open | Not yet verified as implemented. |
+| 105 | Implement group message editing. | Open | Not yet verified as implemented. |
+| 106 | Implement group message deletion. | Open | Not yet verified as implemented. |
+| 107 | Implement group message pinning. | Open | Not yet verified as implemented. |
+| 108 | Implement group read receipts where appropriate. | Partial | R8 group pending/sent indicators only; per-member delivery/read pending |
+| 109 | Implement group typing indicators. | Open | Not yet verified as implemented. |
+| 110 | Implement group mentions (@username). | Open | Not yet verified as implemented. |
+| 111 | Implement message search within groups. | Verified increment | R3/R8 group text search |
+| 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
+| 113 | Implement group polls. | Open | Not yet verified as implemented. |
+| 114 | Implement group events. | Open | Not yet verified as implemented. |
+| 115 | Implement group shared media and documents. | Open | Not yet verified as implemented. |
+| 116 | Implement group links and document sharing. | Open | Not yet verified as implemented. |
+| 117 | Add group notifications and mute controls. | Open | Not yet verified as implemented. |
+| 118 | Add group storage and media management. | Open | Not yet verified as implemented. |
+| | **PHASE 7 — MOMENTS** | | |
+| 119 | Implement text Moments. | Partial | Text Moment composer present; secure media and full testing pending |
+| 120 | Implement photo Moments. | Partial | Photo Moment composer present; secure media migration pending |
+| 121 | Implement video Moments. | Partial | Video Moment composer present; secure media migration pending |
+| 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending |
+| 123 | Implement Moment privacy settings. | Partial | R1/R5 owner and established-contact audience; additional privacy options and asset access pending |
+| 124 | Implement 24-hour automatic expiry. | Partial | R5 active-feed visibility expires; trusted backend deletion pending |
+| 125 | Implement Moment viewers. | Verified increment | R5 actual view records and owner list |
+| 126 | Implement Moment reactions. | Verified increment | R5 Moment likes |
+| 127 | Implement Moment replies. | Verified increment | R5 private Moment replies |
+| 128 | Add Moment muting. | Verified increment | R5 account-scoped mute |
+| 129 | Add Moment reporting. | Open | Not yet verified as implemented. |
+| | **PHASE 8 — MEDIA AND FILE SHARING** | | |
+| 130 | Implement image uploads. | Partial | R6 direct private images; group/multi-upload pending |
+| 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |
+| 132 | Implement audio sharing. | Partial | R6 private audio attachments; group media pending |
+| 133 | Implement voice notes. | Partial | R9 direct recorder and mocked permission/playback workflow; actual Android/iPhone recording and group support pending |
+| 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
+| 135 | Implement multiple-file selection. | Open | Not yet verified as implemented. |
+| 136 | Implement upload progress. | Verified increment | R6 actual XHR progress |
+| 137 | Implement pause and resume. | Open | Not yet verified as implemented. |
+| 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry |
+| 139 | Implement file previews. | Verified increment | R6 private media preview |
+| 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
+| 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload and provider free-tier cap; usage display/cleanup pending |
+| 142 | Add media compression and low-data options. | Open | Not yet verified as implemented. |
+| 143 | Add file access and download permissions. | Partial | Private direct and notes access rules/Worker verified; group and legacy media pending |
+| | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
+| 144 | Implement one-to-one voice calls. | Open | Not yet verified as implemented. |
+| 145 | Implement one-to-one video calls. | Open | Not yet verified as implemented. |
+| 146 | Implement group voice calls. | Open | Not yet verified as implemented. |
+| 147 | Implement group video calls. | Open | Not yet verified as implemented. |
+| 148 | Add microphone controls. | Open | Not yet verified as implemented. |
+| 149 | Add camera controls. | Open | Not yet verified as implemented. |
+| 150 | Add speaker and audio-device controls. | Open | Not yet verified as implemented. |
+| 151 | Add call invitations. | Open | Not yet verified as implemented. |
+| 152 | Add call history. | Open | Not yet verified as implemented. |
+| 153 | Add missed-call notifications. | Open | Not yet verified as implemented. |
+| 154 | Add call links. | Open | Not yet verified as implemented. |
+| 155 | Add screen sharing where supported. | Open | Not yet verified as implemented. |
+| 156 | Improve call reliability on weak networks. | Open | Not yet verified as implemented. |
+| | **PHASE 10 — SECURITY AND PRIVACY** | | |
+| 157 | Design an audited end-to-end encryption system. | Open | Not yet verified as implemented. |
+| 158 | Implement secure key management. | Open | Not yet verified as implemented. |
+| 159 | Encrypt private messages. | Open | Not yet verified as implemented. |
+| 160 | Implement appropriate group encryption. | Open | Not yet verified as implemented. |
+| 161 | Secure media and file access. | Partial | Private direct/notes attachment access; legacy public media migration and E2EE pending |
+| 162 | Configure database security rules. | Verified increment | R1–R8 scoped Firestore rules published after emulator validation |
+| 163 | Configure storage security rules. | Partial | Authenticated Cloudinary raw private assets; public legacy assets pending |
+| 164 | Add abuse prevention and rate limits. | Partial | Upload rate limit and block policy; comprehensive abuse protection remaining |
+| 165 | Add suspicious-login protection. | Open | Not yet verified as implemented. |
+| 166 | Add privacy controls. | Partial | Read receipt toggle and block controls; wider privacy options pending |
+| 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
+| 168 | Conduct independent security review. | Open | Not yet verified as implemented. |
+| | **PHASE 11 — NOTIFICATIONS AND BACKUPS** | | |
+| 169 | Implement push notifications. | Open | Not yet verified as implemented. |
+| 170 | Add message notifications. | Open | Not yet verified as implemented. |
+| 171 | Add group notifications. | Open | Not yet verified as implemented. |
+| 172 | Add call notifications. | Open | Not yet verified as implemented. |
+| 173 | Add Moment notifications. | Open | Not yet verified as implemented. |
+| 174 | Add notification preferences. | Open | Not yet verified as implemented. |
+| 175 | Implement chat backups. | Open | Not yet verified as implemented. |
+| 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
+| 177 | Add chat export. | Partial | Per-chat plain-text export; broader backup/export pending |
+| 178 | Add media backup preferences. | Open | Not yet verified as implemented. |
+| | **PHASE 12 — ADVANCED FEATURES** | | |
+| 179 | Add voice transcription. | Open | Not yet verified as implemented. |
+| 180 | Add optional message translation. | Open | Not yet verified as implemented. |
+| 181 | Add optional AI assistance with consent. | Open | Not yet verified as implemented. |
+| 182 | Add low-data mode. | Open | Not yet verified as implemented. |
+| 183 | Add scheduled messages. | Open | Not yet verified as implemented. |
+| 184 | Add group task lists. | Open | Not yet verified as implemented. |
+| 185 | Add group reminders. | Open | Not yet verified as implemented. |
+| 186 | Add advanced chat organization. | Open | Not yet verified as implemented. |
+| 187 | Add multiple language support. | Open | Not yet verified as implemented. |
+| 188 | Add accessibility improvements. | Partial | Baseline accessible controls, no comprehensive audit |
+| | **PHASE 13 — ADMINISTRATION AND MODERATION** | | |
+| 189 | Build secure administration dashboard. | Open | Not yet verified as implemented. |
+| 190 | Add administrator roles and permissions. | Open | Not yet verified as implemented. |
+| 191 | Add user account management. | Open | Not yet verified as implemented. |
+| 192 | Add report management. | Open | Not yet verified as implemented. |
+| 193 | Add abuse investigation tools. | Open | Not yet verified as implemented. |
+| 194 | Add spam and fraud detection. | Open | Not yet verified as implemented. |
+| 195 | Add account suspension and appeals. | Open | Not yet verified as implemented. |
+| 196 | Add service health monitoring. | Open | Not yet verified as implemented. |
+| 197 | Add privacy-respecting usage analytics. | Open | Not yet verified as implemented. |
+| | **PHASE 14 — PWA AND DEVICE SUPPORT** | | |
+| 198 | Complete installable PWA functionality. | Partial | Historical foundation; verify and finish. |
+| 199 | Add proper application icons. | Partial | Historical foundation; verify and finish. |
+| 200 | Improve offline access. | Open | Not yet verified as implemented. |
+| 201 | Add reliable background synchronization. | Open | Not yet verified as implemented. |
+| 202 | Improve Android notification support. | Open | Not yet verified as implemented. |
+| 203 | Test on different Android devices. | Open | Not yet verified as implemented. |
+| 204 | Optimize for tablets. | Open | Not yet verified as implemented. |
+| 205 | Optimize for desktop browsers. | Open | Not yet verified as implemented. |
+| 206 | Prepare iOS compatibility. | Open | Not yet verified as implemented. |
+| 207 | Test installation and updates. | Open | Not yet verified as implemented. |
+| | **PHASE 15 — TESTING AND PERFORMANCE** | | |
+| 208 | Write unit tests. | Verified increment | 72 frontend automated tests in R9 |
+| 209 | Write integration tests. | Verified increment | Isolated Firebase emulator and Worker integration regressions |
+| 210 | Write end-to-end tests. | Partial | Live tester smoke/lifecycle QA; comprehensive automated E2E pending |
+| 211 | Test account registration and login. | Partial | Historical foundation; verify and finish. |
+| 212 | Test private messaging. | Partial | Direct messaging unit/rule tests and live layout; two-device delivery QA pending |
+| 213 | Test every group permission. | Partial | Core group rule regressions; exhaustive permissions pending |
+| 214 | Test group invitations and membership. | Partial | R3 emulator invitations and membership; multi-account production QA pending |
+| 215 | Test media uploads and downloads. | Partial | R6 private saved-file upload, exact download and deletion; diverse real device formats pending |
+| 216 | Test voice and video calls. | Open | Not yet verified as implemented. |
+| 217 | Test encryption and security. | Partial | Access-control rules tested; audited E2EE pending |
+| 218 | Test weak-network conditions. | Open | Not yet verified as implemented. |
+| 219 | Test large groups. | Open | Not yet verified as implemented. |
+| 220 | Fix performance bottlenecks. | Open | Not yet verified as implemented. |
+| 221 | Fix accessibility issues. | Partial | Historical foundation; verify and finish. |
+| 222 | Complete production security audit. | Open | Not yet verified as implemented. |
+| | **PHASE 16 — PRODUCTION RELEASE** | | |
+| 223 | Finalize production infrastructure. | Partial | Historical foundation; verify and finish. |
+| 224 | Configure production Firebase services. | Partial | Historical foundation; verify and finish. |
+| 225 | Configure billing and usage limits. | Partial | Free-tier limits observed; paid billing not authorized |
+| 226 | Configure backups and recovery. | Open | Not yet verified as implemented. |
+| 227 | Configure monitoring and alerts. | Open | Not yet verified as implemented. |
+| 228 | Finalize privacy policy. | Open | Not yet verified as implemented. |
+| 229 | Finalize terms of service. | Open | Not yet verified as implemented. |
+| 230 | Complete release testing. | Open | Not yet verified as implemented. |
+| 231 | Complete production deployment. | Partial | Development deployment verified; final launch pending |
+| 232 | Verify the live application. | Partial | Each development release live checked; final launch acceptance pending |
+| 233 | Run a controlled beta release. | Open | Not yet verified as implemented. |
+| 234 | Resolve beta feedback. | Open | Not yet verified as implemented. |
+| 235 | Launch Chater publicly. | Open | Not yet verified as implemented. |
+| 236 | Continue maintenance and improvements. | Open | Not yet verified as implemented. |

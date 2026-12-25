@@ -1,6 +1,6 @@
 # Chater completion tracker
 
-The original 236-task roadmap is the scope; later product decisions take precedence. The current application remains on the original GitHub Pages URL and Firebase project. Work is released in small, tested increments, not by replacing the application with a mock.
+The original 236-task roadmap is the scope; later product decisions take precedence. The current application remains on the original GitHub Pages URL and Firebase project. Work is released in small, tested increments, not by replacing the application with a mock. See [the numbered delivery checklist](numbered-delivery-checklist.md) for all 236 original requirements and their current status.
 
 ## Release 1 — live messaging foundation
 
@@ -79,3 +79,5 @@ Next: improve direct and group interactions, reply navigation, date separators, 
 - Mic button appears when the composer is empty, with explicit microphone permission and a bounded recording (up to five minutes / 10 MiB). Stop, privately preview, discard or use a recording, then send deliberately. Microphone tracks and object URLs are released on cancellation/unmount.
 - Records a browser-supported WebM/Opus, MP4/M4A or Ogg audio file; uses the existing verified private attachment upload and download pipeline, with an inline audio playback card and a concise inbox preview. No public audio URL, no silent capture and no automatic sending.
 - 72 UI tests cover capability/permission, stop, preview and explicit selection; existing attachment security tests passed. Real physical Android/iPhone microphone recording and playback remain device QA; group voice notes, waveform and played receipts remain pending.
+
+Live release 9: CI and GitHub Pages deployment succeeded; the tester account verified the live microphone button and recorder panel. No real microphone was activated in that browser check.
