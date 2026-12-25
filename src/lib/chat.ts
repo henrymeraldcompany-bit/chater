@@ -11,6 +11,7 @@ export type ChatMessage = {
   recipientId: string
   text: string
   createdAt: unknown
+  forwarded?: boolean
   replyToId?: string
   momentReplyId?: string
   attachment?: ChatAttachment

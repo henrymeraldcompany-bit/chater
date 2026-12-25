@@ -176,9 +176,25 @@ try {
  const replyGroup=(key,replyToId)=>writeBatch(alice).set(groupMessage(alice,key),{senderId:'alice',text:'Reply',replyToId,createdAt:serverTimestamp()}).update(group(alice),{lastMessageText:'Reply',lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
  await assertFails(replyGroup('invalid-reply','missing'));
  await assertSucceeds(replyGroup('valid-reply','one'));
+ // Forwarded text is a new message, not a transferable private attachment or original identity.
+ const forwardDirect=(db,sender,recipient,key,extra={})=>writeBatch(db).set(message(db,key),{senderId:sender,recipientId:recipient,text:'Forwarded QA text',forwarded:true,createdAt:serverTimestamp(),...extra}).update(thread(db),summary(sender,'Forwarded QA text',key)).commit();
+ const forwardGroup=(db,sender,key,extra={})=>writeBatch(db).set(groupMessage(db,key),{senderId:sender,text:'Forwarded QA text',forwarded:true,createdAt:serverTimestamp(),...extra}).update(group(db),{lastMessageText:'Forwarded QA text',lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
+ await assertSucceeds(forwardDirect(alice,'alice','bob','direct-forward'));
+ if((await getDoc(message(bob,'direct-forward'))).data().forwarded!==true)throw Error('Missing forwarded marker');
+ await assertFails(forwardDirect(alice,'bob','alice','forged-forward'));
+ await assertFails(forwardDirect(alice,'alice','bob','invalid-forward',{forwarded:'true'}));
+ await assertFails(forwardDirect(alice,'alice','bob','reply-forward',{replyToId:'third'}));
+ await assertFails(updateDoc(message(bob,'direct-forward'),{forwarded:false}));
+ await assertSucceeds(forwardGroup(bob,'bob','group-forward'));
+ await assertFails(forwardGroup(cathy,'cathy','outside-forward'));
+ await assertFails(forwardGroup(bob,'bob','bad-forward',{forwarded:false}));
+ await assertFails(forwardGroup(bob,'bob','quote-forward',{replyToId:'one'}));
+ await assertFails(updateDoc(groupMessage(bob,'group-forward'),{forwarded:false}));
+ console.log('Forwarding regression: actual direct/group messages, immutable label, destination permissions and invalid payloads passed.');
  await assertFails(updateDoc(group(bob),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{adminOnly:true,updatedAt:serverTimestamp()}));
  await assertFails(sendGroup(bob,'bob','two','Not an admin'));
+ await assertFails(forwardGroup(bob,'bob','admin-only-forward'));
  await assertSucceeds(updateDoc(group(alice),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  await assertSucceeds(sendGroup(bob,'bob','two','Admin now'));
  await assertFails(updateDoc(group(bob),{memberIds:arrayRemove('alice'),adminIds:arrayRemove('alice'),updatedAt:serverTimestamp()}));

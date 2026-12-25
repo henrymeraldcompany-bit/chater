@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
   Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Star, Paperclip,
-  ShieldCheck, Smartphone, Trash2, UserRound, Volume2, VolumeX, X
+  ShieldCheck, Smartphone, Forward, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
   addDoc, collection, doc, getDoc, onSnapshot, orderBy,
@@ -13,6 +13,7 @@ import { createConversationId, isValidChatMessage, normalizeChatMessage, timesta
 import { ATTACHMENT_LIMIT, ATTACHMENT_EXTENSIONS, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 import VoiceRecorder from './VoiceRecorder'
+import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime, voiceName } from '../lib/mediaPresentation'
 
 type ConversationScreenProps = {
@@ -114,6 +115,7 @@ export default function ConversationScreen({
   const [messageDraft, setMessageDraft] = useState(() => { try { return localStorage.getItem(draftKey) || '' } catch { return '' } })
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const [editMessage, setEditMessage] = useState<ChatMessage | null>(null)
+  const [forwardMessage,setForwardMessage]=useState<ChatMessage|null>(null)
   const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null)
   const [confirmRetract, setConfirmRetract] = useState<ChatMessage | null>(null)
   const [hiddenIds, setHiddenIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(localMessageKey) || '{}').hidden || [] } catch { return [] } })
@@ -301,6 +303,7 @@ export default function ConversationScreen({
           text: typeof data.text === 'string' ? data.text : '',
           createdAt: data.createdAt,
           pending: item.metadata?.hasPendingWrites === true,
+          forwarded: data.forwarded===true,
           replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
           momentReplyId: typeof data.momentReplyId === 'string' ? data.momentReplyId : undefined,
           attachment: data.attachment && typeof data.attachment==='object' && 'ticketId' in data.attachment ? data.attachment as ChatAttachment : undefined,
@@ -771,6 +774,7 @@ export default function ConversationScreen({
           onPointerDown={event=>{if(event.button!==0||(event.target as HTMLElement).closest('button,a,input'))return;const element=event.currentTarget;stopPress();pressRef.current={x:event.clientX,y:event.clientY,timer:window.setTimeout(()=>openActions(message,element),450)}}}
           onPointerMove={event=>{const press=pressRef.current;if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>10)stopPress()}}
           onPointerUp={stopPress} onPointerCancel={stopPress} onPointerLeave={stopPress}>
+          {message.forwarded&&!message.deletedAt&&<small className="chat-forward-label"><Forward size={13}/>Forwarded</small>}
           {message.replyToId && !message.deletedAt && (() => {
             const source=messages.find(item=>item.id===message.replyToId)
             const available=source&&!source.deletedAt&&!hiddenIds.includes(source.id)&&(!clearBefore||timestampToMillis(source.createdAt)>clearBefore)
@@ -796,11 +800,13 @@ export default function ConversationScreen({
       {!visibleMessages.some(message=>message.attachment||/https?:\/\//.test(message.text))&&<p>No media, links or documents in this chat.</p>}
     </section></div>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
+    {forwardMessage&&<ForwardMessageDialog uid={currentUserId} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
       {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>Message info</button>}
       {!actionMessage.deletedAt && !isBlocked && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
       {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
+      {!actionMessage.deletedAt&&!actionMessage.pending&&!actionMessage.attachment&&isValidChatMessage(actionMessage.text)&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>Forward</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
       <button type="button" onClick={()=>{setHiddenIds(ids=>[...ids,actionMessage.id]);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>

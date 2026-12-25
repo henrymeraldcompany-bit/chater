@@ -2238,3 +2238,14 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .record-send{background:var(--accent);color:#0b1014}
 .record-pause{flex:1;background:color-mix(in srgb,var(--text-muted) 15%,var(--panel));color:var(--text-strong);font-weight:600}
 .recording-controls>span{flex:1;font-size:13px;color:var(--text-muted)}
+
+/* Forwarding is an explicit, searchable, single-destination action. */
+.chat-forward-label{display:flex;align-items:center;gap:4px;font-size:.73rem;color:var(--muted);font-style:italic;margin-bottom:4px}
+.forward-message-sheet{display:flex;flex-direction:column;gap:10px;max-height:min(86dvh,640px);overflow:hidden}
+.forward-preview{margin:0;padding:10px;border-radius:10px;background:var(--panel);border-left:3px solid var(--accent);font-size:.86rem;line-height:1.4;max-height:80px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+.forward-destination-list{min-height:60px;overflow:auto;flex:1}
+.forward-destination-list .conversation-list-item{width:100%;border-radius:12px}
+.forward-destination-list .conversation-list-item[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+.forward-selected{color:var(--accent);flex:none}
+.forward-message-sheet>.forward-send{display:flex;align-items:center;justify-content:center;gap:10px;background:var(--accent);color:var(--accent-contrast,#081015);border-radius:12px;font-weight:700;text-align:center}
+.forward-message-sheet>.forward-send:disabled{opacity:.55;cursor:not-allowed}

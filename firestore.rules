@@ -347,7 +347,8 @@ service cloud.firestore {
         allow read: if member();
         allow create: if member()
           && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
-          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId'])
+          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId','forwarded'])
+          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !('replyToId' in request.resource.data)))
           && request.resource.data.keys().hasAll(['senderId','text','createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
@@ -540,7 +541,8 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
         allow create: if verified()
-          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId', 'momentReplyId', 'attachment'])
+          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId', 'momentReplyId', 'attachment', 'forwarded'])
+          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !request.resource.data.keys().hasAny(['replyToId','momentReplyId','attachment'])))
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.recipientId is string

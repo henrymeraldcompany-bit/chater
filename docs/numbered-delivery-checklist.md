@@ -68,7 +68,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 57 | Implement online and last-seen preferences. | Open | Not yet verified as implemented. |
 | 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation |
 | 59 | Implement message reactions. | Verified increment | R2/R7/R8 reactions, picker and details |
-| 60 | Implement message forwarding. | Open | Not yet verified as implemented. |
+| 60 | Implement message forwarding. | Partial | R11 direct and group text forwarding with explicit destination and label; private media and multi-message forwarding pending |
 | 61 | Implement message editing. | Verified increment | R2 sender-only editing and preview update |
 | 62 | Implement message deletion. | Verified increment | R2 timed retraction and device hide |
 | 63 | Implement message pinning. | Partial | Chat pinning is local; pin individual messages pending |
@@ -113,7 +113,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
 | 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
-| 104 | Implement group message forwarding. | Open | Not yet verified as implemented. |
+| 104 | Implement group message forwarding. | Partial | R11 group and direct text forwarding; group media forwarding pending |
 | 105 | Implement group message editing. | Open | Not yet verified as implemented. |
 | 106 | Implement group message deletion. | Open | Not yet verified as implemented. |
 | 107 | Implement group message pinning. | Open | Not yet verified as implemented. |
