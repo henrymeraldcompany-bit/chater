@@ -350,9 +350,9 @@ describe('Chater direct-message rules', () => {
 
 describe('Chater Groups', () => {
   it('supports persistent group replies and member-owned emoji reactions', async () => {
-    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,next:(s:unknown)=>void)=>{
-      const key=JSON.stringify(_ref)
-      next({docs:key.includes('messages')?[{id:'one',data:()=>({senderId:'peer',text:'Group question',createdAt:Date.now()})}]:key.includes('groupInvites')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer'],adminIds:['test-owner']})}]})
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'peer',text:'Group question',createdAt:Date.now()})}]:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer'],adminIds:['test-owner']})}]})
       return vi.fn()
     }) as never)
     render(<GroupsScreen uid="test-owner"/>)
@@ -365,6 +365,23 @@ describe('Chater Groups', () => {
     fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
     fireEvent.click(screen.getByRole('button',{name:'React 👍'}))
     await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.test-owner':'👍'}))
+  })
+  it('shows aggregate delivery and each original recipient status without inventing a read', async()=>{
+    const stamp=Date.now()-1000
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      const docs=key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'test-owner',text:'Receipt fixture',recipientIds:['peer','peer2'],createdAt:stamp})}]:key.includes('presence')?[{id:'peer',data:()=>({readAt:stamp,readMessageId:'one'})},{id:'peer2',data:()=>({deliveredAt:stamp,deliveredMessageId:'one'})}]:key.includes('groupInvites')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer','peer2'],adminIds:['test-owner']})}]
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs});return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="test-owner" readReceiptsEnabled/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
+    await screen.findByLabelText('Delivered to all')
+    expect(screen.queryByLabelText('Read by all')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
+    fireEvent.click(screen.getByRole('button',{name:'Message info'}))
+    const info=screen.getByRole('dialog',{name:'Group message info'})
+    expect(within(info).getByText('Read',{exact:true})).toBeInTheDocument()
+    expect(within(info).getByText('Delivered',{exact:true})).toBeInTheDocument()
   })
   it('creates a real group with the signed-in user as owner and sole member', async () => {
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)

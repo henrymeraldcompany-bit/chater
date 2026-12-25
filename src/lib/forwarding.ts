@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, where, writeBatch, type Firestore } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, where, type Firestore } from 'firebase/firestore'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis } from './chat'
 
 export type ForwardDestination = { kind:'direct'|'group'; id:string; name:string; detail:string; recent:number; peerId?:string }
@@ -48,9 +48,11 @@ export async function forwardText(db:Firestore,uid:string,destination:ForwardDes
   }else{
     const group=doc(db,'groups',destination.id)
     const message=doc(collection(group,'messages'))
-    const batch=writeBatch(db)
-    batch.set(message,{senderId:uid,text,forwarded:true,createdAt:serverTimestamp()})
-    batch.update(group,{lastMessageText:summary,lastMessageId:message.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
-    await batch.commit()
+    await runTransaction(db,async tx=>{
+      const snapshot=await tx.get(group), members=snapshot.data()?.memberIds
+      if(!Array.isArray(members)||!members.includes(uid))throw Error('This group is unavailable.')
+      tx.set(message,{senderId:uid,text,forwarded:true,recipientIds:members.filter(id=>id!==uid),createdAt:serverTimestamp()})
+      tx.update(group,{lastMessageText:summary,lastMessageId:message.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+    })
   }
 }

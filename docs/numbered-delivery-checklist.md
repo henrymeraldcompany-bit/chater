@@ -117,8 +117,8 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |
 | 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and media pending |
 | 107 | Implement group message pinning. | Open | Not yet verified as implemented. |
-| 108 | Implement group read receipts where appropriate. | Partial | R8 group pending/sent indicators only; per-member delivery/read pending |
-| 109 | Implement group typing indicators. | Open | Not yet verified as implemented. |
+| 108 | Implement group read receipts where appropriate. | Partial | R13 real group client acknowledgements, original-recipient aggregation and privacy setting; background delivery and physical multi-device QA pending |
+| 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
 | 110 | Implement group mentions (@username). | Open | Not yet verified as implemented. |
 | 111 | Implement message search within groups. | Verified increment | R3/R8 group text search |
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |

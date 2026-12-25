@@ -351,11 +351,52 @@ service cloud.firestore {
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
         && resource.data.memberIds == [request.auth.uid] && resource.data.lastMessageId == '';
 
+      match /presence/{uid} {
+        function validGroupPresence() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['readAt','readMessageId','deliveredAt','deliveredMessageId','typing','typingAt'])
+            && (!('typing' in d) || (d.typing is bool && d.typingAt is timestamp));
+        }
+        function groupInbound(id, stamp) {
+          let m = get(/databases/$(database)/documents/groups/$(groupId)/messages/$(id)).data;
+          return id is string && stamp is timestamp && m.senderId != uid && m.createdAt == stamp
+            && uid in m.get('recipientIds', []);
+        }
+        function groupRead() {
+          let p = /databases/$(database)/documents/users/$(uid)/settings/privacy;
+          return (!exists(p) || get(p).data.readReceipts != false)
+            && groupInbound(request.resource.data.readMessageId,request.resource.data.readAt);
+        }
+        function groupDelivery() {
+          return groupInbound(request.resource.data.deliveredMessageId,request.resource.data.deliveredAt);
+        }
+        function groupTyping() {
+          return request.resource.data.typingAt == request.time
+            && (!request.resource.data.typing || !groupData().adminOnly || uid in groupData().adminIds);
+        }
+        allow read: if member();
+        allow create: if member() && uid == request.auth.uid && validGroupPresence()
+          && (!request.resource.data.keys().hasAny(['readAt','readMessageId']) || groupRead())
+          && (!request.resource.data.keys().hasAny(['deliveredAt','deliveredMessageId']) || groupDelivery())
+          && (!request.resource.data.keys().hasAny(['typing','typingAt']) || groupTyping());
+        allow update: if member() && uid == request.auth.uid && validGroupPresence()
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['readAt','readMessageId']) ||
+            (groupRead() && (!('readAt' in resource.data) || request.resource.data.readAt >= resource.data.readAt)))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['deliveredAt','deliveredMessageId']) ||
+            (groupDelivery() && (!('deliveredAt' in resource.data) || request.resource.data.deliveredAt >= resource.data.deliveredAt)))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['typing','typingAt']) || groupTyping());
+        allow delete: if false;
+      }
+
       match /messages/{messageId} {
         allow read: if member();
         allow create: if member()
           && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
-          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId','forwarded'])
+          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId','forwarded','recipientIds'])
+          && (!('recipientIds' in request.resource.data) ||
+            (request.resource.data.recipientIds is list
+             && request.resource.data.recipientIds.size() == groupData().memberIds.size() - 1
+             && request.resource.data.recipientIds.toSet() == groupData().memberIds.toSet().difference([request.auth.uid].toSet())))
           && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !('replyToId' in request.resource.data)))
           && request.resource.data.keys().hasAll(['senderId','text','createdAt'])
           && request.resource.data.senderId == request.auth.uid
