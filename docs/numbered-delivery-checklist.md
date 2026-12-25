@@ -71,7 +71,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 60 | Implement message forwarding. | Partial | R11 direct and group text forwarding with explicit destination and label; private media and multi-message forwarding pending |
 | 61 | Implement message editing. | Verified increment | R2 sender-only editing and preview update |
 | 62 | Implement message deletion. | Verified increment | R2 timed retraction and device hide |
-| 63 | Implement message pinning. | Partial | Chat pinning is local; pin individual messages pending |
+| 63 | Implement message pinning. | Verified increment | R30 one real shared direct-message pin, authorized pointer, jump, replacement/unpin and retraction handling |
 | 64 | Implement chat archiving. | Partial | R4 archive locally; cross-device sync pending |
 | 65 | Implement chat muting. | Partial | R4 local mute; notifications pending |
 | 66 | Implement disappearing messages. | Open | Not yet verified as implemented. |
@@ -116,7 +116,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 104 | Implement group message forwarding. | Partial | R11 group and direct text forwarding; group media forwarding pending |
 | 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |
 | 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and physical orphan-media cleanup pending |
-| 107 | Implement group message pinning. | Open | Not yet verified as implemented. |
+| 107 | Implement group message pinning. | Verified increment | R30 administrator-managed shared group pin, member visibility and actual message jump |
 | 108 | Implement group read receipts where appropriate. | Partial | R13 real group client acknowledgements, original-recipient aggregation and privacy setting; background delivery and physical multi-device QA pending |
 | 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
 | 110 | Implement group mentions (@username). | Open | Not yet verified as implemented. |

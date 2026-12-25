@@ -465,6 +465,26 @@ service cloud.firestore {
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
         && resource.data.memberIds == [request.auth.uid] && resource.data.lastMessageId == '';
 
+      // One shared pointer, never a duplicate of message contents. Current
+      // group administrators alone can change it; all current members may read.
+      match /pins/{pinId} {
+        function groupPinAdmin() {
+          return member() && request.auth.uid in groupData().adminIds;
+        }
+        function validGroupPin() {
+          let d = request.resource.data;
+          let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(d.messageId);
+          return d.keys().hasOnly(['messageId','pinnedBy','pinnedAt'])
+            && d.keys().hasAll(['messageId','pinnedBy','pinnedAt'])
+            && d.messageId is string && d.messageId.size() > 0 && d.messageId.size() <= 160
+            && d.pinnedBy == request.auth.uid && d.pinnedAt == request.time
+            && exists(p) && !('deletedAt' in get(p).data);
+        }
+        allow get: if pinId == 'current' && member();
+        allow create, update: if pinId == 'current' && groupPinAdmin() && validGroupPin();
+        allow delete: if pinId == 'current' && groupPinAdmin();
+      }
+
       match /presence/{uid} {
         function validGroupPresence() {
           let d = request.resource.data;
@@ -675,6 +695,26 @@ service cloud.firestore {
       // Account deletion may remove a member's conversations and their messages.
       allow delete: if signedIn()
         && request.auth.uid in resource.data.participants;
+
+      // Both established unblocked participants can manage the same pin.
+      match /pins/{pinId} {
+        function directPinAllowed() {
+          let pair = get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+          return verified() && pair.size() == 2 && request.auth.uid in pair && canMessage(pair[0],pair[1]);
+        }
+        function validDirectPin() {
+          let d = request.resource.data;
+          let p = /databases/$(database)/documents/conversations/$(conversationId)/messages/$(d.messageId);
+          return d.keys().hasOnly(['messageId','pinnedBy','pinnedAt'])
+            && d.keys().hasAll(['messageId','pinnedBy','pinnedAt'])
+            && d.messageId is string && d.messageId.size() > 0 && d.messageId.size() <= 160
+            && d.pinnedBy == request.auth.uid && d.pinnedAt == request.time
+            && exists(p) && !('deletedAt' in get(p).data);
+        }
+        allow get: if pinId == 'current' && directPinAllowed();
+        allow create, update: if pinId == 'current' && directPinAllowed() && validDirectPin();
+        allow delete: if pinId == 'current' && directPinAllowed();
+      }
 
       // Status signals are scoped to the two participants. Each account can
       // only write its own timestamp and typing signal.

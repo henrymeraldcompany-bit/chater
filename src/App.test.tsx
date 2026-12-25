@@ -176,6 +176,37 @@ describe('Chater direct-message rules', () => {
     await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'🔥'}))
   })
 
+  it('shows a server-confirmed shared pin in a direct chat and jumps to the original message',async()=>{
+    const now=Date.now()
+    let pinCallback:(snapshot:unknown)=>void=()=>undefined
+    let messageCallback:(snapshot:unknown)=>void=()=>undefined
+    const message={senderId:'other-user',recipientId:'signed-in-user',text:'Important directions',createdAt:now-5000}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?: (snapshot:unknown)=>void)=>{
+      const cb=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
+      const key=JSON.stringify(ref)
+      if(key.includes('"pins"')){pinCallback=cb;cb({exists:()=>false,metadata:{fromCache:false}})}
+      else if(key.includes('"messages"')){messageCallback=cb;cb({docs:[{id:'one',data:()=>message}]})}
+      else cb({docs:[],data:()=>({}),metadata:{fromCache:false}})
+      return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await screen.findByText('Important directions')
+    fireEvent.click(screen.getByRole('button',{name:'Message actions'}))
+    const pinButton=await screen.findByRole('button',{name:'Pin for both'})
+    expect(pinButton).toBeEnabled()
+    const writes=vi.fn()
+    vi.mocked(runTransaction).mockImplementationOnce((async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({exists:()=>false}),set:writes})) as never)
+    fireEvent.click(pinButton)
+    await waitFor(()=>expect(writes).toHaveBeenCalledWith(expect.anything(),{messageId:'one',pinnedBy:'signed-in-user',pinnedAt:'SERVER_TIMESTAMP'}))
+    expect(screen.queryByRole('region',{name:'Pinned message'})).not.toBeInTheDocument()
+    act(()=>pinCallback({exists:()=>true,data:()=>({messageId:'one',pinnedBy:'signed-in-user',pinnedAt:now}),metadata:{fromCache:false}}))
+    expect(screen.getByRole('region',{name:'Pinned message'})).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Go to pinned message'}))
+    expect(screen.getAllByText('Important directions').find(e=>e.closest('article'))?.closest('article')).toHaveClass('chat-message-highlight')
+    act(()=>messageCallback({docs:[{id:'one',data:()=>({...message,text:'',deletedAt:now})}]}))
+    expect(screen.queryByRole('region',{name:'Pinned message'})).not.toBeInTheDocument()
+  })
+
   it('shows online and last seen from confirmed availability while preserving typing and block privacy',async()=>{
     const now=Date.now()
     let availability:(snapshot:unknown)=>void=()=>undefined

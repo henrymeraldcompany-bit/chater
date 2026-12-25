@@ -1,10 +1,12 @@
+import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
+import PinnedMessageBanner from './PinnedMessageBanner'
 import {isStoredWallpaper,resolveChaterMedia} from '../lib/media'
 import {usePeerAvailability,formatAvailability} from '../lib/availability'
 import {prepareWallpaper,readPendingWallpaper,storePendingWallpaper,fileFromWallpaperData,type PendingWallpaper} from '../lib/wallpaperUpload'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Phone, Video, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
-  Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Star, Paperclip,
+  Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Pin, Star, Paperclip,
   ShieldCheck, Smartphone, Forward, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
@@ -679,6 +681,16 @@ export default function ConversationScreen({
     ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
     : visibleMessages
 
+  const sharedPin=useSharedPin('direct',conversationId,!isBlocked&&messages.some(m=>!m.pending))
+  const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>!hiddenIds.includes(m.id)&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore))
+  const [pinBusy,setPinBusy]=useState(false)
+  const changePin=async(messageId:string|null)=>{
+    if(!firestoreDb||!sharedPin.ready||isBlocked||pinBusy)return
+    setPinBusy(true);setActionMessage(null)
+    try{await changeSharedPin(firestoreDb,'direct',conversationId,currentUserId,sharedPin.pin,messageId);setMessageNotice(messageId?'Message pinned for both of you.':'Message unpinned.')}
+    catch(error){setMessageNotice(error instanceof Error?error.message:'Could not change the pinned message.')}
+    finally{setPinBusy(false)}
+  }
   const peerAvailability=usePeerAvailability(target.uid,!isBlocked&&messages.some(message=>!message.pending))
   const peerAvailabilityLabel=formatAvailability(peerAvailability)
   const activeWallpaperImage = pendingChatWallpaper?.dataUrl||chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
@@ -783,6 +795,7 @@ export default function ConversationScreen({
       </div>
     </form>}
 
+    {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={sharedPin.pin.pinnedBy===currentUserId?'you':target.displayName} onJump={()=>jumpToMessage(pinnedMessage.id)} onUnpin={()=>void changePin(null)} busy={pinBusy}/>}
     <div ref={scrollThread} className="conversation-thread" role="log" aria-label="Messages" aria-live="polite" style={conversationThreadStyle} onScroll={event=>{const el=event.currentTarget;nearEnd.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;setAtLatest(nearEnd.current);if(nearEnd.current)setNewMessages(false)}}>
       {messagesBusy && <p className="conversation-thread-notice" role="status">Loading messages…</p>}
       {!messagesBusy && messages.length === 0 && <div className="conversation-start-note"><strong>No messages yet</strong><p>Start the conversation. There are no message requests or approval steps on Chater.</p></div>}
@@ -830,6 +843,7 @@ export default function ConversationScreen({
       {!actionMessage.deletedAt && !isBlocked && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
       {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
       {!actionMessage.deletedAt&&!actionMessage.pending&&!actionMessage.attachment&&isValidChatMessage(actionMessage.text)&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>Forward</button>}
+      {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both'}</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
       <button type="button" onClick={()=>{setHiddenIds(ids=>[...ids,actionMessage.id]);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>

@@ -2,21 +2,22 @@ import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn()}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number}}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:()=> '4 B'}))
 vi.mock('firebase/firestore',()=>({
  collection:vi.fn((...path:unknown[])=>({path})),doc:vi.fn((...path:unknown[])=>({path,id:'fixture-message'})),query:vi.fn((...path:unknown[])=>({path})),where:vi.fn(),orderBy:vi.fn(),serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),setDoc:vi.fn(async()=>undefined),
  onSnapshot:vi.fn((ref:unknown,options:unknown,callback?:(s:unknown)=>void)=>{
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
-  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')||key.includes('presence')||key.includes('groupInvites')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
+  if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
+  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
  }),
  getDoc:vi.fn(async()=>({exists:()=>true,data:()=>({displayName:'QA member'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({data:()=>({memberIds:['alice','bob']})}),set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn()
 }))
 describe('Group media composer',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks()})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null})
  it('opens the group shared media browser from group settings',async()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
@@ -26,6 +27,22 @@ describe('Group media composer',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Close media browser'}))
   expect(screen.queryByRole('dialog',{name:'Media, links, and docs'})).not.toBeInTheDocument()
   expect(screen.getByRole('textbox',{name:'Group message'})).toBeInTheDocument()
+ })
+ it('renders shared group pins to members but only permits administrators to manage them',async()=>{
+  f.messages=[{id:'one',data:()=>({senderId:'alice',text:'Group notice',createdAt:Date.now()-5000})}]
+  f.pin={messageId:'one',pinnedBy:'alice',pinnedAt:Date.now()}
+  const member=render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  expect(screen.getByRole('region',{name:'Pinned message'})).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Unpin shared message'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
+  expect(screen.queryByRole('button',{name:'Unpin message'})).not.toBeInTheDocument()
+  member.unmount()
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  expect(screen.getByRole('button',{name:'Unpin shared message'})).toBeEnabled()
+  fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
+  expect(screen.getByRole('button',{name:'Unpin message'})).toBeEnabled()
  })
  it('offers a voice recorder and binds a selected file to the group before sending',async()=>{
   render(<GroupsScreen uid="alice"/>)

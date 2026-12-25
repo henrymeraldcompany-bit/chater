@@ -2358,3 +2358,12 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .startup-connection-screen section p{font-size:14px;line-height:1.5;color:var(--text-muted);max-width:280px}
 .startup-connection-screen .startup-footer{position:absolute;bottom:max(25px,calc(env(safe-area-inset-bottom) + 18px));left:0;right:0;text-align:center;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:var(--text-muted)}
 .startup-connection-screen .startup-footer strong{color:var(--accent)}
+
+/* Shared message pin; compact, tail-free, and uses the account accent. */
+.shared-pin-banner{display:flex;align-items:center;gap:4px;min-height:47px;padding:4px 12px;border-bottom:1px solid var(--border);background:var(--panel-raised);color:var(--text);flex-shrink:0}
+.shared-pin-jump{border:0;background:none;color:inherit;display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:start;padding:6px 0;cursor:pointer}
+.shared-pin-jump>svg{color:var(--accent);flex:none}
+.shared-pin-jump span{display:grid;min-width:0;gap:3px}
+.shared-pin-jump strong{font-size:11px;color:var(--accent);font-weight:650}
+.shared-pin-jump small{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.shared-pin-banner>.icon-button{flex:none}
