@@ -11,7 +11,7 @@ vi.mock('firebase/firestore',()=>({
  serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP')
 }))
 vi.mock('../lib/attachments',()=>({
- ATTACHMENT_LIMIT:10485760,uploadPrivateAttachment:vi.fn(async()=>({ticketId:'test-file',name:'test.txt',mime:'text/plain',size:4})),
+ ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:()=>true,uploadPrivateAttachment:vi.fn(async()=>({ticketId:'test-file',name:'test.txt',mime:'text/plain',size:4})),
  fetchPrivateAttachment:vi.fn(),deletePrivateNoteAttachment:vi.fn(),fileSizeLabel:()=> '4 B'
 }))
 describe('Saved messages',()=>{

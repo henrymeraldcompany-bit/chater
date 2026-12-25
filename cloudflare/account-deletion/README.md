@@ -47,7 +47,7 @@ If token verification or Cloudinary cleanup fails, the Worker returns an error a
 ## Private attachments
 
 The same Worker now provides:
-- POST /attachment-upload?ticket=... — a verified Firebase token, scoped Firestore ticket and bounded 10 MiB raw body are required. Uploads use Cloudinary authenticated delivery and a server-derived UID/ticket public ID.
+- POST /attachment-upload?ticket=... — a verified Firebase token, scoped Firestore ticket and bounded 10 MiB raw body are required. Uploads use Cloudinary authenticated delivery and a server-derived UID/ticket public ID with the validated original file extension. The storage provider rejects unsupported extensions; the app does not disguise or rename them to bypass provider restrictions.
 - GET /attachment-download?scope=notes&id=... or scope=direct&id=CONVERSATION&message=MESSAGE — the Worker must successfully read the actual note or message via the caller's Firebase token. It then streams a one-minute signed Cloudinary download, not a public URL.
 - POST /attachment-delete-note?scope=notes&id=... — deletes only an authenticated file referenced by the caller's own saved note.
 - Account deletion also cleans authenticated raw media with the caller's UID prefix.

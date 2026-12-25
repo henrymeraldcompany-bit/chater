@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import Worker,{signedDownload,validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
 const env={CLOUDINARY_API_KEY:'test-key',CLOUDINARY_API_SECRET:'test-secret'};
-assert.equal(new URL(await signedDownload(env,'uid','id',123456)).searchParams.get('signature'),'3689934658c53fe98823579b650df2ab6d522d99');
+assert.equal(new URL(await signedDownload(env,'uid','id','qa.txt',123456)).searchParams.get('signature'),'d0d69ce0f8247929a01cb5dc1383528d3c9e7461');
 assert.equal(validAttachment({ticketId:'id',name:'test.txt',mime:'text/plain',size:4}),true);
 assert.ok(!validAttachment({ticketId:'../other',name:'bad',mime:'text/html',size:1}));
 await assert.rejects(()=>readBounded(new Request('https://example.test/',{method:'POST',body:'large'}),2));
@@ -31,16 +31,17 @@ globalThis.fetch=async(input,init={})=>{
   return new Response('',{status:404});
  }
  if(url.includes('/raw/upload')){
-  assert.equal(init.headers.authorization,'Basic '+btoa('test-key:test-secret'));
+  assert.equal(init.body.get('api_key'),'test-key');
+  assert.match(init.body.get('signature'),/^[a-f0-9]{40}$/);
   assert.equal(init.body.get('type'),'authenticated');
-  assert.equal(init.body.get('public_id'),'chater/chat-media/alice/test-ticket.bin');
+  assert.equal(init.body.get('public_id'),'chater/chat-media/alice/test-ticket.txt');
   assert.equal(init.body.get('file').size,4);
-  uploaded=true;return Response.json({type:'authenticated',resource_type:'raw',public_id:'chater/chat-media/alice/test-ticket.bin',bytes:4});
+  uploaded=true;return Response.json({type:'authenticated',resource_type:'raw',public_id:'chater/chat-media/alice/test-ticket.txt',bytes:4});
  }
  if(url.includes('/raw/download')){
   assert.equal(new URL(url).searchParams.get('type'),'authenticated');downloads++;return new Response('test');
  }
- if(url.includes('/resources/raw/authenticated')&&init.method==='DELETE'){deleted++;return Response.json({deleted:{'chater/chat-media/alice/test-ticket.bin':'deleted'}});}
+ if(url.includes('/resources/raw/authenticated')&&init.method==='DELETE'){deleted++;return Response.json({deleted:{'chater/chat-media/alice/test-ticket.txt':'deleted'}});}
  throw Error('Unexpected request '+url);
 };
 const request=(path,token,method='GET',body)=>new Request('https://app.example'+path,{method,headers:token?{authorization:'Bearer '+token}:{},...(body?{body}:{})});

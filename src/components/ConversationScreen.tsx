@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
-import { ATTACHMENT_LIMIT, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
+import { ATTACHMENT_LIMIT, ATTACHMENT_EXTENSIONS, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 
 type ConversationScreenProps = {
@@ -746,7 +746,7 @@ export default function ConversationScreen({
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
       : <form className="conversation-entry-composer live-conversation-composer" onSubmit={handleSendMessage}>
-          <input ref={attachmentInputRef} type="file" hidden aria-label="Choose private attachment" onChange={event=>{const chosen=event.target.files?.[0];event.currentTarget.value='';if(!chosen)return;if(chosen.size>ATTACHMENT_LIMIT||chosen.size===0){setMessageNotice('Choose a file up to 10 MB.');return}setFile(chosen);setReadyAttachment(null);setMessageNotice('')}}/>
+          <input ref={attachmentInputRef} type="file" hidden accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=event.target.files?.[0];event.currentTarget.value='';if(!chosen)return;if(!supportedAttachmentName(chosen.name)){setMessageNotice('This file format is not supported.');return}if(chosen.size>ATTACHMENT_LIMIT||chosen.size===0){setMessageNotice('Choose a file up to 10 MB.');return}setFile(chosen);setReadyAttachment(null);setMessageNotice('')}}/>
           <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={messageSending||!!editMessage} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
           <textarea
             aria-label="Message"

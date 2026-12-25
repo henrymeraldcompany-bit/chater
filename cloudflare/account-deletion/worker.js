@@ -208,7 +208,12 @@ async function deleteCloudinaryAssets(env, assets) {
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const firestoreBase = "https://firestore.googleapis.com/v1/projects/" + FIREBASE_PROJECT_ID + "/databases/(default)/documents/";
 const safeSegment = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value);
-const mediaId = (uid, ticket) => "chater/chat-media/" + uid + "/" + ticket + ".bin";
+const approvedExtensions = new Set(["txt","pdf","doc","docx","odt","rtf","xls","xlsx","ods","csv","ppt","pptx","jpg","jpeg","png","gif","webp","mp3","wav","ogg","m4a","mp4","webm"]);
+function attachmentExt(name) {
+  const extension=typeof name==="string"?name.split(".").pop().toLowerCase():"";
+  return approvedExtensions.has(extension)?extension:null;
+}
+const mediaId = (uid, ticket, name) => "chater/chat-media/" + uid + "/" + ticket + "." + attachmentExt(name);
 
 async function readMemberDoc(token, parts) {
   if (parts.some(part => !safeSegment(part))) return null;
@@ -228,7 +233,7 @@ function readAttachment(fields) {
 }
 function validAttachment(meta) {
   return meta && safeSegment(meta.ticketId)
-    && typeof meta.name === "string" && meta.name.length > 0 && meta.name.length <= 160
+    && typeof meta.name === "string" && meta.name.length > 0 && meta.name.length <= 160 && !!attachmentExt(meta.name)
     && typeof meta.mime === "string" && /^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/.test(meta.mime) && meta.mime.length <= 100
     && Number.isInteger(meta.size) && meta.size > 0 && meta.size <= MAX_ATTACHMENT_BYTES;
 }
@@ -245,14 +250,18 @@ async function readBounded(request, max) {
   }
   return new Blob(chunks, {type:"application/octet-stream"});
 }
-async function signedDownload(env, uid, ticket, now = Math.floor(Date.now()/1000)) {
-  if (!env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) throw new Error("Media storage is unavailable.");
-  const params = {timestamp: String(now), public_id:mediaId(uid,ticket), type:"authenticated", expires_at:String(now+60)};
-  const toSign=Object.keys(params).sort().map(key=>key+"="+params[key]).join("&")+env.CLOUDINARY_API_SECRET;
+async function signatureForParams(params, secret) {
+  const toSign=Object.keys(params).sort().map(key=>key+"="+params[key]).join("&")+secret;
   const digest=await crypto.subtle.digest("SHA-1",new TextEncoder().encode(toSign));
-  const signature=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function signedDownload(env, uid, ticket, name, now = Math.floor(Date.now()/1000)) {
+  if (!env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) throw new Error("Media storage is unavailable.");
+  const params = {timestamp: String(now), public_id:mediaId(uid,ticket,name), type:"authenticated", expires_at:String(now+60)};
+  const signature=await signatureForParams(params,env.CLOUDINARY_API_SECRET);
   return "https://api.cloudinary.com/v1_1/"+CLOUDINARY_CLOUD_NAME+"/raw/download?"+new URLSearchParams({...params,signature,api_key:env.CLOUDINARY_API_KEY});
 }
+
 async function authenticateAttachment(request) {
   const token=(request.headers.get("authorization")||"").match(/^Bearer\s+(.+)$/i)?.[1];
   if(!token)return null;
@@ -275,15 +284,27 @@ async function uploadAttachment(request, env, url) {
   if(file.size!==meta.size)return json({error:"File size does not match the approved ticket."},400);
   try {
     const form=new FormData();
-    form.append("file",file,"attachment.bin");
-    form.append("public_id",mediaId(actor.uid,ticket));
-    form.append("asset_folder","chater/chat-media/"+actor.uid);
-    form.append("type","authenticated");
-    form.append("overwrite","false");
-    const response=await fetch("https://api.cloudinary.com/v1_1/"+CLOUDINARY_CLOUD_NAME+"/raw/upload",{method:"POST",headers:{authorization:cloudinaryAuth(env)},body:form});
+    form.append("file",file,"attachment."+attachmentExt(meta.name));
+    const params={public_id:mediaId(actor.uid,ticket,meta.name),type:"authenticated",overwrite:"false",timestamp:String(Math.floor(Date.now()/1000))};
+    for(const [key,value] of Object.entries(params))form.append(key,value);
+    form.append("api_key",env.CLOUDINARY_API_KEY);
+    form.append("signature",await signatureForParams(params,env.CLOUDINARY_API_SECRET));
+    const response=await fetch("https://api.cloudinary.com/v1_1/"+CLOUDINARY_CLOUD_NAME+"/raw/upload",{method:"POST",body:form});
     const uploaded=await response.json().catch(()=>({}));
-    if(!response.ok||uploaded.type!=="authenticated"||uploaded.resource_type!=="raw"||uploaded.public_id!==mediaId(actor.uid,ticket)||Number(uploaded.bytes)!==meta.size)
-      return json({error:"Storage could not confirm a private upload."},502);
+    if(!response.ok){
+      const reason=String(uploaded.error?.message||"");
+      const category=/credential|api.?key|signature|authentication/i.test(reason)?"authentication":/quota|limit|size|rate/i.test(reason)?"quota or size":/authenticated|delivery type|restricted/i.test(reason)?"delivery permissions":/public.?id|folder/i.test(reason)?"asset identifier":/invalid|parameter|unsupported|extension|not allowed/i.test(reason)?"invalid upload parameter":"storage provider";
+      // Never expose the provider's raw error, which may include credentials or signing material.
+      return json({error:"Private storage rejected the upload ("+category+"; HTTP "+response.status+")."},502);
+    }
+    if(uploaded.type!=="authenticated"||uploaded.resource_type!=="raw"||uploaded.public_id!==mediaId(actor.uid,ticket,meta.name)||Number(uploaded.bytes)!==meta.size){
+      const expectedPrefix=mediaId(actor.uid,ticket,meta.name);
+      if(typeof uploaded.public_id==="string"&&uploaded.public_id.startsWith(expectedPrefix)&&
+         ["raw","image","video"].includes(uploaded.resource_type)&&["upload","authenticated","private"].includes(uploaded.type)){
+        await deleteCloudinaryAssets(env,[{public_id:uploaded.public_id,type:uploaded.type,resource_type:uploaded.resource_type}]).catch(()=>undefined);
+      }
+      return json({error:"Storage returned an unexpected file identifier or delivery type. No message was created."},502);
+    }
     return json({ok:true,attachment:meta});
   }catch{return json({error:"Private attachment storage is temporarily unavailable."},502);}
 }
@@ -309,7 +330,7 @@ async function downloadAttachment(request,env,url) {
   const reference=await lookupAttachment(actor,url);
   if(!reference||!validAttachment(reference.attachment))return json({error:"Attachment unavailable or access denied."},404);
   try {
-    const media=await fetch(await signedDownload(env,reference.uid,reference.attachment.ticketId),{cache:"no-store"});
+    const media=await fetch(await signedDownload(env,reference.uid,reference.attachment.ticketId,reference.attachment.name),{cache:"no-store"});
     if(!media.ok||!media.body)return json({error:"Private media storage could not retrieve this file."},502);
     // Never serve untrusted uploads as active HTML on the application origin.
     // The client may safely opt into a limited set of blob previews.
@@ -331,7 +352,7 @@ async function deleteNoteAttachment(request,env,url) {
   if(!reference||reference.scope!=="notes"||reference.uid!==actor.uid||!validAttachment(reference.attachment))
     return json({error:"Private note attachment unavailable."},404);
   try{
-    await deleteCloudinaryAssets(env,[{resource_type:"raw",type:"authenticated",public_id:mediaId(actor.uid,reference.attachment.ticketId)}]);
+    await deleteCloudinaryAssets(env,[{resource_type:"raw",type:"authenticated",public_id:mediaId(actor.uid,reference.attachment.ticketId,reference.attachment.name)}]);
     return json({ok:true});
   }catch{return json({error:"The private file could not be removed."},502);}
 }
@@ -418,4 +439,4 @@ export default {
   },
 };
 
-export { signedDownload, validAttachment, readBounded };
+export { signedDownload, signatureForParams, validAttachment, readBounded };
