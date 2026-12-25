@@ -15,6 +15,20 @@ try {
  await env.withSecurityRulesDisabled(async ctx=>{
   for(const uid of ['alice','bob','cathy','unverified']) await setDoc(doc(ctx.firestore(),'users',uid),{uid,displayName:uid});
  });
+ const organization=(db,owner,peer)=>doc(db,'users',owner,'inboxPreferences',peer);
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{favorite:true,pinned:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{archived:true,updatedAt:serverTimestamp()},{merge:true}));
+ const org=(await getDoc(organization(alice,'alice','bob'))).data();
+ if(!org.favorite||!org.pinned||!org.archived)throw Error('Independent inbox flag merge failed');
+ await assertFails(getDoc(organization(bob,'alice','bob')));
+ await assertFails(getDocs(collection(bob,'users','alice','inboxPreferences')));
+ await assertFails(setDoc(organization(bob,'alice','bob'),{favorite:false,updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(organization(unverified,'unverified','bob'),{favorite:true,updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(organization(alice,'alice','alice'),{favorite:true,updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(organization(alice,'alice','bob'),{readAt:100,updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(setDoc(organization(alice,'alice','bob'),{archived:'yes',updatedAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(deleteDoc(organization(alice,'alice','bob')));
+ console.log('Owner-only cross-device inbox flags: merge, privacy, receipt isolation and cleanup passed.');
  const id='alice__bob';
  const thread=db=>doc(db,'conversations',id);
  const message=(db,key)=>doc(db,'conversations',id,'messages',key);

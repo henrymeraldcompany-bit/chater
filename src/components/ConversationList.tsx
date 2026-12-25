@@ -1,8 +1,9 @@
 import {resolveChaterMedia} from '../lib/media'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
-import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where } from 'firebase/firestore'
+import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
+import {loadInbox,saveInbox,organization,mergeOrganization,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
 import {createInboxProfileCache,emptyInboxProfile} from '../lib/inboxProfiles'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 
@@ -50,16 +51,73 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-type LocalInbox = Record<string,{favorite?:boolean;pinned?:boolean;archived?:boolean;readAt?:number;forceUnread?:boolean}>
-function loadInbox(uid:string|null):LocalInbox {try{return JSON.parse(localStorage.getItem('chater:inbox:'+uid)||'{}')}catch{return {}}}
 export default function ConversationList({ userId, search, filter='All', activeUserId, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
-  const [prefs,setPrefs]=useState<LocalInbox>(()=>loadInbox(userId))
+  const [prefs,setPrefs]=useState<InboxPreferences>(()=>loadInbox(userId))
   const [menuId,setMenuId]=useState<string|null>(null)
-  const savePrefs=(next:LocalInbox)=>{if(userId)try{localStorage.setItem('chater:inbox:'+userId, JSON.stringify(next))}catch{/* Device preference is optional. */}}
-  const updatePreference=(id:string,patch:LocalInbox[string])=>{
-    setPrefs(current=>{const next={...current,[id]:{...current[id],...patch}};savePrefs(next);return next})
+  const [organizationReady,setOrganizationReady]=useState(false)
+  const [organizationBusy,setOrganizationBusy]=useState(false)
+  const [organizationNotice,setOrganizationNotice]=useState('')
+  const owner=useRef(userId)
+  const saving=useRef(false)
+  const updatePreference=(id:string,patch:InboxPreference)=>{
+    setPrefs(current=>{const next={...current,[id]:{...current[id],...patch}};saveInbox(userId,next);return next})
   }
-  useEffect(()=>{setPrefs(loadInbox(userId));setMenuId(null)},[userId])
+  useEffect(()=>{
+    owner.current=userId;setPrefs(loadInbox(userId));setMenuId(null);setOrganizationReady(false);setOrganizationBusy(false);saving.current=false;setOrganizationNotice('')
+    const db=firestoreDb
+    if(!db||!userId)return
+    let active=true
+    const attempted=new Set<string>()
+    const knownRemote=new Set<string>()
+    let migrating=false
+    const stop=onSnapshot(collection(db,'users',userId,'inboxPreferences'),{includeMetadataChanges:true},snapshot=>{
+      if(!active)return
+      if(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites){setOrganizationReady(false);return}
+      const remote=Object.fromEntries(snapshot.docs.map(item=>[item.id,organization(item.data())]))
+      for(const id of Object.keys(remote)){knownRemote.add(id);attempted.add(id)}
+      setPrefs(current=>{
+        const next={...current}
+        for(const id of knownRemote)next[id]=mergeOrganization(current[id],remote[id])
+        saveInbox(userId,next);return next
+      })
+      // Migrate old device-only choices only when a server record does not
+      // exist. Transactional recheck protects a newer choice on another device.
+      const local=loadInbox(userId)
+      const candidates=Object.entries(local).filter(([id,flags])=>!Object.hasOwn(remote,id)&&!attempted.has(id)&&Object.values(organization(flags)).some(Boolean)).slice(0,20)
+      if(migrating)return
+      if(!candidates.length){setOrganizationReady(true);return}
+      migrating=true;setOrganizationReady(false)
+      void (async()=>{
+        try{
+          for(const [id,flags] of candidates){
+            if(!active)return
+            const ref=doc(db,'users',userId,'inboxPreferences',id)
+            await runTransaction(db,async tx=>{
+              if(!(await tx.get(ref)).exists())tx.set(ref,{...organization(flags),updatedAt:serverTimestamp()})
+            })
+            attempted.add(id)
+          }
+          if(active)setOrganizationReady(true)
+        }catch{if(active)setOrganizationNotice('Chat organization could not sync. Reopen Chats to retry.')}
+        finally{migrating=false}
+      })()
+    },()=>{if(active){setOrganizationReady(false);setOrganizationNotice('Chat organization is available locally until you reconnect.')}})
+    return()=>{active=false;if(owner.current===userId)owner.current=null;stop()}
+  },[userId])
+  const changeOrganization=async(id:string,patch:Organization)=>{
+    if(!firestoreDb||!userId||!organizationReady||saving.current)return
+    saving.current=true;setOrganizationBusy(true);setOrganizationNotice('');setMenuId(null)
+    const db=firestoreDb
+    try{
+      const ref=doc(db,'users',userId,'inboxPreferences',id)
+      await runTransaction(db,async tx=>{
+        // Merge only the chosen field, not another device's other choices.
+        await tx.get(ref)
+        tx.set(ref,{...patch,updatedAt:serverTimestamp()},{merge:true})
+      })
+    }catch{if(owner.current===userId)setOrganizationNotice('Chat option not saved. Check your connection and try again.')}
+    finally{if(owner.current===userId){saving.current=false;setOrganizationBusy(false)}}
+  }
 
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [contacts, setContacts] = useState<ChatUser[]>([])
@@ -196,6 +254,7 @@ export default function ConversationList({ userId, search, filter='All', activeU
   return <section className="conversation-list-section" aria-label="Your conversations">
     <h1 className="a11y-heading">Chats</h1>
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
+    {organizationNotice&&<p className="conversation-list-notice" role="status">{organizationNotice}</p>}
     {(busy || contactsBusy) && inboxItems.length === 0 && <p className="conversation-list-loading" role="status">Loading your conversations and contacts…</p>}
     {!busy && !contactsBusy && !notice && inboxItems.length === 0 && <div className="empty-state chat-empty conversation-list-empty">
       <div className="conversation-empty-icon"><MessageCircle size={34}/></div>
@@ -220,7 +279,7 @@ export default function ConversationList({ userId, search, filter='All', activeU
         </span>
         <time>{formatConversationTime(item.lastMessageAt)}{isUnread(item)&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time>
       </button><button type="button" className="inbox-action-button" aria-label={'Chat options for '+item.user.displayName} onClick={()=>setMenuId(menuId===item.user.uid?null:item.user.uid)}><MoreVertical size={18}/></button>
-      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label="Inbox chat options"><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned});setMenuId(null)}}><Pin size={16}/>{prefs[item.user.uid]?.pinned?'Unpin':'Pin chat'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite});setMenuId(null)}}><Star size={16}/>{prefs[item.user.uid]?.favorite?'Remove from favorites':'Add to favorites'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{archived:!prefs[item.user.uid]?.archived});setMenuId(null)}}><Archive size={16}/>{prefs[item.user.uid]?.archived?'Unarchive':'Archive chat'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{readAt:timestampToMillis(item.lastMessageAt),forceUnread:!isUnread(item)});setMenuId(null)}}>{isUnread(item)?'Mark as read':'Mark as unread'}</button><button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/>Close</button></div>}
+      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label="Inbox chat options"><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned})}><Pin size={16}/>{prefs[item.user.uid]?.pinned?'Unpin':'Pin chat'}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite})}><Star size={16}/>{prefs[item.user.uid]?.favorite?'Remove from favorites':'Add to favorites'}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{archived:!prefs[item.user.uid]?.archived})}><Archive size={16}/>{prefs[item.user.uid]?.archived?'Unarchive':'Archive chat'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{readAt:timestampToMillis(item.lastMessageAt),forceUnread:!isUnread(item)});setMenuId(null)}}>{isUnread(item)?'Mark as read':'Mark as unread'}</button><button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/>Close</button>{!organizationReady&&<small>Connect to sync chat organization.</small>}</div>}
       </div>)}
 
     </div>

@@ -29,7 +29,7 @@ The original 236-task roadmap is the scope; later product decisions take precede
 - Functional All/Unread/Favorites/Archived/Groups filters; local account-scoped pin, favorite, archive, manual unread and read markers. The Groups chip opens actual group conversations.
 - Live typing indicator with throttled writes and expiry; private-chat sent/read indicators use Firestore timestamps rather than mock ticks.
 - Owner-only cross-device read receipt setting; server rules refuse new read timestamps if disabled, and blocked/unrelated users cannot read or write presence.
-- Inbox preferences are device-specific for now; cross-device unread/pins/favorites/archive and exact unread counts remain pending.
+- Inbox preferences were device-specific in R4; R35 synchronizes pin/favorite/archive while unread markers and exact unread counts remain pending.
 
 ## Release 5 — Moments interactions
 
@@ -328,3 +328,21 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   overflow fixture exercises the nearest active event, paging, history,
   authorized RSVP and denied outsider reads. Upcoming ordering requires
   the deployed events(cancelled ASC, startAt ASC) collection index.
+
+
+### R35 — owner-only cross-device inbox organization
+- Direct-chat pin, favorite and archive choices follow the signed-in account
+  across devices through private per-peer preference documents. Only confirmed
+  server snapshots control synced choices; device caches allow offline display,
+  while organization changes require a connection. Each transaction merges
+  only the explicitly changed flag. Manual unread/read markers remain local,
+  so no apparent delivery/read receipt is created by organization changes.
+- On upgrade, old local choices migrate only for a missing server document,
+  with a transactional existence recheck to preserve newer remote choices.
+  Stored flags are typed, owner-only and verified-account restricted; no
+  other chat participant can view or modify them. Account deletion removes
+  the corresponding docs and device inbox cache.
+- Regression coverage: existing inbox and profile flows, remote preference
+  precedence and retained local read marker, migration, race and offline
+  behavior; isolated Firestore ownership, typed flags, independent merge,
+  denied receipt spoofing and owner cleanup.

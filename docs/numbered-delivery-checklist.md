@@ -72,7 +72,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 61 | Implement message editing. | Verified increment | R2 sender-only editing and preview update |
 | 62 | Implement message deletion. | Verified increment | R2 timed retraction and device hide |
 | 63 | Implement message pinning. | Verified increment | R30 one real shared direct-message pin, authorized pointer, jump, replacement/unpin and retraction handling |
-| 64 | Implement chat archiving. | Partial | R4 archive locally; cross-device sync pending |
+| 64 | Implement chat archiving. | Verified increment | R35 private owner-only cross-device direct-chat archive, pin and favorite; offline display and legacy migration |
 | 65 | Implement chat muting. | Partial | R4 local mute; notifications pending |
 | 66 | Implement disappearing messages. | Open | Not yet verified as implemented. |
 | 67 | Implement view-once media. | Open | Not yet verified as implemented. |

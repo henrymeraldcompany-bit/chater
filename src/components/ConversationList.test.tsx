@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getDoc, onSnapshot } from 'firebase/firestore'
+import { getDoc, onSnapshot, runTransaction } from 'firebase/firestore'
 import ConversationList from './ConversationList'
 
 vi.mock('../lib/firebase', () => ({ firestoreDb: {} }))
@@ -11,7 +11,8 @@ vi.mock('firebase/firestore', () => ({
   getDoc: vi.fn(),
   onSnapshot: vi.fn(),
   query: vi.fn((reference: unknown) => reference),
-  where: vi.fn(() => ({}))
+  where: vi.fn(() => ({})),
+  runTransaction:vi.fn(),serverTimestamp:()=> 'server-time'
 }))
 
 describe('ConversationList saved contacts', () => {
@@ -37,7 +38,8 @@ describe('ConversationList saved contacts', () => {
     } as never)
     vi.mocked(onSnapshot).mockImplementation(((reference: { path: string }, _options:unknown, next: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
       void _options
-      if (reference.path === 'conversations') {
+      if (reference.path.endsWith('inboxPreferences')) {next({docs:[]})}
+      else if (reference.path === 'conversations') {
         next({ docs: [] })
       } else {
         next({ docs: [{ id: 'ada-user', data: () => ({ uid: 'ada-user' }) }] })
@@ -77,6 +79,18 @@ describe('ConversationList saved contacts', () => {
       next({docs:reference.path==='conversations'?[{id:'thread',data:()=>({participants:['signed-in-user','ada-user'],lastMessageText:'Incoming',lastMessageSenderId:'ada-user',lastMessageAt:Date.now()})}]:[]})
       return vi.fn()
     }) as never)
+    let remote:Record<string,unknown>={}
+    let listener:(s:unknown)=>void=()=>undefined
+    vi.mocked(onSnapshot).mockImplementation(((reference:{path:string},_options:unknown,next:(s:unknown)=>void)=>{
+      if(reference.path.endsWith('inboxPreferences')){listener=next;next({docs:[],metadata:{fromCache:false,hasPendingWrites:false}})}
+      else next({docs:reference.path==='conversations'?[{id:'thread',data:()=>({participants:['signed-in-user','ada-user'],lastMessageText:'Incoming',lastMessageSenderId:'ada-user',lastMessageAt:Date.now()})}]:[]})
+      return vi.fn()
+    }) as never)
+    vi.mocked(runTransaction).mockImplementation(async(_db,callback)=>{
+      const result=await callback({get:async()=>({exists:()=>true}),set:(_ref:unknown,patch:Record<string,unknown>)=>{remote={...remote,...patch}}} as never)
+      listener({docs:[{id:'ada-user',data:()=>remote}],metadata:{fromCache:false,hasPendingWrites:false}})
+      return result
+    })
     const props={userId:'signed-in-user',search:'',onOpen:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn()}
     const view=render(<ConversationList {...props} filter="Unread"/>)
     await screen.findByRole('button',{name:'Open conversation with Ada Lovelace'})
@@ -84,14 +98,53 @@ describe('ConversationList saved contacts', () => {
     fireEvent.click(screen.getByRole('button',{name:'Chat options for Ada Lovelace'}))
     fireEvent.click(screen.getByRole('menuitem',{name:'Add to favorites'}))
     view.rerender(<ConversationList {...props} filter="Favorites"/>)
-    expect(screen.getByRole('button',{name:'Open conversation with Ada Lovelace'})).toBeInTheDocument()
+    await screen.findByRole('button',{name:'Open conversation with Ada Lovelace'})
     fireEvent.click(screen.getByRole('button',{name:'Chat options for Ada Lovelace'}))
+    await waitFor(()=>expect(screen.getByRole('menuitem',{name:'Archive chat'})).toBeEnabled())
     fireEvent.click(screen.getByRole('menuitem',{name:'Archive chat'}))
-    expect(screen.queryByRole('button',{name:'Open conversation with Ada Lovelace'})).not.toBeInTheDocument()
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'Open conversation with Ada Lovelace'})).not.toBeInTheDocument())
     view.rerender(<ConversationList {...props} filter="Archived"/>)
     expect(screen.getByRole('button',{name:'Open conversation with Ada Lovelace'})).toBeInTheDocument()
+    expect(remote).toEqual({favorite:true,archived:true,updatedAt:'server-time'})
   })
 
+  it('uses confirmed organization from another device without changing local read marker',async()=>{
+    localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({'peer':{favorite:true,pinned:true,readAt:999,forceUnread:false}}))
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Peer',username:'peer'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((reference:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(reference.path.endsWith('inboxPreferences'))next({docs:[{id:'peer',data:()=>({favorite:false,archived:true})}],metadata:{fromCache:false,hasPendingWrites:false}})
+      else if(reference.path==='conversations')next({docs:[{id:'thread',data:()=>({participants:['signed-in-user','peer'],lastMessageAt:100})}]})
+      else next({docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<ConversationList userId="signed-in-user" search="" filter="Archived" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    await screen.findByRole('button',{name:'Open conversation with Peer'})
+    expect(JSON.parse(localStorage.getItem('chater:inbox:signed-in-user')||'{}').peer).toEqual({readAt:999,forceUnread:false,favorite:false,archived:true})
+    expect(runTransaction).not.toHaveBeenCalled()
+  })
+  it('migrates legacy flags only if a remote document is still absent',async()=>{
+    localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({peer:{favorite:true,readAt:42}}))
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}) as never)
+    const set=vi.fn()
+    vi.mocked(runTransaction).mockImplementation(async(_db,callback)=>callback({get:async()=>({exists:()=>false}),set} as never))
+    render(<ConversationList userId="signed-in-user" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    await waitFor(()=>expect(set).toHaveBeenCalledWith({path:'users/signed-in-user/inboxPreferences/peer'},{favorite:true,updatedAt:'server-time'}))
+  })
+  it('does not overwrite a preference created remotely during legacy migration',async()=>{
+    localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({peer:{favorite:true,pinned:true}}))
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}) as never)
+    const set=vi.fn()
+    vi.mocked(runTransaction).mockImplementation(async(_db,callback)=>callback({get:async()=>({exists:()=>true}),set} as never))
+    render(<ConversationList userId="signed-in-user" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    await waitFor(()=>expect(runTransaction).toHaveBeenCalledTimes(1))
+    expect(set).not.toHaveBeenCalled()
+  })
+  it('does not upload cached device preferences while offline',async()=>{
+    localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({peer:{favorite:true}}))
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({docs:[],metadata:{fromCache:true,hasPendingWrites:false}});return vi.fn()}) as never)
+    render(<ConversationList userId="signed-in-user" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    expect(runTransaction).not.toHaveBeenCalled()
+  })
   it('does not list a saved contact twice when a conversation already exists', async () => {
     const contactProfile = {
       uid: 'ada-user',
@@ -105,7 +158,8 @@ describe('ConversationList saved contacts', () => {
     } as never)
     vi.mocked(onSnapshot).mockImplementation(((reference: { path: string }, _options:unknown, next: (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
       void _options
-      if (reference.path === 'conversations') {
+      if (reference.path.endsWith('inboxPreferences')) {next({docs:[]})}
+      else if (reference.path === 'conversations') {
         next({ docs: [{
           id: 'conversation-id',
           data: () => ({

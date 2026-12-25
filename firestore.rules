@@ -259,6 +259,19 @@ service cloud.firestore {
         allow delete: if signedIn() && request.auth.uid == userId;
       }
 
+      // Private per-account inbox organization, independent of receipts.
+      match /inboxPreferences/{peerUid} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && peerUid != userId && peerUid.size() <= 128
+          && request.resource.data.keys().hasOnly(['favorite','pinned','archived','updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.keys().hasAny(['favorite','pinned','archived'])
+          && (!('favorite' in request.resource.data) || request.resource.data.favorite is bool)
+          && (!('pinned' in request.resource.data) || request.resource.data.pinned is bool)
+          && (!('archived' in request.resource.data) || request.resource.data.archived is bool);
+      }
+
       // Per-account, per-conversation wallpaper and theme preferences.
       // Only the owner can read or change their own chat appearance settings.
       match /chatPreferences/{conversationId} {

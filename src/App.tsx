@@ -1368,10 +1368,11 @@ export default function App() {
     await Promise.all(ownedMoments.map(moment => deleteDoc(doc(db, 'moments', moment.id))))
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
-    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, mutedMomentSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([
+    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([
       getDocs(collection(db, 'users', authUser.uid, 'contacts')),
       getDocs(collection(db, 'users', authUser.uid, 'blocked')),
       getDocs(collection(db, 'users', authUser.uid, 'chatPreferences')),
+      getDocs(collection(db, 'users', authUser.uid, 'inboxPreferences')),
       getDocs(collection(db, 'users', authUser.uid, 'mutedMoments')),
       getDocs(collection(db, 'users', authUser.uid, 'notes')),
       getDocs(collection(db, 'users', authUser.uid, 'attachmentTickets')),
@@ -1381,6 +1382,7 @@ export default function App() {
       ...contactSnapshot.docs.map(contact => deleteDoc(doc(db, 'users', authUser.uid, 'contacts', contact.id))),
       ...blockedSnapshot.docs.map(block => deleteDoc(doc(db, 'users', authUser.uid, 'blocked', block.id))),
       ...chatPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'chatPreferences', preference.id))),
+      ...inboxPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'inboxPreferences', preference.id))),
       ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id))),
       ...noteSnapshot.docs.map(note => deleteDoc(doc(db,'users',authUser.uid,'notes',note.id))),
       ...ticketSnapshot.docs.map(ticket => deleteDoc(doc(db,'users',authUser.uid,'attachmentTickets',ticket.id)))
@@ -1412,6 +1414,7 @@ export default function App() {
     }
     try {
       clearInboxProfileCache(authUser.uid);clearAccountPendingWallpapers(authUser.uid)
+      window.localStorage.removeItem(`chater:inbox:${authUser.uid}`)
       window.localStorage.removeItem(`chater:profile:username:${authUser.uid}`)
       window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${authUser.uid}`)
     } catch { /* Account deletion remains complete even if local cleanup is unavailable. */ }
