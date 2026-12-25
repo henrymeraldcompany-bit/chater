@@ -2367,3 +2367,13 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .shared-pin-jump strong{font-size:11px;color:var(--accent);font-weight:650}
 .shared-pin-jump small{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .shared-pin-banner>.icon-button{flex:none}
+
+/* Only real, current group usernames are suggested. Keep the composer and palette intact. */
+.group-message-mention{color:var(--accent);font-weight:650;overflow-wrap:anywhere}
+.group-message-mention.own-mention{text-decoration:underline;text-underline-offset:2px}
+.group-mention-suggestions{flex-shrink:0;max-height:min(212px,32dvh);overflow:auto;background:var(--panel-raised);border-top:1px solid var(--border);padding:6px 12px;color:var(--text);display:grid}
+.group-mention-suggestions>small{font-size:11px;color:var(--text-muted);padding:3px 8px}
+.group-mention-suggestions>button{display:flex;align-items:center;justify-content:space-between;gap:10px;border:0;border-radius:8px;background:none;color:var(--text-strong);padding:9px 8px;min-height:40px;text-align:left;cursor:pointer}
+.group-mention-suggestions>button:focus-visible,.group-mention-suggestions>button:hover{background:var(--panel);outline:1px solid var(--accent)}
+.group-mention-suggestions button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-mention-suggestions button small{color:var(--accent);font-size:12px;flex-shrink:0}

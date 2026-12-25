@@ -252,3 +252,18 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Firestore stores only the message ID, pinning member and server timestamp at a fixed per-conversation pointer. Both established, unblocked direct-chat participants can manage it. Only current group administrators change a group pin, while all current group members can read it. A pin cannot reference another chat, an absent or already retracted message, a forged member, a client timestamp or copied message contents. A transaction compares the prior pointer so a stale action cannot remove another participant's newer pin.
 - The banner uses the actual locally visible message instead of a duplicated text record; it does not reveal pending, retracted, hidden, cleared or unavailable messages. Removed group members and blocked direct participants lose pin access. Pins disappear on account/chat change and never falsely report an unconfirmed offline write. Original chat colors and tail-free bubbles are preserved.
 - Isolated Firestore emulator passed direct and group authorization, server timestamp, pointer-only payloads, blocked participant denial, group admin changes, removed member denial, wrong/deleted IDs, and existing full regression. UI tests cover confirmed subscriptions, account/chat changes, stale replacement, visibility, original-message jump and admin controls. Trusted orphan-retention cleanup and multi-pin/expiration choices remain separate.
+
+## Release 31 — Group @username mentions
+- Typing a standalone @handle in a group composer offers up to six matching
+  current group members; matches actual valid handles and display names.
+  Tapping a suggestion fills only the handle at the caret, retaining the
+  surrounding message; Tab selects a sole result and Escape dismisses.
+- Text messages highlight exact current-member handles in the account accent,
+  underline a handle matching the local member, and leave ordinary email
+  addresses, unknown handles and lookalike substrings as plain text. No extra
+  profile query or Firestore permission change. The text is sent through the
+  existing authorized group-message path, without new notification side effects.
+- 167 frontend tests and both Worker suites pass, covering real composer
+  selection and send, current-member filtering, cursor replacement, and exact
+  matching. Mention display resolves current usernames; immutable UID-based
+  targeting and special background mention alerts remain future work.

@@ -12,7 +12,7 @@ vi.mock('firebase/firestore',()=>({
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
   next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
  }),
- getDoc:vi.fn(async()=>({exists:()=>true,data:()=>({displayName:'QA member'})})),
+ getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({data:()=>({memberIds:['alice','bob']})}),set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn()
 }))
@@ -43,6 +43,18 @@ describe('Group media composer',()=>{
   expect(screen.getByRole('button',{name:'Unpin shared message'})).toBeEnabled()
   fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
   expect(screen.getByRole('button',{name:'Unpin message'})).toBeEnabled()
+ })
+ it('suggests known group members, inserts at the cursor and sends a normal text message',async()=>{
+  f.messages=[{id:'one',data:()=>({senderId:'bob',text:'Hello @alice, not mail@alice',createdAt:Date.now()-5000})}]
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  await waitFor(()=>expect(screen.getByText('@alice')).toHaveClass('own-mention'))
+  const composer=screen.getByRole('textbox',{name:'Group message'})
+  fireEvent.change(composer,{target:{value:'Hello @bo',selectionStart:9,selectionEnd:9}})
+  fireEvent.click(await screen.findByRole('button',{name:/QA Bobby @bobby/}))
+  expect(composer).toHaveValue('Hello @bobby ')
+  fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+  await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',text:'Hello @bobby'})))
  })
  it('offers a voice recorder and binds a selected file to the group before sending',async()=>{
   render(<GroupsScreen uid="alice"/>)
