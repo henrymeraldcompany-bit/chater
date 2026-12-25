@@ -191,6 +191,17 @@ service cloud.firestore {
         && request.resource.data.lastMessageText.size() <= 180
         && hasNewMessage();
 
+      function lastMessageWasEdited() {
+        let p = /databases/$(database)/documents/conversations/$(conversationId)/messages/$(resource.data.lastMessageId);
+        let revised = getAfter(p).data;
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText'])
+          && revised.senderId == request.auth.uid
+          && (revised.get('deletedAt', null) == request.time && request.resource.data.lastMessageText == 'Message deleted'
+            || revised.get('editedAt', null) == request.time && request.resource.data.lastMessageText == 'Message edited');
+      }
+
+      allow update: if verified() && request.auth.uid in resource.data.participants && lastMessageWasEdited();
+
       allow update: if verified()
         && request.auth.uid in resource.data.participants
         && request.resource.data.participants == resource.data.participants
@@ -223,7 +234,7 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
         allow create: if verified()
-          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.recipientId is string
@@ -231,6 +242,9 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000
+          && (!('replyToId' in request.resource.data)
+            || (request.resource.data.replyToId is string
+              && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.replyToId))))
           && request.resource.data.createdAt == request.time
           && request.auth.uid in conversationAfterWrite().participants
           && request.resource.data.recipientId in conversationAfterWrite().participants
@@ -239,7 +253,41 @@ service cloud.firestore {
           && conversationAfterWrite().lastMessageAt == request.time
           && canMessage(request.auth.uid, request.resource.data.recipientId);
 
-        allow update: if false;
+        function activeParticipant() {
+          return verified() && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+            && canMessage(resource.data.senderId, resource.data.recipientId);
+        }
+
+        function ownEdit() {
+          return activeParticipant() && request.auth.uid == resource.data.senderId
+            && !('deletedAt' in resource.data)
+            && request.time <= resource.data.createdAt + duration.value(15, 'm')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+            && request.resource.data.text is string && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 4000
+            && request.resource.data.editedAt == request.time;
+        }
+
+        function ownRetraction() {
+          return activeParticipant() && request.auth.uid == resource.data.senderId
+            && !('deletedAt' in resource.data)
+            && request.time <= resource.data.createdAt + duration.value(2, 'd')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'deletedAt', 'reactions'])
+            && request.resource.data.text == ''
+            && request.resource.data.deletedAt == request.time
+            && request.resource.data.get('reactions', {}) == {};
+        }
+
+        function ownReaction() {
+          let before = resource.data.get('reactions', {});
+          let after = request.resource.data.get('reactions', {});
+          return activeParticipant() && !('deletedAt' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && after is map
+            && after.diff(before).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍', '❤️', '😂', '😮', '😢', '🙏']);
+        }
+        allow update: if ownEdit() || ownRetraction() || ownReaction();
         allow delete: if signedIn()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
       }

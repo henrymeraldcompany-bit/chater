@@ -1632,6 +1632,7 @@ export default function App() {
       </div>
     </section>}
     {conversationTarget && authUser && <ConversationScreen
+      key={authUser.uid + ":" + conversationTarget.uid}
       currentUserId={authUser.uid}
       target={conversationTarget as ChatUser}
       isBlocked={blockedUserIds.includes(conversationTarget.uid)}

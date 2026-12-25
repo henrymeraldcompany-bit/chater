@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, where } from 'firebase/firestore'
+import { getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore'
 import App, { extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage } from './lib/chat'
@@ -20,6 +20,8 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((...parts: unknown[]) => ({ parts })),
   serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),
   deleteDoc: vi.fn(async () => undefined),
+  updateDoc: vi.fn(async () => undefined),
+  deleteField: vi.fn(() => 'DELETE_FIELD'),
   setDoc: vi.fn(async () => undefined),
   runTransaction: vi.fn(async (_db: unknown, callback: (transaction: { get: (ref: unknown) => Promise<{ exists: () => boolean; data: () => Record<string, unknown> | undefined }>; set: (...args: unknown[]) => void; update: (...args: unknown[]) => void; delete: (ref: unknown) => void }) => Promise<void>) => callback({
     get: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
@@ -114,6 +116,30 @@ describe('Chater direct-message rules', () => {
     expect(isValidChatMessage('  hello  ')).toBe(true)
     expect(isValidChatMessage('   ')).toBe(false)
     expect(isValidChatMessage('x'.repeat(4001))).toBe(false)
+  })
+
+  it('exposes reply, reaction, starring and local deletion on real message rows', async () => {
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown, next: (snapshot: unknown) => void) => {
+      next({docs:[{id:'message-1',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'A test message',createdAt:Date.now()})}]})
+      return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false}
+      onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)} />)
+    await screen.findByText('A test message')
+    fireEvent.click(screen.getByRole('button',{name:'Message actions'}))
+    expect(screen.queryByRole('button',{name:'Edit message'})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Reply'}))
+    expect(screen.getByText('Replying to Other User')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Cancel reply or edit'}))
+    fireEvent.click(screen.getByRole('button',{name:'Message actions'}))
+    fireEvent.click(screen.getByRole('button',{name:'React 👍'}))
+    await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'👍'}))
+    fireEvent.click(screen.getByRole('button',{name:'Message actions'}))
+    fireEvent.click(screen.getByRole('button',{name:'Star message'}))
+    fireEvent.click(screen.getByRole('button',{name:'Message actions'}))
+    expect(screen.getByRole('button',{name:'Unstar message'})).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Delete for me'}))
+    expect(screen.queryByText('A test message')).not.toBeInTheDocument()
   })
 
   it('lets the recipient block a sender from the conversation screen', async () => {

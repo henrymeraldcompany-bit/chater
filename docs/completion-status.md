@@ -11,9 +11,15 @@ The original 236-task roadmap is the scope; later product decisions take precede
 - Repair Cloudinary wallpaper URL validation, whitespace summaries and text export.
 - Regression tests: existing 62 frontend tests, production build/lint, and a local, isolated Firestore emulator test for first messages, replies, blocking and Moments access with unrelated/unverified accounts.
 
+## Release 2 — direct-message interactions
+
+- Message actions: reply to an actual message, six reactions, copy, sender editing within 15 minutes, sender retraction within 48 hours (tombstone), device-only star and hide, and account/conversation-scoped local drafts.
+- Firestore rules reject forged reaction keys, other-member edits, invalid reply IDs and resurrection of retracted messages. Atomic last-message preview adjustment on edit/retraction.
+- Existing shared-chat account deletion still needs a trusted backend migration. The legacy client physical-delete privileges are not redesigned yet; do not describe Chater as audited or end-to-end encrypted.
+
 ## Remaining work / release order
 
-- Private contact/profile settings and username integrity, conversation menus, reply, reaction, edit, sender delete, local delete, unread/receipt and typing indicators, pin/favorite/archive, drafts, search, forwarding, scheduled messages and notification controls.
+- Private contact/profile settings and username integrity, conversation menus, cross-device message preferences, unread/receipt and typing indicators, pin/favorite/archive, drafts, search, forwarding, scheduled messages and notification controls.
 - Full Groups: actual server-enforced membership/roles, conversations, invitations/admin actions, polls/events/media and moderation.
 - Moments: live scoped subscriptions, expiration and viewer management, privacy choices, replies/reactions, multi-media and author management.
 - Authenticated media storage and delivery: safe upload validation, retry/cancel, attachment previews and download; do not upload confidential chat media to unsigned public URLs. Keep existing Cloudinary profile assets; no paid service activation without approval.

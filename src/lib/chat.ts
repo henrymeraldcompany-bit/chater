@@ -11,6 +11,10 @@ export type ChatMessage = {
   recipientId: string
   text: string
   createdAt: unknown
+  replyToId?: string
+  editedAt?: unknown
+  deletedAt?: unknown
+  reactions?: Record<string, string>
 }
 
 export type ChatConversation = {

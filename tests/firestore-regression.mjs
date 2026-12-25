@@ -1,6 +1,6 @@
 // Run against a local Firestore emulator only. No live project or credentials.
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
-import {doc, collection, getDoc, getDocs, query, where, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc} from 'firebase/firestore';
+import {doc, collection, getDoc, getDocs, query, where, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 const projectId = 'demo-chater';
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -53,5 +53,20 @@ try {
  await assertSucceeds(send(bob,'bob','alice','third','Unblocked'));
  await assertFails(setDoc(message(bob,'forged'),{senderId:'alice',recipientId:'bob',text:'Forgery',createdAt:serverTimestamp()}));
  await assertFails(writeBatch(cathy).update(thread(cathy),summary('cathy','No','bad')).commit());
+ // Editing and deleting for everyone are sender-only. A reply references a
+ // message in the same conversation and reactions cannot impersonate a peer.
+ await assertFails(updateDoc(message(bob,'first'),{text:'Forged edit',editedAt:serverTimestamp()}));
+ await assertSucceeds(writeBatch(bob).update(message(bob,'third'),{text:'Edited',editedAt:serverTimestamp()}).update(thread(bob),{lastMessageText:'Message edited'}).commit());
+ await assertSucceeds(updateDoc(message(alice,'third'),{'reactions.alice':'👍'}));
+ await assertFails(updateDoc(message(alice,'third'),{'reactions.bob':'❤️'}));
+ await assertSucceeds(updateDoc(message(alice,'third'),{'reactions.alice':deleteField()}));
+ await assertSucceeds(runTransaction(alice,async tx=>{
+  await tx.get(thread(alice));
+  tx.update(thread(alice),summary('alice','Quoted reply','quoted'));
+  tx.set(message(alice,'quoted'),{senderId:'alice',recipientId:'bob',text:'Quoted reply',replyToId:'third',createdAt:serverTimestamp()});
+ }));
+ await assertFails(updateDoc(message(bob,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}));
+ await assertSucceeds(writeBatch(alice).update(message(alice,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}).update(thread(alice),{lastMessageText:'Message deleted'}).commit());
+ await assertFails(updateDoc(message(alice,'quoted'),{text:'Recovered',editedAt:serverTimestamp()}));
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }
