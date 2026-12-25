@@ -17,6 +17,7 @@ vi.mock('firebase/firestore', () => ({
 describe('ConversationList saved contacts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
   })
 
   afterEach(() => {
@@ -66,6 +67,27 @@ describe('ConversationList saved contacts', () => {
       displayName: 'Ada Lovelace',
       photoURL: 'https://media.example/ada.jpg'
     }))
+  })
+
+  it('shows unread conversations and correctly filters favorites and archived chats', async () => {
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Ada Lovelace',username:'ada',photoURL:''})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((reference:{path:string},next:(s:unknown)=>void)=>{
+      next({docs:reference.path==='conversations'?[{id:'thread',data:()=>({participants:['signed-in-user','ada-user'],lastMessageText:'Incoming',lastMessageSenderId:'ada-user',lastMessageAt:Date.now()})}]:[]})
+      return vi.fn()
+    }) as never)
+    const props={userId:'signed-in-user',search:'',onOpen:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn()}
+    const view=render(<ConversationList {...props} filter="Unread"/>)
+    await screen.findByRole('button',{name:'Open conversation with Ada Lovelace'})
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Chat options for Ada Lovelace'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Add to favorites'}))
+    view.rerender(<ConversationList {...props} filter="Favorites"/>)
+    expect(screen.getByRole('button',{name:'Open conversation with Ada Lovelace'})).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Chat options for Ada Lovelace'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Archive chat'}))
+    expect(screen.queryByRole('button',{name:'Open conversation with Ada Lovelace'})).not.toBeInTheDocument()
+    view.rerender(<ConversationList {...props} filter="Archived"/>)
+    expect(screen.getByRole('button',{name:'Open conversation with Ada Lovelace'})).toBeInTheDocument()
   })
 
   it('does not list a saved contact twice when a conversation already exists', async () => {

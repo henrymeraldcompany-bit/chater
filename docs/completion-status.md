@@ -24,9 +24,16 @@ The original 236-task roadmap is the scope; later product decisions take precede
 - Owner must transfer ownership before deleting an account with other group members; a sole owner's group is closed or deleted if empty. Ordinary account deletion removes its group memberships.
 - Group history remains visible to admitted members. Group photos, invite links/QR, moderation/polls/events and richer media/actions are still pending.
 
+## Release 4 — Chats inbox and live conversation signals
+
+- Functional All/Unread/Favorites/Archived/Groups filters; local account-scoped pin, favorite, archive, manual unread and read markers. The Groups chip opens actual group conversations.
+- Live typing indicator with throttled writes and expiry; private-chat sent/read indicators use Firestore timestamps rather than mock ticks.
+- Owner-only cross-device read receipt setting; server rules refuse new read timestamps if disabled, and blocked/unrelated users cannot read or write presence.
+- Inbox preferences are device-specific for now; cross-device unread/pins/favorites/archive and exact unread counts remain pending.
+
 ## Remaining work / release order
 
-- Private contact/profile settings and username integrity, conversation menus, cross-device message preferences, unread/receipt and typing indicators, pin/favorite/archive, drafts, search, forwarding, scheduled messages and notification controls.
+- Private contact/profile settings and username integrity, conversation menus, cross-device message/inbox preferences, exact unread counts, forwarding, scheduled messages, disappearing/view-once, and notification controls.
 - Groups: photos, invite links/QR and configurable approval, activity logs, reply/reaction/mention, search/media, polls/events and moderation.
 - Moments: live scoped subscriptions, expiration and viewer management, privacy choices, replies/reactions, multi-media and author management.
 - Authenticated media storage and delivery: safe upload validation, retry/cancel, attachment previews and download; do not upload confidential chat media to unsigned public URLs. Keep existing Cloudinary profile assets; no paid service activation without approval.

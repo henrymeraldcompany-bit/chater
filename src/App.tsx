@@ -9,7 +9,7 @@ import GroupsScreen from './components/GroupsScreen'
 import type { ChatUser } from './lib/chat'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
-type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups'
+type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
 type ProfileDetails = { about: string; location: string; occupation: string }
 type MomentEntry = { id: string; uid: string; displayName: string; mediaUrl: string; mediaType: 'image' | 'video' | 'audio'; caption: string; createdAt: number; expiresAt: number }
 type MomentGroup = { uid: string; displayName: string; photoURL: string; previewURL: string; moments: MomentEntry[] }
@@ -98,7 +98,7 @@ const tabs: { label: Tab; icon: typeof MessageCircle }[] = [
   { label: 'Chats', icon: MessageCircle }, { label: 'Moments', icon: CirclePlay },
   { label: 'Groups', icon: Users }, { label: 'Calls', icon: Phone }, { label: 'You', icon: UserRound }
 ]
-const filters: Filter[] = ['All', 'Unread', 'Favorites', 'Groups']
+const filters: Filter[] = ['All', 'Unread', 'Favorites', 'Groups', 'Archived']
 const accentPresets = [
   { name: 'Cyan', value: '#00fdff8b' },
   { name: 'Ocean blue', value: '#3b82f6' },
@@ -270,6 +270,17 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  const [readReceiptPreference,setReadReceiptPreference]=useState<{uid:string;enabled:boolean}|null>(null)
+  const [receiptSaving,setReceiptSaving]=useState(false)
+  const readReceiptsEnabled=!!authUser&&readReceiptPreference?.uid===authUser.uid&&readReceiptPreference.enabled
+  useEffect(()=>{
+    if(!authUser||!firestoreDb){setReadReceiptPreference(null);return}
+    const uid=authUser.uid
+    return onSnapshot(doc(firestoreDb,'users',uid,'settings','privacy'),snapshot=>{
+      if(typeof snapshot.data!=='function')return
+      setReadReceiptPreference({uid,enabled:snapshot.data()?.readReceipts!==false})
+    },()=>setReadReceiptPreference(null))
+  },[authUser?.uid])
   const [profilePhotoUrl, setProfilePhotoUrl] = useState('')
   const [profileUsername, setProfileUsername] = useState('')
   const [profileDetails, setProfileDetails] = useState<ProfileDetails>(emptyProfileDetails)
@@ -1170,6 +1181,7 @@ export default function App() {
       throw new Error(cleanupResult.error || 'Chater could not confirm deletion of your profile pictures and Moments. Your account has not been deleted. Please try again later.')
     }
     const db = firestoreDb
+    await deleteDoc(doc(db,'users',authUser.uid,'settings','privacy'))
     for (const group of ownGroups.docs) {
       const data = group.data()
       const ref = doc(db,'groups',group.id)
@@ -1403,13 +1415,16 @@ export default function App() {
       <div key={activeTab} className={`content-wrap tab-slide tab-slide-${slideDirection}`}>
         {activeTab==='Chats' && <>
           <div className="filter-row" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} className={filter===item?'filter-chip selected':'filter-chip'} onClick={()=>setFilter(item)}>{item}</button>)}</div>
-          <ConversationList
+          {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid}/>:<ConversationList
+            key={authUser?.uid||'guest'}
+            filter={filter}
+            activeUserId={conversationTarget?.uid}
             userId={authUser?.uid || null}
             search={query}
             onOpen={user=>setConversationTarget(user)}
             onStartConversation={()=>setDialog('new-chat')}
             onFindPeople={()=>setDialog('search')}
-          />
+          />}
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
@@ -1428,6 +1443,17 @@ export default function App() {
   <div className="security-status-card"><div><strong>Email address</strong><span>{authUser?.email || 'No email address available'}</span></div><span className={authUser?.emailVerified?'security-status verified':'security-status pending'}>{authUser?.emailVerified?'Verified':'Not verified'}</span></div>
   <div className="security-divider"/>
   {!authUser?.emailVerified&&<div className="security-action-row"><p className="accent-help">Verify your email to help protect your account and confirm that you control this address.</p><button className="secondary-button" type="button" disabled={securityVerificationBusy||!authUser} onClick={async()=>{if(!authUser)return;setSecurityVerificationBusy(true);setSecurityNotice('');try{await sendEmailVerification(authUser);setSecurityNoticeType('success');setSecurityNotice('A verification email has been sent. Check your inbox and Spam or Junk folder.')}catch(error){const code=(error as {code?:string})?.code;setSecurityNoticeType('error');setSecurityNotice(code==='auth/too-many-requests'?'Too many requests. Wait before trying again.':'We could not send the verification email. Check your connection and try again.')}finally{setSecurityVerificationBusy(false)}}}>{securityVerificationBusy?'Sending…':'Resend verification email'}</button></div>}
+  <div className="security-divider"/>
+  <h4>Read receipts</h4>
+  <label className="group-check"><input type="checkbox" checked={readReceiptsEnabled} disabled={!authUser||!readReceiptPreference||receiptSaving} onChange={event=>{
+    if(!authUser||!firestoreDb)return
+    const enabled=event.target.checked, uid=authUser.uid
+    setReceiptSaving(true);setReadReceiptPreference({uid,enabled})
+    void setDoc(doc(firestoreDb,'users',uid,'settings','privacy'),{readReceipts:enabled,updatedAt:serverTimestamp()}).catch(()=>{
+      setReadReceiptPreference({uid,enabled:!enabled});setSecurityNoticeType('error');setSecurityNotice('Read receipt setting could not be saved.')
+    }).finally(()=>setReceiptSaving(false))
+  }}/> Send and show private-chat read receipts</label>
+  <p className="accent-help">If disabled, new private-chat read receipts are not shared and you cannot see others' read indicators.</p>
   <div className="security-divider"/>
   <h4>Change password</h4>
   <p className="accent-help">Confirm your current password, then choose a new password with at least 8 characters.</p>
@@ -1647,6 +1673,7 @@ export default function App() {
     {conversationTarget && authUser && <ConversationScreen
       key={authUser.uid + ":" + conversationTarget.uid}
       currentUserId={authUser.uid}
+      readReceiptsEnabled={readReceiptsEnabled}
       target={conversationTarget as ChatUser}
       isBlocked={blockedUserIds.includes(conversationTarget.uid)}
       generalWallpaper={wallpaper}

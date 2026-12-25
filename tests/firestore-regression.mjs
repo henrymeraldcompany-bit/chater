@@ -68,6 +68,25 @@ try {
  await assertFails(updateDoc(message(bob,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}));
  await assertSucceeds(writeBatch(alice).update(message(alice,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}).update(thread(alice),{lastMessageText:'Message deleted'}).commit());
  await assertFails(updateDoc(message(alice,'quoted'),{text:'Recovered',editedAt:serverTimestamp()}));
+ const presence=(db,uid)=>doc(db,'conversations',id,'presence',uid);
+ await assertSucceeds(setDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ await assertSucceeds(getDoc(presence(alice,'bob')));
+ await assertFails(getDoc(presence(cathy,'bob')));
+ await assertFails(updateDoc(presence(alice,'bob'),{readAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(presence(alice,'alice'),{typing:true,typingAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(presence(alice,'alice'),{typing:false,typingAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(doc(alice,'users','alice','blocked','bob'),{uid:'bob',createdAt:serverTimestamp()}));
+ await assertFails(getDoc(presence(bob,'alice')));
+ await assertFails(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ await assertSucceeds(deleteDoc(doc(alice,'users','alice','blocked','bob')));
+ const privacy=db=>doc(db,'users','bob','settings','privacy');
+ await assertSucceeds(setDoc(privacy(bob),{readReceipts:false,updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(privacy(alice)));
+ await assertFails(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(presence(bob,'bob'),{typing:true,typingAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(privacy(bob),{readReceipts:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(presence(bob,'bob'),{readAt:serverTimestamp()}));
+ console.log('Presence regression: receipt and typing ownership, participant access and blocking passed.');
  // Group membership is invitation-only, admins control membership and
  // posting permissions, and a removed member loses access immediately.
  const group=db=>doc(db,'groups','demo-group');

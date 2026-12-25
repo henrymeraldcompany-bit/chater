@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { MessageCircle, Plus } from 'lucide-react'
+import { Archive, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
@@ -7,6 +7,8 @@ import { createConversationId, timestampToMillis, type ChatConversation, type Ch
 type ConversationListProps = {
   userId: string | null
   search: string
+  filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
+  activeUserId?: string | null
   onOpen: (user: ChatUser) => void
   onStartConversation: () => void
   onFindPeople: () => void
@@ -46,12 +48,34 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+type LocalInbox = Record<string,{favorite?:boolean;pinned?:boolean;archived?:boolean;readAt?:number;forceUnread?:boolean}>
+function loadInbox(uid:string|null):LocalInbox {try{return JSON.parse(localStorage.getItem('chater:inbox:'+uid)||'{}')}catch{return {}}}
+export default function ConversationList({ userId, search, filter='All', activeUserId, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+  const [prefs,setPrefs]=useState<LocalInbox>(()=>loadInbox(userId))
+  const [menuId,setMenuId]=useState<string|null>(null)
+  const savePrefs=(next:LocalInbox)=>{if(userId)try{localStorage.setItem('chater:inbox:'+userId, JSON.stringify(next))}catch{/* Device preference is optional. */}}
+  const updatePreference=(id:string,patch:LocalInbox[string])=>{
+    setPrefs(current=>{const next={...current,[id]:{...current[id],...patch}};savePrefs(next);return next})
+  }
+  useEffect(()=>{setPrefs(loadInbox(userId));setMenuId(null)},[userId])
+
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [contacts, setContacts] = useState<ChatUser[]>([])
   const [busy, setBusy] = useState(false)
   const [contactsBusy, setContactsBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  useEffect(()=>{
+    if (!userId||!activeUserId) return
+    const found=conversations.find(item=>item.user.uid===activeUserId)
+    const at=found?timestampToMillis(found.lastMessageAt):0
+    if(at>0) setPrefs(current=>{
+      if((current[activeUserId]?.readAt||0)>=at)return current
+      const next={...current,[activeUserId]:{...current[activeUserId],readAt:at}}
+      try{localStorage.setItem('chater:inbox:'+userId,JSON.stringify(next))}catch{/* Optional device preference. */}
+      return next
+    })
+  },[userId,activeUserId,conversations])
+
 
   useEffect(() => {
     if (!userId || !firestoreDb) {
@@ -194,19 +218,24 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
       lastMessageAt: null
     }))
   const inboxItems = [...conversations, ...contactOnlyItems].sort((left, right) => {
+    const pinDifference=Number(!!prefs[right.user.uid]?.pinned)-Number(!!prefs[left.user.uid]?.pinned)
+    if(pinDifference)return pinDifference
     const recentDifference = timestampToMillis(right.lastMessageAt) - timestampToMillis(left.lastMessageAt)
     return recentDifference || left.user.displayName.localeCompare(right.user.displayName)
   })
 
+  const isUnread=(item:InboxItem)=>!!prefs[item.user.uid]?.forceUnread || (item.lastMessageSenderId!==userId && timestampToMillis(item.lastMessageAt)>(prefs[item.user.uid]?.readAt||0))
   const filteredItems = useMemo(() => {
     const term = search.trim().replace(/^@/, '').toLowerCase()
-    if (!term) return inboxItems
-    return inboxItems.filter(item =>
-      item.user.displayName.toLowerCase().includes(term) ||
-      item.user.username.toLowerCase().includes(term) ||
-      item.lastMessageText.toLowerCase().includes(term)
-    )
-  }, [inboxItems, search])
+    return inboxItems.filter(item=>{
+      const preference=prefs[item.user.uid]||{}
+      if(filter==='Archived'?!preference.archived:preference.archived)return false
+      if(filter==='Favorites'&&!preference.favorite)return false
+      if(filter==='Unread'&&!preference.forceUnread&&!(item.lastMessageSenderId!==userId && timestampToMillis(item.lastMessageAt)>(preference.readAt||0)))return false
+      if(filter==='Groups')return false
+      return !term||item.user.displayName.toLowerCase().includes(term)||item.user.username.toLowerCase().includes(term)||item.lastMessageText.toLowerCase().includes(term)
+    })
+  }, [inboxItems, search, prefs, filter,userId])
 
   if (!userId) {
     return <section className="conversation-list-section" aria-label="Your conversations">
@@ -234,22 +263,24 @@ export default function ConversationList({ userId, search, onOpen, onStartConver
       <button className="primary-button" onClick={onStartConversation}><Plus size={17}/> Start a conversation</button>
       <button className="text-button" onClick={onFindPeople}>Find people by username</button>
     </div>}
-    {!busy && !contactsBusy && inboxItems.length > 0 && filteredItems.length === 0 && <p className="conversation-list-loading">No chats or contacts match this search.</p>}
+    {!busy && !contactsBusy && inboxItems.length > 0 && filteredItems.length === 0 && <p className="conversation-list-loading">No chats match this selection.</p>}
     <div className="conversation-list">
-      {filteredItems.map(item => <button
+      {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"
         className="conversation-list-item"
-        key={item.id}
-        onClick={() => onOpen(item.user)}
+        onClick={() => {updatePreference(item.user.uid,{readAt:timestampToMillis(item.lastMessageAt),forceUnread:false});onOpen(item.user)}}
         aria-label={'Open conversation with ' + item.user.displayName}
       >
         <ConversationAvatar user={item.user}/>
         <span className="conversation-list-copy">
-          <strong>{item.user.displayName}</strong>
+          <strong>{item.user.displayName}{prefs[item.user.uid]?.favorite&&<Star size={13}/>} {prefs[item.user.uid]?.pinned&&<Pin size={13}/>}</strong>
           <span>{item.lastMessageSenderId === userId ? 'You: ' : ''}{item.lastMessageText || 'Start chatting'}</span>
         </span>
-        <time>{formatConversationTime(item.lastMessageAt)}</time>
-      </button>)}
+        <time>{formatConversationTime(item.lastMessageAt)}{isUnread(item)&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time>
+      </button><button type="button" className="inbox-action-button" aria-label={'Chat options for '+item.user.displayName} onClick={()=>setMenuId(menuId===item.user.uid?null:item.user.uid)}><MoreVertical size={18}/></button>
+      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label="Inbox chat options"><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned});setMenuId(null)}}><Pin size={16}/>{prefs[item.user.uid]?.pinned?'Unpin':'Pin chat'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite});setMenuId(null)}}><Star size={16}/>{prefs[item.user.uid]?.favorite?'Remove from favorites':'Add to favorites'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{archived:!prefs[item.user.uid]?.archived});setMenuId(null)}}><Archive size={16}/>{prefs[item.user.uid]?.archived?'Unarchive':'Archive chat'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{readAt:timestampToMillis(item.lastMessageAt),forceUnread:!isUnread(item)});setMenuId(null)}}>{isUnread(item)?'Mark as read':'Mark as unread'}</button><button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/>Close</button></div>}
+      </div>)}
+
     </div>
   </section>
 }

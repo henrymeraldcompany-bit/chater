@@ -15,6 +15,7 @@ type ConversationScreenProps = {
   currentUserId: string
   target: ChatUser
   isBlocked: boolean
+  readReceiptsEnabled?: boolean
   onClose: () => void
   onBlock: (targetUid: string) => Promise<void>
   onUnblock: (targetUid: string) => Promise<void>
@@ -84,6 +85,7 @@ export default function ConversationScreen({
   currentUserId,
   target,
   isBlocked,
+  readReceiptsEnabled=true,
   onClose,
   onBlock,
   onUnblock,
@@ -103,6 +105,12 @@ export default function ConversationScreen({
   const [hiddenIds, setHiddenIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(localMessageKey) || '{}').hidden || [] } catch { return [] } })
   const [starredIds, setStarredIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(localMessageKey) || '{}').starred || [] } catch { return [] } })
   const [starredOnly, setStarredOnly] = useState(false)
+  const [peerReadAt, setPeerReadAt] = useState(0)
+  const [peerTyping, setPeerTyping] = useState(false)
+  const lastReadRef=useRef(0)
+  const lastTypingRef=useRef(0)
+  const typingTimer=useRef<number|null>(null)
+  const peerTypingTimer=useRef<number|null>(null)
   const emojiOptions = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
   const [messagesBusy, setMessagesBusy] = useState(true)
@@ -276,6 +284,48 @@ export default function ConversationScreen({
     messageEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
   }, [messages])
 
+  const hasThread=messages.length>0
+  useEffect(()=>{
+    if(!firestoreDb||isBlocked||!hasThread){setPeerReadAt(0);setPeerTyping(false);return}
+    const ref=doc(firestoreDb,'conversations',conversationId,'presence',target.uid)
+    const stop=onSnapshot(ref,snapshot=>{
+      if(typeof snapshot.data!=='function')return
+      const data=snapshot.data()
+      setPeerReadAt(timestampToMillis(data?.readAt))
+      const ttl=7000-(Date.now()-timestampToMillis(data?.typingAt))
+      setPeerTyping(data?.typing===true&&ttl>0)
+      if(peerTypingTimer.current!==null)window.clearTimeout(peerTypingTimer.current)
+      if(data?.typing&&ttl>0)peerTypingTimer.current=window.setTimeout(()=>setPeerTyping(false),ttl)
+    },()=>{setPeerReadAt(0);setPeerTyping(false)})
+    return()=>{stop();if(peerTypingTimer.current!==null)window.clearTimeout(peerTypingTimer.current)}
+  },[conversationId,target.uid,isBlocked,hasThread])
+
+  useEffect(()=>{
+    if(!firestoreDb||isBlocked||!readReceiptsEnabled)return
+    const db=firestoreDb
+    const latest=messages.reduce((max,message)=>message.senderId!==currentUserId?Math.max(max,timestampToMillis(message.createdAt)):max,0)
+    const mark=()=>{
+      if(document.visibilityState==='hidden'||latest<=lastReadRef.current)return
+      lastReadRef.current=latest
+      void setDoc(doc(db,'conversations',conversationId,'presence',currentUserId),{readAt:serverTimestamp()},{merge:true})
+        .catch(()=>{if(lastReadRef.current===latest)lastReadRef.current=0})
+    }
+    mark();document.addEventListener('visibilitychange',mark)
+    return()=>document.removeEventListener('visibilitychange',mark)
+  },[messages,conversationId,currentUserId,isBlocked,readReceiptsEnabled])
+
+  const signalTyping=(value:string)=>{
+    if(!firestoreDb||isBlocked||messages.length===0)return
+    const db=firestoreDb
+    const ref=doc(db,'conversations',conversationId,'presence',currentUserId)
+    const sendTyping=(typing:boolean)=>void setDoc(ref,{typing,typingAt:serverTimestamp()},{merge:true}).catch(()=>undefined)
+    if(typingTimer.current!==null)window.clearTimeout(typingTimer.current)
+    if(!value.trim()){sendTyping(false);lastTypingRef.current=0;return}
+    if(Date.now()-lastTypingRef.current>2500){lastTypingRef.current=Date.now();sendTyping(true)}
+    typingTimer.current=window.setTimeout(()=>{sendTyping(false);lastTypingRef.current=0},4000)
+  }
+  useEffect(()=>()=>{if(typingTimer.current!==null)window.clearTimeout(typingTimer.current)},[])
+
   const closeMenu = () => {
     setMenuOpen(false)
     setMenuPage('main')
@@ -291,7 +341,7 @@ export default function ConversationScreen({
       if (editMessage) {
         await changeOwnMessage(editMessage, text)
         setEditMessage(null)
-        setMessageDraft('')
+        try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}
         return
       }
       const db = firestoreDb
@@ -333,6 +383,7 @@ export default function ConversationScreen({
       })
       setMessageDraft('')
       setReplyTo(null)
+      signalTyping('')
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error
         ? String((error as { code?: unknown }).code || '')
@@ -537,7 +588,7 @@ export default function ConversationScreen({
       <span className="profile-avatar conversation-entry-avatar" aria-label={target.displayName + ' profile picture'}>
         {target.photoURL ? <img src={target.photoURL} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
       </span>
-      <div><strong>{target.displayName}</strong><span>@{target.username}</span></div>
+      <div><strong>{target.displayName}</strong><span>{peerTyping&&!isBlocked?'typing…':'@'+target.username}</span></div>
       <div className="conversation-menu-anchor" ref={menuRef}>
         <button
           type="button"
@@ -640,7 +691,7 @@ export default function ConversationScreen({
           })()}</blockquote>}
           <p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>
           {!message.deletedAt && message.reactions && Object.keys(message.reactions).length>0 && <span className="chat-reactions">{Object.values(message.reactions).filter(emoji=>emojiOptions.includes(emoji)).join(' ')}</span>}
-          <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={()=>setActionMessage(message)}><MoreVertical size={15}/></button></div>
+          <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" aria-label={readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'Read':'Sent'}>{readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'✓✓':'✓'}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={()=>setActionMessage(message)}><MoreVertical size={15}/></button></div>
         </article>
       })}
       <div ref={messageEndRef}/>
@@ -650,7 +701,7 @@ export default function ConversationScreen({
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className="chat-reaction-picker">{emojiOptions.map(emoji=><button type="button" aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}</div>}
       {!actionMessage.deletedAt && !isBlocked && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
-      {!actionMessage.deletedAt && <button type="button" onClick={()=>{void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
+      {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
       <button type="button" onClick={()=>{setHiddenIds(ids=>[...ids,actionMessage.id]);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>
@@ -658,7 +709,7 @@ export default function ConversationScreen({
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
     </section></div>}
     {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
-    {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" onClick={()=>{if(editMessage)setMessageDraft('');setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
+    {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
@@ -669,7 +720,7 @@ export default function ConversationScreen({
             rows={1}
             maxLength={4000}
             value={messageDraft}
-            onChange={event=>setMessageDraft(event.target.value)}
+            onChange={event=>{setMessageDraft(event.target.value);signalTyping(event.target.value)}}
             disabled={messageSending}
           />
           <button type="submit" aria-label="Send message" disabled={messageSending || !isValidChatMessage(messageDraft)}>

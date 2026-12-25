@@ -81,6 +81,14 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid;
       allow delete: if signedIn() && request.auth.uid == userId;
 
+      match /settings/privacy {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['readReceipts','updatedAt'])
+          && request.resource.data.readReceipts is bool
+          && request.resource.data.updatedAt == request.time;
+      }
+
       // The owner alone can read and manage their private Chater contact list.
       match /contacts/{contactUid} {
         allow read: if signedIn() && request.auth.uid == userId;
@@ -375,6 +383,35 @@ service cloud.firestore {
       // Account deletion may remove a member's conversations and their messages.
       allow delete: if signedIn()
         && request.auth.uid in resource.data.participants;
+
+      // Status signals are scoped to the two participants. Each account can
+      // only write its own timestamp and typing signal.
+      match /presence/{uid} {
+        function participants() {
+          return get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+        }
+        function presenceAllowed() {
+          let pair = participants();
+          return verified() && request.auth.uid in pair && pair.size() == 2 && canMessage(pair[0],pair[1]);
+        }
+        function canSendReadReceipt() {
+          let p = /databases/$(database)/documents/users/$(uid)/settings/privacy;
+          return !exists(p) || get(p).data.readReceipts != false;
+        }
+        function validPresence() {
+          return request.resource.data.keys().hasOnly(['readAt','typing','typingAt'])
+            && (!('readAt' in request.resource.data) || request.resource.data.readAt is timestamp)
+            && (!('typing' in request.resource.data) || (request.resource.data.typing is bool && request.resource.data.typingAt is timestamp));
+        }
+        allow read: if presenceAllowed();
+        allow create: if presenceAllowed() && uid == request.auth.uid && validPresence()
+          && (!('readAt' in request.resource.data) || (canSendReadReceipt() && request.resource.data.readAt == request.time))
+          && (!('typingAt' in request.resource.data) || request.resource.data.typingAt == request.time);
+        allow update: if presenceAllowed() && uid == request.auth.uid && validPresence()
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['readAt']) || (canSendReadReceipt() && request.resource.data.readAt == request.time))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['typing','typingAt']) || request.resource.data.typingAt == request.time);
+        allow delete: if verified() && request.auth.uid == uid && uid in participants();
+      }
 
       match /messages/{messageId} {
         function conversationAfterWrite() {
