@@ -16,16 +16,22 @@ async function testToken(uid) {
  const signature=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key.privateKey,new TextEncoder().encode(prefix));
  return prefix+'.'+b64(new Uint8Array(signature));
 }
-const alice=await testToken('alice'), stranger=await testToken('stranger');
+const alice=await testToken('alice'), stranger=await testToken('stranger'), bob=await testToken('bob');
 const str=stringValue=>({stringValue}),int=value=>({integerValue:String(value)});
-let uploaded=false,downloads=0,deleted=0;
+let uploaded=false,downloads=0,deleted=0,groupMember=true,groupDeleted=false,groupAdminOnly=false;
 const ticketFields={scope:str('notes'),targetUid:str('alice'),name:str('test.txt'),mime:str('text/plain'),size:int(4),createdAt:{timestampValue:new Date().toISOString()}};
 const attachmentFields={ticketId:str('test-ticket'),name:str('test.txt'),mime:str('text/plain'),size:int(4)};
 globalThis.fetch=async(input,init={})=>{
  const url=String(input);
  if(url.includes('googleapis.com/service_accounts/v1/jwk'))return Response.json({keys:[jwk]});
  if(url.includes('firestore.googleapis.com')){
+  if(url.endsWith('/groups/test-group/messages/group-msg')){
+   if(!groupMember||init.headers.authorization!=='Bearer '+bob||groupDeleted)return new Response('',{status:403});
+   return Response.json({fields:{senderId:str('alice'),attachment:{mapValue:{fields:attachmentFields}}}});
+  }
   if(init.headers.authorization!=='Bearer '+alice)return new Response('',{status:403});
+  if(url.endsWith('/groups/test-group'))return groupMember?Response.json({fields:{memberIds:{arrayValue:{values:[str('alice'),str('bob')]}},adminIds:{arrayValue:{values:[str('bob')]}},adminOnly:{booleanValue:groupAdminOnly}}}):new Response('',{status:403});
+  if(url.endsWith('/users/alice/attachmentTickets/group-ticket'))return Response.json({fields:{...ticketFields,scope:str('group'),targetUid:str('test-group'),conversationId:str('test-group')}});
   if(url.endsWith('/users/alice/attachmentTickets/test-ticket'))return Response.json({fields:ticketFields});
   if(url.endsWith('/users/alice/notes/test-ticket'))return uploaded?Response.json({fields:{text:str('note'),attachment:{mapValue:{fields:attachmentFields}}}}):new Response('',{status:404});
   return new Response('',{status:404});
@@ -34,9 +40,9 @@ globalThis.fetch=async(input,init={})=>{
   assert.equal(init.body.get('api_key'),'test-key');
   assert.match(init.body.get('signature'),/^[a-f0-9]{40}$/);
   assert.equal(init.body.get('type'),'authenticated');
-  assert.equal(init.body.get('public_id'),'chater/chat-media/alice/test-ticket.txt');
+  assert.match(init.body.get('public_id'),/^chater\/chat-media\/alice\/(test-ticket|group-ticket)\.txt$/);
   assert.equal(init.body.get('file').size,4);
-  uploaded=true;return Response.json({type:'authenticated',resource_type:'raw',public_id:'chater/chat-media/alice/test-ticket.txt',bytes:4});
+  uploaded=true;return Response.json({type:'authenticated',resource_type:'raw',public_id:init.body.get('public_id'),bytes:4});
  }
  if(url.includes('/raw/download')){
   assert.equal(new URL(url).searchParams.get('type'),'authenticated');downloads++;return new Response('test');
@@ -55,4 +61,16 @@ const file=await Worker.fetch(request('/attachment-download?scope=notes&id=test-
 assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'application/octet-stream');assert.equal(await file.text(),'test');assert.equal(downloads,1);
 assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',stranger,'POST'),env)).status,404);
 assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',alice,'POST'),env)).status,200);assert.equal(deleted,1);
+groupAdminOnly=true;
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
+groupAdminOnly=false;
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,200);
+assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',stranger),env)).status,404);
+const groupFile=await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env);
+assert.equal(groupFile.status,200);assert.equal(await groupFile.text(),'test');
+groupMember=false;
+assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env)).status,404);
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
+groupMember=true;groupDeleted=true;
+assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env)).status,404);
 console.log('Attachment worker tests passed: signed delivery parity, verified token, bounded body, authenticated upload, owner-only proxy and cleanup.');

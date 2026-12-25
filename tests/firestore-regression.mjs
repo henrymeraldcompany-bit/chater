@@ -259,6 +259,24 @@ try {
  await assertSucceeds(updateDoc(group(alice),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()}));
  await assertFails(getDoc(groupMessage(alice,'one')));
  const empty=doc(alice,'groups','empty-group');await assertSucceeds(setDoc(empty,groupFields));await assertSucceeds(deleteDoc(empty));
+ // Private group file ticket and group messages use the same destination-bound authorization.
+ const mediaGroup=db=>doc(db,'groups','media-group');
+ const mediaMsg=(db,id)=>doc(db,'groups','media-group','messages',id);
+ await assertSucceeds(setDoc(mediaGroup(cathy),{...groupFields,ownerId:'cathy',memberIds:['cathy'],adminIds:['cathy']}));
+ const ticketGroup=(db,uid,id)=>writeBatch(db).set(rate(db,uid),{lastAt:serverTimestamp(),ticketId:id}).set(ticket(db,uid,id),ticketData('group','media-group','media-group')).commit();
+ await assertFails(ticketGroup(bob,'bob','outside-group'));
+ await assertSucceeds(ticketGroup(cathy,'cathy','group-file'));
+ const mediaMeta={ticketId:'group-file',name:'qa.txt',mime:'text/plain',size:4};
+ const sendMedia=(db,key,meta,extra={})=>writeBatch(db).set(mediaMsg(db,key),{senderId:'cathy',text:'',recipientIds:[],attachment:meta,createdAt:serverTimestamp(),...extra}).update(mediaGroup(db),{lastMessageText:'Attachment: qa.txt',lastMessageAt:serverTimestamp(),lastMessageId:key,updatedAt:serverTimestamp()}).commit();
+ await assertFails(sendMedia(cathy,'forged-file',{...mediaMeta,ticketId:'missing'}));
+ await assertFails(sendMedia(cathy,'forwarded-file',mediaMeta,{forwarded:true}));
+ await assertSucceeds(sendMedia(cathy,'group-file-message',mediaMeta));
+ await assertFails(getDoc(mediaMsg(alice,'group-file-message')));
+ await assertSucceeds(getDoc(mediaMsg(cathy,'group-file-message')));
+ const change=writeBatch(cathy).update(mediaMsg(cathy,'group-file-message'),{text:'',deletedAt:serverTimestamp(),deletedBy:'cathy',reactions:{},attachment:deleteField()}).update(mediaGroup(cathy),{lastMessageText:'Message deleted',updatedAt:serverTimestamp()});
+ await assertSucceeds(change.commit());
+ if((await getDoc(mediaMsg(cathy,'group-file-message'))).data().attachment)throw Error('Private attachment remained on tombstone');
+ console.log('Group attachment regression: scoped tickets, nonmember denial, immutable metadata and retraction passed.');
  console.log('Group regression: invitation-only admission, role enforcement, real group messages and immediate removal passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

@@ -5,7 +5,7 @@ import type { ChatAttachment } from '../lib/chat'
 import { fetchPrivateAttachment, fileSizeLabel } from '../lib/attachments'
 import { attachmentMediaMime, decodeWaveform, formatMediaTime, voiceDuration, voiceName } from '../lib/mediaPresentation'
 import WaveformPlayer, { Waveform } from './WaveformPlayer'
-export default function PrivateAttachment({attachment,scope,id,message,senderPhoto='',sent=false}:{attachment:ChatAttachment;scope:'notes'|'direct';id:string;message?:string;senderPhoto?:string;sent?:boolean}){
+export default function PrivateAttachment({attachment,scope,id,message,senderPhoto='',sent=false}:{attachment:ChatAttachment;scope:'notes'|'direct'|'group';id:string;message?:string;senderPhoto?:string;sent?:boolean}){
  const mime=attachmentMediaMime(attachment)
  const image=mime.startsWith('image/'),video=mime.startsWith('video/'),audio=mime.startsWith('audio/')
  const voice=audio&&voiceName.test(attachment.name)

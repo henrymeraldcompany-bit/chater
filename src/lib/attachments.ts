@@ -12,7 +12,7 @@ async function tokenFor(uid?:string){
  return user.getIdToken()
 }
 export function fileSizeLabel(size:number){return size<1024?size+' B':size<1024*1024?(size/1024).toFixed(1)+' KB':(size/1024/1024).toFixed(1)+' MB'}
-export async function uploadPrivateAttachment(file:File,uid:string,scope:'notes'|'direct',targetUid:string,conversationId:string,signal?:AbortSignal,onProgress?:(percent:number)=>void):Promise<ChatAttachment>{
+export async function uploadPrivateAttachment(file:File,uid:string,scope:'notes'|'direct'|'group',targetUid:string,conversationId:string,signal?:AbortSignal,onProgress?:(percent:number)=>void):Promise<ChatAttachment>{
  if(!firestoreDb)throw new Error('Chater database is unavailable.')
  if(!supportedAttachmentName(file.name))throw new Error('Choose a supported photo, audio, video, text or office document format.')
  if(file.size<=0 || file.size>ATTACHMENT_LIMIT)throw new Error('Choose a file between 1 byte and 10 MB.')
@@ -43,7 +43,7 @@ export async function uploadPrivateAttachment(file:File,uid:string,scope:'notes'
  })
  return result
 }
-export async function fetchPrivateAttachment(scope:'notes'|'direct',id:string,message?:string,signal?:AbortSignal):Promise<Blob>{
+export async function fetchPrivateAttachment(scope:'notes'|'direct'|'group',id:string,message?:string,signal?:AbortSignal):Promise<Blob>{
  const token=await tokenFor()
  const params=new URLSearchParams({scope,id,...(message?{message}:{})})
  const response=await fetch(API+'/attachment-download?'+params,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal})

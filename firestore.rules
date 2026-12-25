@@ -147,7 +147,14 @@ service cloud.firestore {
                 && exists(/databases/$(database)/documents/users/$(request.resource.data.targetUid))
                 && (request.resource.data.conversationId == userId + '__' + request.resource.data.targetUid
                  || request.resource.data.conversationId == request.resource.data.targetUid + '__' + userId)
-                && canMessage(userId,request.resource.data.targetUid)));
+                && canMessage(userId,request.resource.data.targetUid))
+            || (request.resource.data.scope == 'group'
+                && request.resource.data.conversationId is string
+                && request.resource.data.conversationId == request.resource.data.targetUid
+                && userId in get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data.memberIds
+                && (!get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data.adminOnly
+                    || userId in get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data.adminIds)));
+
         allow update: if false;
       }
 
@@ -392,15 +399,17 @@ service cloud.firestore {
         allow read: if member();
         allow create: if member()
           && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
-          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId','forwarded','recipientIds'])
+          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId','forwarded','recipientIds','attachment'])
           && (!('recipientIds' in request.resource.data) ||
             (request.resource.data.recipientIds is list
              && request.resource.data.recipientIds.size() == groupData().memberIds.size() - 1
              && request.resource.data.recipientIds.toSet() == groupData().memberIds.toSet().difference([request.auth.uid].toSet())))
-          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !('replyToId' in request.resource.data)))
+          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !request.resource.data.keys().hasAny(['replyToId','attachment'])))
           && request.resource.data.keys().hasAll(['senderId','text','createdAt'])
           && request.resource.data.senderId == request.auth.uid
-          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+          && request.resource.data.text is string && request.resource.data.text.size() <= 4000
+          && (('attachment' in request.resource.data && attachmentMatches(request.auth.uid,request.resource.data.attachment,'group',groupId,groupId))
+              || (!('attachment' in request.resource.data) && request.resource.data.text.size() > 0))
           && (!('replyToId' in request.resource.data) ||
             (request.resource.data.replyToId is string &&
              exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.replyToId)) &&
@@ -432,7 +441,8 @@ service cloud.firestore {
           return member() && (request.auth.uid == resource.data.senderId || request.auth.uid in groupData().adminIds)
             && !('deletedAt' in resource.data)
             && request.time <= resource.data.createdAt + duration.value(2, 'd')
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','deletedAt','deletedBy','reactions'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','deletedAt','deletedBy','reactions','attachment'])
+            && !('attachment' in request.resource.data)
             && request.resource.data.text == '' && request.resource.data.deletedAt == request.time
             && request.resource.data.deletedBy == request.auth.uid
             && request.resource.data.get('reactions', {}) == {}

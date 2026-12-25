@@ -278,6 +278,14 @@ async function uploadAttachment(request, env, url) {
   const created=Date.parse(fields?.createdAt?.timestampValue||"");
   if(!fields||!validAttachment(meta)||!Number.isFinite(created)||Date.now()-created>15*60000||created>Date.now()+60000)
     return json({error:"Attachment ticket is missing or expired."},403);
+  if(readString(fields,'scope')==='group'){
+    const groupId=readString(fields,'conversationId');
+    if(!safeSegment(groupId)||groupId!==readString(fields,'targetUid'))return json({error:'Invalid group attachment ticket.'},403);
+    const group=await readMemberDoc(actor.token,['groups',groupId]);
+    const members=group?.memberIds?.arrayValue?.values?.map(v=>v.stringValue)||[];
+    const admins=group?.adminIds?.arrayValue?.values?.map(v=>v.stringValue)||[];
+    if(!group||!members.includes(actor.uid)||(group.adminOnly?.booleanValue===true&&!admins.includes(actor.uid)))return json({error:'Group access or posting permission has ended.'},403);
+  }
   let file;
   try {file=await readBounded(request,MAX_ATTACHMENT_BYTES);}
   catch {return json({error:"Attachments are limited to 10 MB."},413);}
@@ -315,8 +323,8 @@ async function lookupAttachment(actor,url) {
     if(!fields)return null;
     return {scope,uid:actor.uid,attachment:readAttachment(fields)};
   }
-  if(scope==="direct"&&safeSegment(id)&&safeSegment(message)){
-    const fields=await readMemberDoc(actor.token,["conversations",id,"messages",message]);
+  if((scope==="direct"||scope==="group")&&safeSegment(id)&&safeSegment(message)){
+    const fields=await readMemberDoc(actor.token,[scope==="group"?"groups":"conversations",id,"messages",message]);
     if(!fields||fields.deletedAt)return null;
     const sender=readString(fields,"senderId");
     if(!safeSegment(sender))return null;
@@ -427,7 +435,7 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "chater-account-deletion", privateAttachments: true });
+      return json({ ok: true, service: "chater-account-deletion", privateAttachments: true, groupAttachments: true });
     }
     if(request.method==="POST"&&url.pathname==="/attachment-upload")return uploadAttachment(request,env,url);
     if(request.method==="GET"&&url.pathname==="/attachment-download")return downloadAttachment(request,env,url);

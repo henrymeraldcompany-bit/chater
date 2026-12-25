@@ -115,7 +115,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
 | 104 | Implement group message forwarding. | Partial | R11 group and direct text forwarding; group media forwarding pending |
 | 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |
-| 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and media pending |
+| 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and physical orphan-media cleanup pending |
 | 107 | Implement group message pinning. | Open | Not yet verified as implemented. |
 | 108 | Implement group read receipts where appropriate. | Partial | R13 real group client acknowledgements, original-recipient aggregation and privacy setting; background delivery and physical multi-device QA pending |
 | 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
@@ -124,7 +124,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
 | 113 | Implement group polls. | Open | Not yet verified as implemented. |
 | 114 | Implement group events. | Open | Not yet verified as implemented. |
-| 115 | Implement group shared media and documents. | Open | Not yet verified as implemented. |
+| 115 | Implement group shared media and documents. | Partial | R14 actual private group files, inline previews and voice notes; group media browser/physical device QA pending |
 | 116 | Implement group links and document sharing. | Open | Not yet verified as implemented. |
 | 117 | Add group notifications and mute controls. | Open | Not yet verified as implemented. |
 | 118 | Add group storage and media management. | Open | Not yet verified as implemented. |
@@ -143,8 +143,8 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 8 — MEDIA AND FILE SHARING** | | |
 | 130 | Implement image uploads. | Partial | R6 direct private images; group/multi-upload pending |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |
-| 132 | Implement audio sharing. | Partial | R6 private audio attachments; group media pending |
-| 133 | Implement voice notes. | Partial | R9 direct recorder and mocked permission/playback workflow; actual Android/iPhone recording and group support pending |
+| 132 | Implement audio sharing. | Partial | R6/R14 private direct and group audio attachments |
+| 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; actual Android/iPhone recording pending |
 | 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
 | 135 | Implement multiple-file selection. | Open | Not yet verified as implemented. |
 | 136 | Implement upload progress. | Verified increment | R6 actual XHR progress |
@@ -154,7 +154,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload and provider free-tier cap; usage display/cleanup pending |
 | 142 | Add media compression and low-data options. | Open | Not yet verified as implemented. |
-| 143 | Add file access and download permissions. | Partial | Private direct and notes access rules/Worker verified; group and legacy media pending |
+| 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Open | Not yet verified as implemented. |
 | 145 | Implement one-to-one video calls. | Open | Not yet verified as implemented. |

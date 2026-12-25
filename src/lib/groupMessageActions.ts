@@ -1,4 +1,4 @@
-import { doc, runTransaction, serverTimestamp, type Firestore } from 'firebase/firestore'
+import { deleteField, doc, runTransaction, serverTimestamp, type Firestore } from 'firebase/firestore'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis } from './chat'
 
 export type GroupMessageActionTarget={id:string;senderId:string;createdAt:unknown;pending?:boolean;deletedAt?:unknown}
@@ -25,7 +25,7 @@ export async function reviseGroupMessage(db:Firestore, groupId:string, uid:strin
     if(!g.exists()||!m.exists()||!group||!original||!Array.isArray(group.memberIds)||!group.memberIds.includes(uid))throw Error('This group message is unavailable.')
     const permissions=availableGroupActions({id:messageId,senderId:original.senderId,createdAt:original.createdAt,deletedAt:original.deletedAt},uid,Array.isArray(group.adminIds)&&group.adminIds.includes(uid))
     if(text===undefined?!permissions.retract:!permissions.edit)throw Error('The permitted time window has expired or you cannot change this message.')
-    tx.update(message,text===undefined?{text:'',deletedAt:serverTimestamp(),deletedBy:uid,reactions:{}}:{text:normalizeChatMessage(text),editedAt:serverTimestamp()})
+    tx.update(message,text===undefined?{text:'',deletedAt:serverTimestamp(),deletedBy:uid,reactions:{},attachment:deleteField()}:{text:normalizeChatMessage(text),editedAt:serverTimestamp()})
     if(group.lastMessageId===messageId)tx.update(thread,{lastMessageText:text===undefined?'Message deleted':'Message edited',updatedAt:serverTimestamp()})
   })
 }
