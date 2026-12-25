@@ -89,7 +89,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 77 | Add group invitation links. | Verified increment | R39 seven-day random invite links with verified preview and explicit join request |
 | 78 | Add invitation link revocation. | Verified increment | R39 revoke or replace the current link; stale preview and approval denied |
 | 79 | Add invitation approval controls. | Verified increment | R39 explicit admin approve/decline of link requests; atomic admission |
-| 80 | Add group QR-code invitations. | Verified increment | R41 local QR image generation, in-app scan/paste, strict Chater link preview and existing admin approval |
+| 80 | Add group QR-code invitations. | Verified increment | R41–R42 local QR image generation, paste-first invite entry with explicit camera consent, strict Chater link preview and existing admin approval |
 | 81 | Add group member search. | Verified increment | R12 in-group name and username search |
 | 82 | Add group member lists. | Verified increment | R3 member list |
 | 83 | Add group information screen. | Verified increment | R3 group settings/info |

@@ -742,7 +742,7 @@ describe('Chater application shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Find people by username' }))
     fireEvent.click(screen.getByRole('button', { name: 'Scan Chater QR code' }))
     expect(screen.getByRole('dialog', { name: 'Scan a Chater QR code' })).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Or enter a Chater username or invite link'), { target: { value: '@mee_maw' } })
+    fireEvent.change(screen.getByLabelText('Enter a Chater username or invite link'), { target: { value: '@mee_maw' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find' }))
     expect(await screen.findByRole('dialog', { name: 'Mee Maw profile' })).toBeInTheDocument()
     expect(screen.getByText('A public profile')).toBeInTheDocument()
@@ -759,7 +759,7 @@ describe('Chater application shell', () => {
     fireEvent.click(screen.getByRole('button',{name:'Find people by username'}))
     fireEvent.click(screen.getByRole('button',{name:'Scan Chater QR code'}))
     const url='https://henrymeraldcompany-bit.github.io/chater/#invite='+'a'.repeat(48)
-    fireEvent.change(screen.getByLabelText('Or enter a Chater username or invite link'),{target:{value:url}})
+    fireEvent.change(screen.getByLabelText('Enter a Chater username or invite link'),{target:{value:url}})
     fireEvent.click(screen.getByRole('button',{name:'Find'}))
     expect(await screen.findByRole('dialog',{name:'Group invitation'})).toBeInTheDocument()
     expect(screen.queryByRole('dialog',{name:'Scan a Chater QR code'})).not.toBeInTheDocument()
@@ -767,6 +767,105 @@ describe('Chater application shell', () => {
     expect(screen.queryByRole('button',{name:'Request to join'})).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button',{name:'Close group invitation'}))
     expect(window.location.hash).toBe('')
+  })
+
+  function openGroupInvitation() {
+    const user={uid:'signed-in-user',email:'member@example.com',emailVerified:true,photoURL:null,displayName:'Signed In Member'}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({username:'signed_in',displayName:'Signed In Member'})} as never)
+    openApp()
+  }
+
+  it('opens a copied group invite without ever invoking the camera',async()=>{
+    const original=Object.getOwnPropertyDescriptor(navigator,'mediaDevices')
+    const getUserMedia=vi.fn()
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia}})
+    try{
+      openGroupInvitation()
+      await screen.findByRole('button',{name:'Find people by username'})
+      fireEvent.click(screen.getAllByRole('button',{name:'Groups'})[0])
+      fireEvent.click(screen.getByRole('button',{name:'Open invite'}))
+      const dialog=screen.getByRole('dialog',{name:'Open group invitation'})
+      expect(within(dialog).queryByLabelText('Camera preview for QR scanning')).not.toBeInTheDocument()
+      fireEvent.change(within(dialog).getByLabelText('Paste a group invite link'),{target:{value:'@not_a_group'}})
+      fireEvent.click(within(dialog).getByRole('button',{name:'Open'}))
+      expect(within(dialog).getByRole('status')).toHaveTextContent('valid Chater group invite link')
+      const url='https://henrymeraldcompany-bit.github.io/chater/#invite='+'b'.repeat(48)
+      fireEvent.change(within(dialog).getByLabelText('Paste a group invite link'),{target:{value:url}})
+      fireEvent.click(within(dialog).getByRole('button',{name:'Open'}))
+      expect(await screen.findByRole('dialog',{name:'Group invitation'})).toBeInTheDocument()
+      expect(getUserMedia).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Close group invitation'}))
+    }finally{
+      if(original)Object.defineProperty(navigator,'mediaDevices',original)
+      else Reflect.deleteProperty(navigator,'mediaDevices')
+    }
+  })
+
+  it('requests a camera only after explicit action and stops a late grant after closing or stopping',async()=>{
+    const original=Object.getOwnPropertyDescriptor(navigator,'mediaDevices')
+    let resolveStream!:(stream:MediaStream)=>void
+    const getUserMedia=vi.fn(()=>new Promise<MediaStream>(resolve=>{resolveStream=resolve}))
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia}})
+    try{
+      openGroupInvitation()
+      await screen.findByRole('button',{name:'Find people by username'})
+      fireEvent.click(screen.getAllByRole('button',{name:'Groups'})[0])
+      fireEvent.click(screen.getByRole('button',{name:'Open invite'}))
+      expect(getUserMedia).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Scan QR with camera'}))
+      expect(getUserMedia).toHaveBeenCalledWith({video:{facingMode:{ideal:'environment'}},audio:false})
+      fireEvent.click(screen.getByRole('button',{name:'Stop camera'}))
+      const stop=vi.fn()
+      await act(async()=>{resolveStream({getTracks:()=>[{stop}]} as unknown as MediaStream)})
+      expect(stop).toHaveBeenCalledOnce()
+      expect(screen.getByLabelText('Paste a group invite link')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Scan QR with camera'}))
+      fireEvent.click(screen.getByRole('button',{name:'Close QR scanner'}))
+      const stop2=vi.fn()
+      await act(async()=>{resolveStream({getTracks:()=>[{stop:stop2}]} as unknown as MediaStream)})
+      expect(stop2).toHaveBeenCalledOnce()
+      fireEvent.click(screen.getByRole('button',{name:'Open invite'}))
+      expect(getUserMedia).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole('button',{name:'Scan QR with camera'})).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Scan QR with camera'}))
+      fireEvent.change(screen.getByLabelText('Paste a group invite link'),{target:{value:'https://henrymeraldcompany-bit.github.io/chater/#invite='+'d'.repeat(48)}})
+      fireEvent.click(screen.getByRole('button',{name:'Open'}))
+      expect(await screen.findByRole('dialog',{name:'Group invitation'})).toBeInTheDocument()
+      const stop3=vi.fn()
+      await act(async()=>{resolveStream({getTracks:()=>[{stop:stop3}]} as unknown as MediaStream)})
+      expect(stop3).toHaveBeenCalledOnce()
+      fireEvent.click(screen.getByRole('button',{name:'Close group invitation'}))
+    }finally{
+      if(original)Object.defineProperty(navigator,'mediaDevices',original)
+      else Reflect.deleteProperty(navigator,'mediaDevices')
+    }
+  })
+
+  it('keeps paste available after a rejected camera permission and allows an explicit retry',async()=>{
+    const original=Object.getOwnPropertyDescriptor(navigator,'mediaDevices')
+    const getUserMedia=vi.fn(async()=>{throw new Error('Permission denied')})
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia}})
+    try{
+      openGroupInvitation()
+      await screen.findByRole('button',{name:'Find people by username'})
+      fireEvent.click(screen.getAllByRole('button',{name:'Groups'})[0])
+      fireEvent.click(screen.getByRole('button',{name:'Open invite'}))
+      fireEvent.click(screen.getByRole('button',{name:'Scan QR with camera'}))
+      expect(await screen.findByText(/Camera permission was not granted/)).toBeInTheDocument()
+      expect(screen.getByLabelText('Paste a group invite link')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Scan QR with camera'}))
+      expect(getUserMedia).toHaveBeenCalledTimes(2)
+      await screen.findByText(/Camera permission was not granted/)
+      fireEvent.change(screen.getByLabelText('Paste a group invite link'),{target:{value:'https://henrymeraldcompany-bit.github.io/chater/#invite='+'c'.repeat(48)}})
+      fireEvent.click(screen.getByRole('button',{name:'Open'}))
+      expect(await screen.findByRole('dialog',{name:'Group invitation'})).toBeInTheDocument()
+      expect(getUserMedia).toHaveBeenCalledTimes(2)
+      fireEvent.click(screen.getByRole('button',{name:'Close group invitation'}))
+    }finally{
+      if(original)Object.defineProperty(navigator,'mediaDevices',original)
+      else Reflect.deleteProperty(navigator,'mediaDevices')
+    }
   })
 
   it('offers ten selectable accent colour presets in settings', () => {

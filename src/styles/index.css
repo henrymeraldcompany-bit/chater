@@ -1410,15 +1410,15 @@ body,.app-shell{background:var(--page);color:var(--text)}
   box-shadow: 0 0 0 999px #0003;
   pointer-events: none;
 }
+.chater-qr-camera-toggle { margin: 14px 0; }
 .chater-qr-status {
-  min-height: 38px;
+  min-height: 0;
   margin: 12px 0 !important;
 }
 .chater-qr-manual {
   display: grid;
   gap: 9px;
   padding-top: 14px;
-  border-top: 1px solid var(--border);
 }
 .chater-qr-manual > label { color: var(--text-muted); font-size: 13px; }
 .chater-qr-manual > div { display: flex; gap: 8px; }

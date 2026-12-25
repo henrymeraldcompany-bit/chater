@@ -448,3 +448,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   profile payload, and local fallback. A synthetic 390×680 Chromium
   fixture decoded the rendered 280px data image with zero external
   requests. No production QR invitation was created or shared.
+
+### R42 — camera-free group invite entry and explicit scanning
+- Groups now opens a clear paste-first invitation panel through Open invite,
+  accepting only a Chater group invite URL. Profile QR discovery likewise
+  exposes manual entry before any camera permission. Neither path reads
+  the clipboard or invokes the camera until Scan QR with camera is pressed.
+- While camera permission is pending, denied, or unsupported, manual entry
+  remains usable. Stop camera, closing the panel, manual submission and
+  account changes end scanning; a permission grant arriving after cleanup
+  stops its tracks instead of starting a hidden preview. Camera failure
+  returns to a usable retry button.
+- Group links still open only the existing minimal preview and require
+  explicit membership requests and administrator approval. Invalid input,
+  paste-only, permission denial/retry, pending-grant stop/close and reopen
+  are covered by regression tests. Physical Android/iOS scanning is not
+  established by these synthetic tests.

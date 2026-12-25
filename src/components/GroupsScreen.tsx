@@ -34,7 +34,7 @@ function timeLabel(value:unknown) {
  const millis=timestampToMillis(value)
  return millis?new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(new Date(millis)):''
 }
-export default function GroupsScreen({uid,readReceiptsEnabled=true,onScanInvite}:{uid:string;readReceiptsEnabled?:boolean;onScanInvite?:()=>void}) {
+export default function GroupsScreen({uid,readReceiptsEnabled=true,onOpenInvite}:{uid:string;readReceiptsEnabled?:boolean;onOpenInvite?:()=>void}) {
  const [groups,setGroups]=useState<Group[]>([])
  const [invites,setInvites]=useState<Invite[]>([])
  const [selected,setSelected]=useState('')
@@ -88,7 +88,7 @@ export default function GroupsScreen({uid,readReceiptsEnabled=true,onScanInvite}
  },[selected,creating])
  if(group)return <GroupThread key={group.id} uid={uid} group={group} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')}/>
  return <section className="chater-groups" aria-label="Your groups">
-  <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><div className="group-row-actions">{onScanInvite&&<button type="button" className="secondary-button" onClick={onScanInvite}><QrCode size={18}/>Scan invite</button>}<button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></div></header>
+  <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><div className="group-row-actions">{onOpenInvite&&<button type="button" className="secondary-button" onClick={onOpenInvite}><QrCode size={18}/>Open invite</button>}<button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></div></header>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
   {creating&&<form className="group-editor" onSubmit={create}><div className="groups-heading"><h2>New group</h2><button type="button" className="icon-button" aria-label="Cancel group" onClick={()=>setCreating(false)}><X size={18}/></button></div>
    <label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required autoFocus placeholder="Give your group a name"/></label>
