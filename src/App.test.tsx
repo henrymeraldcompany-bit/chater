@@ -1173,6 +1173,21 @@ describe('Chater application shell', () => {
     expect(screen.getByRole('heading', { name: 'Your name' })).toBeInTheDocument()
   })
 
+  it('normalizes an old Auth avatar and stored profile to the verified R2 copy on account restoration',async()=>{
+    const oldUrl='https://res.cloudinary.com/amzak6nf/image/upload/v123/chater/profiles/migrated-user/avatar.png'
+    const newUrl='https://chater-media.henrymeraldcompany.workers.dev/media/users/migrated-user/profile/legacy-avatar.png'
+    const user={uid:'migrated-user',emailVerified:true,displayName:'Migrated User',photoURL:oldUrl}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({uid:user.uid,username:'migrated',photoURL:oldUrl})} as never)
+    vi.mocked(updateProfile).mockResolvedValue(undefined)
+    openApp()
+    await waitFor(()=>expect(updateProfile).toHaveBeenCalledWith(user,{photoURL:newUrl}))
+    await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({uid:user.uid,photoURL:newUrl}),{merge:true}))
+    fireEvent.click(screen.getAllByRole('button',{name:'You'})[0])
+    await waitFor(()=>expect(document.querySelector('.profile-avatar img')).toHaveAttribute('src',newUrl))
+    expect(vi.mocked(setDoc).mock.calls.some(([,data])=>data&&typeof data==='object'&&'photoURL' in data&&data.photoURL===oldUrl)).toBe(false)
+  })
+
   it('uploads a profile picture to Cloudflare R2 and saves its URL to Firebase Auth', async () => {
     const user = { getIdToken:vi.fn(async()=> 'test-token'),uid: 'test-user', email: 'henry@example.com', emailVerified: true, photoURL: null, displayName: 'Henry Example' }
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)

@@ -458,7 +458,7 @@ export default function App() {
       isStoredWallpaper(saved.wallpaperImageUrl)
       ? resolveChaterMedia(saved.wallpaperImageUrl)
       : readSavedWallpaperImage(uid)
-    appearanceBaseline.current={uid,signature:JSON.stringify({theme:nextTheme,wallpaper:nextWallpaper,wallpaperImageUrl:nextWallpaperImage,bubbleStyle:nextBubbleStyle})}
+    appearanceBaseline.current={uid,signature:JSON.stringify({theme:nextTheme,wallpaper:nextWallpaper,wallpaperImageUrl:typeof saved.wallpaperImageUrl==='string'&&isStoredWallpaper(saved.wallpaperImageUrl)?saved.wallpaperImageUrl:nextWallpaperImage,bubbleStyle:nextBubbleStyle})}
     setTheme(nextTheme)
     setWallpaper(nextWallpaper)
     setBubbleStyle(nextBubbleStyle)
@@ -555,7 +555,7 @@ export default function App() {
     setProfileSyncPending(!!firestoreDb)
     const savedAccent=readSavedAccent(uid)
     setAccent(savedAccent);setCustomHex(savedAccent)
-    setProfilePhotoUrl(user.photoURL||'');setProfileDetails(emptyProfileDetails);const pending=readPendingWallpaper(uid,'general');generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
+    setProfilePhotoUrl(resolveChaterMedia(user.photoURL));setProfileDetails(emptyProfileDetails);const pending=readPendingWallpaper(uid,'general');generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
     let localUsername=''
     try{localUsername=window.localStorage.getItem(`chater:profile:username:${uid}`)||''}catch{/* optional cache */}
     setProfileUsername(localUsername)
@@ -584,7 +584,13 @@ export default function App() {
         // every refresh. The username transaction still checks ownership.
         if(resolved&&(stored.username!==resolved||stored.usernameLower!==resolved.toLowerCase()||(name&&stored.displayNameLower!==normalizeContactDisplayName(name))))
           void syncLegacyUsername(uid,resolved,name).catch(()=>undefined)
-        if(user.photoURL&&stored.photoURL!==user.photoURL)void setDoc(doc(db,'users',uid),{uid,photoURL:user.photoURL,updatedAt:serverTimestamp()},{merge:true}).catch(()=>undefined)
+        if(user.photoURL){
+          const resolvedPhoto=resolveChaterMedia(user.photoURL)
+          // Firebase Auth may still contain the historic URL. Rewrite the
+          // owner's metadata as it hydrates, guarded against newer edits.
+          if(resolvedPhoto!==user.photoURL)void updateProfile(user,{photoURL:resolvedPhoto}).catch(()=>undefined)
+          if(stored.photoURL!==resolvedPhoto)void setDoc(doc(db,'users',uid),{uid,photoURL:resolvedPhoto,updatedAt:serverTimestamp()},{merge:true}).catch(()=>undefined)
+        }
       }
       performance.mark?.('chater:profile-synchronized')
     }).catch(()=>{/* The verified SDK session and local appearance remain usable. */}).finally(()=>{if(current())setProfileSyncPending(false)})

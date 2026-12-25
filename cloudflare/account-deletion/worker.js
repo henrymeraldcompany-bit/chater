@@ -1,6 +1,5 @@
 const FIREBASE_PROJECT_ID = "chater-8f834";
 const ALLOWED_ORIGIN = "https://henrymeraldcompany-bit.github.io";
-const CLOUDINARY_CLOUD_NAME = "amzak6nf";
 const FIREBASE_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 
 function json(data, status = 200, origin = ALLOWED_ORIGIN) {
@@ -96,115 +95,6 @@ async function verifySignature(parts, jwk, claims) {
   return claims;
 }
 
-function cloudinaryAuth(env) {
-  if (!env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) {
-    throw new Error("Cloudinary server credentials have not been configured.");
-  }
-  return "Basic " + btoa(env.CLOUDINARY_API_KEY + ":" + env.CLOUDINARY_API_SECRET);
-}
-
-async function cloudinaryRequest(env, path, options = {}) {
-  const response = await fetch("https://api.cloudinary.com/v1_1/" + CLOUDINARY_CLOUD_NAME + path, {
-    method: options.method || "GET",
-    headers: {
-      authorization: cloudinaryAuth(env),
-      ...(options.body ? { "content-type": "application/x-www-form-urlencoded" } : {}),
-    },
-    body: options.body,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = data.error?.message || "Cloudinary media cleanup failed.";
-    const error = new Error(message);
-    error.status = response.status;
-    throw error;
-  }
-  return data;
-}
-
-async function listFolderAssets(env, folder) {
-  const assets = [];
-  let cursor;
-  do {
-    const query = new URLSearchParams({ asset_folder: folder, max_results: "500" });
-    if (cursor) query.set("next_cursor", cursor);
-    const data = await cloudinaryRequest(env, "/resources/by_asset_folder?" + query.toString());
-    const page = Array.isArray(data.resources) ? data.resources : [];
-    for (const asset of page) {
-      if (asset.asset_folder !== folder) {
-        throw new Error("Cloudinary returned an asset outside the requested account folder. Cleanup was stopped.");
-      }
-      if (
-        (asset.resource_type === "image" || asset.resource_type === "video") &&
-        typeof asset.public_id === "string" &&
-        asset.public_id.length > 0
-      ) {
-        assets.push({
-          public_id: asset.public_id,
-          resource_type: asset.resource_type,
-          type: ["upload", "private", "authenticated", "fetch"].includes(asset.type) ? asset.type : "upload",
-        });
-      }
-    }
-    cursor = data.next_cursor;
-    if (assets.length > 10000) throw new Error("This account has too many media files for one safe deletion request.");
-  } while (cursor);
-  return assets;
-}
-
-async function listLegacyPrefixAssets(env, folder) {
-  const assets = [];
-  for (const resourceType of ["image", "video"]) {
-    let cursor;
-    do {
-      const query = new URLSearchParams({ prefix: folder + "/", max_results: "500" });
-      if (cursor) query.set("next_cursor", cursor);
-      const data = await cloudinaryRequest(env, "/resources/" + resourceType + "/upload?" + query.toString());
-      for (const asset of Array.isArray(data.resources) ? data.resources : []) {
-        if (
-          typeof asset.public_id === "string" &&
-          asset.public_id.startsWith(folder + "/")
-        ) {
-          assets.push({ public_id: asset.public_id, resource_type: resourceType, type: "upload" });
-        }
-      }
-      cursor = data.next_cursor;
-      if (assets.length > 10000) throw new Error("This account has too many media files for one safe deletion request.");
-    } while (cursor);
-  }
-  return assets;
-}
-
-async function deleteCloudinaryAssets(env, assets) {
-  const groups = new Map();
-  for (const asset of assets) {
-    const key = asset.resource_type + "/" + asset.type;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(asset.public_id);
-  }
-
-  let deletedCount = 0;
-  for (const [key, publicIds] of groups) {
-    const [resourceType, deliveryType] = key.split("/");
-    for (let index = 0; index < publicIds.length; index += 100) {
-      const batch = publicIds.slice(index, index + 100);
-      const body = new URLSearchParams();
-      for (const publicId of batch) body.append("public_ids[]", publicId);
-      const result = await cloudinaryRequest(
-        env,
-        "/resources/" + resourceType + "/" + deliveryType,
-        { method: "DELETE", body: body.toString() },
-      );
-      const outcomes = Object.values(result.deleted || {});
-      if (outcomes.some((outcome) => outcome !== "deleted" && outcome !== "not_found")) {
-        throw new Error("Cloudinary did not confirm deletion of every media file. Account deletion was stopped.");
-      }
-      deletedCount += outcomes.filter((outcome) => outcome === "deleted").length;
-    }
-  }
-  return deletedCount;
-}
-
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const firestoreBase = "https://firestore.googleapis.com/v1/projects/" + FIREBASE_PROJECT_ID + "/databases/(default)/documents/";
 const safeSegment = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value);
@@ -214,7 +104,6 @@ function attachmentExt(name) {
   return approvedExtensions.has(extension)?extension:null;
 }
 const r2AttachmentKey=(uid,ticket,name)=>"users/"+uid+"/attachments/"+ticket+"."+attachmentExt(name);
-const mediaId = (uid, ticket, name) => "chater/chat-media/" + uid + "/" + ticket + "." + attachmentExt(name);
 
 async function readMemberDoc(token, parts) {
   if (parts.some(part => !safeSegment(part))) return null;
@@ -251,18 +140,6 @@ async function readBounded(request, max) {
   }
   return new Blob(chunks, {type:"application/octet-stream"});
 }
-async function signatureForParams(params, secret) {
-  const toSign=Object.keys(params).sort().map(key=>key+"="+params[key]).join("&")+secret;
-  const digest=await crypto.subtle.digest("SHA-1",new TextEncoder().encode(toSign));
-  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
-}
-async function signedDownload(env, uid, ticket, name, now = Math.floor(Date.now()/1000)) {
-  if (!env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) throw new Error("Media storage is unavailable.");
-  const params = {timestamp: String(now), public_id:mediaId(uid,ticket,name), type:"authenticated", expires_at:String(now+60)};
-  const signature=await signatureForParams(params,env.CLOUDINARY_API_SECRET);
-  return "https://api.cloudinary.com/v1_1/"+CLOUDINARY_CLOUD_NAME+"/raw/download?"+new URLSearchParams({...params,signature,api_key:env.CLOUDINARY_API_KEY});
-}
-
 async function authenticateAttachment(request) {
   const token=(request.headers.get("authorization")||"").match(/^Bearer\s+(.+)$/i)?.[1];
   if(!token)return null;
@@ -323,15 +200,7 @@ async function downloadAttachment(request,env,url) {
   try {
     if(!env.MEDIA)return json({error:"Private storage is not configured."},503);
     const key=r2AttachmentKey(reference.uid,reference.attachment.ticketId,reference.attachment.name);
-    let media=await env.MEDIA.get(key);
-    if(!media){
-      const old=await fetch(await signedDownload(env,reference.uid,reference.attachment.ticketId,reference.attachment.name),{cache:"no-store"});
-      if(!old.ok||!old.body)return json({error:"Private media storage could not retrieve this file."},502);
-      const bytes=await readBounded(old,MAX_ATTACHMENT_BYTES);
-      if(bytes.size!==reference.attachment.size)return json({error:"Attachment size mismatch."},502);
-      await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:"application/octet-stream"},customMetadata:{owner:reference.uid,category:"attachment",legacy:"true"}});
-      media=await env.MEDIA.get(key);
-    }
+    const media=await env.MEDIA.get(key);
     if(!media?.body||media.size!==reference.attachment.size)return json({error:"Private media storage could not retrieve this file."},502);
     // Never serve untrusted uploads as active HTML on the application origin.
     // The client may safely opt into a limited set of blob previews.
@@ -354,29 +223,10 @@ async function deleteNoteAttachment(request,env,url) {
     return json({error:"Private note attachment unavailable."},404);
   try{
     const key=r2AttachmentKey(actor.uid,reference.attachment.ticketId,reference.attachment.name);
-    const object=await env.MEDIA.head(key);
-    if(!object||object.customMetadata?.legacy==="true")await deleteCloudinaryAssets(env,[{resource_type:"raw",type:"authenticated",public_id:mediaId(actor.uid,reference.attachment.ticketId,reference.attachment.name)}]);
     await env.MEDIA.delete(key);
     return json({ok:true});
   }catch{return json({error:"The private file could not be removed."},502);}
 }
-async function listPrivateChatAssets(env,uid) {
-  const assets=[],prefix="chater/chat-media/"+uid+"/";
-  let cursor;
-  do{
-    const query=new URLSearchParams({prefix,max_results:"500"});
-    if(cursor)query.set("next_cursor",cursor);
-    const result=await cloudinaryRequest(env,"/resources/raw/authenticated?"+query);
-    for(const asset of result.resources||[]){
-      if(typeof asset.public_id!=="string"||!asset.public_id.startsWith(prefix))throw new Error("Unexpected private asset outside this account.");
-      assets.push({public_id:asset.public_id,resource_type:"raw",type:"authenticated"});
-    }
-    cursor=result.next_cursor;
-    if(assets.length>10000)throw new Error("Too many private attachments for one deletion request.");
-  }while(cursor);
-  return assets;
-}
-
 async function handleMediaDeletion(request, env) {
   const authorization = request.headers.get("authorization") || "";
   const match = authorization.match(/^Bearer\s+(.+)$/i);
@@ -393,34 +243,21 @@ async function handleMediaDeletion(request, env) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json({ error: "Invalid account identifier." }, 400);
 
   try {
-    const folders = ["chater/profiles/" + uid, "chater/moments/" + uid];
-    const allAssets = [];
-    for (const folder of folders) {
-      try {
-        allAssets.push(...await listFolderAssets(env, folder));
-      } catch (error) {
-        if (error && error.status === 404) {
-          allAssets.push(...await listLegacyPrefixAssets(env, folder));
-        } else {
-          throw error;
-        }
-      }
-    }
-    // Wallpaper uploads use the verified account UID as their public-ID prefix,
-    // covering the general theme and every nested personal-chat wallpaper folder.
-    allAssets.push(...await listLegacyPrefixAssets(env, "chater/wallpapers/" + uid));
-    allAssets.push(...await listPrivateChatAssets(env, uid));
-    const unique = new Map();
-    for (const asset of allAssets) {
-      unique.set(asset.resource_type + "/" + asset.type + "/" + asset.public_id, asset);
-    }
-    let deleted = await deleteCloudinaryAssets(env, [...unique.values()]);
     if(!env.MEDIA)throw Error("R2 storage unavailable.");
-    let cursor;do{const page=await env.MEDIA.list({prefix:"users/"+uid+"/",cursor,limit:1000});if(page.objects.length){await env.MEDIA.delete(page.objects.map(o=>o.key));deleted+=page.objects.length;}cursor=page.truncated?page.cursor:undefined;}while(cursor);
+    const prefix="users/"+uid+"/";
+    let deleted=0,cursor;
+    do{
+      const page=await env.MEDIA.list({prefix,cursor,limit:1000});
+      const keys=page.objects.map(object=>object.key);
+      if(keys.some(key=>typeof key!=="string"||!key.startsWith(prefix)))throw Error("Unexpected media outside this account. Cleanup stopped.");
+      if(keys.length){await env.MEDIA.delete(keys);deleted+=keys.length;}
+      cursor=page.truncated?page.cursor:undefined;
+      if(page.truncated&&!cursor)throw Error("R2 did not return a continuation cursor.");
+    }while(cursor);
     return json({ success: true, deleted });
   } catch (error) {
     return json({
-      error: error instanceof Error ? error.message : "Cloudinary media cleanup failed.",
+      error: error instanceof Error ? error.message : "R2 media cleanup failed.",
       accountDeletionSafeToRetry: true,
     }, 502);
   }
@@ -445,4 +282,4 @@ export default {
   },
 };
 
-export { signedDownload, signatureForParams, validAttachment, readBounded };
+export { validAttachment, readBounded };

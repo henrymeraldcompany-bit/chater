@@ -132,6 +132,7 @@ export function migratedChaterMedia(value:unknown):string {
  if(isChaterMediaUrl(value))return value
  try{
   const url=new URL(value)
+  if(url.origin==='https://chater-r2-test.henrymeraldcompany.workers.dev'&&url.pathname.startsWith('/media/users/'))return CHATER_MEDIA_BASE_URL+url.pathname
   if(url.origin!=='https://res.cloudinary.com'||!url.pathname.startsWith('/amzak6nf/'))return value
   const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
   const base=parts.indexOf('chater')
@@ -144,13 +145,11 @@ export function migratedChaterMedia(value:unknown):string {
   return CHATER_MEDIA_BASE_URL+'/media/'+['users',uid,kind,...tail].map(encodeURIComponent).join('/')
  }catch{return value}
 }
-// During the verified-copy stage, preserve old URLs rather than pointing
-// anyone at a destination that has not yet been confirmed. This switch is
-// removed after the migration inventory has been independently verified.
-export const LEGACY_COPY_VERIFIED=false
-export function resolveChaterMedia(value:unknown):string{
- return LEGACY_COPY_VERIFIED?migratedChaterMedia(value):typeof value==='string'?value:''
-}
+// Every legacy Chater object and the four original preview bucket objects
+// have been copied to the production R2 bucket and verified byte-for-byte.
+// Only translate saved historic identifiers; no request is made to the old provider.
+export const LEGACY_COPY_VERIFIED=true
+export function resolveChaterMedia(value:unknown):string{return migratedChaterMedia(value)}
 export function isStoredWallpaper(value:unknown):value is string {
  return typeof value==='string'&&(value===''||isChaterMediaUrl(value)||migratedChaterMedia(value)!==value)
 }

@@ -215,3 +215,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Stage 2: verify transfer of each known legacy object before converting old
   URLs and retiring the legacy credential bindings. Original files are held
   intact while copied; no paid subscription or new bucket created.
+
+## Release 28 — Verified storage cutover to Cloudflare R2
+
+- All 19 former Chater objects (8 private files, 10 images, 1 video; 13,415,439
+  bytes) were copied to the existing R2 bucket and independently read back with
+  matching SHA-256 and size. No new legacy object appeared on rechecking.
+  Additionally copied and byte-compared four original preview-R2 objects
+  (5,933,394 bytes) from the earlier test bucket, including profile, group
+  avatar and personal group theme files. No source object was overwritten or
+  lost. Temporary server-side migration schedule removed after verification.
+- All normal runtime media uploads, downloads and account cleanup use R2.
+  The compatibility adapter translates previously stored provider and test
+  bucket URLs to their verified R2 equivalents; it never fetches those old
+  provider URLs. Verified-account hydration writes the new canonical profile
+  and appearance references without changing unrelated accounts or chat
+  history. The provider's old API code and secret bindings are removed from
+  the live Worker. Old originals remain an independent rollback backup pending
+  explicit owner decision on permanent removal (no new writes to that provider).
+- Real live general wallpaper upload on the authorized tester account succeeded
+  through the R2 gateway, returned an actual R2 URL, synced the Firestore
+  appearance, then restored the prior default theme and removed the exact
+  generated test object. Local Chromium tested online fresh navigation and
+  offline precached app shell; actual handset online/presence QA remains.

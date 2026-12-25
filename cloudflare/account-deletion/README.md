@@ -13,9 +13,12 @@ No unauthenticated delivery route serves these attachment keys.
 - POST /delete-media requires verified recent authentication and deletes
   only that account's media; failure stops account deletion.
 
-During the migration, legacy private attachments are copied to R2 on authorized
-read if missing; source credentials are preserved server-only for the temporary
-copy/cleanup phase, and are never client configuration. Remove the old bindings
-only after every retained object has been independently verified in R2, and
-do not delete originals until the migration is confirmed. No new billing or
-bucket was enabled. Access-controlled storage is not end-to-end encryption.
+The migration verified all 19 legacy assets by SHA-256, then copied and
+verified the four old preview bucket objects. All live uploads, downloads,
+notes and account cleanup now use R2 exclusively. The historical saved URL
+adapter only converts identifiers to their matching R2 object; it does not
+contact the previous provider. The former provider credentials are no longer
+required. Original legacy copies are independent of Chater after cutover and
+are held as a rollback backup until their removal is confirmed by the owner.
+No new billing or bucket was enabled. Access-controlled storage is not
+end-to-end encryption.

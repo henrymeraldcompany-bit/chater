@@ -103,3 +103,8 @@ it('preserves existing media during migration and maps its canonical verified de
  expect(isStoredWallpaper(prior)).toBe(true)
  expect(isStoredWallpaper('https://evil.example/a.png')).toBe(false)
 })
+
+it('converts the previous R2 preview bucket URL to the verified production copy',async()=>{
+ const {resolveChaterMedia}=await import('./media')
+ expect(resolveChaterMedia('https://chater-r2-test.henrymeraldcompany.workers.dev/media/users/test_member/profile/preview.jpg')).toBe(CHATER_MEDIA_BASE_URL+'/media/users/test_member/profile/preview.jpg')
+})

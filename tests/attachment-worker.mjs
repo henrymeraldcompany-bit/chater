@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import Worker,{signedDownload,validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
+import Worker,{validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
 const objects=new Map();
-const env={CLOUDINARY_API_KEY:'test-key',CLOUDINARY_API_SECRET:'test-secret',MEDIA:{
+const env={MEDIA:{
  async put(key,body,options){if(objects.has(key)&&options?.onlyIf)return null;const blob=body instanceof Blob?body:await new Response(body).blob();const object={size:blob.size,blob,customMetadata:options?.customMetadata};objects.set(key,object);return object;},
  async head(key){return objects.get(key)||null;},
  async get(key){const object=objects.get(key);return object?{...object,body:object.blob.stream()}:null;},
@@ -9,7 +9,6 @@ const env={CLOUDINARY_API_KEY:'test-key',CLOUDINARY_API_SECRET:'test-secret',MED
  async list({prefix}){return {objects:[...objects.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key})),truncated:false}}
 }};
 
-assert.equal(new URL(await signedDownload(env,'uid','id','qa.txt',123456)).searchParams.get('signature'),'d0d69ce0f8247929a01cb5dc1383528d3c9e7461');
 assert.equal(validAttachment({ticketId:'id',name:'test.txt',mime:'text/plain',size:4}),true);
 assert.ok(!validAttachment({ticketId:'../other',name:'bad',mime:'text/html',size:1}));
 await assert.rejects(()=>readBounded(new Request('https://example.test/',{method:'POST',body:'large'}),2));
@@ -26,7 +25,7 @@ async function testToken(uid) {
 }
 const alice=await testToken('alice'), stranger=await testToken('stranger'), bob=await testToken('bob');
 const str=stringValue=>({stringValue}),int=value=>({integerValue:String(value)});
-let downloads=0,deleted=0,groupMember=true,groupDeleted=false,groupAdminOnly=false;
+let groupMember=true,groupDeleted=false,groupAdminOnly=false;
 const ticketFields={scope:str('notes'),targetUid:str('alice'),name:str('test.txt'),mime:str('text/plain'),size:int(4),createdAt:{timestampValue:new Date().toISOString()}};
 const attachmentFields={ticketId:str('test-ticket'),name:str('test.txt'),mime:str('text/plain'),size:int(4)};
 globalThis.fetch=async(input,init={})=>{
@@ -44,18 +43,6 @@ globalThis.fetch=async(input,init={})=>{
   if(url.endsWith('/users/alice/notes/test-ticket'))return objects.has('users/alice/attachments/test-ticket.txt')?Response.json({fields:{text:str('note'),attachment:{mapValue:{fields:attachmentFields}}}}):new Response('',{status:404});
   return new Response('',{status:404});
  }
- if(url.includes('/raw/upload')){
-  assert.equal(init.body.get('api_key'),'test-key');
-  assert.match(init.body.get('signature'),/^[a-f0-9]{40}$/);
-  assert.equal(init.body.get('type'),'authenticated');
-  assert.match(init.body.get('public_id'),/^chater\/chat-media\/alice\/(test-ticket|group-ticket)\.txt$/);
-  assert.equal(init.body.get('file').size,4);
-  throw Error('New attachments must never upload to the old provider');return Response.json({type:'authenticated',resource_type:'raw',public_id:init.body.get('public_id'),bytes:4});
- }
- if(url.includes('/raw/download')){
-  assert.equal(new URL(url).searchParams.get('type'),'authenticated');downloads++;return new Response('test');
- }
- if(url.includes('/resources/raw/authenticated')&&init.method==='DELETE'){deleted++;return Response.json({deleted:{'chater/chat-media/alice/test-ticket.txt':'deleted'}});}
  throw Error('Unexpected request '+url);
 };
 const request=(path,token,method='GET',body)=>new Request('https://app.example'+path,{method,headers:token?{authorization:'Bearer '+token}:{},...(body?{body}:{})});
@@ -64,11 +51,11 @@ assert.equal((await Worker.fetch(request('/attachment-upload?ticket=test-ticket'
 const upload=await Worker.fetch(request('/attachment-upload?ticket=test-ticket',alice,'POST','test'),env);
 assert.equal(upload.status,200);assert.deepEqual(await upload.json(),{ok:true,attachment:{ticketId:'test-ticket',name:'test.txt',mime:'text/plain',size:4}});
 const blocked=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',stranger),env);
-assert.equal(blocked.status,404);assert.equal(downloads,0);
+assert.equal(blocked.status,404);
 const file=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',alice),env);
-assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'application/octet-stream');assert.equal(await file.text(),'test');assert.equal(downloads,0);
+assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'application/octet-stream');assert.equal(await file.text(),'test');
 assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',stranger,'POST'),env)).status,404);
-assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',alice,'POST'),env)).status,200);assert.equal(deleted,0);assert.ok(!objects.has('users/alice/attachments/test-ticket.txt'));
+assert.equal((await Worker.fetch(request('/attachment-delete-note?scope=notes&id=test-ticket',alice,'POST'),env)).status,200);assert.ok(!objects.has('users/alice/attachments/test-ticket.txt'));
 groupAdminOnly=true;
 assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
 groupAdminOnly=false;
@@ -81,4 +68,11 @@ assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=te
 assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
 groupMember=true;groupDeleted=true;
 assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env)).status,404);
+await env.MEDIA.put('users/alice/profile/photo.png',new Blob(['photo']),{});
+await env.MEDIA.put('users/bob/profile/photo.png',new Blob(['other']),{});
+assert.equal((await Worker.fetch(request('/delete-media',null,'POST'),env)).status,401);
+const cleaned=await Worker.fetch(request('/delete-media',alice,'POST'),env);
+assert.equal(cleaned.status,200);
+assert.ok([...objects.keys()].every(key=>!key.startsWith('users/alice/')));
+assert.ok(objects.has('users/bob/profile/photo.png'));
 console.log('Attachment worker tests passed: R2 upload, verified token, bounded body, authenticated upload, owner-only proxy and cleanup.');
