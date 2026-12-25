@@ -841,6 +841,28 @@ describe('Chater application shell', () => {
     )
   })
 
+  it('applies a selected wallpaper immediately while the Cloudinary upload is pending and retries a failure',async()=>{
+    const user={uid:'wallpaper-fast',emailVerified:true,displayName:'Wallpaper Fast',photoURL:null}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    let resolveUpload:(v:unknown)=>void=()=>undefined
+    const upload=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{resolveUpload=resolve})).mockResolvedValueOnce({ok:true,json:async()=>({secure_url:'https://res.cloudinary.com/amzak6nf/image/upload/v1/chater/wallpapers/wallpaper-fast/general/ok.png'})})
+    vi.stubGlobal('fetch',upload)
+    openApp()
+    fireEvent.click(screen.getAllByRole('button',{name:'Settings'})[0])
+    const file=new File(['small photo'],'small.png',{type:'image/png'})
+    fireEvent.change(screen.getByLabelText('Choose general wallpaper image'),{target:{files:[file]}})
+    await waitFor(()=>expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('data:image/png;base64,'))
+    const form=upload.mock.calls[0]![1].body as FormData
+    expect(form.get('public_id')).toMatch(/^chater\/wallpapers\/wallpaper-fast\/general\//)
+    expect(form.has('use_asset_folder_as_public_id_prefix')).toBe(false)
+    await act(async()=>resolveUpload({ok:false,json:async()=>({error:{message:'Synthetic offline failure'}})}))
+    expect(await screen.findByRole('button',{name:'Retry sync'})).toBeInTheDocument()
+    expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('data:image/png;base64,')
+    fireEvent.click(screen.getByRole('button',{name:'Retry sync'}))
+    await waitFor(()=>expect(document.querySelector('.chat-wallpaper-preview')?.getAttribute('style')).toContain('res.cloudinary.com'))
+    expect(localStorage.getItem('chater:pending-wallpaper:wallpaper-fast:general')).toBeNull()
+  })
+
   it('offers chat wallpaper presets and updates the preview', () => {
     openApp()
     fireEvent.click(screen.getAllByRole('button', { name: 'Settings' })[0])

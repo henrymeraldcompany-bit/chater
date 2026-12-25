@@ -1,4 +1,5 @@
 import ChaterCallHistory from './components/ChaterCallHistory'
+import {prepareWallpaper,wallpaperForm,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
 import CallNotificationSettings from './components/CallNotificationSettings'
 import {reconcileCallPush,deactivateCallPush,notifyIncomingCall} from './lib/callPush'
 import ChaterCalls from './components/ChaterCalls'
@@ -406,6 +407,12 @@ export default function App() {
   const [preferencesReady, setPreferencesReady] = useState(true)
   const [appearanceNotice, setAppearanceNotice] = useState('')
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
+  const [generalPendingWallpaper,setGeneralPendingWallpaper]=useState<PendingWallpaper|null>(null)
+  const generalPendingRef=useRef(generalPendingWallpaper);generalPendingRef.current=generalPendingWallpaper
+  const wallpaperOp=useRef(0)
+  const wallpaperAbort=useRef<AbortController|null>(null)
+  const [appearanceRetry,setAppearanceRetry]=useState(0)
+  const visibleWallpaperImage=generalPendingWallpaper?.dataUrl||wallpaperImageUrl
   const wallpaperInputRef = useRef<HTMLInputElement | null>(null)
   const appearanceSaveVersion = useRef(0)
   const appearanceBaseline=useRef<{uid:string;signature:string}|null>(null)
@@ -499,11 +506,16 @@ export default function App() {
       preferences: { theme, wallpaper, wallpaperImageUrl, bubbleStyle },
       updatedAt: serverTimestamp()
     }, { merge: true }).then(() => {
-      if (appearanceSaveVersion.current === saveVersion) setAppearanceNotice('Appearance saved to your account.')
+      if (appearanceSaveVersion.current === saveVersion) {
+        setAppearanceNotice('Appearance saved to your account.')
+        if(generalPendingRef.current?.remoteUrl&&generalPendingRef.current.remoteUrl===wallpaperImageUrl){
+          storePendingWallpaper(authUser.uid,'general',null);setGeneralPendingWallpaper(null);generalPendingRef.current=null
+        }
+      }
     }).catch(() => {
       if (appearanceSaveVersion.current === saveVersion) setAppearanceNotice('These appearance changes are active here, but could not sync to your account. Check Firestore rules and connection.')
     })
-  }, [authUser?.uid, preferencesReady, theme, wallpaper, wallpaperImageUrl, bubbleStyle])
+  }, [authUser?.uid, preferencesReady, theme, wallpaper, wallpaperImageUrl, bubbleStyle,appearanceRetry])
   // The SDK's initial auth callback is the source of truth, not a self-managed
   // local token or guessed account. A verified session opens immediately; profile
   // synchronization is independent and never keeps Chats behind a network wait.
@@ -519,7 +531,7 @@ export default function App() {
     setProfileSyncPending(!!firestoreDb)
     const savedAccent=readSavedAccent(uid)
     setAccent(savedAccent);setCustomHex(savedAccent)
-    setProfilePhotoUrl(user.photoURL||'');setProfileDetails(emptyProfileDetails)
+    setProfilePhotoUrl(user.photoURL||'');setProfileDetails(emptyProfileDetails);const pending=readPendingWallpaper(uid,'general');generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
     let localUsername=''
     try{localUsername=window.localStorage.getItem(`chater:profile:username:${uid}`)||''}catch{/* optional cache */}
     setProfileUsername(localUsername)
@@ -532,7 +544,12 @@ export default function App() {
     void getDoc(doc(db,'users',uid)).then(snapshot=>{
       if(!current())return
       const stored=(snapshot.data()||{}) as Record<string,unknown>
-      if(appearanceSaveVersion.current===appearanceVersion)applyAppearancePreferences(uid,stored)
+      if(appearanceSaveVersion.current===appearanceVersion){
+        applyAppearancePreferences(uid,stored)
+        const prefs=stored.preferences as Record<string,unknown>|undefined
+        const pending=generalPendingRef.current
+        if(pending?.remoteUrl&&prefs?.wallpaperImageUrl===pending.remoteUrl){storePendingWallpaper(uid,'general',null);generalPendingRef.current=null;setGeneralPendingWallpaper(null)}
+      }
       if(profileEditVersion.current===profileVersion){
         const resolved=typeof stored.username==='string'?stored.username:localUsername
         const name=typeof stored.displayName==='string'?stored.displayName:(user.displayName||'')
@@ -564,7 +581,7 @@ export default function App() {
         setAuthReady(true);setProfileSyncPending(false);setPreferencesReady(true);setAuthUser(null)
         setScheduledCalls([]);setSavedMessagesOpen(false)
         setTheme(readSavedTheme());setWallpaper(readSavedWallpaper());setWallpaperImageUrl(readSavedWallpaperImage());setBubbleStyle(readSavedBubbleStyle())
-        setAppearanceNotice('');setConversationTarget(null);setPublicProfile(null);setBlockedUserIds([])
+        wallpaperOp.current++;wallpaperAbort.current?.abort();setGeneralPendingWallpaper(null);setWallpaperUploadBusy(false);setAppearanceNotice('');setConversationTarget(null);setPublicProfile(null);setBlockedUserIds([])
         const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent)
         setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setSavedContacts([]);setContactMatches([]);setContactSyncExpanded(false)
         return
@@ -709,57 +726,66 @@ export default function App() {
     try { window.localStorage.setItem('chater:scheduled-chater-calls:'+authUser.uid, JSON.stringify(next)) } catch { /* The change remains in the current session. */ }
   }
 
-  const uploadWallpaperImage = async (file: File, folder: string): Promise<string> => {
-    if (!authUser) throw new Error('Sign in to save a wallpaper to your Chater account.')
-    if (!file.type.startsWith('image/')) throw new Error('Choose an image file for your wallpaper.')
-    if (file.size > 8 * 1024 * 1024) throw new Error('Choose an image that is 8 MB or smaller.')
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET)
-    formData.append('folder', folder)
-    // Keep public IDs rooted under the account folder so the secure account-deletion
-    // Worker can remove wallpaper images alongside profiles and Moments.
-    formData.append('use_asset_folder_as_public_id_prefix', 'true')
-    const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 60000)
-    try {
-      const response = await fetch(
-        `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
-        { method: 'POST', body: formData, signal: controller.signal }
-      )
-      const result = await response.json().catch(() => ({})) as { secure_url?: string; error?: { message?: string } }
-      if (!response.ok || !result.secure_url) {
-        throw new Error(result.error?.message || 'Cloudinary could not upload this wallpaper. Please try again.')
-      }
+  const uploadWallpaperImage = async (file:File,folder:string,signal?:AbortSignal):Promise<string>=>{
+    if(!file.type.startsWith('image/'))throw Error('Choose an image file for your wallpaper.')
+    const controller=new AbortController()
+    const onAbort=()=>controller.abort()
+    if(signal?.aborted)throw Error('Wallpaper upload was cancelled.')
+    signal?.addEventListener('abort',onAbort,{once:true})
+    const timeout=window.setTimeout(()=>controller.abort(),45000)
+    try{
+      const response=await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,{method:'POST',body:wallpaperForm(file,CLOUDINARY_UPLOAD_PRESET,folder),signal:controller.signal})
+      const result=await response.json().catch(()=>({})) as {secure_url?:string;error?:{message?:string}}
+      if(!response.ok||!result.secure_url||!result.secure_url.startsWith(`https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/`))throw Error(result.error?.message||'Cloudinary could not sync this wallpaper.')
       return result.secure_url
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error('The wallpaper upload timed out. Check your connection and try again.')
-      }
-      throw error
-    } finally {
-      window.clearTimeout(timeout)
-    }
+    }catch(error){if(error instanceof Error&&error.name==='AbortError')throw Error('Wallpaper sync timed out. Your local preview is still available; retry when connected.');throw error}
+    finally{window.clearTimeout(timeout);signal?.removeEventListener('abort',onAbort)}
   }
-
-  const handleGeneralWallpaperUpload = async (file: File) => {
-    if (!authUser) return
+  const updateGeneralPending=(uid:string,pending:PendingWallpaper|null)=>{
+    generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
+    return storePendingWallpaper(uid,'general',pending)
+  }
+  const syncGeneralWallpaper=async(pending:PendingWallpaper,file:File|undefined,uid:string,version:number)=>{
+    setAppearanceNotice('Wallpaper applied on this device. Syncing to your account…')
+    let result=pending.remoteUrl
+    if(!result){
+      const controller=new AbortController();wallpaperAbort.current=controller
+      result=await uploadWallpaperImage(file||fileFromWallpaperData(pending.dataUrl),`chater/wallpapers/${uid}/general`,controller.signal)
+    }
+    if(version!==wallpaperOp.current||observedUser.current?.uid!==uid)return
+    updateGeneralPending(uid,{...pending,remoteUrl:result})
+    // If retrying only the Firestore save, force a new write without uploading another file.
+    appearanceBaseline.current=null;setWallpaperImageUrl(result);setAppearanceRetry(n=>n+1)
+  }
+  const handleGeneralWallpaperUpload=async(file:File)=>{
+    if(!authUser)return
+    const uid=authUser.uid,version=++wallpaperOp.current
+    wallpaperAbort.current?.abort();setWallpaperUploadBusy(true);setAppearanceNotice('Preparing a smaller wallpaper…')
+    try{
+      const prepared=await prepareWallpaper(file)
+      if(version!==wallpaperOp.current||observedUser.current?.uid!==uid)return
+      const pending={dataUrl:prepared.dataUrl}
+      updateGeneralPending(uid,pending)
+      await syncGeneralWallpaper(pending,prepared.file,uid,version)
+    }catch(error){if(version===wallpaperOp.current)setAppearanceNotice(generalPendingRef.current?'Wallpaper is active here, but cloud sync failed. Tap Retry sync. '+(error instanceof Error?error.message:''):error instanceof Error?error.message:'Wallpaper upload failed.')}
+    finally{if(version===wallpaperOp.current)setWallpaperUploadBusy(false)}
+  }
+  const retryGeneralWallpaper=async()=>{
+    if(!authUser||!generalPendingRef.current)return
+    const uid=authUser.uid,version=++wallpaperOp.current
     setWallpaperUploadBusy(true)
-    setAppearanceNotice('Uploading your general chat wallpaper…')
-    try {
-      const url = await uploadWallpaperImage(file, `chater/wallpapers/${authUser.uid}/general`)
-      setWallpaperImageUrl(url)
-      setAppearanceNotice('General chat wallpaper uploaded. Saving to your account…')
-    } catch (error) {
-      setAppearanceNotice(error instanceof Error ? error.message : 'Wallpaper upload failed. Please try again.')
-    } finally {
-      setWallpaperUploadBusy(false)
-    }
+    try{await syncGeneralWallpaper(generalPendingRef.current,undefined,uid,version)}
+    catch(error){if(version===wallpaperOp.current)setAppearanceNotice('Wallpaper is active on this device. Retry sync when connected. '+(error instanceof Error?error.message:''))}
+    finally{if(version===wallpaperOp.current)setWallpaperUploadBusy(false)}
   }
-
-  const handlePersonalChatWallpaperUpload = async (file: File, conversationId: string): Promise<string> => {
-    if (!authUser) throw new Error('Sign in to add a personal chat wallpaper.')
-    return uploadWallpaperImage(file, `chater/wallpapers/${authUser.uid}/chats/${conversationId}`)
+  const clearGeneralWallpaper=()=>{
+    wallpaperOp.current++;wallpaperAbort.current?.abort();setWallpaperUploadBusy(false)
+    if(authUser)updateGeneralPending(authUser.uid,null)
+    setWallpaperImageUrl('');setAppearanceNotice('')
+  }
+  const handlePersonalChatWallpaperUpload=async(file:File,conversationId:string):Promise<string>=>{
+    if(!authUser)throw Error('Sign in to add a personal chat wallpaper.')
+    return uploadWallpaperImage(file,`chater/wallpapers/${authUser.uid}/chats/${conversationId}`)
   }
 
   const uploadPhotoForUser = async (user: User, file: File) => {
@@ -1367,7 +1393,7 @@ export default function App() {
       throw new Error('Your profile records were removed, but Firebase could not finish deleting the sign-in account. Sign in again and contact support to complete deletion.')
     }
     try {
-      clearInboxProfileCache(authUser.uid)
+      clearInboxProfileCache(authUser.uid);clearAccountPendingWallpapers(authUser.uid)
       window.localStorage.removeItem(`chater:profile:username:${authUser.uid}`)
       window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${authUser.uid}`)
     } catch { /* Account deletion remains complete even if local cleanup is unavailable. */ }
@@ -1578,7 +1604,7 @@ export default function App() {
 
     {activeTab==='Calls'&&<button className="compose-button compose-call" aria-label="Make a call" onClick={()=>setDialog('call')}><Phone size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
     <nav className="bottom-nav" aria-label="Main navigation">{tabs.map(({label,icon:Icon})=><button key={label} aria-current={activeTab===label ? 'page' : undefined} className={activeTab===label?'nav-item active':'nav-item'} onClick={()=>openTab(label)}><Icon size={21} strokeWidth={activeTab===label?2.3:1.8}/><span>{label}</span></button>)}</nav>
-    {dialog && dialog !== 'moment' && <div className="dialog-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setDialog(null)}}><section className={dialog==='search'?'dialog-card people-search-screen full-screen-dialog':dialog==='new-chat'?'dialog-card new-chat-screen full-screen-dialog':'dialog-card'} role="dialog" aria-modal="true" aria-labelledby="dialog-title">{dialog==='new-chat'||dialog==='search'?<><h2 id="dialog-title" className="a11y-heading">{dialog==='new-chat'?'Start a conversation':'Find people'}</h2><div className="people-search-toolbar"><button className="icon-button people-search-back" type="button" aria-label="Back" onClick={()=>setDialog(null)}><ArrowLeft size={21}/></button><label className="search-box dialog-search people-search-input"><input autoFocus aria-label="Search names or username" value={username} onChange={e=>{setUsername(e.target.value.replace(/^@/,''));setSearchNotice('');setShowAllPeopleResults(false)}} placeholder="Search"/>{username&&<button className="people-search-clear" aria-label="Clear search" type="button" onClick={()=>{setUsername('');setSearchNotice('');setShowAllPeopleResults(false)}}><X size={17}/></button>}<button className="people-search-icon" type="button" aria-label="Search people" disabled={!username.trim()||usernameSearchBusy} onClick={()=>{setShowAllPeopleResults(true);void handleUsernameSearch(username)}}><Search size={20}/></button></label><button className="icon-button people-qr-scan" type="button" aria-label="Scan Chater QR code" title="Scan Chater QR code" onClick={()=>{setQrScannerStatus('Starting camera…');setQrManualUsername('');setQrScannerOpen(true)}}><QrCode size={20}/></button></div>{authUser&&<button className="contact-sync-trigger" type="button" aria-expanded={contactSyncExpanded} onClick={()=>{setContactSyncExpanded(open=>!open);setContactSyncNotice('')}}><Users size={17}/>{contactSyncExpanded?'Hide contact sync':'Sync contacts'}</button>}{contactSyncExpanded&&<section className="contact-sync-panel" aria-label="Contact synchronization"><div className="contact-sync-intro"><strong>Find people from your contacts</strong><p>The names you select are sent to Chater only as exact-match search terms against public profile names. Phone numbers, email addresses and contact photos are not requested or stored.</p><p>Names are not unique, so results are only possible matches. Open a profile and confirm it is the right person before adding them.</p></div><button className="primary-button contact-sync-action" type="button" disabled={contactSyncBusy} onClick={()=>void handleContactSync()}>{contactSyncBusy?'Checking selected names…':'Choose contacts'}</button>{contactSyncNotice&&<p className="contact-sync-notice" role="status">{contactSyncNotice}</p>}{savedContactsBusy&&<p className="search-progress" role="status">Loading your Chater contacts…</p>}{savedContacts.length>0&&<div className="contact-sync-list"><strong>Your Chater contacts</strong><div className="username-search-results">{savedContacts.map(contact=><button type="button" className="username-search-result" key={contact.uid} onClick={()=>void openPublicProfile(contact)} aria-label={`View ${contact.displayName} profile`}><ProfileAvatar photoURL={contact.photoURL} displayName={contact.displayName} className="username-search-avatar"/><div><strong>{contact.displayName}</strong><span>@{contact.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div></div>}{contactMatches.length>0&&<div className="contact-sync-list"><strong>Possible matches</strong>{contactMatches.map(group=><div className="contact-match-group" key={normalizeContactDisplayName(group.contactName)}><span>{group.contactName}</span>{group.matches.length>0?<div className="username-search-results">{group.matches.map(match=><button type="button" className="username-search-result" key={match.uid} onClick={()=>void openPublicProfile(match)} aria-label={`Review possible match ${match.displayName}`}><ProfileAvatar photoURL={match.photoURL} displayName={match.displayName} className="username-search-avatar"/><div><strong>{match.displayName}</strong><span>@{match.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div>:<p>No exact public display-name match. Search by username instead.</p>}</div>)}</div>}</section>}</>:<div className="dialog-head"><div><p className="eyebrow">CHATER</p><h2 id="dialog-title">{dialog==='register'?'Create your account':dialog==='login'?'Sign in':dialog==='recover'?'Reset your password':dialog==='call'?'Make a call':dialog==='schedule'?'Schedule a call':dialog==='notifications'?'Notifications':'Settings'}</h2></div><button className="icon-button" aria-label="Close" onClick={()=>setDialog(null)}><X size={20}/></button></div>}{dialog==='call'?<CallComposer uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>{setDialog(null);setCallRequest({target,kind,requestId:Date.now()})}}/>:dialog==='schedule'?<ScheduleComposer uid={authUser?.uid} blocked={blockedUserIds} onSave={handleScheduleCall}/>:dialog==='notifications'?<CallNotificationSettings user={authUser}/>:dialog==='settings'?<>{!securityPanel&&<><section className="theme-settings" aria-labelledby="theme-title"><div className="accent-settings-heading"><h3 id="theme-title">Appearance</h3><span>{theme === 'system' ? 'Follows device' : theme === 'light' ? 'Light mode' : 'Dark mode'}</span></div><label className="theme-select-label" htmlFor="theme-preference">General theme</label><select id="theme-preference" className="theme-select" value={theme} onChange={e=>setTheme(e.target.value as ThemePreference)}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select><p className="accent-help">Your general theme is saved to this Chater account and follows the account when you sign in on another phone.</p>{appearanceNotice&&<p className="appearance-notice" role="status">{appearanceNotice}</p>}</section><section className="wallpaper-settings" aria-labelledby="wallpaper-title"><div className="accent-settings-heading"><h3 id="wallpaper-title">General chat theme</h3><span>{wallpaperImageUrl ? 'Photo wallpaper' : wallpapers.find(item => item.id === wallpaper)?.name}</span></div><p className="accent-help">Choose a wallpaper for all your personal conversations. A wallpaper set inside an individual chat takes priority for that chat.</p><div className="wallpaper-options" role="group" aria-label="Choose a general chat wallpaper">{wallpapers.map(item=><button key={item.id} type="button" className={!wallpaperImageUrl && wallpaper === item.id ? 'wallpaper-option selected' : 'wallpaper-option'} data-wallpaper={item.id} aria-label={item.name} aria-pressed={!wallpaperImageUrl && wallpaper === item.id} onClick={()=>{setWallpaper(item.id);setWallpaperImageUrl('')}}><span className="wallpaper-swatch"/><small>{item.name}</small></button>)}</div><div className="chat-wallpaper-preview" data-wallpaper={wallpaper} aria-label="General chat theme preview" style={wallpaperImageUrl ? {backgroundImage:`linear-gradient(#0003,#0003), url("${wallpaperImageUrl}")`,backgroundSize:'cover',backgroundPosition:'center'} : undefined}><span className="preview-day">TODAY</span><div className="preview-message received">Your conversations, your style.</div><div className="preview-message sent">Choose a wallpaper you like.</div></div><div className="wallpaper-image-controls"><input ref={wallpaperInputRef} className="wallpaper-hidden-input" type="file" accept="image/*" aria-label="Choose general wallpaper image" disabled={!authUser||wallpaperUploadBusy} onChange={event=>{const file=event.target.files?.[0];if(file)void handleGeneralWallpaperUpload(file);event.currentTarget.value=''}}/><button type="button" className="secondary-button" disabled={!authUser||wallpaperUploadBusy} onClick={()=>wallpaperInputRef.current?.click()}><ImagePlus size={17}/>{wallpaperUploadBusy?'Uploading image…':wallpaperImageUrl?'Change wallpaper image':'Add image as general theme'}</button>{wallpaperImageUrl&&<button type="button" className="text-button" onClick={()=>setWallpaperImageUrl('')}>Remove image</button>}</div><p className="accent-help">Image wallpapers are uploaded to your Cloudinary account and saved to this Chater account. Use JPG, PNG, or WebP images up to 8 MB.</p></section><section className="bubble-settings" aria-labelledby="bubble-title"><div className="accent-settings-heading"><h3 id="bubble-title">Message bubbles</h3><span>{bubbleStyles.find(item => item.id === bubbleStyle)?.name}</span></div><p className="accent-help">This changes the shape of your actual sent and received message bubbles, not only this preview.</p><div className="bubble-style-options" role="group" aria-label="Choose a message bubble style">{bubbleStyles.map(item=><button key={item.id} type="button" className={bubbleStyle === item.id ? 'bubble-style-option selected' : 'bubble-style-option'} aria-label={item.name} aria-pressed={bubbleStyle === item.id} onClick={()=>setBubbleStyle(item.id)}><span className="bubble-style-sample" data-bubble-style={item.id}><i/><b/></span><small>{item.name}</small></button>)}</div><div className="bubble-preview" data-bubble-style={bubbleStyle} aria-label="Message bubble preview"><span className="bubble-preview-incoming">Hey! How's your day?</span><span className="bubble-preview-outgoing">Going well, thanks!</span></div></section><section className="accent-settings" aria-labelledby="accent-title"><div className="accent-settings-heading"><h3 id="accent-title">Accent colour</h3><span>{accentPresets.find(item=>item.value===accent)?.name ?? 'Custom'}</span></div><div className="accent-palette" role="group" aria-label="Choose an accent colour">{accentPresets.map(item=><button key={item.value} type="button" className="accent-swatch" style={{'--swatch':item.value} as React.CSSProperties} aria-label={item.name} aria-pressed={accent===item.value} onClick={()=>{setAccent(item.value);setCustomHex(item.value);setCustomHexNotice('')}}><span/></button>)}</div><p className="accent-help">Choose a colour to personalize buttons, highlights and active navigation.</p><div className="custom-accent"><label htmlFor="custom-accent-hex">Custom HEX colour</label><div className="custom-accent-controls"><input id="custom-accent-hex" type="text" inputMode="text" autoCapitalize="characters" maxLength={9} value={customHex} onChange={e=>{setCustomHex(e.target.value);setCustomHexNotice('')}} placeholder="#RRGGBB or #RRGGBBAA" aria-describedby="custom-accent-help"/><button type="button" className="secondary-button" disabled={!normalizedCustomHex} onClick={()=>{setAccent(normalizedCustomHex.toLowerCase());setCustomHex(normalizedCustomHex.toLowerCase());setCustomHexNotice('Custom accent colour applied.')}}>Apply</button></div><p id="custom-accent-help" className="accent-help">Enter a six- or eight-digit HEX value, with or without #.</p>{customHexNotice&&<p className="custom-accent-notice" role="status">{customHexNotice}</p>}</div></section><section className="theme-settings" aria-labelledby="data-usage-title"><div className="accent-settings-heading"><h3 id="data-usage-title">Data usage</h3><span>{dataSaver?'Data saver on':'Standard'}</span></div><label className="group-check"><input type="checkbox" checked={dataSaver} onChange={e=>changeDataSaver(e.target.checked)}/>Data saver for chat media</label><p className="accent-help">When enabled, photos, video and voice messages wait until you tap to load them. Standard mode automatically previews only nearby files up to 1 MB. Larger files always wait for a tap. This choice stays on this device.</p></section><div className="settings-list"><button onClick={()=>{setDialog(null);openTab('You')}}><UserRound/> Profile <ChevronRight/></button><button onClick={()=>setDialog('notifications')}><Bell/> Notifications <ChevronRight/></button><button onClick={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('')}}><ShieldCheck/> Privacy and security <ChevronRight/></button><button><HelpCircle/> Help <ChevronRight/></button><button onClick={()=>{setAccountPanel('choices');setAccountNotice('');setAccountPassword('')}}><Settings/> Account <ChevronRight/></button></div></>}{securityPanel&&<section className="account-settings-panel security-settings-panel" aria-label="Privacy and security settings">
+    {dialog && dialog !== 'moment' && <div className="dialog-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setDialog(null)}}><section className={dialog==='search'?'dialog-card people-search-screen full-screen-dialog':dialog==='new-chat'?'dialog-card new-chat-screen full-screen-dialog':'dialog-card'} role="dialog" aria-modal="true" aria-labelledby="dialog-title">{dialog==='new-chat'||dialog==='search'?<><h2 id="dialog-title" className="a11y-heading">{dialog==='new-chat'?'Start a conversation':'Find people'}</h2><div className="people-search-toolbar"><button className="icon-button people-search-back" type="button" aria-label="Back" onClick={()=>setDialog(null)}><ArrowLeft size={21}/></button><label className="search-box dialog-search people-search-input"><input autoFocus aria-label="Search names or username" value={username} onChange={e=>{setUsername(e.target.value.replace(/^@/,''));setSearchNotice('');setShowAllPeopleResults(false)}} placeholder="Search"/>{username&&<button className="people-search-clear" aria-label="Clear search" type="button" onClick={()=>{setUsername('');setSearchNotice('');setShowAllPeopleResults(false)}}><X size={17}/></button>}<button className="people-search-icon" type="button" aria-label="Search people" disabled={!username.trim()||usernameSearchBusy} onClick={()=>{setShowAllPeopleResults(true);void handleUsernameSearch(username)}}><Search size={20}/></button></label><button className="icon-button people-qr-scan" type="button" aria-label="Scan Chater QR code" title="Scan Chater QR code" onClick={()=>{setQrScannerStatus('Starting camera…');setQrManualUsername('');setQrScannerOpen(true)}}><QrCode size={20}/></button></div>{authUser&&<button className="contact-sync-trigger" type="button" aria-expanded={contactSyncExpanded} onClick={()=>{setContactSyncExpanded(open=>!open);setContactSyncNotice('')}}><Users size={17}/>{contactSyncExpanded?'Hide contact sync':'Sync contacts'}</button>}{contactSyncExpanded&&<section className="contact-sync-panel" aria-label="Contact synchronization"><div className="contact-sync-intro"><strong>Find people from your contacts</strong><p>The names you select are sent to Chater only as exact-match search terms against public profile names. Phone numbers, email addresses and contact photos are not requested or stored.</p><p>Names are not unique, so results are only possible matches. Open a profile and confirm it is the right person before adding them.</p></div><button className="primary-button contact-sync-action" type="button" disabled={contactSyncBusy} onClick={()=>void handleContactSync()}>{contactSyncBusy?'Checking selected names…':'Choose contacts'}</button>{contactSyncNotice&&<p className="contact-sync-notice" role="status">{contactSyncNotice}</p>}{savedContactsBusy&&<p className="search-progress" role="status">Loading your Chater contacts…</p>}{savedContacts.length>0&&<div className="contact-sync-list"><strong>Your Chater contacts</strong><div className="username-search-results">{savedContacts.map(contact=><button type="button" className="username-search-result" key={contact.uid} onClick={()=>void openPublicProfile(contact)} aria-label={`View ${contact.displayName} profile`}><ProfileAvatar photoURL={contact.photoURL} displayName={contact.displayName} className="username-search-avatar"/><div><strong>{contact.displayName}</strong><span>@{contact.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div></div>}{contactMatches.length>0&&<div className="contact-sync-list"><strong>Possible matches</strong>{contactMatches.map(group=><div className="contact-match-group" key={normalizeContactDisplayName(group.contactName)}><span>{group.contactName}</span>{group.matches.length>0?<div className="username-search-results">{group.matches.map(match=><button type="button" className="username-search-result" key={match.uid} onClick={()=>void openPublicProfile(match)} aria-label={`Review possible match ${match.displayName}`}><ProfileAvatar photoURL={match.photoURL} displayName={match.displayName} className="username-search-avatar"/><div><strong>{match.displayName}</strong><span>@{match.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div>:<p>No exact public display-name match. Search by username instead.</p>}</div>)}</div>}</section>}</>:<div className="dialog-head"><div><p className="eyebrow">CHATER</p><h2 id="dialog-title">{dialog==='register'?'Create your account':dialog==='login'?'Sign in':dialog==='recover'?'Reset your password':dialog==='call'?'Make a call':dialog==='schedule'?'Schedule a call':dialog==='notifications'?'Notifications':'Settings'}</h2></div><button className="icon-button" aria-label="Close" onClick={()=>setDialog(null)}><X size={20}/></button></div>}{dialog==='call'?<CallComposer uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>{setDialog(null);setCallRequest({target,kind,requestId:Date.now()})}}/>:dialog==='schedule'?<ScheduleComposer uid={authUser?.uid} blocked={blockedUserIds} onSave={handleScheduleCall}/>:dialog==='notifications'?<CallNotificationSettings user={authUser}/>:dialog==='settings'?<>{!securityPanel&&<><section className="theme-settings" aria-labelledby="theme-title"><div className="accent-settings-heading"><h3 id="theme-title">Appearance</h3><span>{theme === 'system' ? 'Follows device' : theme === 'light' ? 'Light mode' : 'Dark mode'}</span></div><label className="theme-select-label" htmlFor="theme-preference">General theme</label><select id="theme-preference" className="theme-select" value={theme} onChange={e=>setTheme(e.target.value as ThemePreference)}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select><p className="accent-help">Your general theme is saved to this Chater account and follows the account when you sign in on another phone.</p>{appearanceNotice&&<p className="appearance-notice" role="status">{appearanceNotice}</p>}</section><section className="wallpaper-settings" aria-labelledby="wallpaper-title"><div className="accent-settings-heading"><h3 id="wallpaper-title">General chat theme</h3><span>{visibleWallpaperImage ? 'Photo wallpaper' : wallpapers.find(item => item.id === wallpaper)?.name}</span></div><p className="accent-help">Choose a wallpaper for all your personal conversations. A wallpaper set inside an individual chat takes priority for that chat.</p><div className="wallpaper-options" role="group" aria-label="Choose a general chat wallpaper">{wallpapers.map(item=><button key={item.id} type="button" className={!visibleWallpaperImage && wallpaper === item.id ? 'wallpaper-option selected' : 'wallpaper-option'} data-wallpaper={item.id} aria-label={item.name} aria-pressed={!visibleWallpaperImage && wallpaper === item.id} onClick={()=>{setWallpaper(item.id);clearGeneralWallpaper()}}><span className="wallpaper-swatch"/><small>{item.name}</small></button>)}</div><div className="chat-wallpaper-preview" data-wallpaper={wallpaper} aria-label="General chat theme preview" style={visibleWallpaperImage ? {backgroundImage:`linear-gradient(#0003,#0003), url("${visibleWallpaperImage}")`,backgroundSize:'cover',backgroundPosition:'center'} : undefined}><span className="preview-day">TODAY</span><div className="preview-message received">Your conversations, your style.</div><div className="preview-message sent">Choose a wallpaper you like.</div></div><div className="wallpaper-image-controls"><input ref={wallpaperInputRef} className="wallpaper-hidden-input" type="file" accept="image/*" aria-label="Choose general wallpaper image" disabled={!authUser||wallpaperUploadBusy} onChange={event=>{const file=event.target.files?.[0];if(file)void handleGeneralWallpaperUpload(file);event.currentTarget.value=''}}/><button type="button" className="secondary-button" disabled={!authUser||wallpaperUploadBusy} onClick={()=>wallpaperInputRef.current?.click()}><ImagePlus size={17}/>{wallpaperUploadBusy?'Uploading image…':visibleWallpaperImage?'Change wallpaper image':'Add image as general theme'}</button>{visibleWallpaperImage&&<button type="button" className="text-button" onClick={clearGeneralWallpaper}>Remove image</button>}{generalPendingWallpaper&&!wallpaperUploadBusy&&<button type="button" className="secondary-button" onClick={()=>void retryGeneralWallpaper()}>Retry sync</button>}</div><p className="accent-help">Photos are resized on your device, applied immediately, and then synced to your account. If syncing fails, retry using the saved local preview. Choose an image up to 30 MB.</p></section><section className="bubble-settings" aria-labelledby="bubble-title"><div className="accent-settings-heading"><h3 id="bubble-title">Message bubbles</h3><span>{bubbleStyles.find(item => item.id === bubbleStyle)?.name}</span></div><p className="accent-help">This changes the shape of your actual sent and received message bubbles, not only this preview.</p><div className="bubble-style-options" role="group" aria-label="Choose a message bubble style">{bubbleStyles.map(item=><button key={item.id} type="button" className={bubbleStyle === item.id ? 'bubble-style-option selected' : 'bubble-style-option'} aria-label={item.name} aria-pressed={bubbleStyle === item.id} onClick={()=>setBubbleStyle(item.id)}><span className="bubble-style-sample" data-bubble-style={item.id}><i/><b/></span><small>{item.name}</small></button>)}</div><div className="bubble-preview" data-bubble-style={bubbleStyle} aria-label="Message bubble preview"><span className="bubble-preview-incoming">Hey! How's your day?</span><span className="bubble-preview-outgoing">Going well, thanks!</span></div></section><section className="accent-settings" aria-labelledby="accent-title"><div className="accent-settings-heading"><h3 id="accent-title">Accent colour</h3><span>{accentPresets.find(item=>item.value===accent)?.name ?? 'Custom'}</span></div><div className="accent-palette" role="group" aria-label="Choose an accent colour">{accentPresets.map(item=><button key={item.value} type="button" className="accent-swatch" style={{'--swatch':item.value} as React.CSSProperties} aria-label={item.name} aria-pressed={accent===item.value} onClick={()=>{setAccent(item.value);setCustomHex(item.value);setCustomHexNotice('')}}><span/></button>)}</div><p className="accent-help">Choose a colour to personalize buttons, highlights and active navigation.</p><div className="custom-accent"><label htmlFor="custom-accent-hex">Custom HEX colour</label><div className="custom-accent-controls"><input id="custom-accent-hex" type="text" inputMode="text" autoCapitalize="characters" maxLength={9} value={customHex} onChange={e=>{setCustomHex(e.target.value);setCustomHexNotice('')}} placeholder="#RRGGBB or #RRGGBBAA" aria-describedby="custom-accent-help"/><button type="button" className="secondary-button" disabled={!normalizedCustomHex} onClick={()=>{setAccent(normalizedCustomHex.toLowerCase());setCustomHex(normalizedCustomHex.toLowerCase());setCustomHexNotice('Custom accent colour applied.')}}>Apply</button></div><p id="custom-accent-help" className="accent-help">Enter a six- or eight-digit HEX value, with or without #.</p>{customHexNotice&&<p className="custom-accent-notice" role="status">{customHexNotice}</p>}</div></section><section className="theme-settings" aria-labelledby="data-usage-title"><div className="accent-settings-heading"><h3 id="data-usage-title">Data usage</h3><span>{dataSaver?'Data saver on':'Standard'}</span></div><label className="group-check"><input type="checkbox" checked={dataSaver} onChange={e=>changeDataSaver(e.target.checked)}/>Data saver for chat media</label><p className="accent-help">When enabled, photos, video and voice messages wait until you tap to load them. Standard mode automatically previews only nearby files up to 1 MB. Larger files always wait for a tap. This choice stays on this device.</p></section><div className="settings-list"><button onClick={()=>{setDialog(null);openTab('You')}}><UserRound/> Profile <ChevronRight/></button><button onClick={()=>setDialog('notifications')}><Bell/> Notifications <ChevronRight/></button><button onClick={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('')}}><ShieldCheck/> Privacy and security <ChevronRight/></button><button><HelpCircle/> Help <ChevronRight/></button><button onClick={()=>{setAccountPanel('choices');setAccountNotice('');setAccountPassword('')}}><Settings/> Account <ChevronRight/></button></div></>}{securityPanel&&<section className="account-settings-panel security-settings-panel" aria-label="Privacy and security settings">
   <div className="dialog-head"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h3>Privacy and security</h3></div><button className="icon-button" aria-label="Close security settings" onClick={()=>{setSecurityPanel(false);setSecurityNotice('')}}><X size={18}/></button></div>
   <div className="security-status-card"><div><strong>Email address</strong><span>{authUser?.email || 'No email address available'}</span></div><span className={authUser?.emailVerified?'security-status verified':'security-status pending'}>{authUser?.emailVerified?'Verified':'Not verified'}</span></div>
   <div className="security-divider"/>
@@ -1793,7 +1819,7 @@ export default function App() {
       target={conversationTarget as ChatUser}
       isBlocked={blockedUserIds.includes(conversationTarget.uid)}
       generalWallpaper={wallpaper}
-      generalWallpaperImageUrl={wallpaperImageUrl}
+      generalWallpaperImageUrl={visibleWallpaperImage}
       onWallpaperUpload={handlePersonalChatWallpaperUpload}
       onClose={()=>setConversationTarget(null)}
       onBlock={blockUser}

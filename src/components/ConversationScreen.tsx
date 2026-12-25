@@ -1,3 +1,4 @@
+import {prepareWallpaper,readPendingWallpaper,storePendingWallpaper,fileFromWallpaperData,type PendingWallpaper} from '../lib/wallpaperUpload'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Phone, Video, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
@@ -169,6 +170,8 @@ export default function ConversationScreen({
   const [chatTheme, setChatTheme] = useState<ChatTheme>(() => readChatTheme(currentUserId, createConversationId(currentUserId, target.uid)))
   const [chatThemeImageUrl, setChatThemeImageUrl] = useState(() => readChatThemeImage(currentUserId, createConversationId(currentUserId, target.uid)))
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
+  const [pendingChatWallpaper,setPendingChatWallpaper]=useState<PendingWallpaper|null>(()=>readPendingWallpaper(currentUserId,createConversationId(currentUserId,target.uid)))
+  const chatWallpaperVersion=useRef(0)
   const [muted, setMuted] = useState(() => readMutedPreference(createConversationId(currentUserId, target.uid)))
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
   const messageEndRef = useRef<HTMLDivElement | null>(null)
@@ -196,6 +199,8 @@ export default function ConversationScreen({
     try { localStorage.setItem(localMessageKey, JSON.stringify({hidden: hiddenIds, starred: starredIds})) } catch { /* Device-only preferences. */ }
   }, [hiddenIds, starredIds, localMessageKey])
   useEffect(() => {
+    const revision=++chatWallpaperVersion.current
+    setPendingChatWallpaper(readPendingWallpaper(currentUserId,conversationId))
     const image = readChatThemeImage(currentUserId, conversationId)
     const theme = readChatTheme(currentUserId, conversationId)
     setChatTheme(theme)
@@ -205,12 +210,14 @@ export default function ConversationScreen({
     if (!firestoreDb) return
     let active = true
     void getDoc(doc(firestoreDb, 'users', currentUserId, 'chatPreferences', conversationId)).then(snapshot => {
-      if (!active || !snapshot.exists()) return
+      if (!active || revision!==chatWallpaperVersion.current || !snapshot.exists()) return
       const saved = snapshot.data() as Record<string, unknown>
       const savedTheme = chatThemes.some(item => item.id === saved.theme) ? saved.theme as ChatTheme : theme
-      const savedImage = typeof saved.imageUrl === 'string' && /^https:\/\/res\.cloudinary\.com\//i.test(saved.imageUrl) ? saved.imageUrl : image
+      const savedImage = typeof saved.imageUrl === 'string' && (saved.imageUrl===''||/^https:\/\/res\.cloudinary\.com\//i.test(saved.imageUrl)) ? saved.imageUrl : image
       setChatTheme(savedTheme)
       setChatThemeImageUrl(savedImage)
+      const pending=readPendingWallpaper(currentUserId,conversationId)
+      if(pending?.remoteUrl&&pending.remoteUrl===savedImage){storePendingWallpaper(currentUserId,conversationId,null);setPendingChatWallpaper(null)}
       try {
         window.localStorage.setItem(chatPreferenceKey(currentUserId, conversationId), savedTheme)
         const key = 'chater:chat-theme-image:' + currentUserId + ':' + conversationId
@@ -596,7 +603,7 @@ export default function ConversationScreen({
     }
     if (!firestoreDb) {
       setMessageNotice('This chat theme is active on this device, but cannot sync without the Chater database.')
-      return
+      return false
     }
     try {
       await setDoc(doc(firestoreDb, 'users', currentUserId, 'chatPreferences', conversationId), {
@@ -605,38 +612,50 @@ export default function ConversationScreen({
         updatedAt: serverTimestamp()
       }, { merge: true })
       setMessageNotice('This chat theme is saved to your Chater account.')
+      return true
     } catch {
-      setMessageNotice('This chat theme is active on this device, but could not sync to your account. Publish the latest Firestore rules and check your connection.')
+      setMessageNotice('This chat theme is active on this device, but could not sync to your account. Check your connection and retry sync.')
+      return false
     }
   }
 
-  const handleThemeChange = async (theme: ChatTheme) => {
-    await saveChatAppearance(theme, '')
-    closeMenu()
+  const updatePendingChatWallpaper=(pending:PendingWallpaper|null)=>{
+    setPendingChatWallpaper(pending);storePendingWallpaper(currentUserId,conversationId,pending)
   }
-
-  const handleChatWallpaperFile = async (file: File) => {
-    if (!onWallpaperUpload) {
-      setMessageNotice('Image wallpapers are not configured yet.')
-      return
-    }
-    setWallpaperUploadBusy(true)
-    setMessageNotice('Uploading this chat wallpaper…')
-    try {
-      const imageUrl = await onWallpaperUpload(file, conversationId)
-      await saveChatAppearance('custom', imageUrl)
-      closeMenu()
-    } catch (error) {
-      setMessageNotice(error instanceof Error ? error.message : 'The chat wallpaper could not be uploaded.')
-    } finally {
-      setWallpaperUploadBusy(false)
-    }
+  const handleThemeChange=async(theme:ChatTheme)=>{
+    chatWallpaperVersion.current++;setWallpaperUploadBusy(false);updatePendingChatWallpaper(null)
+    await saveChatAppearance(theme,'');closeMenu()
   }
-
-  const handleRemoveChatWallpaper = async () => {
-    await saveChatAppearance('default', '')
-    closeMenu()
+  const syncChatWallpaper=async(pending:PendingWallpaper,file:File|undefined,version:number)=>{
+    if(!onWallpaperUpload)throw Error('Image wallpapers are not configured yet.')
+    setMessageNotice('Wallpaper applied on this device. Syncing…')
+    const imageUrl=pending.remoteUrl||await onWallpaperUpload(file||fileFromWallpaperData(pending.dataUrl),conversationId)
+    if(version!==chatWallpaperVersion.current)return
+    updatePendingChatWallpaper({...pending,remoteUrl:imageUrl})
+    const saved=await saveChatAppearance('custom',imageUrl)
+    if(saved&&version===chatWallpaperVersion.current)updatePendingChatWallpaper(null)
   }
+  const handleChatWallpaperFile=async(file:File)=>{
+    if(!onWallpaperUpload){setMessageNotice('Image wallpapers are not configured yet.');return}
+    const version=++chatWallpaperVersion.current
+    setWallpaperUploadBusy(true);setMessageNotice('Preparing a smaller wallpaper…')
+    try{
+      const prepared=await prepareWallpaper(file)
+      if(version!==chatWallpaperVersion.current)return
+      const pending={dataUrl:prepared.dataUrl}
+      updatePendingChatWallpaper(pending);setChatTheme('custom');closeMenu()
+      await syncChatWallpaper(pending,prepared.file,version)
+    }catch(error){if(version===chatWallpaperVersion.current)setMessageNotice(error instanceof Error?error.message+' You can retry sync from Chat theme.':'Wallpaper sync failed. Retry from Chat theme.')}
+    finally{if(version===chatWallpaperVersion.current)setWallpaperUploadBusy(false)}
+  }
+  const retryChatWallpaper=async()=>{
+    if(!pendingChatWallpaper)return
+    const version=++chatWallpaperVersion.current;setWallpaperUploadBusy(true);closeMenu()
+    try{await syncChatWallpaper(pendingChatWallpaper,undefined,version)}
+    catch{if(version===chatWallpaperVersion.current)setMessageNotice('Wallpaper is active on this device. Retry sync when connected.')}
+    finally{if(version===chatWallpaperVersion.current)setWallpaperUploadBusy(false)}
+  }
+  const handleRemoveChatWallpaper=async()=>{await handleThemeChange('default')}
 
   const handleMuteToggle = () => {
     const nextMuted = !muted
@@ -657,7 +676,7 @@ export default function ConversationScreen({
     ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
     : visibleMessages
 
-  const activeWallpaperImage = chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
+  const activeWallpaperImage = pendingChatWallpaper?.dataUrl||chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
   const conversationThreadStyle = activeWallpaperImage
     ? { backgroundImage: `linear-gradient(#0005,#0005), url("${activeWallpaperImage}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : undefined
@@ -692,9 +711,9 @@ export default function ConversationScreen({
           </>}
           {menuPage === 'theme' && <>
             <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
-            {chatThemes.filter(theme => theme.id !== 'custom').map(theme => <button type="button" role="menuitemradio" aria-checked={chatTheme === theme.id && !chatThemeImageUrl} key={theme.id} onClick={() => void handleThemeChange(theme.id)}><span className={'conversation-theme-dot theme-' + theme.id}/>{theme.label}{chatTheme === theme.id && !chatThemeImageUrl && <Check size={17}/>}</button>)}
-            <button type="button" role="menuitem" disabled={wallpaperUploadBusy || !onWallpaperUpload} onClick={() => chatWallpaperInputRef.current?.click()}><ImagePlus size={18}/>{wallpaperUploadBusy ? 'Uploading image…' : chatThemeImageUrl ? 'Change wallpaper image' : 'Add image as chat theme'}</button>
-            {chatThemeImageUrl && <button type="button" role="menuitem" onClick={() => void handleRemoveChatWallpaper()}><X size={18}/>Remove personal image</button>}
+            {chatThemes.filter(theme => theme.id !== 'custom').map(theme => <button type="button" role="menuitemradio" aria-checked={chatTheme === theme.id && !chatThemeImageUrl&&!pendingChatWallpaper} key={theme.id} onClick={() => void handleThemeChange(theme.id)}><span className={'conversation-theme-dot theme-' + theme.id}/>{theme.label}{chatTheme === theme.id && !chatThemeImageUrl&&!pendingChatWallpaper && <Check size={17}/>}</button>)}
+            <button type="button" role="menuitem" disabled={wallpaperUploadBusy || !onWallpaperUpload} onClick={() => chatWallpaperInputRef.current?.click()}><ImagePlus size={18}/>{wallpaperUploadBusy ? 'Uploading image…' : (chatThemeImageUrl||pendingChatWallpaper) ? 'Change wallpaper image' : 'Add image as chat theme'}</button>
+            {pendingChatWallpaper&&!wallpaperUploadBusy&&<button type="button" role="menuitem" onClick={()=>void retryChatWallpaper()}>Retry wallpaper sync</button>}{(chatThemeImageUrl||pendingChatWallpaper) && <button type="button" role="menuitem" onClick={() => void handleRemoveChatWallpaper()}><X size={18}/>Remove personal image</button>}
           </>}
           {menuPage === 'more' && <>
             <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
