@@ -488,3 +488,21 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   requests. This is controlled fixture evidence, not measured carrier
   traffic. Existing Moment audience/expiry rules are unchanged; private
   asset authorization and physical handset testing remain separate.
+
+### R44 — private group announcements
+- Members can open Announcements directly inside a group thread or from
+  group settings. The board opens only on demand and pauses thread read
+  receipts while visible. Current administrators can publish a title and
+  a message; members can read but cannot change posts. The newest 20
+  notices load first, with live cursor pages for older and newer notices.
+- Firestore verifies current membership and administrator status, requires
+  server timestamps and matching authorship, bounds title/message size,
+  denies unbounded lists, and disallows editing or deleting notices.
+  Current admins can explicitly archive a notice with server-recorded
+  attribution; archival is irreversible but the notice stays readable.
+- UI tests verify member/admin controls, confirmed-only publishing,
+  archive confirmation, membership loss, bounded navigation, and Android
+  back behavior. Isolated rules tests exercise genuine member and admin
+  contexts, forged authorship, unverified and outsider denial, immutable
+  content, bounded history, and access after removal. Push notifications
+  and trusted archival retention are separate remaining work.

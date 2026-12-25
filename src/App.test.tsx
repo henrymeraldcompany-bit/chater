@@ -509,6 +509,26 @@ describe('Chater direct-message rules', () => {
 })
 
 describe('Chater Groups', () => {
+  it('opens the announcement board from a group thread and closes it with Android back',async()=>{
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('announcements')?[{id:'notice',data:()=>({title:'Campus notice',body:'Meeting at noon',createdBy:'owner',createdAt:1000,archived:false})}]:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
+    fireEvent.click(screen.getByRole('button',{name:'Announcements'}))
+    expect(screen.getByRole('region',{name:'Group announcements'})).toBeInTheDocument()
+    expect(screen.getByText('Meeting at noon')).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'New announcement'})).not.toBeInTheDocument()
+    const back=new Event('chater:android-back',{cancelable:true})
+    act(()=>window.dispatchEvent(back))
+    expect(back.defaultPrevented).toBe(true)
+    expect(screen.queryByRole('region',{name:'Group announcements'})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+    fireEvent.click(screen.getByRole('button',{name:'Announcements'}))
+    expect(screen.getByRole('region',{name:'Group announcements'})).toBeInTheDocument()
+  })
   it('supports persistent group replies and member-owned emoji reactions', async () => {
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!

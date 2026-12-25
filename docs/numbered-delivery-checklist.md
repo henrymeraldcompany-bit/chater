@@ -106,7 +106,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 94 | Restrict who can add participants. | Verified increment | R3 admin invitation constraints |
 | 95 | Restrict who can send messages. | Verified increment | R3 admin-only posting |
 | 96 | Add approval for new participants. | Verified increment | R39 invite-link join requests require current administrator approval |
-| 97 | Add group announcement messages. | Open | Not yet verified as implemented. |
+| 97 | Add group announcement messages. | Verified increment | R44 private admin-published notices, member-only reads, bounded history and explicit irreversible archive. Push remains pending. |
 | 98 | Add group activity and administration logs. | Open | Not yet verified as implemented. |
 | 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal with attribution; reports and moderation audit logs pending |
 | 100 | Add protection against invitation spam. | Partial | Basic invitation authorization; rate/spam defenses pending |

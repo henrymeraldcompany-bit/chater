@@ -2429,3 +2429,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-load-card{position:absolute;z-index:5;width:min(86%,340px);max-height:60%;overflow:auto;padding:20px;border:1px solid #ffffff30;border-radius:18px;background:#172023;color:white;display:grid;justify-items:center;gap:12px;text-align:center;box-shadow:0 8px 40px #0008}
 .moment-load-card p{margin:0;font-size:13px;color:#ffffffbc;line-height:1.45}
 .moment-load-card button{width:100%;justify-content:center}
+
+.group-announcement-entry{align-self:flex-start;margin:8px 12px 0;flex-shrink:0}
+.group-announcement-card p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:10px 0;color:var(--text-strong)}
+.group-announcement-card h3{overflow-wrap:anywhere}
