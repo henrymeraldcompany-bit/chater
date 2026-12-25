@@ -81,3 +81,10 @@ Next: improve direct and group interactions, reply navigation, date separators, 
 - 72 UI tests cover capability/permission, stop, preview and explicit selection; existing attachment security tests passed. Real physical Android/iPhone microphone recording and playback remain device QA; group voice notes, waveform and played receipts remain pending.
 
 Live release 9: CI and GitHub Pages deployment succeeded; the tester account verified the live microphone button and recorder panel. No real microphone was activated in that browser check.
+
+## Release 10 — Chater-native media appearance and compact voice recorder
+- Restored the original Chater theme formulas for every sent/received chat bubble (selected accent at 14% over panel, original border and incoming panel), retaining improved bubble shapes and receipt colors. The WhatsApp reference is a layout benchmark only; no fixed green palette.
+- Authorized in-view private media thumbnails, direct photo viewer, video still/play overlay with true duration, and compact document cards. Download uses the existing authenticated proxy; data-saver visitors can explicitly load media.
+- Inline voice and audio messages now have real decoded waveform peaks when available, play/pause, seek, speed controls, duration and sender avatar. When waveform decoding is unavailable, an honest progress track is shown.
+- The compact recorder opens from the microphone button, supports elapsed recording time excluding pauses, measured waveform, pause/resume, available paused playback, discard and explicit Send; new voice files preserve the captured duration rather than the erroneous browser WebM duration. Limits stop for review instead of auto-sending.
+- 76 frontend regression tests and the attachment Worker suite passed locally. Physical-device recording and genuine audio/video playback still need device QA; no uploaded screenshot or private conversation content was copied into the repository.

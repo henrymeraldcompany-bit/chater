@@ -13,9 +13,11 @@ import { createConversationId, isValidChatMessage, normalizeChatMessage, timesta
 import { ATTACHMENT_LIMIT, ATTACHMENT_EXTENSIONS, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 import VoiceRecorder from './VoiceRecorder'
+import { attachmentMediaMime, voiceName } from '../lib/mediaPresentation'
 
 type ConversationScreenProps = {
   currentUserId: string
+  currentUserPhoto?: string
   target: ChatUser
   isBlocked: boolean
   readReceiptsEnabled?: boolean
@@ -86,6 +88,7 @@ function readChatClearBefore(conversationId: string): number {
 
 export default function ConversationScreen({
   currentUserId,
+  currentUserPhoto = '',
   target,
   isBlocked,
   readReceiptsEnabled=true,
@@ -241,6 +244,7 @@ export default function ConversationScreen({
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
       let handled = true
+      if(event.defaultPrevented)return
       if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
         setMediaOpen(false)
       } else if (confirmRetract) {
@@ -390,9 +394,10 @@ export default function ConversationScreen({
     setMenuPage('main')
   }
 
-  const handleSendMessage = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!firestoreDb || isBlocked || messageSending || (!isValidChatMessage(messageDraft)&&!file&&!readyAttachment)) return
+  const handleSendMessage = async (event?: FormEvent<HTMLFormElement>, recording?: File) => {
+    event?.preventDefault()
+    const selectedFile=recording||file
+    if (!firestoreDb || isBlocked || messageSending || (!isValidChatMessage(messageDraft)&&!selectedFile&&!readyAttachment)) return
     const text = normalizeChatMessage(messageDraft)
     setMessageSending(true)
     setMessageNotice('')
@@ -403,12 +408,12 @@ export default function ConversationScreen({
         try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}
         return
       }
-      let attachment=readyAttachment
-      if(file&&!attachment){
+      let attachment=recording?null:readyAttachment
+      if(selectedFile&&!attachment){
         const controller=new AbortController()
         uploadAbortRef.current=controller;setUploadProgress(0)
         try{
-          attachment=await uploadPrivateAttachment(file,currentUserId,'direct',target.uid,conversationId,controller.signal,setUploadProgress)
+          attachment=await uploadPrivateAttachment(selectedFile,currentUserId,'direct',target.uid,conversationId,controller.signal,setUploadProgress)
           setReadyAttachment(attachment)
         }finally{uploadAbortRef.current=null;setUploadProgress(null)}
       }
@@ -418,7 +423,7 @@ export default function ConversationScreen({
       const participants = [currentUserId, target.uid].sort()
       await runTransaction(db, async transaction => {
         const conversationSnapshot = await transaction.get(conversationRef)
-        const messageSummary = (text || (attachment ? (/^Voice message \d+\./.test(attachment.name)&&attachment.mime.startsWith('audio/')?'Voice message':'Attachment: '+attachment.name) : '')).replace(/\s+/g, ' ').slice(0, 180)
+        const messageSummary = (text || (attachment ? (voiceName.test(attachment.name)&&attachment.mime.startsWith('audio/')?'Voice message':'Attachment: '+attachment.name) : '')).replace(/\s+/g, ' ').slice(0, 180)
         const latestMessage = {
           lastMessageText: messageSummary,
           lastMessageId: messageRef.id,
@@ -758,8 +763,10 @@ export default function ConversationScreen({
         const counts=Object.values(message.reactions||{}).filter(emoji=>REACTION_EMOJIS.includes(emoji)).reduce<Record<string,number>>((out,emoji)=>{out[emoji]=(out[emoji]||0)+1;return out},{})
         const hasReactions=!message.deletedAt&&Object.keys(counts).length>0
         const day=chatDayLabel(message.createdAt)
+        const mediaType=message.attachment?attachmentMediaMime(message.attachment):''
+        const mediaOnly=!message.text&&!message.deletedAt&&(mediaType.startsWith('image/')||mediaType.startsWith('video/'))
         return <Fragment key={message.id}>{day&&(index===0||chatDayLabel(filteredMessages[index-1].createdAt)!==day)&&<span className="chat-date-divider">{day}</span>}
-          <article data-message-id={message.id} className={'chat-message direct-chat-bubble '+(sent?'chat-message-sent':'chat-message-received')+(hasReactions?' has-reactions':'')+(highlighted===message.id?' chat-message-highlight':'')}
+          <article data-message-id={message.id} className={'chat-message direct-chat-bubble '+(sent?'chat-message-sent':'chat-message-received')+(hasReactions?' has-reactions':'')+(mediaOnly?' media-only-bubble':'')+(highlighted===message.id?' chat-message-highlight':'')}
           onContextMenu={event=>{event.preventDefault();openActions(message,event.currentTarget)}}
           onPointerDown={event=>{if(event.button!==0||(event.target as HTMLElement).closest('button,a,input'))return;const element=event.currentTarget;stopPress();pressRef.current={x:event.clientX,y:event.clientY,timer:window.setTimeout(()=>openActions(message,element),450)}}}
           onPointerMove={event=>{const press=pressRef.current;if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>10)stopPress()}}
@@ -770,7 +777,7 @@ export default function ConversationScreen({
             return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!available} onClick={()=>jumpToMessage(message.replyToId!)}><strong>{available?(source.senderId===currentUserId?'You':target.displayName):'Original message unavailable'}</strong>{available&&<span>{source.text||source.attachment?.name||'Message'}</span>}</button>
           })()}
           {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
-          {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id}/>}
+          {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id} senderPhoto={sent?currentUserPhoto:target.photoURL} sent={sent}/>}
           <div className="chat-bubble-body">{(!!message.text||!!message.deletedAt)&&<p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>}
           <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" data-receipt={receipt} aria-label={receipt==='pending'?'Sending':receipt==='sent'?'Sent':receipt==='delivered'?'Delivered':'Read'}>{receipt==='pending'?<Clock size={14}/>:receipt==='sent'?<Check size={16}/>:<CheckCheck size={17}/>}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={event=>openActions(message,event.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
           {hasReactions&&<button type="button" className="chat-reactions" aria-label="Message reactions" onClick={()=>setReactionDetails(message.id)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}
@@ -801,13 +808,13 @@ export default function ConversationScreen({
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
     </section></div>}
     {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
-    {(file||readyAttachment)&&<div className="chat-composer-context"><span>{(/^Voice message \d+\./.test(readyAttachment?.name||file?.name||'')?'Voice message':readyAttachment?.name||file?.name)}<small>{uploadProgress!==null?'Uploading '+uploadProgress+'%':fileSizeLabel(readyAttachment?.size||file?.size||0)+' · Private attachment'}</small></span><button type="button" aria-label={uploadProgress!==null?'Cancel upload':'Remove attachment'} onClick={()=>{if(uploadAbortRef.current)uploadAbortRef.current.abort();else{setFile(null);setReadyAttachment(null)}}}><X size={18}/></button></div>}
+    {(file||readyAttachment)&&<div className="chat-composer-context"><span>{(voiceName.test(readyAttachment?.name||file?.name||'')?'Voice message':readyAttachment?.name||file?.name)}<small>{uploadProgress!==null?'Uploading '+uploadProgress+'%':fileSizeLabel(readyAttachment?.size||file?.size||0)+' · Private attachment'}</small></span><button type="button" aria-label={uploadProgress!==null?'Cancel upload':'Remove attachment'} onClick={()=>{if(uploadAbortRef.current)uploadAbortRef.current.abort();else{setFile(null);setReadyAttachment(null)}}}><X size={18}/></button></div>}
     {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
-    {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder onReady={recording=>{setFile(recording);setReadyAttachment(null);setVoiceRecorderOpen(false);setMessageNotice('')}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
+    {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setFile(recording);setReadyAttachment(null);setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
-      : <form className="conversation-entry-composer live-conversation-composer" onSubmit={handleSendMessage}>
+      : !voiceRecorderOpen&&<form className="conversation-entry-composer live-conversation-composer" onSubmit={event=>void handleSendMessage(event)}>
           <input ref={attachmentInputRef} type="file" hidden accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=event.target.files?.[0];event.currentTarget.value='';if(!chosen)return;if(!supportedAttachmentName(chosen.name)){setMessageNotice('This file format is not supported.');return}if(chosen.size>ATTACHMENT_LIMIT||chosen.size===0){setMessageNotice('Choose a file up to 10 MB.');return}setFile(chosen);setReadyAttachment(null);setMessageNotice('')}}/>
           <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={messageSending||!!editMessage||voiceRecorderOpen} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
           <textarea

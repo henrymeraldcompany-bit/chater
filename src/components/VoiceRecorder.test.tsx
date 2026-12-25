@@ -10,11 +10,14 @@ class MockRecorder {
  onstop?: ()=>void
  onerror?: ()=>void
  start(){this.state='recording'}
- stop(){if(this.state==='inactive')return;this.state='inactive';this.ondataavailable?.({data:new Blob(['test fixture bytes'],{type:'audio/webm'})});this.onstop?.()}
+ pause(){this.state='paused'}
+ resume(){this.state='recording'}
+ requestData(){this.ondataavailable?.({data:new Blob(['test fixture bytes'],{type:'audio/webm'})})}
+ stop(){if(this.state==='inactive')return;this.state='inactive';this.requestData();this.onstop?.()}
 }
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks()})
 describe('Private voice messages',()=>{
- it('records only after permission, previews, and returns a supported file without sending automatically',async()=>{
+ it('records only after permission, pauses, resumes and sends a duration-labelled file only on Send',async()=>{
    const getUserMedia=vi.fn(async()=>({getTracks:()=>[{stop:trackStop}]}))
    vi.stubGlobal('MediaRecorder',MockRecorder)
    vi.stubGlobal('navigator',{mediaDevices:{getUserMedia}})
@@ -23,14 +26,28 @@ describe('Private voice messages',()=>{
    render(<VoiceRecorder onReady={ready} onCancel={cancel}/>)
    expect(getUserMedia).not.toHaveBeenCalled()
    fireEvent.click(screen.getByRole('button',{name:'Start recording'}))
-   await screen.findByText('Recording')
+   await screen.findByRole('button',{name:'Pause recording'})
    expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({video:false}))
-   fireEvent.click(screen.getByRole('button',{name:'Stop'}))
-   await screen.findByLabelText('Preview recorded voice message')
-   expect(trackStop).toHaveBeenCalled()
+   fireEvent.click(screen.getByRole('button',{name:'Pause recording'}))
+   await screen.findByRole('button',{name:'Resume recording'})
    expect(ready).not.toHaveBeenCalled()
-   fireEvent.click(screen.getByRole('button',{name:'Use recording'}))
-   expect(ready).toHaveBeenCalledWith(expect.objectContaining({type:'audio/webm',name:expect.stringMatching(/^Voice message \d+\.webm$/)}))
+   expect(screen.getByRole('button',{name:'Play audio'})).toBeInTheDocument()
+   fireEvent.click(screen.getByRole('button',{name:'Resume recording'}))
+   await screen.findByRole('button',{name:'Pause recording'})
+   fireEvent.click(screen.getByRole('button',{name:'Send voice message'}))
+   expect(trackStop).toHaveBeenCalled()
+   expect(ready).toHaveBeenCalledWith(expect.objectContaining({type:'audio/webm',name:expect.stringMatching(/^Voice message \d+-\d+ms\.webm$/)}))
+ })
+ it('discards recording without sending',async()=>{
+   vi.stubGlobal('MediaRecorder',MockRecorder)
+   vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:vi.fn(async()=>({getTracks:()=>[{stop:trackStop}]}))}})
+   const ready=vi.fn(),cancel=vi.fn()
+   render(<VoiceRecorder onReady={ready} onCancel={cancel}/>)
+   fireEvent.click(screen.getByRole('button',{name:'Start recording'}))
+   await screen.findByRole('button',{name:'Discard voice recording'})
+   fireEvent.click(screen.getByRole('button',{name:'Discard voice recording'}))
+   expect(cancel).toHaveBeenCalled()
+   expect(ready).not.toHaveBeenCalled()
  })
  it('does not silently start or upload when microphone permission fails',async()=>{
    vi.stubGlobal('MediaRecorder',MockRecorder)

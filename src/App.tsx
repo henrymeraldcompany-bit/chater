@@ -1753,6 +1753,7 @@ export default function App() {
     {conversationTarget && authUser && <ConversationScreen
       key={authUser.uid + ":" + conversationTarget.uid}
       currentUserId={authUser.uid}
+      currentUserPhoto={profilePhotoUrl}
       readReceiptsEnabled={readReceiptsEnabled}
       target={conversationTarget as ChatUser}
       isBlocked={blockedUserIds.includes(conversationTarget.uid)}

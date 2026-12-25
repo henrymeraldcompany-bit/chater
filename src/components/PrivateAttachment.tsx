@@ -1,29 +1,80 @@
-import { useEffect, useState } from 'react'
-import { Download, File, Mic, Play, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Download, File, Image as ImageIcon, Mic, Music2, Play, Video, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import type { ChatAttachment } from '../lib/chat'
 import { fetchPrivateAttachment, fileSizeLabel } from '../lib/attachments'
-const previewMimes=new Set(['image/jpeg','image/png','image/webp','image/gif','audio/mpeg','audio/ogg','audio/wav','audio/webm','audio/mp4','video/mp4','video/webm'])
-export default function PrivateAttachment({attachment,scope,id,message}:{attachment:ChatAttachment;scope:'notes'|'direct';id:string;message?:string}){
- const voice=/^Voice message \d+\./.test(attachment.name)&&attachment.mime.startsWith('audio/')
+import { attachmentMediaMime, decodeWaveform, formatMediaTime, voiceDuration, voiceName } from '../lib/mediaPresentation'
+import WaveformPlayer, { Waveform } from './WaveformPlayer'
+export default function PrivateAttachment({attachment,scope,id,message,senderPhoto='',sent=false}:{attachment:ChatAttachment;scope:'notes'|'direct';id:string;message?:string;senderPhoto?:string;sent?:boolean}){
+ const mime=attachmentMediaMime(attachment)
+ const image=mime.startsWith('image/'),video=mime.startsWith('video/'),audio=mime.startsWith('audio/')
+ const voice=audio&&voiceName.test(attachment.name)
  const [url,setUrl]=useState('')
  const [notice,setNotice]=useState('')
  const [busy,setBusy]=useState(false)
- useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url])
- const download=async(preview:boolean)=>{
+ const [open,setOpen]=useState(false)
+ const [duration,setDuration]=useState(voiceDuration(attachment.name))
+ const [peaks,setPeaks]=useState<number[]>([])
+ const [autoPlay,setAutoPlay]=useState(false)
+ const ref=useRef<HTMLDivElement>(null)
+ const request=useRef<AbortController|null>(null)
+ const blobRef=useRef<Blob|null>(null)
+ const urlRef=useRef('')
+ const load=useCallback(async(play=false)=>{
+  if(request.current||urlRef.current)return
+  const controller=new AbortController();request.current=controller
   setBusy(true);setNotice('')
   try{
-   const bytes=await fetchPrivateAttachment(scope,id,message)
-   const blob=new Blob([bytes],{type:preview&&previewMimes.has(attachment.mime)?attachment.mime:'application/octet-stream'})
+   const bytes=await fetchPrivateAttachment(scope,id,message,controller.signal)
+   if(controller.signal.aborted)return
+   const blob=new Blob([bytes],{type:mime||'application/octet-stream'})
+   blobRef.current=blob
    const object=URL.createObjectURL(blob)
-   if(preview)setUrl(object)
-   else {const link=document.createElement('a');link.href=object;link.download=attachment.name;link.click();window.setTimeout(()=>URL.revokeObjectURL(object),1000)}
-  }catch(error){setNotice(error instanceof Error?error.message:'Could not open the file.')}
+   urlRef.current=object;setUrl(object);setAutoPlay(play)
+   if(audio){
+    void decodeWaveform(blob).then(data=>{if(!controller.signal.aborted&&urlRef.current===object&&data){setPeaks(data.peaks);if(!voice||data.duration<=301)setDuration(data.duration)}}).catch(()=>undefined)
+   }
+  }catch(error){if(!controller.signal.aborted)setNotice(error instanceof Error?error.message:'Could not open the file.')}
+  finally{if(!controller.signal.aborted)setBusy(false);if(request.current===controller)request.current=null}
+ },[scope,id,message,mime,audio,voice])
+ useEffect(()=>()=>{request.current?.abort();request.current=null;if(urlRef.current)URL.revokeObjectURL(urlRef.current);urlRef.current='';blobRef.current=null},[])
+ useEffect(()=>{
+  if(!(image||video||audio)||!ref.current)return
+  const connection=(navigator as Navigator&{connection?:{saveData?:boolean}}).connection
+  if(connection?.saveData||typeof IntersectionObserver==='undefined')return
+  const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();void load()}},{rootMargin:'120px'})
+  observer.observe(ref.current)
+  return()=>observer.disconnect()
+ },[image,video,audio,load])
+ useEffect(()=>{
+  if(!open)return
+  const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false)}
+  const back=(e:Event)=>{setOpen(false);e.preventDefault()}
+  window.addEventListener('keydown',close);window.addEventListener('chater:android-back',back,true)
+  return()=>{window.removeEventListener('keydown',close);window.removeEventListener('chater:android-back',back,true)}
+ },[open])
+ const download=async()=>{
+  if(busy)return
+  setBusy(true);setNotice('')
+  try{
+   const bytes=blobRef.current||await fetchPrivateAttachment(scope,id,message)
+   const object=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
+   const link=document.createElement('a');link.href=object;link.download=attachment.name;link.click();window.setTimeout(()=>URL.revokeObjectURL(object),1000)
+  }catch(error){setNotice(error instanceof Error?error.message:'Could not download the file.')}
   finally{setBusy(false)}
  }
- if(voice)return <div className="private-voice-message"><span className="voice-message-avatar"><Mic size={21}/></span><div className="voice-message-body"><strong>Voice message</strong>{url?<audio src={url} controls aria-label="Play voice message"/>:<button type="button" className="voice-message-play" disabled={busy} onClick={()=>void download(true)}><Play size={20}/>{busy?'Loading…':'Play voice message'}</button>}<small>{fileSizeLabel(attachment.size)} · Private audio</small></div>{notice&&<p role="status">{notice}</p>}</div>
- return <div className="private-attachment"><div className="private-attachment-file"><File size={24}/><span><strong>{attachment.name}</strong><small>{fileSizeLabel(attachment.size)} · Private attachment</small></span></div><div className="private-attachment-actions">
-   {previewMimes.has(attachment.mime)&&<button type="button" disabled={busy} onClick={()=>void download(true)}>Preview</button>}
-   <button type="button" disabled={busy} onClick={()=>void download(false)}><Download size={16}/> {busy?'Loading…':'Download'}</button>
-  </div>{url&&<div className="private-media-preview"><button type="button" aria-label="Close attachment preview" onClick={()=>setUrl('')}><X size={16}/></button>
-  {attachment.mime.startsWith('image/')?<img src={url} alt={attachment.name}/>:attachment.mime.startsWith('audio/')?<audio src={url} controls/>:<video src={url} controls playsInline/>}</div>}{notice&&<p role="status">{notice}</p>}</div>
+ const openMedia=()=>{if(url)setOpen(true);else {void load();setOpen(true)}}
+ if(audio)return <div ref={ref} className={'private-voice-message '+(sent?'voice-sent':'voice-received')}><span className="voice-message-avatar">{senderPhoto?<img src={senderPhoto} alt=""/>:voice?<Mic size={22}/>:<Music2 size={22}/>}<span className="voice-avatar-badge">{voice?<Mic size={12}/>:<Music2 size={12}/>}</span></span><div className="voice-message-body">{!voice&&<strong>{attachment.name}</strong>}{url?<WaveformPlayer url={url} peaks={peaks} duration={duration} voice={voice} autoPlay={autoPlay} onError={()=>setNotice('Unable to play this audio. Download it to try another player.')}/>:<div className="waveform-player"><button type="button" className="wave-play" disabled={busy} aria-label="Play voice message" onClick={()=>void load(true)}>{busy?<Download size={21}/>:<Play size={22} fill="currentColor"/>}</button><div className="waveform-content"><Waveform peaks={[]}/><span className="waveform-time">{duration?formatMediaTime(duration):busy?'Loading…':fileSizeLabel(attachment.size)}</span></div></div>}{notice&&<span className="media-error" role="status">{notice} <button type="button" className="text-button" onClick={()=>void download()}>Download</button></span>}</div></div>
+ if(image||video)return <div ref={ref} className={'private-inline-media '+(video?'inline-video':'inline-photo')}>
+  <button type="button" className="inline-media-open" aria-label={video?'Open video':'Open photo'} onClick={openMedia}>
+   {url?(image?<img src={url} alt={attachment.name} onError={()=>setNotice('Unable to preview this image.')}/>:<video src={url} preload="metadata" muted playsInline onLoadedMetadata={e=>{const d=e.currentTarget.duration;if(Number.isFinite(d)&&d>0){setDuration(d);try{e.currentTarget.currentTime=Math.min(.1,d/2)}catch{/* optional still frame */}}}} onError={()=>setNotice('Unable to preview this video.')}/>):<span className="inline-media-placeholder">{video?<Video size={36}/>:<ImageIcon size={36}/>}<span>{busy?'Loading…':fileSizeLabel(attachment.size)}</span></span>}
+   {video&&<span className="inline-media-play"><Play size={25} fill="currentColor"/></span>}
+   {!url&&!busy&&<span className="inline-media-fetch"><Download size={20}/></span>}
+   {video&&duration>0&&<span className="inline-video-time">{formatMediaTime(duration)}</span>}
+  </button>
+  {notice&&<span className="media-error" role="status">{notice} <button type="button" className="text-button" onClick={()=>void download()}>Download</button></span>}
+  {open&&createPortal(<section className="private-media-viewer" role="dialog" aria-modal="true" aria-label={video?'Video viewer':'Photo viewer'}><header><button type="button" aria-label="Close media" onClick={()=>setOpen(false)}><X size={24}/></button><span>{attachment.name}</span><button type="button" aria-label="Download media" disabled={busy} onClick={()=>void download()}><Download size={24}/></button></header><div className="media-viewer-content">{url?(video?<video src={url} controls autoPlay playsInline/>:<img src={url} alt={attachment.name}/>):<p role="status">{notice||'Loading private media…'}</p>}</div></section>,document.body)}
+ </div>
+ const extension=attachment.name.split('.').pop()?.toUpperCase()||'FILE'
+ return <div className="private-attachment document-message"><div className="private-attachment-file"><span className={'document-format '+(extension==='PDF'?'document-pdf':'')}><File size={22}/><small>{extension.slice(0,5)}</small></span><span><strong>{attachment.name}</strong><small>{fileSizeLabel(attachment.size)} · {extension}</small></span><button className="document-download" type="button" aria-label="Download attachment" disabled={busy} onClick={()=>void download()}><Download size={19}/></button></div>{notice&&<p role="status">{notice}</p>}</div>
 }
