@@ -346,3 +346,11 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   precedence and retained local read marker, migration, race and offline
   behavior; isolated Firestore ownership, typed flags, independent merge,
   denied receipt spoofing and owner cleanup.
+
+### R36 — complete bounded inbox migration
+- Legacy inbox preferences are drained in sequential transactions of at most
+  20 records, not dependent on a fresh listener callback after each batch.
+  The current account remains isolated; server-confirmed flags and per-record
+  transactional existence checks protect newer remote choices. The test
+  fixture migrates 24 of 25 cached choices in two batches without a new
+  snapshot, while retaining the newer server unpin and local unread marker.

@@ -130,6 +130,28 @@ describe('ConversationList saved contacts', () => {
     render(<ConversationList userId="signed-in-user" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
     await waitFor(()=>expect(set).toHaveBeenCalledWith({path:'users/signed-in-user/inboxPreferences/peer'},{favorite:true,updatedAt:'server-time'}))
   })
+  it('drains over twenty legacy preferences without another snapshot or reopening Chats',async()=>{
+    const choices=Object.fromEntries(Array.from({length:25},(_,i)=>['peer'+i,{favorite:true,pinned:true,readAt:100+i,forceUnread:i===0}]))
+    localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify(choices))
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      next({docs:ref.path.endsWith('inboxPreferences')?[{id:'peer0',data:()=>({favorite:false,pinned:false})}]:[],metadata:{fromCache:false,hasPendingWrites:false}})
+      return vi.fn()
+    }) as never)
+    const set=vi.fn()
+    const batchSizes:number[]=[]
+    vi.mocked(runTransaction).mockImplementation(async(_db,callback)=>{
+      let reads=0
+      const result=await callback({get:async()=>{reads++;return {exists:()=>false}},set} as never)
+      batchSizes.push(reads)
+      return result
+    })
+    render(<ConversationList userId="signed-in-user" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    await waitFor(()=>expect(set).toHaveBeenCalledTimes(24))
+    expect(batchSizes).toEqual([20,4])
+    expect(set).not.toHaveBeenCalledWith({path:'users/signed-in-user/inboxPreferences/peer0'},expect.anything())
+    expect(JSON.parse(localStorage.getItem('chater:inbox:signed-in-user')||'{}').peer0).toEqual({favorite:false,pinned:false,readAt:100,forceUnread:true})
+    expect(set).toHaveBeenCalledWith({path:'users/signed-in-user/inboxPreferences/peer24'},{favorite:true,pinned:true,updatedAt:'server-time'})
+  })
   it('does not overwrite a preference created remotely during legacy migration',async()=>{
     localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({peer:{favorite:true,pinned:true}}))
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}) as never)

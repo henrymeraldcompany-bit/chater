@@ -70,9 +70,37 @@ export default function ConversationList({ userId, search, filter='All', activeU
     const attempted=new Set<string>()
     const knownRemote=new Set<string>()
     let migrating=false
+    let confirmed=false
+    const migrate=async()=>{
+      if(migrating||!active||!confirmed)return
+      migrating=true
+      setOrganizationReady(false)
+      try{
+        // Drain every old preference in short, bounded transactions, even
+        // when all listener callbacks arrive while a batch is in flight.
+        // Read every candidate before writing; remote records always win.
+        while(active&&confirmed){
+          const candidates=Object.entries(loadInbox(userId)).filter(([id,flags])=>!attempted.has(id)&&Object.values(organization(flags)).some(Boolean)).slice(0,20)
+          if(!candidates.length)break
+          const refs=candidates.map(([id])=>doc(db,'users',userId,'inboxPreferences',id))
+          await runTransaction(db,async tx=>{
+            const states=await Promise.all(refs.map(ref=>tx.get(ref)))
+            if(!active)return
+            for(let i=0;i<candidates.length;i++){
+              if(!states[i].exists())tx.set(refs[i],{...organization(candidates[i][1]),updatedAt:serverTimestamp()})
+            }
+          })
+          if(!active)return
+          for(const [id] of candidates)attempted.add(id)
+        }
+        if(active){setOrganizationReady(confirmed);setOrganizationNotice('')}
+      }catch{if(active){setOrganizationReady(false);setOrganizationNotice('Chat organization could not sync. Reopen Chats to retry.')}}
+      finally{migrating=false}
+    }
     const stop=onSnapshot(collection(db,'users',userId,'inboxPreferences'),{includeMetadataChanges:true},snapshot=>{
       if(!active)return
-      if(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites){setOrganizationReady(false);return}
+      if(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites){confirmed=false;setOrganizationReady(false);return}
+      confirmed=true
       const remote=Object.fromEntries(snapshot.docs.map(item=>[item.id,organization(item.data())]))
       for(const id of Object.keys(remote)){knownRemote.add(id);attempted.add(id)}
       setPrefs(current=>{
@@ -80,28 +108,10 @@ export default function ConversationList({ userId, search, filter='All', activeU
         for(const id of knownRemote)next[id]=mergeOrganization(current[id],remote[id])
         saveInbox(userId,next);return next
       })
-      // Migrate old device-only choices only when a server record does not
-      // exist. Transactional recheck protects a newer choice on another device.
-      const local=loadInbox(userId)
-      const candidates=Object.entries(local).filter(([id,flags])=>!Object.hasOwn(remote,id)&&!attempted.has(id)&&Object.values(organization(flags)).some(Boolean)).slice(0,20)
-      if(migrating)return
-      if(!candidates.length){setOrganizationReady(true);return}
-      migrating=true;setOrganizationReady(false)
-      void (async()=>{
-        try{
-          for(const [id,flags] of candidates){
-            if(!active)return
-            const ref=doc(db,'users',userId,'inboxPreferences',id)
-            await runTransaction(db,async tx=>{
-              if(!(await tx.get(ref)).exists())tx.set(ref,{...organization(flags),updatedAt:serverTimestamp()})
-            })
-            attempted.add(id)
-          }
-          if(active)setOrganizationReady(true)
-        }catch{if(active)setOrganizationNotice('Chat organization could not sync. Reopen Chats to retry.')}
-        finally{migrating=false}
-      })()
-    },()=>{if(active){setOrganizationReady(false);setOrganizationNotice('Chat organization is available locally until you reconnect.')}})
+      // A remote snapshot can arrive during migration. The running drain
+      // rechecks its own queue instead of relying on another listener callback.
+      void migrate()
+    },()=>{if(active){confirmed=false;setOrganizationReady(false);setOrganizationNotice('Chat organization is available locally until you reconnect.')}})
     return()=>{active=false;if(owner.current===userId)owner.current=null;stop()}
   },[userId])
   const changeOrganization=async(id:string,patch:Organization)=>{
