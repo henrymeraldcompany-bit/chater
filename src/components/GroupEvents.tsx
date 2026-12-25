@@ -1,9 +1,10 @@
 import {useEffect,useState,type FormEvent} from 'react'
 import {CalendarDays,MapPin,Plus,X} from 'lucide-react'
-import {addDoc,collection,deleteField,doc,FieldPath,limit,onSnapshot,orderBy,query,serverTimestamp,updateDoc} from 'firebase/firestore'
+import {addDoc,collection,deleteField,doc,FieldPath,limit,onSnapshot,orderBy,query,serverTimestamp,updateDoc,where,startAfter,type QueryDocumentSnapshot,type DocumentData} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
 import {EVENT_RSVPS,eventAttendees,prepareGroupEvent,readGroupEvent,type EventRsvp,type GroupEvent} from '../lib/groupEvents'
 const labels={going:'Going',maybe:'Maybe',declined:"Can't go"}
+type EventView='upcoming'|'past'|'cancelled'
 type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void}
 export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose}:Props){
  const db=firestoreDb
@@ -20,17 +21,34 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  const [confirmCancel,setConfirmCancel]=useState('')
  const [showAttendees,setShowAttendees]=useState('')
  const [now,setNow]=useState(Date.now())
+ const [view,setView]=useState<EventView>('upcoming')
+ const [cutoff,setCutoff]=useState(Date.now)
+ const [pages,setPages]=useState<QueryDocumentSnapshot<DocumentData>[]>([])
+ const [last,setLast]=useState<QueryDocumentSnapshot<DocumentData>|null>(null)
+ const [hasMore,setHasMore]=useState(false)
  const isAdmin=adminIds.includes(uid)
  const canCreate=memberIds.includes(uid)&&(!adminOnly||isAdmin)
  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(timer)},[])
  useEffect(()=>{
+  if(view==='upcoming'&&events.some(event=>event.startAt<=now)){
+   setCutoff(now);setPages([]);setEvents([]);setReady(false);setLoading(true)
+  }
+ },[view,events,now])
+ const changeView=(next:EventView)=>{
+  if(next===view)return
+  setView(next);setCutoff(Date.now());setPages([]);setEvents([]);setReady(false);setLoading(true);setNotice('');setShowAttendees('');setConfirmCancel('');setCreating(false)
+ }
+ useEffect(()=>{
   if(!db){setLoading(false);return}
-  return onSnapshot(query(collection(db,'groups',groupId,'events'),orderBy('createdAt','desc'),limit(20)),{includeMetadataChanges:true},snapshot=>{
+  const path=collection(db,'groups',groupId,'events')
+  const filters=view==='upcoming'?[where('cancelled','==',false),where('startAt','>',cutoff),orderBy('startAt','asc')]:view==='past'?[where('startAt','<=',cutoff),orderBy('startAt','desc')]:[orderBy('cancelledAt','desc')]
+  const cursor=pages.at(-1)
+  return onSnapshot(query(path,...filters,...(cursor?[startAfter(cursor)]:[]),limit(20)),{includeMetadataChanges:true},snapshot=>{
    setLoading(false)
    if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites){setReady(false);return}
-   setReady(true);setEvents(snapshot.docs.map(item=>readGroupEvent(item.id,item.data())).filter((item):item is GroupEvent=>!!item))
+   setReady(true);setHasMore(snapshot.docs.length===20);setLast(snapshot.docs.at(-1)??null);setEvents(snapshot.docs.map(item=>readGroupEvent(item.id,item.data())).filter((item):item is GroupEvent=>!!item))
   },()=>{setLoading(false);setReady(false);setEvents([]);setNotice('Could not load group events. Check your connection or membership.')})
- },[db,groupId])
+ },[db,groupId,view,cutoff,pages])
  const run=async(fn:()=>Promise<unknown>,success:string)=>{
   if(!ready||busy||!memberIds.includes(uid))return
   setBusy(true);setNotice('')
@@ -54,13 +72,24 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   if(!db||event.cancelled||(!isAdmin&&event.createdBy!==uid)||event.startAt<=Date.now())return
   void run(async()=>{await updateDoc(doc(db,'groups',groupId,'events',event.id),{cancelled:true,cancelledAt:serverTimestamp()});setConfirmCancel('')},'Event cancelled.')
  }
- const sorted=[...events].sort((a,b)=>Number(a.cancelled||a.startAt<=now)-Number(b.cancelled||b.startAt<=now)||a.startAt-b.startAt)
+ const sorted=events.filter(event=>view==='upcoming'?!event.cancelled&&event.startAt>now:view==='past'?event.startAt<=cutoff:event.cancelled)
+ const nextPage=()=>{
+  if(!ready||!last||!hasMore)return
+  setPages(previous=>[...previous,last]);setReady(false);setLoading(true);setEvents([]);setShowAttendees('');setConfirmCancel('')
+ }
+ const previousPage=()=>{
+  if(!ready||!pages.length)return
+  setPages(previous=>previous.slice(0,-1));setReady(false);setLoading(true);setEvents([]);setShowAttendees('');setConfirmCancel('')
+ }
  return <section className="group-polls group-events" role="region" aria-label="Group events">
   <div className="groups-heading"><div><p className="eyebrow">MAKE PLANS</p><h2><CalendarDays size={22}/>Group events</h2></div><button type="button" className="icon-button" aria-label="Close group events" onClick={onClose}><X size={22}/></button></div>
   <p className="group-poll-help">Plan a meetup or activity. Attendance responses are visible to group members. Times appear in your device's time zone.</p>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
   {loading?<p>Loading group events…</p>:!ready&&<p role="status">Waiting for a confirmed connection. Event changes are disabled.</p>}
-  {canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create event</button>}
+  <div className="group-row-actions" aria-label="Event lists">
+   {(['upcoming','past','cancelled'] as const).map(item=><button type="button" className="secondary-button" aria-pressed={view===item} key={item} onClick={()=>changeView(item)}>{item==='upcoming'?'Upcoming':item==='past'?'Past':'Cancelled'}</button>)}
+  </div>
+  {view==='upcoming'&&canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create event</button>}
   {creating&&canCreate&&<form className="group-editor" onSubmit={create}>
    <h3>New event</h3><label>Event title<input aria-label="Event title" value={title} maxLength={120} required onChange={e=>setTitle(e.target.value)}/></label>
    <label>Start date and time<input aria-label="Start date and time" type="datetime-local" value={date} required onChange={e=>setDate(e.target.value)}/></label>
@@ -68,13 +97,13 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
    <label>Description (optional)<textarea aria-label="Event description" value={description} maxLength={500} rows={2} onChange={e=>setDescription(e.target.value)}/></label>
    <div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setCreating(false)}>Cancel</button><button type="submit" className="primary-button" disabled={!ready||busy||!prepareGroupEvent(title,description,location,date,now)}>Publish event</button></div>
   </form>}
-  {ready&&!events.length&&!creating&&<div className="empty-state"><CalendarDays size={36}/><h3>No events yet</h3><p>Make your next group plan here.</p></div>}
+  {ready&&!sorted.length&&!creating&&<div className="empty-state"><CalendarDays size={36}/><h3>{view==='upcoming'?'No upcoming events':view==='past'?'No past events':'No cancelled events'}</h3><p>{view==='upcoming'?'Make your next group plan here.':'Older events appear here when available.'}</p></div>}
   <div className="group-poll-list">{sorted.map(event=>{
    const past=event.startAt<=now,closed=event.cancelled||past,mine=event.rsvps[uid]
    const formatted=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(event.startAt))
    return <article className="group-poll-card" key={event.id}>
     <div className="group-poll-title"><h3>{event.title}</h3><span>{event.cancelled?'Cancelled':past?'Past':'Upcoming'}</span></div>
-    <div className="group-event-detail"><CalendarDays size={17}/><time dateTime={new Date(event.startAt).toISOString()}>{formatted}</time></div>
+    <div className="group-event-detail"><CalendarDays size={17}/><time dateTime={new Date(event.startAt).toISOString()}>{formatted} (local time)</time></div>
     {event.location&&<div className="group-event-detail"><MapPin size={17}/><span>{event.location}</span></div>}
     {event.description&&<p className="group-event-description">{event.description}</p>}
     <small>Organized by {memberName(event.createdBy)}</small>
@@ -88,6 +117,6 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
     {confirmCancel===event.id&&!closed&&(isAdmin||event.createdBy===uid)&&<div className="group-editor"><strong>Cancel this event for everyone?</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmCancel('')}>Keep event</button><button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>cancel(event)}>Confirm cancellation</button></div></div>}
    </article>
   })}</div>
-  {events.length===20&&<small>Showing the 20 most recently created events.</small>}
+  {(pages.length>0||hasMore)&&<div className="group-row-actions"><button type="button" className="secondary-button" disabled={!ready||!pages.length} onClick={previousPage}>Previous page</button><small>Page {pages.length+1}</small><button type="button" className="secondary-button" disabled={!ready||!hasMore} onClick={nextPage}>Next page</button></div>}
  </section>
 }

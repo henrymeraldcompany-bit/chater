@@ -309,8 +309,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   future and bounded server-validated instant, immutable details, server
   timestamps, a bounded RSVP map with only the caller's own valid selection,
   and creator/admin cancellation. Removed members lose access. Older event
-  browsing, event editing, push reminders and trusted retention remain open.
+  browsing was added in R34; event editing, push reminders and trusted retention remain open.
 - UI, helper, group-entry, Worker and isolated Firestore permission tests cover
   creation, time validation, independent RSVP, current-member counts,
   cancellation and revoked membership. Production users' events are untouched
   for testing.
+
+### Group event ordering and history (R34)
+- The upcoming board uses an indexed, bounded query of noncancelled events
+  ordered by scheduled start, so newly created but distant events cannot
+  displace the nearest meetup. Each page is at most 20 documents; cursor
+  navigation allows access to additional pages. The time cutoff rolls
+  forward when a displayed event begins.
+- Past and cancelled lists are opened on demand, with bounded pagination.
+  Cancelled records are sorted by cancellation time; past records by
+  scheduled start. The label explicitly identifies device-local time.
+- Membership and RSVP/cancellation rules are unchanged. A synthetic
+  overflow fixture exercises the nearest active event, paging, history,
+  authorized RSVP and denied outsider reads. Upcoming ordering requires
+  the deployed events(cancelled ASC, startAt ASC) collection index.

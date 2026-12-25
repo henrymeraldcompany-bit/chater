@@ -2404,3 +2404,6 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-event-rsvps button{font-size:12px;padding:8px 4px;min-width:0;min-height:44px;gap:5px}
 .group-event-rsvps button[aria-pressed=true]{border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel));color:var(--accent)}
 .group-events input[type=datetime-local]{min-width:0;max-width:100%;color:var(--text-strong);background:var(--panel-raised)}
+.group-events [aria-label="Event lists"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.group-events [aria-label="Event lists"] button{min-width:0;padding:8px 4px;font-size:12px}
+.group-events [aria-label="Event lists"] button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel));color:var(--accent)}

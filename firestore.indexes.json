@@ -1,7 +1,8 @@
 {
   "indexes": [
     {"collectionGroup":"calls","queryScope":"COLLECTION","fields":[{"fieldPath":"callerId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
-    {"collectionGroup":"calls","queryScope":"COLLECTION","fields":[{"fieldPath":"calleeId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]}
+    {"collectionGroup":"calls","queryScope":"COLLECTION","fields":[{"fieldPath":"calleeId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"events","queryScope":"COLLECTION","fields":[{"fieldPath":"cancelled","order":"ASCENDING"},{"fieldPath":"startAt","order":"ASCENDING"}]}
   ],
   "fieldOverrides": []
 }

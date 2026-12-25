@@ -1,10 +1,11 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupEvents from './GroupEvents'
+import {query} from 'firebase/firestore'
 const f=vi.hoisted(()=>({create:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),next:null as null|((snapshot:unknown)=>void),events:[] as Array<{id:string;data:()=>unknown}>}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
- addDoc:f.create,updateDoc:f.update,collection:vi.fn((...path:unknown[])=>path),doc:vi.fn((...path:unknown[])=>path),query:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),serverTimestamp:()=> 'SERVER_TIME',deleteField:()=> 'DELETE',
+ addDoc:f.create,updateDoc:f.update,collection:vi.fn((...path:unknown[])=>path),doc:vi.fn((...path:unknown[])=>path),query:vi.fn((...args:unknown[])=>args),orderBy:vi.fn((...args:unknown[])=>['orderBy',...args]),where:vi.fn((...args:unknown[])=>['where',...args]),limit:vi.fn((n:number)=>['limit',n]),startAfter:vi.fn((doc:unknown)=>['startAfter',doc]),serverTimestamp:()=> 'SERVER_TIME',deleteField:()=> 'DELETE',
  FieldPath:class {segments:string[];constructor(...segments:string[]){this.segments=segments}},
  onSnapshot:vi.fn((_query:unknown,_opts:unknown,next:(snapshot:unknown)=>void)=>{f.next=next;next({docs:f.events,metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()})
 }))
@@ -45,9 +46,27 @@ describe('group event board',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Confirm cancellation'}))
   await waitFor(()=>expect(f.update).toHaveBeenCalledWith(expect.anything(),{cancelled:true,cancelledAt:'SERVER_TIME'}))
   act(()=>f.next?.({docs:event({},true),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(screen.queryByRole('button',{name:'Going 0'})).not.toBeInTheDocument()
+  f.events=event({},true)
+  fireEvent.click(screen.getByRole('button',{name:'Cancelled'}))
   expect(screen.getByRole('button',{name:'Going 0'})).toBeDisabled()
-  act(()=>f.next?.({docs:event({},false,Date.now()-1000),metadata:{fromCache:false,hasPendingWrites:false}}))
+  f.events=event({},false,Date.now()-1000)
+  fireEvent.click(screen.getByRole('button',{name:'Past'}))
   expect(screen.getByRole('button',{name:'Going 0'})).toBeDisabled()
+ })
+ it('requests nearest active events, uses bounded pagination and separate history queries',()=>{
+  f.events=Array.from({length:20},(_,i)=>({id:String(i),data:()=>({title:'Event '+i,description:'',location:'',startAt:Date.now()+3600000+i*1000,createdBy:'alice',cancelled:false,rsvps:{}})}))
+  render(<GroupEvents {...props}/>)
+  expect(query).toHaveBeenLastCalledWith(expect.anything(),['where','cancelled','==',false],['where','startAt','>',expect.any(Number)],['orderBy','startAt','asc'],['limit',20])
+  expect(screen.getAllByText(/local time/).length).toBeGreaterThan(0)
+  const end=f.events[19]
+  f.events=[]
+  fireEvent.click(screen.getByRole('button',{name:'Next page'}))
+  expect(query).toHaveBeenLastCalledWith(expect.anything(),['where','cancelled','==',false],['where','startAt','>',expect.any(Number)],['orderBy','startAt','asc'],['startAfter',end],['limit',20])
+  fireEvent.click(screen.getByRole('button',{name:'Past'}))
+  expect(query).toHaveBeenLastCalledWith(expect.anything(),['where','startAt','<=',expect.any(Number)],['orderBy','startAt','desc'],['limit',20])
+  fireEvent.click(screen.getByRole('button',{name:'Cancelled'}))
+  expect(query).toHaveBeenLastCalledWith(expect.anything(),['orderBy','cancelledAt','desc'],['limit',20])
  })
  it('admin-only mode still allows members to RSVP but not create',()=>{
   f.events=event()

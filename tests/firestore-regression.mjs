@@ -1,6 +1,6 @@
 // Run against a local Firestore emulator only. No live project or credentials.
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
-import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
+import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, startAfter, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 const projectId = 'demo-chater';
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -247,6 +247,29 @@ try {
  await assertSucceeds(setDoc(event(alice,'open'),eventData('alice')));
  await env.withSecurityRulesDisabled(async ctx=>setDoc(event(ctx.firestore(),'past'),{...eventData('alice'),startAt:Date.now()-1000}));
  await assertFails(updateDoc(event(bob,'past'),{'rsvps.bob':'going'}));
+ const upcomingAt=Date.now();
+ const eventPath=db=>collection(db,'groups','demo-group','events');
+ const nearestId='nearest-early-created';
+ await assertSucceeds(setDoc(event(alice,nearestId),{...eventData('alice'),startAt:upcomingAt+120000}));
+ // More than one page of future events, including cancelled entries, must never hide the nearest active event.
+ for(let i=0;i<27;i++){
+  const key='later-'+i;
+  await assertSucceeds(setDoc(event(alice,key),{...eventData('alice'),startAt:upcomingAt+7200000+i*60000}));
+  if(i%5===0)await assertSucceeds(updateDoc(event(alice,key),{cancelled:true,cancelledAt:serverTimestamp()}));
+ }
+ const upcomingQuery=db=>query(eventPath(db),where('cancelled','==',false),where('startAt','>',upcomingAt),orderBy('startAt','asc'),limit(20));
+ const nextEvents=await assertSucceeds(getDocs(upcomingQuery(bob)));
+ if(nextEvents.docs[0]?.id!==nearestId||nextEvents.docs.some(d=>d.data().cancelled)||nextEvents.size>20)throw Error('Nearest active event vanished or query included cancelled records');
+ const laterEvents=await assertSucceeds(getDocs(query(eventPath(bob),where('cancelled','==',false),where('startAt','>',upcomingAt),orderBy('startAt','asc'),startAfter(nextEvents.docs.at(-1)),limit(20))));
+ if(!laterEvents.size||laterEvents.docs.some(d=>nextEvents.docs.some(previous=>previous.id===d.id)))throw Error('Event cursor overlap');
+ await assertSucceeds(updateDoc(event(bob,nearestId),{'rsvps.bob':'going'}));
+ await assertFails(getDocs(upcomingQuery(cathy)));
+ const cancelledEvents=await assertSucceeds(getDocs(query(eventPath(bob),orderBy('cancelledAt','desc'),limit(20))));
+ if(!cancelledEvents.size||cancelledEvents.docs.some(d=>!d.data().cancelled))throw Error('Cancelled history mismatch');
+ const pastEvents=await assertSucceeds(getDocs(query(eventPath(bob),where('startAt','<=',upcomingAt),orderBy('startAt','desc'),limit(20))));
+ if(!pastEvents.docs.some(d=>d.id==='past'))throw Error('Past event missing');
+ console.log('Group event ordering regression: nearest active event survives newer event overflow; bounded history and membership passed.');
+
 
 
  const sendGroup=(db,sender,key,text)=>writeBatch(db).set(groupMessage(db,key),{senderId:sender,text,createdAt:serverTimestamp()}).update(group(db),{lastMessageText:text,lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
