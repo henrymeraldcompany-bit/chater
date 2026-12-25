@@ -122,7 +122,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 110 | Implement group mentions (@username). | Partial | R31 current-member autocomplete, insertion at caret, exact text highlighting and own-mention emphasis; stable UID targeting and mention push pending. |
 | 111 | Implement message search within groups. | Verified increment | R3/R8 group text search |
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
-| 113 | Implement group polls. | Open | Not yet verified as implemented. |
+| 113 | Implement group polls. | Verified increment | R32 member-only single-choice polls, live tally and voter list, changing/withdrawing own vote, creator/admin closure; latest 20 polls. |
 | 114 | Implement group events. | Open | Not yet verified as implemented. |
 | 115 | Implement group shared media and documents. | Verified increment | R14 private group files; R26 searchable categorized media/docs/audio browser and original message jump; physical device QA pending |
 | 116 | Implement group links and document sharing. | Verified increment | R14 private document sharing; R26 safe explicit shared link browser |

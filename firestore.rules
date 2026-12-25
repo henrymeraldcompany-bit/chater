@@ -485,6 +485,50 @@ service cloud.firestore {
         allow delete: if pinId == 'current' && groupPinAdmin();
       }
 
+      // Single-choice polls. Current verified members can read/vote, while
+      // only the creator or an active administrator can permanently close.
+      match /polls/{pollId} {
+        function validOption(option) {
+          return option is string && option.size() > 0 && option.size() <= 80;
+        }
+        function validPoll() {
+          let d = request.resource.data;
+          let o = d.options;
+          return d.keys().hasOnly(['question','options','createdBy','createdAt','closed','votes'])
+            && d.keys().hasAll(['question','options','createdBy','createdAt','closed','votes'])
+            && d.question is string && d.question.size() > 0 && d.question.size() <= 200
+            && o is list && o.size() >= 2 && o.size() <= 5
+            && o.toSet().size() == o.size()
+            && validOption(o[0]) && validOption(o[1])
+            && (o.size() < 3 || validOption(o[2]))
+            && (o.size() < 4 || validOption(o[3]))
+            && (o.size() < 5 || validOption(o[4]))
+            && d.createdBy == request.auth.uid && d.createdAt == request.time
+            && d.closed == false && d.votes == {};
+        }
+        function ownVote() {
+          let v = request.resource.data.votes;
+          return resource.data.closed == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+            && v is map && v.size() <= 512
+            && v.diff(resource.data.votes).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in v) || (v[request.auth.uid] is int
+              && v[request.auth.uid] >= 0 && v[request.auth.uid] < resource.data.options.size()));
+        }
+        function closePoll() {
+          return resource.data.closed == false
+            && (resource.data.createdBy == request.auth.uid || request.auth.uid in groupData().adminIds)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closed','closedAt'])
+            && request.resource.data.closed == true && request.resource.data.closedAt == request.time;
+        }
+        allow get: if member();
+        allow list: if member() && request.query.limit <= 20;
+        allow create: if member() && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
+          && validPoll();
+        allow update: if member() && (ownVote() || closePoll());
+        allow delete: if false;
+      }
+
       match /presence/{uid} {
         function validGroupPresence() {
           let d = request.resource.data;

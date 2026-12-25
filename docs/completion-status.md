@@ -267,3 +267,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   selection and send, current-member filtering, cursor replacement, and exact
   matching. Mention display resolves current usernames; immutable UID-based
   targeting and special background mention alerts remain future work.
+
+## Release 32 — Real group polls
+- The bar-chart control in group chat and Group settings opens a dedicated
+  group poll board. Members can create a question and two to five distinct
+  options, choose one option, change or withdraw their own vote, view current
+  member votes and real totals, and return without losing their message draft.
+  The creator or an administrator can explicitly close a poll permanently.
+  Admin-only posting restricts poll creation, not voting. Votes are visible
+  to current members; these polls are not anonymous.
+- The board listens to only the latest 20 polls while open. Server-confirmed
+  snapshots enable controls; cache-only/pending/error states never fabricate
+  confirmed votes. Read acknowledgments pause while the board is open.
+  Counts exclude former members, and group membership changes remove access.
+  Poll creation does not send a normal chat message or push notification.
+- Firestore rules check current verified membership, bounded list queries,
+  option shape, creator, server timestamp, independent own-vote keys, valid
+  choice indices, immutable question/options, and creator/admin closure.
+  Polls cannot be reopened or deleted through the client. A 512-entry vote
+  map bounds history. Older poll browsing, retention and push are future work.
+- 173 frontend tests plus the new group-entry integration regression (174
+  in aggregate), both Worker suites, and isolated Firestore rules regression
+  passed, including nonmember, forgery, removed member, admin-only, close
+  and vote-integrity cases; no actual user's poll was created for testing.

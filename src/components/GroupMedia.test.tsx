@@ -6,11 +6,11 @@ const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:str
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:()=> '4 B'}))
 vi.mock('firebase/firestore',()=>({
- collection:vi.fn((...path:unknown[])=>({path})),doc:vi.fn((...path:unknown[])=>({path,id:'fixture-message'})),query:vi.fn((...path:unknown[])=>({path})),where:vi.fn(),orderBy:vi.fn(),serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),setDoc:vi.fn(async()=>undefined),
+ collection:vi.fn((...path:unknown[])=>({path})),doc:vi.fn((...path:unknown[])=>({path,id:'fixture-message'})),query:vi.fn((...path:unknown[])=>({path})),where:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),setDoc:vi.fn(async()=>undefined),
  onSnapshot:vi.fn((ref:unknown,options:unknown,callback?:(s:unknown)=>void)=>{
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
-  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
+  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({data:()=>({memberIds:['alice','bob']})}),set:f.set,update:f.update})),
@@ -18,6 +18,16 @@ vi.mock('firebase/firestore',()=>({
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null})
+ it('opens group polls from the conversation and returns without changing the draft',async()=>{
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:'Keep this draft'}})
+  fireEvent.click(screen.getByRole('button',{name:'Group polls'}))
+  expect(screen.getByRole('region',{name:'Group polls'})).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Create poll'})).toBeEnabled()
+  fireEvent.click(screen.getByRole('button',{name:'Close group polls'}))
+  expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Keep this draft')
+ })
  it('opens the group shared media browser from group settings',async()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))

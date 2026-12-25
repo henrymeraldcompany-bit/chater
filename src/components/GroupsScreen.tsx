@@ -1,8 +1,9 @@
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import {activeMention,mentionSuggestions,insertMention,mentionParts} from '../lib/groupMentions'
+import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BarChart3, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import PrivateAttachment from './PrivateAttachment'
@@ -135,6 +136,7 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
  const [members,setMembers]=useState<Member[]>([])
  const [settings,setSettings]=useState(false)
  const [mediaOpen,setMediaOpen]=useState(false)
+ const [pollsOpen,setPollsOpen]=useState(false)
  const [draft,setDraft]=useState('')
  const composerRef=useRef<HTMLTextAreaElement|null>(null)
  const [mentionCaret,setMentionCaret]=useState<number|null>(null)
@@ -199,10 +201,10 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
  const [busy,setBusy]=useState(false)
  const [confirm,setConfirm]=useState<{kind:'remove'|'leave'|'transfer'|'close';member:string}|null>(null)
  useEffect(()=>{
-   const back=(event:Event)=>{if(event.defaultPrevented)return;if(voiceOpen){setVoiceOpen(false)}else if(messageInfo){setMessageInfo(null)}else if(mediaOpen){setMediaOpen(false)}else if(action){setAction(null)}else if(reactionDetails){setReactionDetails(null)}else if(editTarget){if(!busy)setEditTarget(null)}else if(retractTarget){if(!busy)setRetractTarget(null)}else if(confirm){setConfirm(null)}else if(settings){setSettings(false)}else return;event.preventDefault()}
+   const back=(event:Event)=>{if(event.defaultPrevented)return;if(voiceOpen){setVoiceOpen(false)}else if(messageInfo){setMessageInfo(null)}else if(pollsOpen){setPollsOpen(false)}else if(mediaOpen){setMediaOpen(false)}else if(action){setAction(null)}else if(reactionDetails){setReactionDetails(null)}else if(editTarget){if(!busy)setEditTarget(null)}else if(retractTarget){if(!busy)setRetractTarget(null)}else if(confirm){setConfirm(null)}else if(settings){setSettings(false)}else return;event.preventDefault()}
    window.addEventListener('chater:android-back',back)
    return()=>window.removeEventListener('chater:android-back',back)
- },[voiceOpen,messageInfo,mediaOpen,action,reactionDetails,editTarget,retractTarget,busy,confirm,settings])
+ },[voiceOpen,messageInfo,mediaOpen,pollsOpen,action,reactionDetails,editTarget,retractTarget,busy,confirm,settings])
  const matchingMembers=members.filter(member=>(member.name+' @'+member.username).toLowerCase().includes(memberSearch.trim().toLowerCase()))
  const isAdmin=group.adminIds.includes(uid)
  const sharedPin=useSharedPin('group',group.id,group.memberIds.includes(uid))
@@ -241,11 +243,11 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
    ack.current.delivered=stamp
    void setDoc(ref,{deliveredAt:latest.createdAt,deliveredMessageId:latest.id},{merge:true}).catch(()=>{if(ack.current.delivered===stamp)ack.current.delivered=0})
   }
-  if(readReceiptsEnabled&&visible&&atLatest&&!settings&&!mediaOpen&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!hidden.includes(latest.id)&&stamp>Math.max(ack.current.read,timestampToMillis(mine?.readAt))){
+  if(readReceiptsEnabled&&visible&&atLatest&&!settings&&!mediaOpen&&!pollsOpen&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!hidden.includes(latest.id)&&stamp>Math.max(ack.current.read,timestampToMillis(mine?.readAt))){
    ack.current.read=stamp
    void setDoc(ref,{readAt:latest.createdAt,readMessageId:latest.id},{merge:true}).catch(()=>{if(ack.current.read===stamp)ack.current.read=0})
   }
- },[db,group.id,messages,receiptReady,uid,presence,readReceiptsEnabled,visible,atLatest,settings,mediaOpen,search,messageInfo,action,editTarget,retractTarget,forwardMessage,reactionDetails,hidden])
+ },[db,group.id,messages,receiptReady,uid,presence,readReceiptsEnabled,visible,atLatest,settings,mediaOpen,pollsOpen,search,messageInfo,action,editTarget,retractTarget,forwardMessage,reactionDetails,hidden])
  const typers=activeGroupTypers(presence,group.memberIds,uid,now)
  const memberIdsKey=group.memberIds.join('|')
  useEffect(()=>{
@@ -337,12 +339,12 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
   setConfirm(null);if(change.kind==='leave'||change.kind==='close')onClose()
  },'Group updated.')}
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen group-thread" role="dialog" aria-modal="true" aria-label={'Group '+group.name}>
-  <header className="public-profile-toolbar conversation-entry-toolbar"><button type="button" className="icon-button" aria-label="Back to groups" onClick={onClose}><ArrowLeft size={20}/></button><span className="profile-avatar"><Users size={20}/></span><div><strong>{group.name}</strong><span>{typers.length?typers.slice(0,2).map(memberName).join(', ')+(typers.length>2?' and others':'')+' typing…':group.memberIds.length+' members'}</span></div><button type="button" className="icon-button" aria-label="Group settings" onClick={()=>setSettings(open=>!open)}><Settings size={20}/></button></header>
+  <header className="public-profile-toolbar conversation-entry-toolbar"><button type="button" className="icon-button" aria-label="Back to groups" onClick={onClose}><ArrowLeft size={20}/></button><span className="profile-avatar"><Users size={20}/></span><div><strong>{group.name}</strong><span>{typers.length?typers.slice(0,2).map(memberName).join(', ')+(typers.length>2?' and others':'')+' typing…':group.memberIds.length+' members'}</span></div><button type="button" className="icon-button" aria-label="Group polls" onClick={()=>{setPollsOpen(open=>!open);setSettings(false);setMediaOpen(false)}}><BarChart3 size={20}/></button><button type="button" className="icon-button" aria-label="Group settings" onClick={()=>{setPollsOpen(false);setSettings(open=>!open)}}><Settings size={20}/></button></header>
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
-  {settings?<div className="group-settings">
+  {pollsOpen?<GroupPolls groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} onClose={()=>setPollsOpen(false)}/>:settings?<div className="group-settings">
    {isAdmin?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label><label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500}/></label><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)}/>Only admins can send messages</label><button type="submit" className="primary-button" disabled={busy||!name.trim()}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
    {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
-   <button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>Media, links, and docs</button>
+   <button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setPollsOpen(true)}}><BarChart3 size={20}/>Group polls</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>Media, links, and docs</button>
    <h3>Members</h3><label className="search-box group-search"><input aria-label="Search group members" placeholder="Search members" value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{memberSearch.trim()&&!matchingMembers.length&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
    {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>Leave group</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>Disband group</button>}
    {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>Confirm</button></div></div>}
