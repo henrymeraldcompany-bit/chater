@@ -2133,10 +2133,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .direct-chat-bubble{position:relative;display:block;border:0;padding:7px 10px 5px;max-width:min(86%,560px);min-width:65px;background:var(--bubble-fill);color:var(--text-strong)}
 .direct-chat-bubble.chat-message-sent{--bubble-fill:color-mix(in srgb,var(--accent) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 38%,var(--border))}
 .direct-chat-bubble.chat-message-received{--bubble-fill:var(--panel);border:1px solid var(--border)}
-.direct-chat-bubble.chat-message-sent:before,.direct-chat-bubble.chat-message-received:before{content:"";position:absolute;top:0;width:11px;height:12px;background:var(--bubble-fill)}
-.direct-chat-bubble.chat-message-sent:before{right:-7px;clip-path:polygon(0 0,100% 0,0 100%)}
-.direct-chat-bubble.chat-message-received:before{left:-7px;clip-path:polygon(0 0,100% 0,100% 100%)}
-:root[data-bubble-style="square"] .direct-chat-bubble:before{display:none}
+/* Chater message bubbles are tail-free across all bubble styles. */
+.direct-chat-bubble::before{content:none}
 .direct-chat-bubble .chat-bubble-body{display:flow-root}
 .direct-chat-bubble p{display:inline;line-height:1.4;font-size:15px}
 .direct-chat-bubble .chat-message-meta{display:inline-flex;float:right;vertical-align:bottom;gap:3px;margin:3px 0 0 9px;min-height:17px}

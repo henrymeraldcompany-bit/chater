@@ -127,3 +127,6 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Scheduled-call records are now account/device scoped, preventing cross-account display. Legacy unassigned records are preserved, and only the existing authenticated account on initial app load can adopt them.
 - A four-account limit, duplicate rejection, verified-email check, error rollback and sign-out/removal were tested with synthetic accounts. Actual Firebase Auth emulator created and verified five test users, then verified four SDK sessions, an attempted fifth, switching without passwords, removal and signing out/switching again. 96 frontend tests and Worker tests passed; production build and lint passed. Actual physical Android/iOS multi-account persistence remains device QA.
 - Firebase [updateCurrentUser](https://firebase.google.com/docs/reference/js/auth.auth#authupdatecurrentuser) is the supported same-project session-copy API. No new infrastructure or billing.
+
+## Release 17 — Tail-free chat bubbles (Henry's Dec 25 screenshot correction)
+- Removed the triangular corner tails from both sent and received message bubbles, including group messages, text, photos, video, voice messages, and documents. The existing Chater palette, chosen bubble shape, border, reactions, and sent/delivered/read indicators remain unchanged.
