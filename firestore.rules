@@ -192,6 +192,53 @@ service cloud.firestore {
           && request.resource.data.uid == ownerUid && request.resource.data.updatedAt == request.time;
       }
 
+      // Optional, contact-only availability. The owner controls disclosure and
+      // only an established, currently unblocked direct peer can read it.
+      match /settings/availability {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && request.resource.data.keys().hasOnly(['sharePresence','updatedAt'])
+          && request.resource.data.sharePresence is bool
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /availability/{sessionId} {
+        function allowsSharing() {
+          let p = /databases/$(database)/documents/users/$(userId)/settings/availability;
+          return !exists(p) || get(p).data.sharePresence == true;
+        }
+        function canSee() {
+          return verified() && (request.auth.uid == userId ||
+            (exists(/databases/$(database)/documents/users/$(userId))
+              && allowsSharing() && canMessage(userId,request.auth.uid)
+              && (matchingConversation(userId,userId + '__' + request.auth.uid)
+                || matchingConversation(userId,request.auth.uid + '__' + userId))));
+        }
+        function validAvailability() {
+          let d = request.resource.data;
+          return sessionId.matches('^[A-Za-z0-9_-]{1,80}$')
+            && d.keys().hasOnly(['online','lastSeenAt','clientAt'])
+            && d.keys().hasAll(['online','lastSeenAt','clientAt'])
+            && d.online is bool && d.lastSeenAt == request.time
+            && d.clientAt is int
+            && d.clientAt >= request.time.toMillis() - 60000
+            && d.clientAt <= request.time.toMillis() + 60000;
+        }
+        allow get: if canSee();
+        allow list: if canSee() && (request.auth.uid == userId || (request.query.limit is int && request.query.limit <= 12));
+        allow create: if verified() && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && validAvailability() && request.resource.data.online == true && allowsSharing();
+        allow update: if verified() && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && validAvailability() && (!request.resource.data.online || allowsSharing())
+          && request.resource.data.lastSeenAt >= resource.data.lastSeenAt
+          && (request.resource.data.online != resource.data.online
+            || request.time >= resource.data.lastSeenAt + duration.value(30,'s'));
+        allow delete: if verified() && request.auth.uid == userId;
+      }
+
       match /settings/privacy {
         allow read, delete: if verified() && request.auth.uid == userId;
         allow create, update: if verified() && request.auth.uid == userId

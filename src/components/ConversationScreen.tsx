@@ -1,3 +1,4 @@
+import {usePeerAvailability,formatAvailability} from '../lib/availability'
 import {prepareWallpaper,readPendingWallpaper,storePendingWallpaper,fileFromWallpaperData,type PendingWallpaper} from '../lib/wallpaperUpload'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -676,6 +677,8 @@ export default function ConversationScreen({
     ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
     : visibleMessages
 
+  const peerAvailability=usePeerAvailability(target.uid,!isBlocked&&messages.some(message=>!message.pending))
+  const peerAvailabilityLabel=formatAvailability(peerAvailability)
   const activeWallpaperImage = pendingChatWallpaper?.dataUrl||chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
   const conversationThreadStyle = activeWallpaperImage
     ? { backgroundImage: `linear-gradient(#0005,#0005), url("${activeWallpaperImage}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
@@ -687,7 +690,7 @@ export default function ConversationScreen({
       <span className="profile-avatar conversation-entry-avatar" aria-label={target.displayName + ' profile picture'}>
         {target.photoURL ? <img src={target.photoURL} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
       </span>
-      <div><strong>{target.displayName}</strong><span>{peerTyping&&!isBlocked?'typing…':'@'+target.username}</span></div>
+      <div><strong>{target.displayName}</strong><span className={!peerTyping&&peerAvailability?.online?'peer-online-status':undefined}>{peerTyping&&!isBlocked?'typing…':peerAvailabilityLabel||'@'+target.username}</span></div>
       {onCall&&!isBlocked&&messages.some(m=>!m.pending)&&<span className="conversation-call-buttons"><button type="button" className="icon-button" aria-label="Voice call" onClick={()=>onCall('voice')}><Phone size={19}/></button><button type="button" className="icon-button" aria-label="Video call" onClick={()=>onCall('video')}><Video size={21}/></button></span>}
       <div className="conversation-menu-anchor" ref={menuRef}>
         <button

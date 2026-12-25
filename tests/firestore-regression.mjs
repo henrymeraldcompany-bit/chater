@@ -313,5 +313,36 @@ try {
  await assertFails(updateDoc(call(bob,'expired-call'),{state:'accepted',answer:'late',answeredAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(call(bob,'expired-call'),{state:'declined',endedAt:serverTimestamp(),offer:deleteField()}));
  console.log('Call signaling regression: established participant, rate, receiver-only answer, expiry, terminal cleanup passed.');
+ // Account availability: only established unblocked peers, owner-only server time,
+ // fresh client heartbeat, explicit privacy, and bounded recipient queries.
+ const avail=(db,uid,session)=>doc(db,'users',uid,'availability',session);
+ const share=(db,uid,enabled)=>setDoc(doc(db,'users',uid,'settings','availability'),{sharePresence:enabled,updatedAt:serverTimestamp()});
+ const signal=online=>({online,lastSeenAt:serverTimestamp(),clientAt:Date.now()});
+ await assertSucceeds(setDoc(avail(alice,'alice','qa-phone'),signal(true)));
+ await assertSucceeds(setDoc(avail(alice,'alice','qa-laptop'),signal(true)));
+ await assertSucceeds(getDoc(avail(bob,'alice','qa-phone')));
+ await assertSucceeds(getDocs(query(collection(bob,'users','alice','availability'),orderBy('lastSeenAt','desc'),limit(12))));
+ await assertFails(getDocs(collection(bob,'users','alice','availability')));
+ await assertFails(getDoc(avail(cathy,'alice','qa-phone')));
+ await assertFails(getDoc(avail(guest,'alice','qa-phone')));
+ await assertFails(setDoc(avail(bob,'alice','forged'),signal(true)));
+ await assertFails(setDoc(avail(unverified,'unverified','qa-phone'),signal(true)));
+ await assertFails(setDoc(avail(alice,'alice','stale'),{...signal(true),clientAt:Date.now()-120000}));
+ await assertFails(setDoc(avail(alice,'alice','future'),{...signal(true),lastSeenAt:new Date(Date.now()+1000)}));
+ await assertFails(setDoc(avail(alice,'alice','qa-phone'),signal(true)));
+ await assertSucceeds(setDoc(avail(alice,'alice','qa-phone'),signal(false)));
+ await assertSucceeds(share(alice,'alice',false));
+ await assertFails(getDoc(avail(bob,'alice','qa-phone')));
+ await assertFails(setDoc(avail(alice,'alice','private'),signal(true)));
+ await assertSucceeds(setDoc(avail(alice,'alice','qa-laptop'),signal(false)));
+ await assertFails(share(bob,'alice',true));
+ await assertSucceeds(share(alice,'alice',true));
+ await assertSucceeds(getDoc(avail(bob,'alice','qa-phone')));
+ const blockAvailability=doc(bob,'users','bob','blocked','alice');
+ await assertSucceeds(setDoc(blockAvailability,{uid:'alice',createdAt:serverTimestamp()}));
+ await assertFails(getDoc(avail(bob,'alice','qa-phone')));
+ await assertSucceeds(deleteDoc(blockAvailability));
+ await assertSucceeds(deleteDoc(avail(alice,'alice','qa-phone')));
+ console.log('Account availability regression: participant queries, privacy, blocking, clock freshness, multiple sessions and owner cleanup passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

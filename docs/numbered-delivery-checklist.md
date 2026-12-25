@@ -65,7 +65,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; push/offline delivery pending |
 | 55 | Implement sent and read receipts. | Verified increment | R7 exact receipt state transitions and permissions tested; recipient must run client |
 | 56 | Implement typing indicators. | Verified increment | R4 typing ownership and expiration tested |
-| 57 | Implement online and last-seen preferences. | Open | Not yet verified as implemented. |
+| 57 | Implement online and last-seen preferences. | Partial | R25 real contact-only foreground presence, server last seen, account privacy, multi-session expiry; physical multi-device QA and retention pending. |
 | 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation |
 | 59 | Implement message reactions. | Verified increment | R2/R7/R8 reactions, picker and details |
 | 60 | Implement message forwarding. | Partial | R11 direct and group text forwarding with explicit destination and label; private media and multi-message forwarding pending |

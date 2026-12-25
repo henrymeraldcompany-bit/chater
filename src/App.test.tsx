@@ -176,6 +176,32 @@ describe('Chater direct-message rules', () => {
     await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'🔥'}))
   })
 
+  it('shows online and last seen from confirmed availability while preserving typing and block privacy',async()=>{
+    const now=Date.now()
+    let availability:(snapshot:unknown)=>void=()=>undefined
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?: (snapshot:unknown)=>void)=>{
+      const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
+      const key=JSON.stringify(ref)
+      if(key.includes('"availability"')){availability=callback;callback({docs:[],metadata:{fromCache:false}})}
+      else if(key.includes('"messages"'))callback({docs:[{id:'hello',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'Hello from peer',createdAt:now-1000})}]})
+      else callback({data:()=>({}),docs:[]})
+      return vi.fn()
+    }) as never)
+    const props={currentUserId:'signed-in-user',target:{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    const view=render(<ConversationScreen {...props}/>)
+    await screen.findByText('Hello from peer')
+    const signal=(online:boolean,stamp:number,fromCache=false)=>({metadata:{fromCache},docs:[{data:()=>({online,lastSeenAt:stamp})}]})
+    act(()=>availability(signal(true,now)))
+    expect(screen.getByText('online',{exact:true})).toBeInTheDocument()
+    act(()=>availability(signal(false,now-5000)))
+    expect(screen.getByText(/last seen today at/i)).toBeInTheDocument()
+    act(()=>availability(signal(true,now,true)))
+    expect(screen.queryByText('online',{exact:true})).not.toBeInTheDocument()
+    act(()=>availability(signal(true,now)))
+    view.rerender(<ConversationScreen {...props} isBlocked/>)
+    expect(screen.queryByText('online',{exact:true})).not.toBeInTheDocument()
+  })
+
   it('shows date separators, reply navigation and reaction details in a direct conversation', async () => {
     const now=Date.now()
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{

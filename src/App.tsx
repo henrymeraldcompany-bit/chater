@@ -1,4 +1,5 @@
 import ChaterCallHistory from './components/ChaterCallHistory'
+import {useForegroundAvailability} from './lib/availability'
 import {prepareWallpaper,wallpaperForm,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
 import CallNotificationSettings from './components/CallNotificationSettings'
 import {reconcileCallPush,deactivateCallPush,notifyIncomingCall} from './lib/callPush'
@@ -380,6 +381,30 @@ export default function App() {
     else await setDoc(ref,{uid:owner,updatedAt:serverTimestamp()})
   }
 
+  const [availabilityPreference,setAvailabilityPreference]=useState<{uid:string;enabled:boolean}|null>(null)
+  const [availabilitySaving,setAvailabilitySaving]=useState(false)
+  const availabilityEnabled=!!authUser?.emailVerified&&availabilityPreference?.uid===authUser.uid&&availabilityPreference.enabled
+  useEffect(()=>{
+    if(!authUser?.emailVerified||!firestoreDb){setAvailabilityPreference(null);return}
+    const uid=authUser.uid
+    return onSnapshot(doc(firestoreDb,'users',uid,'settings','availability'),{includeMetadataChanges:true},snapshot=>{
+      if(typeof snapshot.data!=='function'||snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites)return
+      setAvailabilityPreference({uid,enabled:snapshot.data()?.sharePresence!==false})
+    },()=>setAvailabilityPreference(null))
+  },[authUser?.uid,authUser?.emailVerified])
+  useForegroundAvailability(authUser?.uid||null,availabilityEnabled&&!accountSwitching)
+  const changeAvailability=async(enabled:boolean)=>{
+    if(!authUser||!firestoreDb||availabilitySaving)return
+    const uid=authUser.uid
+    setAvailabilitySaving(true)
+    if(!enabled)setAvailabilityPreference({uid,enabled:false})
+    try{
+      await setDoc(doc(firestoreDb,'users',uid,'settings','availability'),{sharePresence:enabled,updatedAt:serverTimestamp()})
+      if(observedUser.current?.uid===uid)setAvailabilityPreference({uid,enabled})
+    }catch{
+      if(observedUser.current?.uid===uid){setAvailabilityPreference({uid,enabled:!enabled});setSecurityNoticeType('error');setSecurityNotice('Online and last-seen privacy could not be saved. Try again.')}
+    }finally{setAvailabilitySaving(false)}
+  }
   const [readReceiptPreference,setReadReceiptPreference]=useState<{uid:string;enabled:boolean}|null>(null)
   const [receiptSaving,setReceiptSaving]=useState(false)
   const readReceiptsEnabled=!!authUser&&readReceiptPreference?.uid===authUser.uid&&readReceiptPreference.enabled
@@ -1335,6 +1360,10 @@ export default function App() {
       throw new Error(cleanupResult.error || 'Chater could not confirm deletion of your profile pictures and Moments. Your account has not been deleted. Please try again later.')
     }
     const db = firestoreDb
+    setAvailabilityPreference({uid:authUser.uid,enabled:false})
+    await setDoc(doc(db,'users',authUser.uid,'settings','availability'),{sharePresence:false,updatedAt:serverTimestamp()})
+    const availabilitySessions=await getDocs(collection(db,'users',authUser.uid,'availability'))
+    await Promise.all(availabilitySessions.docs.map(item=>deleteDoc(doc(db,'users',authUser.uid,'availability',item.id))))
     await deleteDoc(doc(db,'users',authUser.uid,'settings','privacy'))
     for (const group of ownGroups.docs) {
       const data = group.data()
@@ -1387,6 +1416,7 @@ export default function App() {
       }
       transaction.delete(profileRef)
     })
+    await deleteDoc(doc(db,'users',authUser.uid,'settings','availability'))
     try {
       await deleteUser(authUser)
     } catch {
@@ -1609,6 +1639,10 @@ export default function App() {
   <div className="security-status-card"><div><strong>Email address</strong><span>{authUser?.email || 'No email address available'}</span></div><span className={authUser?.emailVerified?'security-status verified':'security-status pending'}>{authUser?.emailVerified?'Verified':'Not verified'}</span></div>
   <div className="security-divider"/>
   {!authUser?.emailVerified&&<div className="security-action-row"><p className="accent-help">Verify your email to help protect your account and confirm that you control this address.</p><button className="secondary-button" type="button" disabled={securityVerificationBusy||!authUser} onClick={async()=>{if(!authUser)return;setSecurityVerificationBusy(true);setSecurityNotice('');try{await sendEmailVerification(authUser);setSecurityNoticeType('success');setSecurityNotice('A verification email has been sent. Check your inbox and Spam or Junk folder.')}catch(error){const code=(error as {code?:string})?.code;setSecurityNoticeType('error');setSecurityNotice(code==='auth/too-many-requests'?'Too many requests. Wait before trying again.':'We could not send the verification email. Check your connection and try again.')}finally{setSecurityVerificationBusy(false)}}}>{securityVerificationBusy?'Sending…':'Resend verification email'}</button></div>}
+  <div className="security-divider"/>
+  <h4>Online and last seen</h4>
+  <label className="group-check"><input type="checkbox" checked={availabilityEnabled} disabled={!authUser||!availabilityPreference||availabilitySaving} onChange={e=>void changeAvailability(e.target.checked)}/> Share my online and last-seen status</label>
+  <p className="accent-help">Only people you have an established chat with can see your availability. Blocked members and strangers cannot see it. Disable this to hide both statuses.</p>
   <div className="security-divider"/>
   <h4>Read receipts</h4>
   <label className="group-check"><input type="checkbox" checked={readReceiptsEnabled} disabled={!authUser||!readReceiptPreference||receiptSaving} onChange={event=>{

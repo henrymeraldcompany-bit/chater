@@ -2314,3 +2314,6 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .call-notification-heading strong{font-size:14px;color:var(--text-strong)}
 .call-notification-heading p{font-size:12px;color:var(--text-muted);margin:3px 0 0;line-height:1.4}
 .call-notification-settings.compact button{justify-self:start}
+
+.conversation-entry-toolbar .peer-online-status{color:var(--accent);font-weight:600}
+@media(max-width:420px){.conversation-entry-toolbar>div:not(.conversation-menu-anchor) span{font-size:11px;line-height:1.15;overflow-wrap:anywhere}}
