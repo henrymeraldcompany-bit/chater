@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
 import { addDoc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore'
-import App, { extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
+import App, { MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage } from './lib/chat'
@@ -86,6 +86,104 @@ describe('Chater QR profile codes', () => {
     expect(extractChaterUsernameFromQR('@Mee_Maw')).toBe('mee_maw')
     expect(extractChaterUsernameFromQR('https://example.com/not-a-chater-profile')).toBe('')
     expect(extractChaterUsernameFromQR('ab')).toBe('')
+  })
+})
+
+describe('Moments Data Saver',()=>{
+  const story=(id:string,mediaType:'image'|'video'|'audio',uid='other-user')=>({id,uid,displayName:'Other Person',mediaType,mediaUrl:'https://media.example/'+id,caption:id,createdAt:1000,expiresAt:Date.now()+86400000})
+  const group=(uid:string,displayName:string,moments:ReturnType<typeof story>[])=>({uid,displayName,photoURL:'',previewURL:moments.find(item=>item.mediaType==='image')?.mediaUrl||'',moments})
+  const own=group('my-user','Me',[story('own-photo','image','my-user')])
+  const other=group('other-user','Other Person',[story('other-photo','image'),story('other-video','video'),story('other-audio','audio')])
+  const groups=[own,other,...Array.from({length:12},(_,i)=>group('user'+i,'Person '+i,[story('video'+i,'video','user'+i)]))]
+  it('renders the entire rail without original photo, video or audio source URLs in Data Saver',()=>{
+    const onView=vi.fn()
+    const props={groups,userId:'my-user',photoURL:'',displayName:'Me',onAdd:vi.fn(),onView,seenIds:[],mutedCount:0,showingMuted:false,onShowMuted:vi.fn()}
+    const {container,rerender}=render(<MomentsScreen {...props} dataSaver/>)
+    expect(container.querySelectorAll('img[src*="media.example"],video[src],audio[src]')).toHaveLength(0)
+    expect(screen.getByText(/Data saver · 24 hours/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:/Other Person/}))
+    expect(onView).toHaveBeenCalledWith(1)
+    rerender(<MomentsScreen {...props} dataSaver={false}/>)
+    expect(container.querySelectorAll('video[src]')).toHaveLength(12)
+    expect(container.querySelector('img[src*="own-photo"]')).toBeInTheDocument()
+  })
+
+  it('never marks an unloaded, canceled or failed Moment viewed; every media item waits for its own request',async()=>{
+    const plays=vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined)
+    const pauses=vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{})
+    const loads=vi.spyOn(HTMLMediaElement.prototype,'load').mockImplementation(()=>{})
+    const onSeen=vi.fn()
+    const refFor=(id:string)=>expect.objectContaining({parts:expect.arrayContaining(['moments',id,'views','my-user'])})
+    const props={groups:[own,other],initialGroupIndex:1,viewerUid:'my-user',onClose:vi.fn(),onSeen,onToggleMute:vi.fn(async()=>{}),mutedOwners:[],dataSaver:true}
+    const {container,unmount}=render(<MomentViewer {...props}/>)
+    try{
+      expect(container.querySelectorAll('img[src*="media.example"],video[src],audio[src]')).toHaveLength(0)
+      expect(screen.getByRole('button',{name:'Like Moment'})).toBeDisabled()
+      vi.useFakeTimers()
+      act(()=>vi.advanceTimersByTime(7500))
+      vi.useRealTimers()
+      expect(screen.getByText('1 of 3')).toBeInTheDocument()
+      expect(setDoc).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Load photo'}))
+      const img=screen.getByAltText('other-photo')
+      expect(img).toHaveAttribute('src','https://media.example/other-photo')
+      expect(setDoc).not.toHaveBeenCalled()
+      fireEvent.error(img)
+      expect(screen.getByText('Could not load this Moment')).toBeInTheDocument()
+      expect(setDoc).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+      fireEvent.load(screen.getByAltText('other-photo'))
+      await waitFor(()=>expect(onSeen).toHaveBeenCalledWith('other-photo'))
+      expect(setDoc).toHaveBeenCalledWith(refFor('other-photo'),expect.objectContaining({viewerUid:'my-user'}),{merge:true})
+      fireEvent.click(screen.getByRole('button',{name:'Next Moment'}))
+      expect(container.querySelector('video[src]')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Load and play video'}))
+      let video=container.querySelector('video')!
+      fireEvent.loadedMetadata(video)
+      expect(onSeen).not.toHaveBeenCalledWith('other-video')
+      fireEvent.click(screen.getByRole('button',{name:'Cancel load'}))
+      expect(container.querySelector('video[src]')).not.toBeInTheDocument()
+      expect(onSeen).not.toHaveBeenCalledWith('other-video')
+      fireEvent.click(screen.getByRole('button',{name:'Load and play video'}))
+      video=container.querySelector('video')!
+      fireEvent.playing(video)
+      await waitFor(()=>expect(onSeen).toHaveBeenCalledWith('other-video'))
+      fireEvent.ended(video)
+      expect(screen.getByText('3 of 3')).toBeInTheDocument()
+      expect(container.querySelector('audio[src]')).not.toBeInTheDocument()
+      expect(onSeen).not.toHaveBeenCalledWith('other-audio')
+      fireEvent.click(screen.getByRole('button',{name:'Load and play audio'}))
+      const audio=container.querySelector('audio')!
+      fireEvent.playing(audio)
+      await waitFor(()=>expect(onSeen).toHaveBeenCalledWith('other-audio'))
+      expect(setDoc).toHaveBeenCalledWith(refFor('other-audio'),expect.objectContaining({viewerUid:'my-user'}),{merge:true})
+      fireEvent.click(screen.getByRole('button',{name:'Previous Moment'}))
+      expect(container.querySelector('video[src]')).not.toBeInTheDocument()
+      expect(screen.getByRole('button',{name:'Load and play video'})).toBeInTheDocument()
+    }finally{unmount();await Promise.resolve();plays.mockRestore();pauses.mockRestore();loads.mockRestore();vi.useRealTimers()}
+  })
+
+  it('does not carry standard-mode or previous-account media permission into Data Saver',()=>{
+    const props={groups:[own,other],initialGroupIndex:1,viewerUid:'my-user',onClose:vi.fn(),onSeen:vi.fn(),onToggleMute:vi.fn(async()=>{}),mutedOwners:[]}
+    const {container,rerender}=render(<MomentViewer {...props}/>)
+    fireEvent.load(screen.getByAltText('other-photo'))
+    rerender(<MomentViewer {...props} dataSaver/>)
+    expect(container.querySelector('img[src*="media.example"]')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Load photo'}))
+    expect(screen.getByAltText('other-photo')).toBeInTheDocument()
+    rerender(<MomentViewer {...props} viewerUid="second-user" dataSaver/>)
+    expect(container.querySelector('img[src*="media.example"]')).not.toBeInTheDocument()
+    expect(screen.getByRole('button',{name:'Load photo'})).toBeInTheDocument()
+  })
+
+  it('skips a placeholder directly without a seen write or auto-loading the following story',()=>{
+    const onSeen=vi.fn()
+    const {container}=render(<MomentViewer groups={[own,other]} initialGroupIndex={1} viewerUid="my-user" onClose={vi.fn()} onSeen={onSeen} onToggleMute={vi.fn(async()=>{})} mutedOwners={[]} dataSaver/>)
+    fireEvent.click(screen.getByRole('button',{name:'Next Moment'}))
+    expect(screen.getByText('2 of 3')).toBeInTheDocument()
+    expect(container.querySelector('video[src]')).not.toBeInTheDocument()
+    expect(onSeen).not.toHaveBeenCalled()
+    expect(setDoc).not.toHaveBeenCalled()
   })
 })
 
@@ -1530,6 +1628,7 @@ describe('Chater application shell', () => {
     // A normal tap still advances to the next Moment.
     fireEvent.click(nextMomentButton)
     expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    fireEvent.load(screen.getByAltText('Second update'))
     fireEvent.click(screen.getByRole('button',{name:'Like Moment'}))
     await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({viewerUid:'my-user',liked:true}),{merge:true}))
     fireEvent.click(screen.getByRole('button',{name:'Reply privately'}))
@@ -1538,6 +1637,14 @@ describe('Chater application shell', () => {
     await screen.findByText('Private reply sent.')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'Moment from Other Person' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button',{name:'Settings'})[0])
+    fireEvent.click(screen.getByRole('checkbox',{name:'Data saver for chat media and Moments'}))
+    expect(localStorage.getItem('chater:media-data-saver:my-user')).toBe('true')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Close'}))
+    expect(document.querySelector('.moment-card-rail img[src*="media.example"]')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:/Other Person/}))
+    expect(screen.getByRole('button',{name:'Load photo'})).toBeInTheDocument()
+    expect(document.querySelector('.moment-story-media img[src]')).not.toBeInTheDocument()
   })
 
   it('opens the full-screen Moment creation flow with Text, Music, Layout and Voice choices', async () => {

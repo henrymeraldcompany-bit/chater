@@ -2421,3 +2421,11 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-invite-qr .chater-qr-image{width:min(100%,280px);margin:8px auto}
 .group-qr-download{text-decoration:none}
 .chater-groups>.groups-heading>.group-row-actions{flex-wrap:wrap;justify-content:flex-end}
+
+/* Data Saver: original Moment media is mounted only when requested. */
+.moment-data-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#fff}
+.moment-person-image>.moment-data-placeholder{width:100%;height:100%;background:linear-gradient(145deg,#173d40,#101719)}
+.moment-data-placeholder small{font-size:11px;font-weight:700;letter-spacing:.04em}
+.moment-load-card{position:absolute;z-index:5;width:min(86%,340px);max-height:60%;overflow:auto;padding:20px;border:1px solid #ffffff30;border-radius:18px;background:#172023;color:white;display:grid;justify-items:center;gap:12px;text-align:center;box-shadow:0 8px 40px #0008}
+.moment-load-card p{margin:0;font-size:13px;color:#ffffffbc;line-height:1.45}
+.moment-load-card button{width:100%;justify-content:center}

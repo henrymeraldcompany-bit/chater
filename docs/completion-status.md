@@ -464,3 +464,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   paste-only, permission denial/retry, pending-grant stop/close and reopen
   are covered by regression tests. Physical Android/iOS scanning is not
   established by these synthetic tests.
+
+### R43 — Data Saver covers Moments
+- The Moments rail no longer mounts any original image, video or audio
+  file while Data Saver is enabled, including the user's own card,
+  off-screen contacts and the viewer's fallback avatar. Familiar card
+  layout and standard preview mode remain intact. The existing account-
+  and device-scoped Data Saver setting governs this behavior.
+- The viewer waits for an explicit Load photo or Load and play action
+  for each Moment, including the next story reached automatically or by
+  swiping. Pending loads can be skipped or cancelled; errors offer retry.
+  Photo progression begins only after the image loads. Views are recorded
+  only on successful image load or actual audio/video playing, not on
+  metadata, failure, an unloaded placeholder, or skipping. Like and
+  private reply remain unavailable until the Moment is actually opened.
+  Closing or changing accounts prevents reuse of prior load permission.
+- Synthetic component tests exercise rail URLs, per-item consent, pause,
+  failure, cancellation, next/previous, and seen writes. A real local
+  Chromium 390×680 fixture with 21 cards under simulated 3G (400 kbps
+  download, 150 ms latency) observed zero original media requests from
+  the rail, including after scrolling, zero before explicit viewer load,
+  one explicitly requested video, and zero next-audio or external
+  requests. This is controlled fixture evidence, not measured carrier
+  traffic. Existing Moment audience/expiry rules are unchanged; private
+  asset authorization and physical handset testing remain separate.

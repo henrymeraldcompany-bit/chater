@@ -233,6 +233,7 @@ export default function App() {
   const [seenMomentIds,setSeenMomentIds]=useState<string[]>([])
 
   const [momentViewerIndex, setMomentViewerIndex] = useState<number | null>(null)
+  const [momentViewerUid,setMomentViewerUid]=useState('')
   const [momentBusy, setMomentBusy] = useState(false)
   const [momentNotice, setMomentNotice] = useState('')
   const [scheduledCalls, setScheduledCalls] = useState<ScheduledCall[]>([])
@@ -382,7 +383,7 @@ export default function App() {
     return onSnapshot(collection(firestoreDb,'users',uid,'mutedMoments'),snapshot=>setMutedMoments(snapshot.docs.map(item=>item.id)),()=>setMutedMoments([]))
   },[authUser?.uid])
   const markMomentSeen=useCallback((id:string)=>{
-    if(!authUser)return
+    if(!authUser||observedUser.current?.uid!==authUser.uid)return
     setSeenMomentIds(current=>{
       if(current.includes(id))return current
       const next=[...current,id].slice(-600)
@@ -1526,6 +1527,7 @@ export default function App() {
   const visibleMomentGroups=useMemo(()=>momentGroups.filter(group=>showMutedMoments||!mutedMoments.includes(group.uid)),[momentGroups,mutedMoments,showMutedMoments])
   const activeMutedCount=momentGroups.filter(group=>mutedMoments.includes(group.uid)).length
   const closeMomentViewer = useCallback(() => setMomentViewerIndex(null), [])
+  useEffect(()=>{closeMomentViewer()},[authUser?.uid,closeMomentViewer])
   useEffect(() => {
     if (showSplash) return
 
@@ -1650,7 +1652,7 @@ export default function App() {
             onFindPeople={()=>setDialog('search')}
           />}
         </>}
-        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
+        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
@@ -1663,7 +1665,7 @@ export default function App() {
 
     {activeTab==='Calls'&&<button className="compose-button compose-call" aria-label="Make a call" onClick={()=>setDialog('call')}><Phone size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
     <nav className="bottom-nav" aria-label="Main navigation">{tabs.map(({label,icon:Icon})=><button key={label} aria-current={activeTab===label ? 'page' : undefined} className={activeTab===label?'nav-item active':'nav-item'} onClick={()=>openTab(label)}><Icon size={21} strokeWidth={activeTab===label?2.3:1.8}/><span>{label}</span></button>)}</nav>
-    {dialog && dialog !== 'moment' && <div className="dialog-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setDialog(null)}}><section className={dialog==='search'?'dialog-card people-search-screen full-screen-dialog':dialog==='new-chat'?'dialog-card new-chat-screen full-screen-dialog':'dialog-card'} role="dialog" aria-modal="true" aria-labelledby="dialog-title">{dialog==='new-chat'||dialog==='search'?<><h2 id="dialog-title" className="a11y-heading">{dialog==='new-chat'?'Start a conversation':'Find people'}</h2><div className="people-search-toolbar"><button className="icon-button people-search-back" type="button" aria-label="Back" onClick={()=>setDialog(null)}><ArrowLeft size={21}/></button><label className="search-box dialog-search people-search-input"><input autoFocus aria-label="Search names or username" value={username} onChange={e=>{setUsername(e.target.value.replace(/^@/,''));setSearchNotice('');setShowAllPeopleResults(false)}} placeholder="Search"/>{username&&<button className="people-search-clear" aria-label="Clear search" type="button" onClick={()=>{setUsername('');setSearchNotice('');setShowAllPeopleResults(false)}}><X size={17}/></button>}<button className="people-search-icon" type="button" aria-label="Search people" disabled={!username.trim()||usernameSearchBusy} onClick={()=>{setShowAllPeopleResults(true);void handleUsernameSearch(username)}}><Search size={20}/></button></label><button className="icon-button people-qr-scan" type="button" aria-label="Scan Chater QR code" title="Scan Chater QR code" onClick={()=>openQRScanner(false)}><QrCode size={20}/></button></div>{authUser&&<button className="contact-sync-trigger" type="button" aria-expanded={contactSyncExpanded} onClick={()=>{setContactSyncExpanded(open=>!open);setContactSyncNotice('')}}><Users size={17}/>{contactSyncExpanded?'Hide contact sync':'Sync contacts'}</button>}{contactSyncExpanded&&<section className="contact-sync-panel" aria-label="Contact synchronization"><div className="contact-sync-intro"><strong>Find people from your contacts</strong><p>The names you select are sent to Chater only as exact-match search terms against public profile names. Phone numbers, email addresses and contact photos are not requested or stored.</p><p>Names are not unique, so results are only possible matches. Open a profile and confirm it is the right person before adding them.</p></div><button className="primary-button contact-sync-action" type="button" disabled={contactSyncBusy} onClick={()=>void handleContactSync()}>{contactSyncBusy?'Checking selected names…':'Choose contacts'}</button>{contactSyncNotice&&<p className="contact-sync-notice" role="status">{contactSyncNotice}</p>}{savedContactsBusy&&<p className="search-progress" role="status">Loading your Chater contacts…</p>}{savedContacts.length>0&&<div className="contact-sync-list"><strong>Your Chater contacts</strong><div className="username-search-results">{savedContacts.map(contact=><button type="button" className="username-search-result" key={contact.uid} onClick={()=>void openPublicProfile(contact)} aria-label={`View ${contact.displayName} profile`}><ProfileAvatar photoURL={contact.photoURL} displayName={contact.displayName} className="username-search-avatar"/><div><strong>{contact.displayName}</strong><span>@{contact.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div></div>}{contactMatches.length>0&&<div className="contact-sync-list"><strong>Possible matches</strong>{contactMatches.map(group=><div className="contact-match-group" key={normalizeContactDisplayName(group.contactName)}><span>{group.contactName}</span>{group.matches.length>0?<div className="username-search-results">{group.matches.map(match=><button type="button" className="username-search-result" key={match.uid} onClick={()=>void openPublicProfile(match)} aria-label={`Review possible match ${match.displayName}`}><ProfileAvatar photoURL={match.photoURL} displayName={match.displayName} className="username-search-avatar"/><div><strong>{match.displayName}</strong><span>@{match.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div>:<p>No exact public display-name match. Search by username instead.</p>}</div>)}</div>}</section>}</>:<div className="dialog-head"><div><p className="eyebrow">CHATER</p><h2 id="dialog-title">{dialog==='register'?'Create your account':dialog==='login'?'Sign in':dialog==='recover'?'Reset your password':dialog==='call'?'Make a call':dialog==='schedule'?'Schedule a call':dialog==='notifications'?'Notifications':'Settings'}</h2></div><button className="icon-button" aria-label="Close" onClick={()=>setDialog(null)}><X size={20}/></button></div>}{dialog==='call'?<CallComposer uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>{setDialog(null);setCallRequest({target,kind,requestId:Date.now()})}}/>:dialog==='schedule'?<ScheduleComposer uid={authUser?.uid} blocked={blockedUserIds} onSave={handleScheduleCall}/>:dialog==='notifications'?<CallNotificationSettings user={authUser}/>:dialog==='settings'?<>{!securityPanel&&<><section className="theme-settings" aria-labelledby="theme-title"><div className="accent-settings-heading"><h3 id="theme-title">Appearance</h3><span>{theme === 'system' ? 'Follows device' : theme === 'light' ? 'Light mode' : 'Dark mode'}</span></div><label className="theme-select-label" htmlFor="theme-preference">General theme</label><select id="theme-preference" className="theme-select" value={theme} onChange={e=>setTheme(e.target.value as ThemePreference)}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select><p className="accent-help">Your general theme is saved to this Chater account and follows the account when you sign in on another phone.</p>{appearanceNotice&&<p className="appearance-notice" role="status">{appearanceNotice}</p>}</section><section className="wallpaper-settings" aria-labelledby="wallpaper-title"><div className="accent-settings-heading"><h3 id="wallpaper-title">General chat theme</h3><span>{visibleWallpaperImage ? 'Photo wallpaper' : wallpapers.find(item => item.id === wallpaper)?.name}</span></div><p className="accent-help">Choose a wallpaper for all your personal conversations. A wallpaper set inside an individual chat takes priority for that chat.</p><div className="wallpaper-options" role="group" aria-label="Choose a general chat wallpaper">{wallpapers.map(item=><button key={item.id} type="button" className={!visibleWallpaperImage && wallpaper === item.id ? 'wallpaper-option selected' : 'wallpaper-option'} data-wallpaper={item.id} aria-label={item.name} aria-pressed={!visibleWallpaperImage && wallpaper === item.id} onClick={()=>{setWallpaper(item.id);clearGeneralWallpaper()}}><span className="wallpaper-swatch"/><small>{item.name}</small></button>)}</div><div className="chat-wallpaper-preview" data-wallpaper={wallpaper} aria-label="General chat theme preview" style={visibleWallpaperImage ? {backgroundImage:`linear-gradient(#0003,#0003), url("${visibleWallpaperImage}")`,backgroundSize:'cover',backgroundPosition:'center'} : undefined}><span className="preview-day">TODAY</span><div className="preview-message received">Your conversations, your style.</div><div className="preview-message sent">Choose a wallpaper you like.</div></div><div className="wallpaper-image-controls"><input ref={wallpaperInputRef} className="wallpaper-hidden-input" type="file" accept="image/*" aria-label="Choose general wallpaper image" disabled={!authUser||wallpaperUploadBusy} onChange={event=>{const file=event.target.files?.[0];if(file)void handleGeneralWallpaperUpload(file);event.currentTarget.value=''}}/><button type="button" className="secondary-button" disabled={!authUser||wallpaperUploadBusy} onClick={()=>wallpaperInputRef.current?.click()}><ImagePlus size={17}/>{wallpaperUploadBusy?'Uploading image…':visibleWallpaperImage?'Change wallpaper image':'Add image as general theme'}</button>{visibleWallpaperImage&&<button type="button" className="text-button" onClick={clearGeneralWallpaper}>Remove image</button>}{generalPendingWallpaper&&!wallpaperUploadBusy&&<button type="button" className="secondary-button" onClick={()=>void retryGeneralWallpaper()}>Retry sync</button>}</div><p className="accent-help">Photos are resized on your device, applied immediately, and then synced to your account. If syncing fails, retry using the saved local preview. Choose an image up to 30 MB.</p></section><section className="bubble-settings" aria-labelledby="bubble-title"><div className="accent-settings-heading"><h3 id="bubble-title">Message bubbles</h3><span>{bubbleStyles.find(item => item.id === bubbleStyle)?.name}</span></div><p className="accent-help">This changes the shape of your actual sent and received message bubbles, not only this preview.</p><div className="bubble-style-options" role="group" aria-label="Choose a message bubble style">{bubbleStyles.map(item=><button key={item.id} type="button" className={bubbleStyle === item.id ? 'bubble-style-option selected' : 'bubble-style-option'} aria-label={item.name} aria-pressed={bubbleStyle === item.id} onClick={()=>setBubbleStyle(item.id)}><span className="bubble-style-sample" data-bubble-style={item.id}><i/><b/></span><small>{item.name}</small></button>)}</div><div className="bubble-preview" data-bubble-style={bubbleStyle} aria-label="Message bubble preview"><span className="bubble-preview-incoming">Hey! How's your day?</span><span className="bubble-preview-outgoing">Going well, thanks!</span></div></section><section className="accent-settings" aria-labelledby="accent-title"><div className="accent-settings-heading"><h3 id="accent-title">Accent colour</h3><span>{accentPresets.find(item=>item.value===accent)?.name ?? 'Custom'}</span></div><div className="accent-palette" role="group" aria-label="Choose an accent colour">{accentPresets.map(item=><button key={item.value} type="button" className="accent-swatch" style={{'--swatch':item.value} as React.CSSProperties} aria-label={item.name} aria-pressed={accent===item.value} onClick={()=>{setAccent(item.value);setCustomHex(item.value);setCustomHexNotice('')}}><span/></button>)}</div><p className="accent-help">Choose a colour to personalize buttons, highlights and active navigation.</p><div className="custom-accent"><label htmlFor="custom-accent-hex">Custom HEX colour</label><div className="custom-accent-controls"><input id="custom-accent-hex" type="text" inputMode="text" autoCapitalize="characters" maxLength={9} value={customHex} onChange={e=>{setCustomHex(e.target.value);setCustomHexNotice('')}} placeholder="#RRGGBB or #RRGGBBAA" aria-describedby="custom-accent-help"/><button type="button" className="secondary-button" disabled={!normalizedCustomHex} onClick={()=>{setAccent(normalizedCustomHex.toLowerCase());setCustomHex(normalizedCustomHex.toLowerCase());setCustomHexNotice('Custom accent colour applied.')}}>Apply</button></div><p id="custom-accent-help" className="accent-help">Enter a six- or eight-digit HEX value, with or without #.</p>{customHexNotice&&<p className="custom-accent-notice" role="status">{customHexNotice}</p>}</div></section><section className="theme-settings" aria-labelledby="data-usage-title"><div className="accent-settings-heading"><h3 id="data-usage-title">Data usage</h3><span>{dataSaver?'Data saver on':'Standard'}</span></div><label className="group-check"><input type="checkbox" checked={dataSaver} onChange={e=>changeDataSaver(e.target.checked)}/>Data saver for chat media</label><p className="accent-help">When enabled, photos, video and voice messages wait until you tap to load them. Standard mode automatically previews only nearby files up to 1 MB. Larger files always wait for a tap. This choice stays on this device.</p></section><div className="settings-list"><button onClick={()=>{setDialog(null);openTab('You')}}><UserRound/> Profile <ChevronRight/></button><button onClick={()=>setDialog('notifications')}><Bell/> Notifications <ChevronRight/></button><button onClick={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('')}}><ShieldCheck/> Privacy and security <ChevronRight/></button><button><HelpCircle/> Help <ChevronRight/></button><button onClick={()=>{setAccountPanel('choices');setAccountNotice('');setAccountPassword('')}}><Settings/> Account <ChevronRight/></button></div></>}{securityPanel&&<section className="account-settings-panel security-settings-panel" aria-label="Privacy and security settings">
+    {dialog && dialog !== 'moment' && <div className="dialog-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setDialog(null)}}><section className={dialog==='search'?'dialog-card people-search-screen full-screen-dialog':dialog==='new-chat'?'dialog-card new-chat-screen full-screen-dialog':'dialog-card'} role="dialog" aria-modal="true" aria-labelledby="dialog-title">{dialog==='new-chat'||dialog==='search'?<><h2 id="dialog-title" className="a11y-heading">{dialog==='new-chat'?'Start a conversation':'Find people'}</h2><div className="people-search-toolbar"><button className="icon-button people-search-back" type="button" aria-label="Back" onClick={()=>setDialog(null)}><ArrowLeft size={21}/></button><label className="search-box dialog-search people-search-input"><input autoFocus aria-label="Search names or username" value={username} onChange={e=>{setUsername(e.target.value.replace(/^@/,''));setSearchNotice('');setShowAllPeopleResults(false)}} placeholder="Search"/>{username&&<button className="people-search-clear" aria-label="Clear search" type="button" onClick={()=>{setUsername('');setSearchNotice('');setShowAllPeopleResults(false)}}><X size={17}/></button>}<button className="people-search-icon" type="button" aria-label="Search people" disabled={!username.trim()||usernameSearchBusy} onClick={()=>{setShowAllPeopleResults(true);void handleUsernameSearch(username)}}><Search size={20}/></button></label><button className="icon-button people-qr-scan" type="button" aria-label="Scan Chater QR code" title="Scan Chater QR code" onClick={()=>openQRScanner(false)}><QrCode size={20}/></button></div>{authUser&&<button className="contact-sync-trigger" type="button" aria-expanded={contactSyncExpanded} onClick={()=>{setContactSyncExpanded(open=>!open);setContactSyncNotice('')}}><Users size={17}/>{contactSyncExpanded?'Hide contact sync':'Sync contacts'}</button>}{contactSyncExpanded&&<section className="contact-sync-panel" aria-label="Contact synchronization"><div className="contact-sync-intro"><strong>Find people from your contacts</strong><p>The names you select are sent to Chater only as exact-match search terms against public profile names. Phone numbers, email addresses and contact photos are not requested or stored.</p><p>Names are not unique, so results are only possible matches. Open a profile and confirm it is the right person before adding them.</p></div><button className="primary-button contact-sync-action" type="button" disabled={contactSyncBusy} onClick={()=>void handleContactSync()}>{contactSyncBusy?'Checking selected names…':'Choose contacts'}</button>{contactSyncNotice&&<p className="contact-sync-notice" role="status">{contactSyncNotice}</p>}{savedContactsBusy&&<p className="search-progress" role="status">Loading your Chater contacts…</p>}{savedContacts.length>0&&<div className="contact-sync-list"><strong>Your Chater contacts</strong><div className="username-search-results">{savedContacts.map(contact=><button type="button" className="username-search-result" key={contact.uid} onClick={()=>void openPublicProfile(contact)} aria-label={`View ${contact.displayName} profile`}><ProfileAvatar photoURL={contact.photoURL} displayName={contact.displayName} className="username-search-avatar"/><div><strong>{contact.displayName}</strong><span>@{contact.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div></div>}{contactMatches.length>0&&<div className="contact-sync-list"><strong>Possible matches</strong>{contactMatches.map(group=><div className="contact-match-group" key={normalizeContactDisplayName(group.contactName)}><span>{group.contactName}</span>{group.matches.length>0?<div className="username-search-results">{group.matches.map(match=><button type="button" className="username-search-result" key={match.uid} onClick={()=>void openPublicProfile(match)} aria-label={`Review possible match ${match.displayName}`}><ProfileAvatar photoURL={match.photoURL} displayName={match.displayName} className="username-search-avatar"/><div><strong>{match.displayName}</strong><span>@{match.username}</span></div><ChevronRight size={18} aria-hidden="true"/></button>)}</div>:<p>No exact public display-name match. Search by username instead.</p>}</div>)}</div>}</section>}</>:<div className="dialog-head"><div><p className="eyebrow">CHATER</p><h2 id="dialog-title">{dialog==='register'?'Create your account':dialog==='login'?'Sign in':dialog==='recover'?'Reset your password':dialog==='call'?'Make a call':dialog==='schedule'?'Schedule a call':dialog==='notifications'?'Notifications':'Settings'}</h2></div><button className="icon-button" aria-label="Close" onClick={()=>setDialog(null)}><X size={20}/></button></div>}{dialog==='call'?<CallComposer uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>{setDialog(null);setCallRequest({target,kind,requestId:Date.now()})}}/>:dialog==='schedule'?<ScheduleComposer uid={authUser?.uid} blocked={blockedUserIds} onSave={handleScheduleCall}/>:dialog==='notifications'?<CallNotificationSettings user={authUser}/>:dialog==='settings'?<>{!securityPanel&&<><section className="theme-settings" aria-labelledby="theme-title"><div className="accent-settings-heading"><h3 id="theme-title">Appearance</h3><span>{theme === 'system' ? 'Follows device' : theme === 'light' ? 'Light mode' : 'Dark mode'}</span></div><label className="theme-select-label" htmlFor="theme-preference">General theme</label><select id="theme-preference" className="theme-select" value={theme} onChange={e=>setTheme(e.target.value as ThemePreference)}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select><p className="accent-help">Your general theme is saved to this Chater account and follows the account when you sign in on another phone.</p>{appearanceNotice&&<p className="appearance-notice" role="status">{appearanceNotice}</p>}</section><section className="wallpaper-settings" aria-labelledby="wallpaper-title"><div className="accent-settings-heading"><h3 id="wallpaper-title">General chat theme</h3><span>{visibleWallpaperImage ? 'Photo wallpaper' : wallpapers.find(item => item.id === wallpaper)?.name}</span></div><p className="accent-help">Choose a wallpaper for all your personal conversations. A wallpaper set inside an individual chat takes priority for that chat.</p><div className="wallpaper-options" role="group" aria-label="Choose a general chat wallpaper">{wallpapers.map(item=><button key={item.id} type="button" className={!visibleWallpaperImage && wallpaper === item.id ? 'wallpaper-option selected' : 'wallpaper-option'} data-wallpaper={item.id} aria-label={item.name} aria-pressed={!visibleWallpaperImage && wallpaper === item.id} onClick={()=>{setWallpaper(item.id);clearGeneralWallpaper()}}><span className="wallpaper-swatch"/><small>{item.name}</small></button>)}</div><div className="chat-wallpaper-preview" data-wallpaper={wallpaper} aria-label="General chat theme preview" style={visibleWallpaperImage ? {backgroundImage:`linear-gradient(#0003,#0003), url("${visibleWallpaperImage}")`,backgroundSize:'cover',backgroundPosition:'center'} : undefined}><span className="preview-day">TODAY</span><div className="preview-message received">Your conversations, your style.</div><div className="preview-message sent">Choose a wallpaper you like.</div></div><div className="wallpaper-image-controls"><input ref={wallpaperInputRef} className="wallpaper-hidden-input" type="file" accept="image/*" aria-label="Choose general wallpaper image" disabled={!authUser||wallpaperUploadBusy} onChange={event=>{const file=event.target.files?.[0];if(file)void handleGeneralWallpaperUpload(file);event.currentTarget.value=''}}/><button type="button" className="secondary-button" disabled={!authUser||wallpaperUploadBusy} onClick={()=>wallpaperInputRef.current?.click()}><ImagePlus size={17}/>{wallpaperUploadBusy?'Uploading image…':visibleWallpaperImage?'Change wallpaper image':'Add image as general theme'}</button>{visibleWallpaperImage&&<button type="button" className="text-button" onClick={clearGeneralWallpaper}>Remove image</button>}{generalPendingWallpaper&&!wallpaperUploadBusy&&<button type="button" className="secondary-button" onClick={()=>void retryGeneralWallpaper()}>Retry sync</button>}</div><p className="accent-help">Photos are resized on your device, applied immediately, and then synced to your account. If syncing fails, retry using the saved local preview. Choose an image up to 30 MB.</p></section><section className="bubble-settings" aria-labelledby="bubble-title"><div className="accent-settings-heading"><h3 id="bubble-title">Message bubbles</h3><span>{bubbleStyles.find(item => item.id === bubbleStyle)?.name}</span></div><p className="accent-help">This changes the shape of your actual sent and received message bubbles, not only this preview.</p><div className="bubble-style-options" role="group" aria-label="Choose a message bubble style">{bubbleStyles.map(item=><button key={item.id} type="button" className={bubbleStyle === item.id ? 'bubble-style-option selected' : 'bubble-style-option'} aria-label={item.name} aria-pressed={bubbleStyle === item.id} onClick={()=>setBubbleStyle(item.id)}><span className="bubble-style-sample" data-bubble-style={item.id}><i/><b/></span><small>{item.name}</small></button>)}</div><div className="bubble-preview" data-bubble-style={bubbleStyle} aria-label="Message bubble preview"><span className="bubble-preview-incoming">Hey! How's your day?</span><span className="bubble-preview-outgoing">Going well, thanks!</span></div></section><section className="accent-settings" aria-labelledby="accent-title"><div className="accent-settings-heading"><h3 id="accent-title">Accent colour</h3><span>{accentPresets.find(item=>item.value===accent)?.name ?? 'Custom'}</span></div><div className="accent-palette" role="group" aria-label="Choose an accent colour">{accentPresets.map(item=><button key={item.value} type="button" className="accent-swatch" style={{'--swatch':item.value} as React.CSSProperties} aria-label={item.name} aria-pressed={accent===item.value} onClick={()=>{setAccent(item.value);setCustomHex(item.value);setCustomHexNotice('')}}><span/></button>)}</div><p className="accent-help">Choose a colour to personalize buttons, highlights and active navigation.</p><div className="custom-accent"><label htmlFor="custom-accent-hex">Custom HEX colour</label><div className="custom-accent-controls"><input id="custom-accent-hex" type="text" inputMode="text" autoCapitalize="characters" maxLength={9} value={customHex} onChange={e=>{setCustomHex(e.target.value);setCustomHexNotice('')}} placeholder="#RRGGBB or #RRGGBBAA" aria-describedby="custom-accent-help"/><button type="button" className="secondary-button" disabled={!normalizedCustomHex} onClick={()=>{setAccent(normalizedCustomHex.toLowerCase());setCustomHex(normalizedCustomHex.toLowerCase());setCustomHexNotice('Custom accent colour applied.')}}>Apply</button></div><p id="custom-accent-help" className="accent-help">Enter a six- or eight-digit HEX value, with or without #.</p>{customHexNotice&&<p className="custom-accent-notice" role="status">{customHexNotice}</p>}</div></section><section className="theme-settings" aria-labelledby="data-usage-title"><div className="accent-settings-heading"><h3 id="data-usage-title">Data usage</h3><span>{dataSaver?'Data saver on':'Standard'}</span></div><label className="group-check"><input type="checkbox" checked={dataSaver} onChange={e=>changeDataSaver(e.target.checked)}/>Data saver for chat media and Moments</label><p className="accent-help">When enabled, chat photos, video, voice messages and Moments wait until you tap to load them. Standard mode automatically previews only nearby chat files up to 1 MB; larger chat files wait for a tap. This choice stays on this device.</p></section><div className="settings-list"><button onClick={()=>{setDialog(null);openTab('You')}}><UserRound/> Profile <ChevronRight/></button><button onClick={()=>setDialog('notifications')}><Bell/> Notifications <ChevronRight/></button><button onClick={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('')}}><ShieldCheck/> Privacy and security <ChevronRight/></button><button><HelpCircle/> Help <ChevronRight/></button><button onClick={()=>{setAccountPanel('choices');setAccountNotice('');setAccountPassword('')}}><Settings/> Account <ChevronRight/></button></div></>}{securityPanel&&<section className="account-settings-panel security-settings-panel" aria-label="Privacy and security settings">
   <div className="dialog-head"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h3>Privacy and security</h3></div><button className="icon-button" aria-label="Close security settings" onClick={()=>{setSecurityPanel(false);setSecurityNotice('')}}><X size={18}/></button></div>
   <div className="security-status-card"><div><strong>Email address</strong><span>{authUser?.email || 'No email address available'}</span></div><span className={authUser?.emailVerified?'security-status verified':'security-status pending'}>{authUser?.emailVerified?'Verified':'Not verified'}</span></div>
   <div className="security-divider"/>
@@ -1922,7 +1924,7 @@ export default function App() {
         {qrScannerStatus&&<p className="chater-qr-status" role="status">{qrScannerStatus}</p>}
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && momentViewerUid===(authUser?.uid||'') && <MomentViewer key={'moment-viewer:'+(authUser?.uid||'guest')} dataSaver={dataSaver} groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
   </main>{accountSwitching&&<div className="account-switching-overlay" role="status" aria-live="polite"><span>Switching account…</span></div>}</MediaDataSaverContext.Provider>
 }
 
@@ -1943,7 +1945,7 @@ function formatMomentTime(timestamp: number) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,mutedCount,showingMuted,onShowMuted}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void;seenIds:string[];mutedCount:number;showingMuted:boolean;onShowMuted:()=>void}) {
+export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,mutedCount,showingMuted,onShowMuted,dataSaver=false}:{dataSaver?:boolean;groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void;seenIds:string[];mutedCount:number;showingMuted:boolean;onShowMuted:()=>void}) {
   const myGroup = groups.find(group => group.uid === userId)
   const people = groups.filter(group => group.uid !== userId)
   const ownCount = myGroup?.moments.length || 0
@@ -1952,12 +1954,12 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,
     <section className="moments-rail-section" aria-labelledby="moments-rail-title">
       <div className="moments-section-heading">
         <h2 id="moments-rail-title">Moments</h2>
-        <span className="moments-expiry-note">Visible for 24 hours</span>{mutedCount>0&&<button type="button" className="text-button" onClick={onShowMuted}>{showingMuted?'Hide muted':'Muted ('+mutedCount+')'}</button>}
+        <span className="moments-expiry-note">{dataSaver?'Data saver · 24 hours':'Visible for 24 hours'}</span>{mutedCount>0&&<button type="button" className="text-button" onClick={onShowMuted}>{showingMuted?'Hide muted':'Muted ('+mutedCount+')'}</button>}
       </div>
       <div className="moment-card-rail">
         <button type="button" className="moment-person-card my-moment-person-card" onClick={()=>ownCount ? onView(0) : onAdd()}>
           <span className="moment-person-image">
-            {myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={resolveChaterMedia(photoURL)} alt=""/> : <ProfileAvatar displayName={displayName}/>}
+            {dataSaver&&myGroup&&ownCount>0 ? <MomentDataPlaceholder type={previewOf(myGroup).mediaType}/> : myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={resolveChaterMedia(photoURL)} alt=""/> : <ProfileAvatar displayName={displayName}/>}
           </span>
           <span className="moment-card-shade"/>
           <span className="moment-person-name">My Moments</span>
@@ -1969,7 +1971,7 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,
           const groupIndex=groups.indexOf(group)
           return <button type="button" className="moment-person-card" key={group.uid} onClick={()=>onView(groupIndex)}>
             <span className="moment-person-image">
-              {latest?.mediaType==='video'
+              {dataSaver&&latest ? <MomentDataPlaceholder type={latest.mediaType}/> : latest?.mediaType==='video'
                 ? <video src={latest.mediaUrl} muted playsInline preload="metadata"/>
                 : latest?.mediaType==='audio'
                   ? <span className="moment-audio-card-icon"><Mic size={30}/></span>
@@ -1987,7 +1989,12 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,
   </div>
 }
 
-function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggleMute,mutedOwners}:{groups:MomentGroup[];initialGroupIndex:number;viewerUid:string;onClose:()=>void;onSeen:(id:string)=>void;onToggleMute:(owner:string)=>Promise<void>;mutedOwners:string[]}) {
+function MomentDataPlaceholder({type}:{type:MomentEntry['mediaType']}){
+  const Icon=type==='video'?Video:type==='audio'?Mic:ImagePlus
+  return <span className="moment-data-placeholder" aria-hidden="true"><Icon size={30}/><small>{type==='image'?'Photo':type==='video'?'Video':'Audio'}</small></span>
+}
+
+export function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggleMute,mutedOwners,dataSaver=false}:{dataSaver?:boolean;groups:MomentGroup[];initialGroupIndex:number;viewerUid:string;onClose:()=>void;onSeen:(id:string)=>void;onToggleMute:(owner:string)=>Promise<void>;mutedOwners:string[]}) {
   const [groupUid,setGroupUid] = useState(groups[initialGroupIndex]?.uid||'')
   const [momentId,setMomentId] = useState(groups[initialGroupIndex]?.moments[0]?.id||'')
   const groupIndex=groups.findIndex(item=>item.uid===groupUid)
@@ -2013,16 +2020,38 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
   const audioRef = useRef<HTMLAudioElement|null>(null)
   const group = groups[groupIndex]
   const moment = group?.moments[momentIndex]
-  const avatarURL = group?.photoURL || group?.previewURL || ''
+  // A preview URL is itself a Moment file, never a profile avatar in Data Saver.
+  const avatarURL = group?.photoURL || (!dataSaver?group?.previewURL:'') || ''
+  const mediaKey=moment?JSON.stringify([viewerUid,moment.id,moment.mediaUrl]):''
+  const liveMediaKey=useRef(mediaKey);liveMediaKey.current=mediaKey
+  const requestedMediaKey=useRef('')
+  const [mediaState,setMediaState]=useState<{key:string;requested:boolean;ready:boolean;error:boolean}|null>(null)
+  const currentMedia=mediaState?.key===mediaKey?mediaState:null
+  const mediaAttached=!!moment&&(!dataSaver||!!currentMedia?.requested)&&!currentMedia?.error
+  const mediaReady=mediaAttached&&!!currentMedia?.ready
+  const loadMedia=()=>{requestedMediaKey.current=mediaKey;setMediaState({key:mediaKey,requested:true,ready:false,error:false})}
+  const cancelMedia=()=>{requestedMediaKey.current='';videoRef.current?.pause();audioRef.current?.pause();setMediaState(null)}
+  const confirmMediaReady=()=>{
+    if(liveMediaKey.current!==mediaKey||(dataSaver&&requestedMediaKey.current!==mediaKey))return
+    setMediaState(previous=>previous?.key===mediaKey&&previous.ready&&!previous.error?previous:{key:mediaKey,requested:requestedMediaKey.current===mediaKey,ready:true,error:false})
+  }
+  const failMedia=()=>{
+    if(liveMediaKey.current!==mediaKey||(dataSaver&&requestedMediaKey.current!==mediaKey))return
+    setMediaState({key:mediaKey,requested:requestedMediaKey.current===mediaKey,ready:false,error:true})
+  }
+  const playMedia=()=>{
+    const media=moment?.mediaType==='video'?videoRef.current:audioRef.current
+    if(media)void media.play().catch(()=>{if(liveMediaKey.current===mediaKey)setStoryNotice('Playback did not start. Tap Play to retry.')})
+  }
 
   const nextStory = useCallback(() => {
     if (group && momentIndex < group.moments.length - 1) {
-      setMomentId(group.moments[momentIndex+1].id)
+      requestedMediaKey.current='';setMediaState(null);setMomentId(group.moments[momentIndex+1].id)
       return
     }
     for (let index = groupIndex + 1; index < groups.length; index += 1) {
       if (groups[index].moments.length > 0) {
-        setGroupUid(groups[index].uid)
+        requestedMediaKey.current='';setMediaState(null);setGroupUid(groups[index].uid)
         setMomentId(groups[index].moments[0].id)
         return
       }
@@ -2032,12 +2061,12 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
 
   const previousStory = useCallback(() => {
     if (momentIndex > 0) {
-      if(group)setMomentId(group.moments[momentIndex-1].id)
+      if(group){requestedMediaKey.current='';setMediaState(null);setMomentId(group.moments[momentIndex-1].id)}
       return
     }
     for (let index = groupIndex - 1; index >= 0; index -= 1) {
       if (groups[index].moments.length > 0) {
-        setGroupUid(groups[index].uid)
+        requestedMediaKey.current='';setMediaState(null);setGroupUid(groups[index].uid)
         setMomentId(groups[index].moments[groups[index].moments.length-1].id)
         return
       }
@@ -2090,11 +2119,11 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
   const currentMomentType = moment?.mediaType
   const isOwn=!!moment&&moment.uid===viewerUid
   useEffect(()=>{
-    if(!currentMomentId||!viewerUid||!firestoreDb||isOwn)return
+    if(!currentMomentId||!viewerUid||!firestoreDb||isOwn||!mediaReady)return
     const ref=doc(firestoreDb,'moments',currentMomentId,'views',viewerUid)
     void setDoc(ref,{viewerUid,seenAt:serverTimestamp()},{merge:true}).then(()=>onSeen(currentMomentId)).catch(()=>undefined)
     return onSnapshot(ref,snapshot=>{if(typeof snapshot.data==='function')setLiked(snapshot.data()?.liked===true)})
-  },[currentMomentId,viewerUid,isOwn,onSeen])
+  },[currentMomentId,viewerUid,isOwn,onSeen,mediaReady])
   useEffect(()=>{
     if(!isOwn||!firestoreDb||!currentMomentId)return
     const db=firestoreDb
@@ -2111,7 +2140,7 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
     return()=>{active=false;unsubscribe()}
   },[currentMomentId,isOwn])
   const toggleLike=async()=>{
-    if(!firestoreDb||!moment||isOwn||storyBusy)return
+    if(!firestoreDb||!moment||isOwn||storyBusy||!mediaReady)return
     setStoryBusy(true)
     try{await setDoc(doc(firestoreDb,'moments',moment.id,'views',viewerUid),{viewerUid,seenAt:serverTimestamp(),liked:!liked},{merge:true});setLiked(!liked)}
     catch{setStoryNotice('Your reaction could not be saved.')}
@@ -2119,7 +2148,7 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
   }
   const sendReply=async(event:React.FormEvent)=>{
     event.preventDefault()
-    if(!firestoreDb||!moment||isOwn||storyBusy||!isValidChatMessage(replyText))return
+    if(!firestoreDb||!moment||isOwn||storyBusy||!mediaReady||!isValidChatMessage(replyText))return
     const db=firestoreDb,text=normalizeChatMessage(replyText),recipient=moment.uid
     setStoryBusy(true)
     try {
@@ -2167,7 +2196,7 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
   }, [currentMomentId])
 
   useEffect(() => {
-    if (!currentMomentId || currentMomentType !== 'image' || isPaused) return
+    if (!currentMomentId || currentMomentType !== 'image' || isPaused || !mediaReady) return
     const startedAt = Date.now()
     imageStartedAtRef.current = startedAt
     const duration = 6000
@@ -2187,16 +2216,21 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
         imageStartedAtRef.current = null
       }
     }
-  }, [currentMomentId, currentMomentType, isPaused, nextStory])
+  }, [currentMomentId, currentMomentType, isPaused, nextStory,mediaReady])
 
   useEffect(() => {
-    if (!currentMomentId || (currentMomentType !== 'video' && currentMomentType !== 'audio')) return
+    if (!currentMomentId || !mediaAttached || (currentMomentType !== 'video' && currentMomentType !== 'audio')) return
     const media = currentMomentType === 'video' ? videoRef.current : audioRef.current
     if (!media) return
     if (isPaused) media.pause()
     else if (media.paused) void media.play().catch(() => undefined)
-  }, [currentMomentId, currentMomentType, isPaused])
+  }, [currentMomentId, currentMomentType, isPaused,mediaAttached])
 
+  useEffect(()=>{
+    if(!mediaAttached)return
+    const media=videoRef.current||audioRef.current
+    return()=>{if(media)queueMicrotask(()=>{if(!media.isConnected){media.pause();media.removeAttribute('src');media.load()}})}
+  },[mediaKey,mediaAttached])
   useEffect(() => () => {
     if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current)
   }, [])
@@ -2223,17 +2257,26 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
       <button type="button" className="moment-story-close" onClick={onClose} aria-label="Close Moments viewer"><X size={25}/></button>
     </header>
     <div className="moment-story-media">
-      {moment.mediaType==='video'
-        ? <video ref={videoRef} key={moment.id} src={moment.mediaUrl} autoPlay controls playsInline onTimeUpdate={event=>{
+      {mediaAttached&&(moment.mediaType==='video'
+        ? <video ref={videoRef} key={mediaKey} src={moment.mediaUrl} autoPlay controls playsInline onPlaying={confirmMediaReady} onError={failMedia} onTimeUpdate={event=>{
             const video=event.currentTarget
             if(video.duration>0)setProgress((video.currentTime/video.duration)*100)
           }} onEnded={nextStory}/>
         : moment.mediaType==='audio'
-          ? <div className="moment-audio-playback"><audio ref={audioRef} key={moment.id} src={moment.mediaUrl} autoPlay controls onTimeUpdate={event=>{
+          ? <div className="moment-audio-playback"><audio ref={audioRef} key={mediaKey} src={moment.mediaUrl} autoPlay controls onPlaying={confirmMediaReady} onError={failMedia} onTimeUpdate={event=>{
               const audio=event.currentTarget
               if(audio.duration>0)setProgress((audio.currentTime/audio.duration)*100)
             }} onEnded={nextStory}/><span>Audio Moment</span></div>
-          : <img src={moment.mediaUrl} alt={moment.caption || `Moment from ${group.displayName}`}/>}
+          : <img key={mediaKey} src={moment.mediaUrl} alt={moment.caption || `Moment from ${group.displayName}`} onLoad={confirmMediaReady} onError={failMedia}/>)}
+      {(!mediaAttached||!mediaReady)&&<div className="moment-load-card">
+        <MomentDataPlaceholder type={moment.mediaType}/>
+        <strong>{currentMedia?.error?'Could not load this Moment':mediaAttached?'Loading Moment…':'Data saver is on'}</strong>
+        <p>{currentMedia?.error?'Check your connection and try again.':mediaAttached?'You can skip this Moment at any time.':'Media is not downloaded until you choose to load it.'}</p>
+        {!mediaAttached?<button type="button" className="primary-button" onClick={loadMedia}>{currentMedia?.error?'Retry':moment.mediaType==='image'?'Load photo':moment.mediaType==='video'?'Load and play video':'Load and play audio'}</button>:<>
+          {moment.mediaType!=='image'&&<button type="button" className="primary-button" onClick={playMedia}>Play</button>}
+          {dataSaver&&<button type="button" className="secondary-button" onClick={cancelMedia}>Cancel load</button>}
+        </>}
+      </div>}
     </div>
     <button type="button" className="moment-story-tap moment-story-tap-left" aria-label="Previous Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
     <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
@@ -2241,7 +2284,7 @@ function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggl
     <div className="moment-controls">
       {storyNotice&&<p role="status">{storyNotice}</p>}
       {isOwn? <div className="moment-action-row"><button type="button" onClick={()=>{setShowViewers(true);setIsPaused(true)}}>Viewers ({viewerRows.length})</button><button type="button" onClick={()=>{setRemoveConfirm(true);setIsPaused(true)}}>Remove Moment</button></div>:
-       <div className="moment-action-row"><button type="button" aria-label={liked?'Unlike Moment':'Like Moment'} aria-pressed={liked} disabled={storyBusy} onClick={()=>void toggleLike()}><Heart size={21} fill={liked?'currentColor':'none'}/> {liked?'Liked':'Like'}</button><button type="button" onClick={()=>{setReplyOpen(true);setIsPaused(true)}}>Reply privately</button><button type="button" disabled={storyBusy} onClick={()=>{setStoryBusy(true);void onToggleMute(moment.uid).then(onClose).catch(()=>setStoryNotice('Could not change the muted setting.')).finally(()=>setStoryBusy(false))}}>{mutedOwners.includes(moment.uid)?'Unmute':'Mute'}</button></div>}
+       <div className="moment-action-row"><button type="button" aria-label={liked?'Unlike Moment':'Like Moment'} aria-pressed={liked} disabled={storyBusy||!mediaReady} onClick={()=>void toggleLike()}><Heart size={21} fill={liked?'currentColor':'none'}/> {liked?'Liked':'Like'}</button><button type="button" disabled={!mediaReady} onClick={()=>{setReplyOpen(true);setIsPaused(true)}}>Reply privately</button><button type="button" disabled={storyBusy} onClick={()=>{setStoryBusy(true);void onToggleMute(moment.uid).then(onClose).catch(()=>setStoryNotice('Could not change the muted setting.')).finally(()=>setStoryBusy(false))}}>{mutedOwners.includes(moment.uid)?'Unmute':'Mute'}</button></div>}
       {replyOpen&&<form className="moment-reply-form" onSubmit={sendReply}><textarea autoFocus aria-label="Private Moment reply" maxLength={4000} placeholder="Write a private reply…" value={replyText} onChange={event=>setReplyText(event.target.value)}/><button type="submit" disabled={storyBusy||!isValidChatMessage(replyText)}>Send</button><button type="button" onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false)}}>Cancel</button></form>}
       {showViewers&&<section className="moment-viewer-sheet" aria-label="Moment viewers"><h3>{viewerRows.length} {viewerRows.length===1?'viewer':'viewers'}</h3>{viewerRows.map(item=><div key={item.id}><span>{item.name}</span>{item.liked&&<Heart size={17} fill="currentColor"/>}</div>)}<button type="button" onClick={()=>{setShowViewers(false);setIsPaused(false)}}>Close viewers</button></section>}
       {removeConfirm&&<div className="moment-viewer-sheet" role="group" aria-label="Confirm remove Moment"><h3>Remove this Moment?</h3><p>It will no longer appear in Chater.</p><div className="moment-action-row"><button type="button" disabled={storyBusy} onClick={()=>void removeOwn()}>Remove</button><button type="button" onClick={()=>{setRemoveConfirm(false);setIsPaused(false)}}>Cancel</button></div></div>}
