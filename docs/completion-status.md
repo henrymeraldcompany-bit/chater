@@ -238,3 +238,10 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   appearance, then restored the prior default theme and removed the exact
   generated test object. Local Chromium tested online fresh navigation and
   offline precached app shell; actual handset online/presence QA remains.
+
+## Release 29 — Bounded startup and bottom-aligned GOZIE attribution
+
+- The splash remains centered on the Chater mark; “FROM GOZIE” is aligned to the bottom with device safe-area spacing.
+- A verified Firebase session still opens immediately after the 150 ms minimum splash, with profile/inbox work independent. If the initial account observer has not returned in 1.6 seconds, the splash exits into a lightweight account-connection view that reports the wait and provides Retry connection without signing out or discarding saved data. The SDK's own authStateReady promise is also observed as a secondary confirmation route. A session is never guessed from a timer or local cache.
+- Startup retry safely unsubscribes and reattaches the official auth observer, ignores stale callbacks and retains account-isolation rules. SDK failures or unavailable connections display a recoverable state rather than an indefinite brand screen. Late verified callbacks open the actual app automatically. No change to authentication, storage or chat records.
+- Synthetic regression tests cover delayed observer, retry and a late verified user, error recovery and footer placement semantics. Real mobile connectivity conditions vary; a disconnected device cannot retrieve server-only chats until it reconnects.

@@ -194,7 +194,7 @@ function BrandLogo({ className }: { className: string }) {
 }
 
 function SplashScreen() {
-  return <div className="splash-screen" aria-label="Chater from GOZIE"><div className="splash-brand"><BrandLogo className="brand-logo" /><span>Chater</span></div><p>from <strong>GOZIE</strong></p></div>
+  return <div className="splash-screen" aria-label="Chater from GOZIE"><div className="splash-brand"><BrandLogo className="brand-logo" /><span>Chater</span></div><p className="splash-footer">from <strong>GOZIE</strong></p></div>
 }
 function EmptyIllustration({ icon: Icon }: { icon: LucideIcon }) {
   return <div className="empty-art"><div className="empty-orbit orbit-one"/><div className="empty-orbit orbit-two"/><div className="empty-icon"><Icon size={34} strokeWidth={1.5}/></div><span className="sparkle sparkle-a">✦</span><span className="sparkle sparkle-b">✧</span></div>
@@ -212,7 +212,10 @@ function ProfileAvatar({ photoURL, displayName, className = '' }: { photoURL?: s
 export default function App() {
   const [minimumSplashDone,setMinimumSplashDone]=useState(false)
   const [authReady,setAuthReady]=useState(!firebaseAuth)
-  const showSplash=!(minimumSplashDone&&authReady)
+  const [startupDelay,setStartupDelay]=useState(false)
+  const [startupFailed,setStartupFailed]=useState(false)
+  const [startupAttempt,setStartupAttempt]=useState(0)
+  const showSplash=!minimumSplashDone||(!authReady&&!startupDelay&&!startupFailed)
   const authEpoch=useRef(0)
   const profileEditVersion=useRef(0)
   const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
@@ -598,10 +601,19 @@ export default function App() {
   const openVerifiedRef=useRef(openVerifiedSession);openVerifiedRef.current=openVerifiedSession
   useEffect(()=>{const timer=window.setTimeout(()=>setMinimumSplashDone(true),150);return()=>window.clearTimeout(timer)},[])
   useEffect(()=>{
+    if(authReady)return
+    const timer=window.setTimeout(()=>setStartupDelay(true),1600)
+    return()=>window.clearTimeout(timer)
+  },[authReady])
+  useEffect(()=>{
     if(!firebaseAuth)return
-    let alive=true
-    const unsubscribe=onAuthStateChanged(firebaseAuth,async user=>{
-      if(!alive||registrationInProgress.current||loginInProgress.current||accountSwitchingRef.current)return
+    let alive=true,observed=false
+    const startupError=()=>{if(alive){setStartupFailed(true);setStartupDelay(true)}}
+    const onUser=async(user:User|null)=>{
+      if(!alive)return
+      observed=true
+      setStartupFailed(false)
+      if(registrationInProgress.current||loginInProgress.current||accountSwitchingRef.current)return
       const epoch=++authEpoch.current
       if(user&&observedUser.current&&user.uid!==observedUser.current.uid){setAccountSwitching(true);window.location.reload();return}
       if(!user){
@@ -624,9 +636,19 @@ export default function App() {
         if(!user.emailVerified){setAuthUser(null);setAuthReady(true);await signOut(firebaseAuth).catch(()=>undefined);return}
       }
       if(alive&&epoch===authEpoch.current)openVerifiedRef.current(user,epoch)
-    })
-    return()=>{alive=false;authEpoch.current++;unsubscribe()}
-  },[])
+    }
+    // Some slow mobile restores delay the first observer event. The SDK
+    // readiness promise can independently confirm the same persisted session;
+    // never infer authentication from local caches or a timer.
+    let unsubscribe:(()=>void)|undefined
+    try{
+      unsubscribe=onAuthStateChanged(firebaseAuth,user=>{void onUser(user).catch(startupError)},startupError)
+      if(typeof firebaseAuth.authStateReady==='function'){
+        void firebaseAuth.authStateReady().then(()=>{if(alive&&!observed)void onUser(firebaseAuth.currentUser).catch(startupError)}).catch(startupError)
+      }
+    }catch{startupError()}
+    return()=>{alive=false;authEpoch.current++;unsubscribe?.()}
+  },[startupAttempt])
   useEffect(() => {
     if (!authUser || !firestoreDb) {
       setBlockedUserIds([])
@@ -1529,6 +1551,11 @@ export default function App() {
   }, [showSplash])
 
   if (showSplash) return <SplashScreen />
+  if (!authReady) return <main className="startup-connection-screen" aria-label="Chater account connection">
+    <header><BrandLogo className="brand-logo"/><strong>Chater</strong></header>
+    <section aria-live="polite" role="status"><MessageCircle size={34}/><h1>{startupFailed?'Connection interrupted':'Connecting to your account'}</h1><p>{startupFailed?'Check your internet connection and try again.':'Your chats will appear as soon as your account is restored. You do not need to sign out.'}</p><button type="button" className="primary-button" onClick={()=>{setStartupFailed(false);setStartupAttempt(n=>n+1)}}>Retry connection</button></section>
+    <p className="startup-footer">from <strong>GOZIE</strong></p>
+  </main>
   const openTab = (tab: Tab) => {
     const currentIndex = tabs.findIndex(item => item.label === activeTab)
     const nextIndex = tabs.findIndex(item => item.label === tab)

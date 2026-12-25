@@ -426,6 +426,32 @@ describe('Chater Groups', () => {
 })
 
 describe('Chater application shell', () => {
+  it('leaves the splash after a bounded wait and opens the verified account when the SDK finally responds',async()=>{
+    vi.useFakeTimers()
+    let notify:(u:unknown)=>void=()=>undefined
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')notify=cb as (u:unknown)=>void;return vi.fn()})
+    render(<App/>)
+    expect(screen.getByLabelText('Chater from GOZIE')).toBeInTheDocument()
+    expect(document.querySelector('.splash-footer')).toHaveTextContent('from GOZIE')
+    await act(async()=>vi.advanceTimersByTime(1700))
+    expect(screen.queryByLabelText('Chater from GOZIE')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading',{name:'Connecting to your account'})).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'Sign in'})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Retry connection'}))
+    expect(onAuthStateChanged).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+    act(()=>notify({uid:'late-verified',emailVerified:true,photoURL:null,displayName:'Late User'}))
+    await waitFor(()=>expect(screen.getByRole('heading',{name:/Chats/})).toBeInTheDocument())
+    expect(screen.queryByRole('heading',{name:'Connecting to your account'})).not.toBeInTheDocument()
+  })
+  it('shows a recoverable connection screen when the SDK observer reports a startup error',async()=>{
+    vi.useFakeTimers()
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,_cb,error)=>{if(typeof error==='function')error(new Error('network unavailable') as never);return vi.fn()})
+    render(<App/>)
+    await act(async()=>vi.advanceTimersByTime(1600))
+    expect(screen.getByRole('heading',{name:'Connection interrupted'})).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'Sign in'})).not.toBeInTheDocument()
+  })
   it('shows the branded splash screen on launch', () => {
     vi.useFakeTimers()
     render(<App />)
