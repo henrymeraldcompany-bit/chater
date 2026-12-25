@@ -13,20 +13,37 @@ vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib
 const target={uid:'peer',username:'peer',displayName:'QA peer',photoURL:''}
 const track={enabled:true,stop:vi.fn()}
 let lastPeer:FakePeer|null=null
+class FakeChannel {
+ label='chater-camera-v1';readyState='open'
+ onopen:(()=>void)|null=null;onmessage:((event:{data:unknown})=>void)|null=null;onclose:(()=>void)|null=null
+ send=vi.fn();close=vi.fn()
+}
+const makeVideo=(id:string,facing:'user'|'environment')=>{
+ const t=Object.assign(new EventTarget(),{enabled:true,kind:'video',muted:false,readyState:'live',getSettings:()=>({deviceId:id,facingMode:facing}),stop:vi.fn(),onended:null})
+ return t
+}
+const videoStream=(audio:unknown|null,video:ReturnType<typeof makeVideo>|null)=>{
+ const tracks:unknown[]=video?[...(audio?[audio]:[]),video]:(audio?[audio]:[])
+ return {getTracks:()=>tracks.slice(),getAudioTracks:()=>tracks.filter(t=>t===audio),getVideoTracks:()=>tracks.filter(t=>t!==audio),removeTrack:(t:unknown)=>{const i=tracks.indexOf(t);if(i>=0)tracks.splice(i,1)},addTrack:(t:unknown)=>tracks.push(t)}
+}
+
 const rememberPeer=(value:FakePeer)=>{lastPeer=value}
 class FakePeer{
  connectionState='new';signalingState='have-local-offer';remoteDescription:unknown=null
- ontrack:unknown=null;onconnectionstatechange:(()=>void)|null=null
- addTrack=vi.fn()
+ ontrack:((event:unknown)=>void)|null=null;ondatachannel:((event:{channel:FakeChannel})=>void)|null=null;onconnectionstatechange:(()=>void)|null=null
+ videoSender={replaceTrack:vi.fn<(track:unknown)=>Promise<void>>(async()=>undefined)}
+ channel=new FakeChannel()
+ createDataChannel=vi.fn(()=>this.channel)
+ addTrack=vi.fn((track:unknown)=>(track as {kind?:string})?.kind==='video'?this.videoSender:{})
  close=vi.fn()
  setRemoteDescription=vi.fn(async(value:unknown)=>{this.remoteDescription=value})
  constructor(){rememberPeer(this)}
 }
-const media=vi.fn(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track],getVideoTracks:()=>[]}))
+const media=vi.fn<(_constraints:MediaStreamConstraints)=>Promise<unknown>>(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track],getVideoTracks:()=>[]}))
 const signal=(data:Record<string,unknown>)=>({id:'qa-call',exists:()=>true,data:()=>data})
 const call=(status='ringing')=>({callerId:'peer',calleeId:'alice',conversationId:'alice__peer',kind:'voice',state:status,createdAt:Date.now(),offer:'v=0 offer'})
 describe('Chater call controls',()=>{
- beforeEach(()=>{vi.clearAllMocks();state.incoming=null;state.signal=null;lastPeer=null;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:media}});vi.stubGlobal('RTCPeerConnection',FakePeer)})
+ beforeEach(()=>{vi.clearAllMocks();media.mockImplementation(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track],getVideoTracks:()=>[]}));track.enabled=true;state.incoming=null;state.signal=null;lastPeer=null;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:media}});vi.stubGlobal('RTCPeerConnection',FakePeer)})
  afterEach(()=>{cleanup();vi.unstubAllGlobals();Reflect.deleteProperty(navigator,'mediaDevices')})
  it('rings only after a real offer write and labels connected only after RTC connects',async()=>{
   render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()}/>)
@@ -80,5 +97,91 @@ describe('Chater call controls',()=>{
   expect(track.stop).toHaveBeenCalled()
   expect(endCallSignal).toHaveBeenCalledWith({},'qa-call','ended')
   expect(screen.getByText('Call ended when this page closed.')).toBeInTheDocument()
+ })
+ it('switches the physical video track without touching the microphone and sends camera state',async()=>{
+  const front=makeVideo('front','user'),rear=makeVideo('rear','environment'),backOn=makeVideo('rear','environment')
+  const initial=videoStream(track,front)
+  media.mockResolvedValueOnce(initial).mockResolvedValueOnce(videoStream(null,rear)).mockResolvedValueOnce(videoStream(null,backOn))
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target:{...target,photoURL:'https://example.test/avatar.png'},kind:'video',requestId:1}} consume={vi.fn()} selfPhoto="https://example.test/me.png"/>)
+  await screen.findByText('Calling…')
+  act(()=>state.signal?.(signal({...call('accepted'),callerId:'alice',calleeId:'peer',kind:'video',answer:'v=0 answer'})))
+  act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  fireEvent.click(screen.getByRole('button',{name:'Switch camera'}))
+  await waitFor(()=>expect(lastPeer?.videoSender.replaceTrack).toHaveBeenLastCalledWith(rear))
+  expect(front.stop).toHaveBeenCalled()
+  expect(media).toHaveBeenLastCalledWith({audio:false,video:expect.objectContaining({facingMode:{exact:'environment'}})})
+  expect(track.stop).not.toHaveBeenCalled()
+  expect(lastPeer?.channel.send).toHaveBeenLastCalledWith('camera:on')
+  fireEvent.click(screen.getByRole('button',{name:'Turn camera off'}))
+  await screen.findByLabelText('Your camera is off')
+  expect(rear.stop).toHaveBeenCalled()
+  expect(lastPeer?.videoSender.replaceTrack).toHaveBeenLastCalledWith(null)
+  expect(lastPeer?.channel.send).toHaveBeenLastCalledWith('camera:off')
+  expect(screen.getByLabelText('Your camera is off').querySelector('img')).toHaveAttribute('src','https://example.test/me.png')
+  expect(track.stop).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Turn camera on'}))
+  await waitFor(()=>expect(lastPeer?.videoSender.replaceTrack).toHaveBeenLastCalledWith(backOn))
+  expect(screen.queryByLabelText('Your camera is off')).not.toBeInTheDocument()
+  expect(track.stop).not.toHaveBeenCalled()
+ })
+ it('shows the remote contact avatar when the peer signals camera off, and restores video on camera on',async()=>{
+  const front=makeVideo('front','user'),remote=makeVideo('remote','user')
+  media.mockResolvedValueOnce(videoStream(track,front))
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target:{...target,photoURL:'https://example.test/avatar.png'},kind:'video',requestId:1}} consume={vi.fn()}/>)
+  await screen.findByText('Calling…')
+  vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined)
+  act(()=>lastPeer?.ontrack?.({track:remote,streams:[videoStream(null,remote)]}))
+  expect(screen.queryByLabelText('Waiting for remote video')).not.toBeInTheDocument()
+  act(()=>lastPeer?.channel.onmessage?.({data:'camera:off'}))
+  expect(screen.getByLabelText('Remote camera off').querySelector('img')).toHaveAttribute('src','https://example.test/avatar.png')
+  expect(document.querySelector('.chater-call-remote')).toHaveClass('hidden-picture')
+  act(()=>lastPeer?.channel.onmessage?.({data:'camera:on'}))
+  expect(screen.queryByLabelText('Remote camera off')).not.toBeInTheDocument()
+  expect(document.querySelector('.chater-call-remote')).not.toHaveClass('hidden-picture')
+  vi.restoreAllMocks()
+ })
+ it('releases a replacement camera that arrives after ending the call',async()=>{
+  const front=makeVideo('front','user'),late=makeVideo('rear','environment')
+  let resolveCamera:(stream:unknown)=>void=()=>undefined
+  media.mockResolvedValueOnce(videoStream(track,front)).mockImplementationOnce(()=>new Promise(resolve=>{resolveCamera=resolve}))
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'video',requestId:1}} consume={vi.fn()}/>)
+  await screen.findByText('Calling…')
+  act(()=>state.signal?.(signal({...call('accepted'),callerId:'alice',calleeId:'peer',kind:'video',answer:'v=0 answer'})))
+  act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  fireEvent.click(screen.getByRole('button',{name:'Switch camera'}))
+  await waitFor(()=>expect(media).toHaveBeenCalledTimes(2))
+  fireEvent.click(screen.getByRole('button',{name:'End call'}))
+  await act(async()=>resolveCamera(videoStream(null,late)))
+  expect(late.stop).toHaveBeenCalled()
+  expect(lastPeer?.videoSender.replaceTrack).not.toHaveBeenCalledWith(late)
+  expect(track.stop).toHaveBeenCalled()
+ })
+ it('restores the previous camera safely if there is no rear camera',async()=>{
+  const front=makeVideo('front','user'),restored=makeVideo('front','user')
+  media.mockResolvedValueOnce(videoStream(track,front)).mockRejectedValueOnce(Object.assign(new Error('No rear camera'),{name:'OverconstrainedError'})).mockResolvedValueOnce(videoStream(null,restored))
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'video',requestId:1}} consume={vi.fn()}/>)
+  await screen.findByText('Calling…')
+  act(()=>state.signal?.(signal({...call('accepted'),callerId:'alice',calleeId:'peer',kind:'video',answer:'v=0 answer'})))
+  act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  fireEvent.click(screen.getByRole('button',{name:'Switch camera'}))
+  expect(await screen.findByText('Could not switch cameras. The previous camera is still on.')).toBeInTheDocument()
+  expect(lastPeer?.videoSender.replaceTrack).toHaveBeenLastCalledWith(restored)
+  expect(track.stop).not.toHaveBeenCalled()
+ })
+ it('accepts the caller camera channel on the receiving side and displays the caller icon',async()=>{
+  const front=makeVideo('front','user')
+  media.mockResolvedValueOnce(videoStream(track,front))
+  render(<ChaterCalls uid="alice" blocked={[]} request={null} consume={vi.fn()}/>)
+  act(()=>state.incoming?.({metadata:{fromCache:false},docs:[signal({...call(),kind:'video'})]}))
+  fireEvent.click(await screen.findByRole('button',{name:'Accept call'}))
+  await waitFor(()=>expect(acceptCallSignal).toHaveBeenCalled())
+  expect(lastPeer?.createDataChannel).not.toHaveBeenCalled()
+  const channel=new FakeChannel()
+  act(()=>lastPeer?.ondatachannel?.({channel}))
+  expect(channel.send).toHaveBeenCalledWith('camera:on')
+  act(()=>channel.onmessage?.({data:'camera:off'}))
+  expect(await screen.findByLabelText('Remote camera off')).toBeInTheDocument()
+  act(()=>channel.onmessage?.({data:'camera:on'}))
+  expect(screen.queryByLabelText('Remote camera off')).not.toBeInTheDocument()
  })
 })

@@ -1,19 +1,28 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
+import {SwitchCamera,RefreshCw,Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
 import {timestampToMillis} from '../lib/chat'
 import {firestoreDb} from '../lib/firebase'
 import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCallSignal,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
 
+import {CAMERA_CHANNEL,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState,type CameraSelection} from '../lib/callCamera'
+
 type Phase='incoming'|'preparing'|'ringing'|'connecting'|'connected'|'ended'
 type Session={id:string|null;peerId:string;name:string;photo:string;kind:CallKind;phase:Phase;incoming?:CallSignal;notice?:string}
-export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[]}){
+export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',selfName='You'}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[];selfPhoto?:string;selfName?:string}){
  const db=firestoreDb
  const [session,setSession]=useState<Session|null>(null)
  const active=useRef<Session|null>(null)
  const peer=useRef<RTCPeerConnection|null>(null)
  const local=useRef<MediaStream|null>(null)
  const remote=useRef<MediaStream|null>(null)
+ const cameraSender=useRef<RTCRtpSender|null>(null)
+ const cameraTrack=useRef<MediaStreamTrack|null>(null)
+ const cameraChoice=useRef<CameraSelection>({facing:'user'})
+ const cameraState=useRef(true)
+ const cameraOperation=useRef(false)
+ const cameraChannel=useRef<RTCDataChannel|null>(null)
+ const unwatchVideo=useRef<(()=>void)|null>(null)
  const unsubscribe=useRef<(()=>void)|null>(null)
  const remoteAnswerApplied=useRef(false)
  const connectionConfirmed=useRef(false)
@@ -23,7 +32,12 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
  const [connectedAt,setConnectedAt]=useState(0)
  const [now,setNow]=useState(Date.now())
  const [muted,setMuted]=useState(false)
- const [cameraOff,setCameraOff]=useState(false)
+ const [cameraOff,setCameraOff]=useState(true)
+ const [cameraBusy,setCameraBusy]=useState(false)
+ const [cameraFacing,setCameraFacing]=useState<CameraSelection['facing']>('user')
+ const [cameraNotice,setCameraNotice]=useState('')
+ const [remoteCameraOff,setRemoteCameraOff]=useState<boolean|null>(null)
+ const [remoteVideoReady,setRemoteVideoReady]=useState(false)
  const [mediaVersion,setMediaVersion]=useState(0)
  const localVideo=useRef<HTMLVideoElement|null>(null)
  const remoteMedia=useRef<HTMLVideoElement|HTMLAudioElement|null>(null)
@@ -31,10 +45,35 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
  const consumeRef=useRef(consume);consumeRef.current=consume
  const update=useCallback((value:Session|null)=>{active.current=value;setSession(value)},[])
  const patch=useCallback((data:Partial<Session>)=>{if(active.current)update({...active.current,...data})},[update])
+ const changeCameraState=useCallback((off:boolean)=>{
+  cameraState.current=off;setCameraOff(off);publishCameraState(cameraChannel.current,off)
+ },[])
+ const installCameraChannel=useCallback((channel:RTCDataChannel,epoch:number)=>{
+  if(channel.label!==CAMERA_CHANNEL||epoch!==generation.current||cameraChannel.current){channel.close();return}
+  cameraChannel.current=channel
+  channel.onopen=()=>{if(epoch===generation.current)publishCameraState(channel,cameraState.current)}
+  channel.onmessage=event=>{if(epoch!==generation.current)return;const value=decodeCameraState(event.data);if(value!==null)setRemoteCameraOff(value)}
+  channel.onclose=()=>{if(epoch===generation.current&&cameraChannel.current===channel){cameraChannel.current=null;setRemoteCameraOff(null)}}
+  if(channel.readyState==='open')publishCameraState(channel,cameraState.current)
+ },[])
+ const watchRemoteVideo=useCallback((track:MediaStreamTrack,epoch:number)=>{
+  unwatchVideo.current?.()
+  const refresh=()=>{if(epoch===generation.current)setRemoteVideoReady(track.readyState!=='ended'&&!track.muted)}
+  track.addEventListener('mute',refresh);track.addEventListener('unmute',refresh);track.addEventListener('ended',refresh)
+  unwatchVideo.current=()=>{track.removeEventListener('mute',refresh);track.removeEventListener('unmute',refresh);track.removeEventListener('ended',refresh)}
+  refresh()
+ },[])
+ const observeLocalCamera=useCallback((track:MediaStreamTrack,epoch:number)=>{
+  track.onended=()=>{if(epoch===generation.current&&cameraTrack.current===track){cameraTrack.current=null;local.current?.removeTrack(track);changeCameraState(true);setCameraNotice('Your camera stopped. Tap Camera on to reconnect it.');setMediaVersion(v=>v+1)}}
+ },[changeCameraState])
  const clearTimer=useCallback(()=>{if(timer.current!==null){clearTimeout(timer.current);timer.current=null}},[])
  const stopMedia=useCallback(()=>{
   clearTimer();unsubscribe.current?.();unsubscribe.current=null
-  if(peer.current){peer.current.ontrack=null;peer.current.onconnectionstatechange=null;peer.current.close();peer.current=null}
+  if(cameraChannel.current){cameraChannel.current.onopen=null;cameraChannel.current.onmessage=null;cameraChannel.current.onclose=null;cameraChannel.current.close();cameraChannel.current=null}
+  unwatchVideo.current?.();unwatchVideo.current=null
+  if(peer.current){peer.current.ontrack=null;peer.current.ondatachannel=null;peer.current.onconnectionstatechange=null;peer.current.close();peer.current=null}
+  if(cameraTrack.current)cameraTrack.current.onended=null
+  cameraSender.current=null;cameraTrack.current=null;cameraOperation.current=false;cameraState.current=true
   local.current?.getTracks().forEach(track=>track.stop());local.current=null;remote.current=null;remoteAnswerApplied.current=false;connectionConfirmed.current=false;accepting.current=false
  },[clearTimer])
  const finish=useCallback((notice:string,sendState?:'ended'|'declined')=>{
@@ -71,14 +110,30 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
   if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==='undefined')throw Error('Voice and video calls are not supported in this browser.')
   const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:kind==='video'?{facingMode:'user',width:{ideal:640},height:{ideal:480}}:false})
   if(epoch!==generation.current){stream.getTracks().forEach(t=>t.stop());throw Error('Call cancelled.')}
-  local.current=stream;setMuted(false);setCameraOff(false);setMediaVersion(v=>v+1)
+  local.current=stream;setMuted(false);setCameraBusy(false);setCameraNotice('');setRemoteCameraOff(null);setRemoteVideoReady(false)
+  const initialCamera=stream.getVideoTracks()[0]
+  if(kind==='video'&&!initialCamera)throw Error('No video camera is available.')
+  cameraTrack.current=initialCamera??null
+  cameraChoice.current=initialCamera?cameraSelection(initialCamera,'user'):{facing:'user'}
+  setCameraFacing(cameraChoice.current.facing);changeCameraState(!initialCamera)
+  if(initialCamera)observeLocalCamera(initialCamera,epoch)
+  setMediaVersion(v=>v+1)
   const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]})
   peer.current=pc
-  stream.getTracks().forEach(t=>pc.addTrack(t,stream))
+  stream.getTracks().forEach(t=>{const sender=pc.addTrack(t,stream);if(t===initialCamera)cameraSender.current=sender})
+  if(kind==='video'){
+   pc.ondatachannel=event=>installCameraChannel(event.channel,epoch)
+   // Only the caller creates the negotiated reliable ordered channel.
+   // Older clients may not send it; remote track mute/unmute is the fallback.
+   if(!active.current?.incoming&&typeof pc.createDataChannel==='function'){
+    try{installCameraChannel(pc.createDataChannel(CAMERA_CHANNEL),epoch)}catch{/* media can still connect */}
+   }
+  }
   pc.ontrack=event=>{
    if(epoch!==generation.current)return
    if(event.streams[0])remote.current=event.streams[0]
    else{if(!remote.current)remote.current=new MediaStream();remote.current.addTrack(event.track)}
+   if(event.track.kind==='video')watchRemoteVideo(event.track,epoch)
    setMediaVersion(v=>v+1)
   }
   pc.onconnectionstatechange=()=>{
@@ -89,12 +144,12 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
    else if(pc.connectionState==='disconnected'){patch({phase:'connecting',notice:'Reconnecting…'});arm(15000,'Connection lost.')}
   }
   return pc
- },[arm,clearTimer,finish,patch,confirmConnection])
+ },[arm,clearTimer,finish,patch,confirmConnection,changeCameraState,observeLocalCamera,installCameraChannel,watchRemoteVideo])
  const outgoing=useCallback(async(req:CallRequest)=>{
   if(!db||active.current){return}
   if(blockedRef.current.includes(req.target.uid))return
   const epoch=++generation.current
-  setConnectedAt(0);update({id:null,peerId:req.target.uid,name:req.target.displayName,photo:req.target.photoURL,kind:req.kind,phase:'preparing'})
+  setConnectedAt(0);setCameraOff(true);setRemoteCameraOff(null);setRemoteVideoReady(false);setCameraNotice('');update({id:null,peerId:req.target.uid,name:req.target.displayName,photo:req.target.photoURL,kind:req.kind,phase:'preparing'})
   try{
    const pc=await prepare(req.kind,epoch)
    const offer=await gatheredDescription(pc,'offer')
@@ -116,7 +171,7 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
    const present=(call:CallSignal)=>{
    if(!alive||active.current||!call.offer||!callIsFresh(call)||blockedRef.current.includes(call.callerId))return
    const epoch=++generation.current
-   setConnectedAt(0);update({id:call.id,peerId:call.callerId,name:'Chater member',photo:'',kind:call.kind,phase:'incoming',incoming:call})
+   setConnectedAt(0);setCameraOff(true);setRemoteCameraOff(null);setRemoteVideoReady(false);setCameraNotice('');update({id:call.id,peerId:call.callerId,name:'Chater member',photo:'',kind:call.kind,phase:'incoming',incoming:call})
    track(call.id,false);clearTimer();timer.current=setTimeout(()=>finish('Missed call.','ended'),Math.max(1000,90000-(Date.now()-timestampToMillis(call.createdAt))))
    void getDoc(doc(db,'users',call.callerId)).then(profile=>{if(epoch===generation.current&&profile.exists()){const d=profile.data();patch({name:String(d.displayName||d.username||'Chater member'),photo:String(d.photoURL||'')})}}).catch(()=>undefined)
    }
@@ -146,6 +201,45 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
     finish(error instanceof Error?error.message:'Could not accept the call.','declined')
   }}
  }
+ // The sender is retained while the physical camera is stopped/replaced;
+ // no new microphone permission or SDP renegotiation is needed.
+ const changeCamera=async(action:'toggle'|'switch')=>{
+  const sender=cameraSender.current,stream=local.current
+  if(!sender||!stream||cameraOperation.current||active.current?.phase!=='connected')return
+  const epoch=generation.current
+  const stillCurrent=()=>generation.current===epoch&&local.current===stream&&cameraSender.current===sender
+  const previous=cameraChoice.current
+  const turnOff=action==='toggle'&&!cameraState.current
+  if(action==='switch'&&cameraState.current)return
+  cameraOperation.current=true;setCameraBusy(true);setCameraNotice('')
+  const old=cameraTrack.current
+  if(old){old.onended=null;old.enabled=false;stream.removeTrack(old);old.stop();cameraTrack.current=null}
+  changeCameraState(true);setMediaVersion(v=>v+1)
+  try{
+   await sender.replaceTrack(null)
+   if(!stillCurrent()||turnOff)return
+   const requested:CameraSelection=action==='switch'?{facing:oppositeCamera(previous.facing)}:previous
+   const attach=async(selection:CameraSelection,from?:CameraSelection)=>{
+    const result=await openCallCamera(navigator.mediaDevices,selection,from)
+    if(!stillCurrent()){result.track.stop();return false}
+    try{await sender.replaceTrack(result.track)}catch(error){result.track.stop();throw error}
+    if(!stillCurrent()){result.track.stop();return false}
+    cameraTrack.current=result.track;cameraChoice.current=result.selection;stream.addTrack(result.track)
+    observeLocalCamera(result.track,epoch);setCameraFacing(result.selection.facing);changeCameraState(false);setMediaVersion(v=>v+1)
+    return true
+   }
+   try{await attach(requested,action==='switch'?previous:undefined)}
+   catch(error){
+    if(!stillCurrent())return
+    if(action==='switch'&&error instanceof Error&&['NotAllowedError','SecurityError'].includes(error.name))setCameraNotice('Camera permission was denied. Your camera is off.')
+    else if(action==='switch'){
+     try{const restored=await attach(previous);if(restored)setCameraNotice('Could not switch cameras. The previous camera is still on.')}
+     catch{if(stillCurrent())setCameraNotice('Could not switch cameras. Your camera is off; tap Camera on to retry.')}
+    }else setCameraNotice(error instanceof Error&&error.name==='NotAllowedError'?'Camera permission was denied. Your camera is off.':'Could not turn on the camera. Tap Camera on to retry.')
+   }
+  }catch{if(stillCurrent())setCameraNotice('Your camera is off. The video connection could not be changed; try again.')}
+  finally{if(stillCurrent()){cameraOperation.current=false;setCameraBusy(false)}}
+ }
  useEffect(()=>{if(session&&blocked.includes(session.peerId)&&session.phase!=='ended')finish('This account is blocked.','ended')},[blocked,session,finish])
  useEffect(()=>{if(!session)return;const back=(event:Event)=>{event.preventDefault();if(active.current?.phase==='ended')close();else finish('Call ended.',active.current?.incoming&&['incoming','preparing'].includes(active.current.phase)?'declined':'ended')};window.addEventListener('chater:android-back',back,true);return()=>window.removeEventListener('chater:android-back',back,true)},[session,close,finish])
  useEffect(()=>{if(session?.phase!=='connected')return;const interval=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(interval)},[session?.phase])
@@ -165,12 +259,12 @@ export default function ChaterCalls({uid,request,consume,blocked}:{uid:string;re
  const duration=connectedAt?Math.max(0,Math.floor((now-connectedAt)/1000)):0
  const status=session.notice||({incoming:'Incoming '+session.kind+' call',preparing:'Preparing call…',ringing:'Calling…',connecting:'Connecting…',connected:Math.floor(duration/60)+':'+String(duration%60).padStart(2,'0'),ended:'Call ended.'}[session.phase])
  return <section className="chater-call-overlay" role="dialog" aria-modal="true" aria-label={session.kind+' call'}>
-  <div className="chater-call-main">{session.kind==='video'&&session.phase!=='incoming'&&session.phase!=='ended'?<div className="chater-call-video"><video ref={el=>{remoteMedia.current=el}} autoPlay playsInline/><video className="chater-call-self" ref={localVideo} autoPlay playsInline muted/></div>:<><span className="chater-call-avatar">{session.photo?<img src={session.photo} alt=""/>:session.name.slice(0,1)}</span>{session.kind==='voice'&&<audio ref={el=>{remoteMedia.current=el}} autoPlay/>}</>}
-   <h2>{session.name}</h2><p role="status">{status}</p>
+  <div className="chater-call-main">{session.kind==='video'&&session.phase!=='incoming'&&session.phase!=='ended'?<div className="chater-call-video"><video className={remoteCameraOff===true||!remoteVideoReady?'chater-call-remote hidden-picture':'chater-call-remote'} ref={el=>{remoteMedia.current=el}} autoPlay playsInline/>{(remoteCameraOff===true||!remoteVideoReady)&&<div className="chater-call-remote-placeholder" aria-label={remoteCameraOff===true?'Remote camera off':'Waiting for remote video'}><span className="chater-call-avatar">{session.photo?<img src={session.photo} alt=""/>:session.name.slice(0,1)}</span><small>{remoteCameraOff===true?'Camera off':'Waiting for video'}</small></div>}<div className="chater-call-self-tile"><video className={cameraFacing==='user'?'mirror':''} ref={localVideo} autoPlay playsInline muted style={{visibility:cameraOff?'hidden':'visible'}}/>{cameraOff&&<div className="chater-call-self-placeholder" aria-label="Your camera is off">{selfPhoto?<img src={selfPhoto} alt=""/>:selfName.slice(0,1)}<VideoOff size={14}/></div>}</div></div>:<><span className="chater-call-avatar">{session.photo?<img src={session.photo} alt=""/>:session.name.slice(0,1)}</span>{session.kind==='voice'&&<audio ref={el=>{remoteMedia.current=el}} autoPlay/>}</>}
+   <h2>{session.name}</h2><p role="status">{status}</p>{cameraNotice&&session.phase!=='ended'&&<p className="chater-camera-notice" role="alert">{cameraNotice}</p>}
    {session.phase==='connected'&&<button className="text-button" type="button" onClick={()=>void remoteMedia.current?.play().catch(()=>patch({notice:'Audio playback was blocked by this browser.'}))}>Enable audio playback</button>}
   </div>
   <div className="chater-call-actions">
-   {session.phase==='incoming'?<><button className="call-end" type="button" aria-label="Decline call" onClick={()=>finish('Call declined.','declined')}><PhoneOff size={26}/><span>Decline</span></button><button className="call-accept" type="button" aria-label="Accept call" onClick={()=>void accept()}><Phone size={26}/><span>Accept</span></button></>:session.phase==='ended'?<button type="button" aria-label="Close call" onClick={close}><X size={26}/><span>Close</span></button>:<>{local.current&&<button type="button" aria-label={muted?'Unmute microphone':'Mute microphone'} onClick={()=>{local.current?.getAudioTracks().forEach(t=>t.enabled=muted);setMuted(!muted)}}>{muted?<MicOff size={24}/>:<Mic size={24}/>}<span>{muted?'Unmute':'Mute'}</span></button>}{session.kind==='video'&&local.current&&<button type="button" aria-label={cameraOff?'Turn camera on':'Turn camera off'} onClick={()=>{local.current?.getVideoTracks().forEach(t=>t.enabled=cameraOff);setCameraOff(!cameraOff)}}>{cameraOff?<VideoOff size={24}/>:<Video size={24}/>}<span>{cameraOff?'Camera on':'Camera off'}</span></button>}<button className="call-end" type="button" aria-label="End call" onClick={()=>finish('Call ended.',session.incoming&&session.phase==='preparing'?'declined':'ended')}><PhoneOff size={26}/><span>End</span></button></>}
+   {session.phase==='incoming'?<><button className="call-end" type="button" aria-label="Decline call" onClick={()=>finish('Call declined.','declined')}><PhoneOff size={26}/><span>Decline</span></button><button className="call-accept" type="button" aria-label="Accept call" onClick={()=>void accept()}><Phone size={26}/><span>Accept</span></button></>:session.phase==='ended'?<button type="button" aria-label="Close call" onClick={close}><X size={26}/><span>Close</span></button>:<>{local.current&&<button type="button" aria-label={muted?'Unmute microphone':'Mute microphone'} onClick={()=>{local.current?.getAudioTracks().forEach(t=>t.enabled=muted);setMuted(!muted)}}>{muted?<MicOff size={24}/>:<Mic size={24}/>}<span>{muted?'Unmute':'Mute'}</span></button>}{session.kind==='video'&&local.current&&<><button type="button" disabled={cameraBusy||session.phase!=='connected'} aria-label={cameraOff?'Turn camera on':'Turn camera off'} onClick={()=>void changeCamera('toggle')}>{cameraOff?<VideoOff size={24}/>:<Video size={24}/>}<span>{cameraOff?'Camera on':'Camera off'}</span></button><button type="button" aria-label="Switch camera" disabled={cameraBusy||cameraOff||session.phase!=='connected'} onClick={()=>void changeCamera('switch')}>{cameraBusy?<RefreshCw size={22}/>:<SwitchCamera size={24}/>}<span>{cameraBusy?'Switching…':'Flip camera'}</span></button></>}<button className="call-end" type="button" aria-label="End call" onClick={()=>finish('Call ended.',session.incoming&&session.phase==='preparing'?'declined':'ended')}><PhoneOff size={26}/><span>End</span></button></>}
   </div>
  </section>
 }

@@ -157,7 +157,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Partial | R18 real WebRTC offer/answer, call UI and authorized signaling; two-device media and TURN reliability pending |
-| 145 | Implement one-to-one video calls. | Partial | R18 real WebRTC camera tracks and video UI; physical multi-device QA pending |
+| 145 | Implement one-to-one video calls. | Partial | R21 real WebRTC camera tracks, front/rear switch and remote profile icon with video off; physical switch/off QA pending |
 | 146 | Implement group voice calls. | Open | Not yet verified as implemented. |
 | 147 | Implement group video calls. | Open | Not yet verified as implemented. |
 | 148 | Add microphone controls. | Partial | R18 mute/unmute track controls; device QA pending |

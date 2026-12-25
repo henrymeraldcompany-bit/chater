@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>Chater synthetic camera peer test</title>
+<style>canvas{width:32px;height:32px}video{width:100px;height:100px}</style>
+<p id="result">RUNNING</p><video id="remote" autoplay muted playsinline></video>
+<script type="module">
+import {CAMERA_CHANNEL,decodeCameraState,publishCameraState} from '../src/lib/callCamera.ts'
+import {gatheredDescription} from '../src/lib/calls.ts'
+const result=document.querySelector('#result'), remote=document.querySelector('#remote')
+const assert=(value,message)=>{if(!value)throw new Error(message)}
+const wait=async(fn,desc,timeout=10000)=>{const start=Date.now();while(!fn()){if(Date.now()-start>timeout)throw new Error('Timed out: '+desc);await new Promise(r=>setTimeout(r,50))}}
+const streams=[],intervals=[]
+const createVideo=(color)=>{
+ const canvas=document.createElement('canvas');canvas.width=160;canvas.height=120;document.body.append(canvas)
+ const ctx=canvas.getContext('2d');const draw=()=>{ctx.fillStyle=color;ctx.fillRect(0,0,160,120)}
+ draw();intervals.push(setInterval(draw,60));const stream=canvas.captureStream(15);streams.push(stream);return stream.getVideoTracks()[0]
+}
+const a=new RTCPeerConnection(),b=new RTCPeerConnection()
+let remoteCameraOff=null,peerChannel=null
+try{
+ const front=createVideo('rgb(255,0,0)'),rear=createVideo('rgb(0,0,255)')
+ const audio=await navigator.mediaDevices.getUserMedia({audio:true,video:false});streams.push(audio)
+ const mic=audio.getAudioTracks()[0],local=new MediaStream([front,mic]);const sender=a.addTrack(front,local),audioSender=a.addTrack(mic,local)
+ const data=a.createDataChannel(CAMERA_CHANNEL)
+ b.ondatachannel=e=>{peerChannel=e.channel;peerChannel.onmessage=msg=>{const value=decodeCameraState(msg.data);if(value!==null)remoteCameraOff=value}}
+ b.ontrack=e=>{if(e.streams[0])remote.srcObject=e.streams[0];void remote.play().catch(()=>{})}
+ const offer=await gatheredDescription(a,'offer')
+ await b.setRemoteDescription({type:'offer',sdp:offer})
+ console.log('offer candidates',offer.split('\n').filter(line=>line.startsWith('a=candidate:')).length)
+ const answer=await gatheredDescription(b,'answer')
+ console.log('answer candidates',answer.split('\n').filter(line=>line.startsWith('a=candidate:')).length)
+ await a.setRemoteDescription({type:'answer',sdp:answer})
+ await wait(()=>a.connectionState==='connected'&&b.connectionState==='connected'&&data.readyState==='open'&&peerChannel?.readyState==='open','both peer connections and camera channel')
+ const pixel=document.createElement('canvas');pixel.width=pixel.height=1;const ctx=pixel.getContext('2d',{willReadFrequently:true})
+ const color=()=>{if(!remote.videoWidth)return null;ctx.drawImage(remote,0,0,1,1);return ctx.getImageData(0,0,1,1).data}
+ await wait(()=>{const p=color();return p&&p[0]>150&&p[2]<100},'front red video received')
+ assert(publishCameraState(data,true),'camera off message did not send')
+ await sender.replaceTrack(null);front.stop()
+ await wait(()=>remoteCameraOff===true,'remote receives camera off')
+ assert(front.readyState==='ended'&&audioSender.track===mic&&mic.readyState==='live','camera off must stop video without stopping mic')
+ await sender.replaceTrack(rear)
+ assert(publishCameraState(data,false),'camera on message did not send')
+ await wait(()=>remoteCameraOff===false,'remote receives camera on')
+ await wait(()=>{const p=color();return p&&p[2]>150&&p[0]<100},'rear blue video received')
+ assert(a.connectionState==='connected'&&b.connectionState==='connected'&&audioSender.track===mic,'switch must preserve connection and mic track')
+ result.textContent='PASS: real WebRTC camera state, replacement video frames, and retained microphone'
+}catch(error){console.log('peer states',a.iceConnectionState,b.iceConnectionState,a.connectionState,b.connectionState);result.textContent='FAIL: '+String(error);console.error(error)}
+finally{a.close();b.close();for(const stream of streams)stream.getTracks().forEach(t=>t.stop());intervals.forEach(clearInterval)}
+</script>

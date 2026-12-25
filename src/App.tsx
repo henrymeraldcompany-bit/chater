@@ -1806,7 +1806,7 @@ export default function App() {
       onViewContact={()=>void openPublicProfile(conversationTarget, true)}
       onCall={kind=>setCallRequest({target:conversationTarget as ChatUser,kind,requestId:Date.now()})}
     />}
-    {authUser&&<ChaterCalls key={authUser.uid} uid={authUser.uid} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
+    {authUser&&<ChaterCalls key={authUser.uid} uid={authUser.uid} selfPhoto={profilePhotoUrl||authUser.photoURL||''} selfName={authUser.displayName||profileUsername||'You'} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
     {qrDisplayOpen && authUser && profileUsername && <section className="chater-qr-overlay" role="dialog" aria-modal="true" aria-label="Your Chater QR code">
       <div className="chater-qr-card">
         <header><strong>My Chater QR code</strong><button type="button" className="icon-button" aria-label="Close QR code" onClick={()=>setQrDisplayOpen(false)}><X size={20}/></button></header>
