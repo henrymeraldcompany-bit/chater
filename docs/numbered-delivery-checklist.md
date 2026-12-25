@@ -207,7 +207,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 13 — ADMINISTRATION AND MODERATION** | | |
 | 189 | Build secure administration dashboard. | Open | Not yet verified as implemented. |
 | 190 | Add administrator roles and permissions. | Open | Not yet verified as implemented. |
-| 191 | Add user account management. | Open | Not yet verified as implemented. |
+| 191 | Add user account management. | Partial | R16 device-local switcher, four verified accounts, removal and active sign-out; administrative account tools pending |
 | 192 | Add report management. | Open | Not yet verified as implemented. |
 | 193 | Add abuse investigation tools. | Open | Not yet verified as implemented. |
 | 194 | Add spam and fraud detection. | Open | Not yet verified as implemented. |
@@ -229,7 +229,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 208 | Write unit tests. | Verified increment | 72 frontend automated tests in R9 |
 | 209 | Write integration tests. | Verified increment | Isolated Firebase emulator and Worker integration regressions |
 | 210 | Write end-to-end tests. | Partial | Live tester smoke/lifecycle QA; comprehensive automated E2E pending |
-| 211 | Test account registration and login. | Partial | Historical foundation; verify and finish. |
+| 211 | Test account registration and login. | Partial | R16 isolated actual Firebase Auth emulator registration, verification, four-account sign-in and switching; physical-device QA pending |
 | 212 | Test private messaging. | Partial | Direct messaging unit/rule tests and live layout; two-device delivery QA pending |
 | 213 | Test every group permission. | Partial | Core group rule regressions; exhaustive permissions pending |
 | 214 | Test group invitations and membership. | Partial | R3 emulator invitations and membership; multi-account production QA pending |

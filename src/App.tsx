@@ -1,3 +1,5 @@
+import AccountSwitcher from './components/AccountSwitcher'
+import { accountSlotStore } from './lib/accountSlots'
 import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/mediaDataPreference'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
@@ -215,13 +217,18 @@ export default function App() {
   const [momentViewerIndex, setMomentViewerIndex] = useState<number | null>(null)
   const [momentBusy, setMomentBusy] = useState(false)
   const [momentNotice, setMomentNotice] = useState('')
-  const [scheduledCalls, setScheduledCalls] = useState<ScheduledCall[]>(() => {
-    try { const saved = JSON.parse(window.localStorage.getItem('chater:scheduled-calls') || '[]'); return Array.isArray(saved) ? saved : [] } catch { return [] }
-  })
+  const [scheduledCalls, setScheduledCalls] = useState<ScheduledCall[]>([])
   const touchStartRef = useRef<{ x: number; y: number; target: HTMLElement } | null>(null)
   const [accountPanel, setAccountPanel] = useState<'closed' | 'choices' | 'signout' | 'delete'>('closed')
   const [accountPassword, setAccountPassword] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
+  const [accountSwitching,setAccountSwitching]=useState(false)
+  const accountSwitchingRef=useRef(false)
+  const handleAccountSwitch=async(operation:()=>Promise<void>)=>{
+    accountSwitchingRef.current=true;setAccountSwitching(true)
+    try{await operation();window.location.reload()}
+    catch(error){accountSwitchingRef.current=false;setAccountSwitching(false);throw error}
+  }
   const [accountNotice, setAccountNotice] = useState('')
   const [securityPanel, setSecurityPanel] = useState(false)
   const [securityCurrentPassword, setSecurityCurrentPassword] = useState('')
@@ -277,6 +284,21 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  const initialAuthUid=useRef<string|null|undefined>(undefined)
+  const observedUser=useRef<User|null>(null)
+  observedUser.current=authUser
+  const scheduledCallUid=authUser?.uid||null
+  useEffect(()=>{
+    try{
+      const key='chater:scheduled-calls:'+(scheduledCallUid||'guest')
+      const legacy=localStorage.getItem('chater:scheduled-calls')
+      if(legacy&&scheduledCallUid&&initialAuthUid.current===scheduledCallUid&&!localStorage.getItem('chater:scheduled-calls:migrated')){
+        if(!localStorage.getItem(key))localStorage.setItem(key,legacy)
+        localStorage.setItem('chater:scheduled-calls:migrated','true')
+      }
+      const value=JSON.parse(localStorage.getItem(key)||'[]');setScheduledCalls(Array.isArray(value)?value:[])
+    }catch{setScheduledCalls([])}
+  },[scheduledCallUid])
   const dataSaverUid=authUser?.uid||'guest'
   const [dataSaverOverride,setDataSaverOverride]=useState<{uid:string;enabled:boolean}|null>(null)
   const dataSaver=dataSaverOverride?.uid===dataSaverUid?dataSaverOverride.enabled:readDataSaver(dataSaverUid)
@@ -468,10 +490,13 @@ export default function App() {
   useEffect(() => {
     if (!firebaseAuth) return
     return onAuthStateChanged(firebaseAuth, async user => {
-      if (registrationInProgress.current || loginInProgress.current) return
+      if(initialAuthUid.current===undefined)initialAuthUid.current=user?.uid||null
+      if (registrationInProgress.current || loginInProgress.current || accountSwitchingRef.current) return
+      if(user&&observedUser.current&&user.uid!==observedUser.current.uid){setAccountSwitching(true);window.location.reload();return}
       if (!user) {
         setPreferencesReady(true)
         setAuthUser(null)
+        setScheduledCalls([])
         setSavedMessagesOpen(false)
         setTheme(readSavedTheme())
         setWallpaper(readSavedWallpaper())
@@ -660,7 +685,7 @@ export default function App() {
   const handleScheduleCall = (phone: string, at: string) => {
     const next: ScheduledCall[] = [{ id: String(Date.now()), phone, at }, ...scheduledCalls]
     setScheduledCalls(next)
-    try { window.localStorage.setItem('chater:scheduled-calls', JSON.stringify(next)) } catch { /* The schedule remains in the current session. */ }
+    try { window.localStorage.setItem('chater:scheduled-calls:'+(authUser?.uid||'guest'), JSON.stringify(next)) } catch { /* The schedule remains in the current session. */ }
     setDialog(null)
   }
 
@@ -1235,6 +1260,7 @@ export default function App() {
     if (!firestoreDb) throw new Error('Chater cannot connect to the account database. Try again when connected.')
     const credential = EmailAuthProvider.credential(authUser.email, password)
     await reauthenticateWithCredential(authUser, credential)
+    await accountSlotStore(firebaseAuth)?.forget(authUser.uid)
     const ownGroups = await getDocs(firestoreQuery(collection(firestoreDb, 'groups'), where('memberIds','array-contains',authUser.uid)))
     if(ownGroups.docs.some(item=>item.data().ownerId===authUser.uid && item.data().memberIds.length>1)){
       throw new Error('Transfer ownership of any groups you own before deleting your Chater account.')
@@ -1459,7 +1485,7 @@ export default function App() {
     setDialog(null)
     setMomentViewerIndex(null)
   }
-  return <MediaDataSaverContext.Provider value={dataSaver}><main className="app-shell">
+  return <MediaDataSaverContext.Provider value={dataSaver}><main className="app-shell" inert={accountSwitching}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <aside className="desktop-rail">
       <div className="rail-brand"><BrandLogo className="brand-logo" /><span>Chater</span></div>
@@ -1548,7 +1574,7 @@ export default function App() {
     <button className="primary-button" type="submit" disabled={securityBusy||!authUser}>{securityBusy?'Updating password…':'Change password'}</button>
   </form>
   {securityNotice&&<p className={securityNoticeType==='success'?'dialog-notice security-success':'dialog-notice'} role="status">{securityNotice}</p>}
-</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, and Moment records, then delete your sign-in account. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
+</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, and Moment records, then delete your sign-in account. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
       e.preventDefault()
       setRegistrationNotice('')
       const validUsername=/^[a-z0-9_]{3,20}$/.test(registrationUsername)
@@ -1801,7 +1827,7 @@ export default function App() {
       </div>
     </section>}
     {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
-  </main></MediaDataSaverContext.Provider>
+  </main>{accountSwitching&&<div className="account-switching-overlay" role="status" aria-live="polite"><span>Switching account…</span></div>}</MediaDataSaverContext.Provider>
 }
 
 function FeatureEmpty({data,onAction}:{data:{eyebrow:string;title:string;description:string;action:string;icon:LucideIcon};onAction:()=>void}) {
