@@ -74,3 +74,8 @@ Next: improve direct and group interactions, reply navigation, date separators, 
 - Direct-message reaction details show who reacted and permit removing one's own reaction. Message info shows only confirmed status, not invented per-message delivery/read times.
 - Group messages now share the compact bubble design, inline timestamps, reply navigation and persistent long-press emoji reactions with details. Group replies and reactions are server-validated for membership, existing local reply targets and own reaction keys. Group pending/sent ticks are real; group-wide delivered/read aggregation remains pending.
 - 70 UI tests and isolated Firestore membership/forged-reply/reaction tests passed locally.
+
+## Release 9 — Private voice notes in direct chats
+- Mic button appears when the composer is empty, with explicit microphone permission and a bounded recording (up to five minutes / 10 MiB). Stop, privately preview, discard or use a recording, then send deliberately. Microphone tracks and object URLs are released on cancellation/unmount.
+- Records a browser-supported WebM/Opus, MP4/M4A or Ogg audio file; uses the existing verified private attachment upload and download pipeline, with an inline audio playback card and a concise inbox preview. No public audio URL, no silent capture and no automatic sending.
+- 72 UI tests cover capability/permission, stop, preview and explicit selection; existing attachment security tests passed. Real physical Android/iPhone microphone recording and playback remain device QA; group voice notes, waveform and played receipts remain pending.
