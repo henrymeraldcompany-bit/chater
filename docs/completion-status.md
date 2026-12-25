@@ -354,3 +354,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   transactional existence checks protect newer remote choices. The test
   fixture migrates 24 of 25 cached choices in two batches without a new
   snapshot, while retaining the newer server unpin and local unread marker.
+
+### R37 — private group profile photos
+- Group admins can choose or remove a profile photo in Group settings;
+  the group list, thread header and settings show the current image or the
+  existing group icon. The client compresses the selected image to 400 KiB.
+- New photos are group-owned R2 objects under a dedicated private route.
+  The Worker verifies the Firebase signature, reads the current group using
+  the caller's token and checks membership and administrator role for upload
+  or cleanup. Downloads require the exact live avatar pointer; anonymous,
+  outsider, revoked-member, stale-reference and public media URL reads fail.
+  Downloads use private no-store responses and temporary browser object URLs.
+- The group document stores only a validated generated filename, with optional
+  field compatibility for old groups. Only admins can update it, not other
+  members. Transactional compare prevents overwriting a concurrent edit.
+  Replaced or removed photos are cleaned up best-effort after pointer changes;
+  orphan retention and legacy public preview assets are separate future work.
+- Authenticated synthetic Worker tests and isolated member/admin rules tests
+  verify the privacy boundary. UI and client tests cover admin-only selection,
+  actual upload reference, stale pointer handling and authenticated fetch.

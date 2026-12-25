@@ -245,3 +245,57 @@ it('accepts real verified Firebase signatures for R2 image uploads and rejects u
   expect(media.get).not.toHaveBeenCalled()
  }finally{vi.unstubAllGlobals()}
 })
+
+it('keeps new group photos privately bound to verified live membership and admin edits',async()=>{
+ try{
+  const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify'])
+  const jwk=await crypto.subtle.exportKey('jwk',keys.publicKey)
+  Object.assign(jwk,{kid:'r2-group-qa'})
+  const enc=(text:string)=>btoa(text).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_')
+  const token=async(uid:string,verified=true)=>{
+   const now=Math.floor(Date.now()/1000)
+   const first=enc(JSON.stringify({alg:'RS256',kid:'r2-group-qa'}))+'.'+enc(JSON.stringify({aud:'chater-8f834',iss:'https://securetoken.google.com/chater-8f834',sub:uid,exp:now+60,iat:now,auth_time:now,email_verified:verified}))
+   return first+'.'+enc(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keys.privateKey,new TextEncoder().encode(first)))))
+  }
+  const admin=await token('alice'),member=await token('bob'),outsider=await token('cathy'),unverified=await token('alice',false)
+  let current='',members=['alice','bob']
+  const values=(ids:string[])=>({arrayValue:{values:ids.map(stringValue=>({stringValue}))}})
+  vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
+   if(input.includes('www.googleapis.com'))return Response.json({keys:[jwk]})
+   expect(input).toBe('https://firestore.googleapis.com/v1/projects/chater-8f834/databases/(default)/documents/groups/group1')
+   const bearer=new Headers(init?.headers).get('authorization')
+   if(bearer==='Bearer '+outsider||bearer==='Bearer '+member&&!members.includes('bob'))return new Response(null,{status:403})
+   return Response.json({fields:{memberIds:values(members),adminIds:values(['alice']),avatarKey:{stringValue:current}}})
+  }))
+  const validPng=new Uint8Array([137,80,78,71,13,10,26,10,1,2,3])
+  const object={body:validPng,writeHttpMetadata:(headers:Headers)=>headers.set('content-type','image/png')}
+  const media={put:vi.fn(async()=>({})),get:vi.fn(async()=>object),delete:vi.fn(async()=>undefined)}
+  const url='https://chater-media.example/group-avatar/group1'
+  const req=(method:string,bearer?:string,key?:string,bytes:Uint8Array=validPng)=>new Request(url+(key?'/'+key:''),{method,headers:{...(bearer?{authorization:'Bearer '+bearer}:{}),...(method==='POST'?{'content-type':'image/png'}:{})},...(method==='POST'?{body:bytes as BodyInit}:{})})
+  expect((await mediaWorker.fetch(req('POST',member),{MEDIA:media})).status).toBe(403)
+  expect((await mediaWorker.fetch(req('POST',unverified),{MEDIA:media})).status).toBe(401)
+  expect((await mediaWorker.fetch(req('POST',admin,undefined,new Uint8Array([1,2,3])),{MEDIA:media})).status).toBe(400)
+  expect((await mediaWorker.fetch(req('POST',admin,undefined,new Uint8Array(400*1024+1)),{MEDIA:media})).status).toBe(400)
+  expect(media.put).not.toHaveBeenCalled()
+  const upload=await mediaWorker.fetch(req('POST',admin),{MEDIA:media})
+  expect(upload.status).toBe(201)
+  const key=(await upload.json()).avatarKey
+  expect(media.put).toHaveBeenCalledWith('group-avatars/group1/'+key,validPng,expect.objectContaining({httpMetadata:{contentType:'image/png',cacheControl:'private, no-store'}}))
+  expect((await mediaWorker.fetch(req('GET',member,key),{MEDIA:media})).status).toBe(404)
+  current=key
+  expect((await mediaWorker.fetch(req('GET',undefined,key),{MEDIA:media})).status).toBe(401)
+  expect((await mediaWorker.fetch(req('GET',outsider,key),{MEDIA:media})).status).toBe(404)
+  expect((await mediaWorker.fetch(new Request('https://chater-media.example/media/group-avatars/group1/'+key),{MEDIA:media})).status).toBe(404)
+  expect(media.get).not.toHaveBeenCalled()
+  const allowed=await mediaWorker.fetch(req('GET',member,key),{MEDIA:media})
+  expect(allowed.status).toBe(200)
+  expect(allowed.headers.get('cache-control')).toBe('private, no-store')
+  expect(new Uint8Array(await allowed.arrayBuffer())).toEqual(validPng)
+  members=['alice']
+  expect((await mediaWorker.fetch(req('GET',member,key),{MEDIA:media})).status).toBe(404)
+  expect((await mediaWorker.fetch(req('DELETE',admin,key),{MEDIA:media})).status).toBe(403)
+  current=''
+  expect((await mediaWorker.fetch(req('DELETE',admin,key),{MEDIA:media})).status).toBe(200)
+  expect(media.delete).toHaveBeenCalledWith('group-avatars/group1/'+key)
+ }finally{vi.unstubAllGlobals()}
+})

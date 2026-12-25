@@ -2407,3 +2407,9 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-events [aria-label="Event lists"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .group-events [aria-label="Event lists"] button{min-width:0;padding:8px 4px;font-size:12px}
 .group-events [aria-label="Event lists"] button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel));color:var(--accent)}
+.group-avatar{overflow:hidden;flex-shrink:0}
+.group-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.group-avatar-settings{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.group-avatar-settings .profile-avatar{width:56px;height:56px}
+.group-avatar-settings label{position:relative;cursor:pointer;overflow:hidden}
+.group-avatar-settings label input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}

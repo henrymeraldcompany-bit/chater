@@ -232,6 +232,13 @@ try {
  await assertFails(deleteDoc(poll(alice,'one')));
  await assertSucceeds(updateDoc(poll(bob,'two'),{closed:true,closedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(poll(alice,'open'),pollData('alice')));
+ const avatar='12345678-1234-1234-1234-123456789abc.png';
+ await assertSucceeds(updateDoc(group(alice),{avatarKey:avatar,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{avatarKey:'',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(cathy),{avatarKey:avatar,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{avatarKey:'https://example.test/pic.jpg',updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{avatarKey:'',updatedAt:serverTimestamp()}));
+ console.log('Group avatar rules regression: admin pointer updates, no foreign URI, non-admin denial passed.');
  const event=(db,key)=>doc(db,'groups','demo-group','events',key);
  const eventData=uid=>({title:'Meetup',description:'Test',location:'Hall',startAt:Date.now()+3600000,createdBy:uid,createdAt:serverTimestamp(),cancelled:false,rsvps:{}});
  await assertSucceeds(setDoc(event(alice,'one'),eventData('alice')));

@@ -204,6 +204,90 @@ function publicMediaUrl(key, env) {
   return base.replace(/\/$/, "") + "/media/" + key.split("/").map(encodeURIComponent).join("/");
 }
 
+// Private group-owned profile pictures. The Firebase token is verified
+// independently and the live group document is read using that same token,
+// enforcing Firestore's current-member permission before any R2 operation.
+const GROUP_AVATAR_LIMIT = 400 * 1024;
+const AVATAR_FILENAME = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(?:jpg|png|webp)$/;
+async function groupAccess(request, uid, groupId) {
+  const response = await fetch("https://firestore.googleapis.com/v1/projects/" + FIREBASE_PROJECT_ID +
+    "/databases/(default)/documents/groups/" + encodeURIComponent(groupId), {
+      headers: { authorization: request.headers.get("authorization") || "" },
+      cache: "no-store",
+    });
+  if (!response.ok) return null;
+  const fields = (await response.json()).fields || {};
+  const ids = field => (fields[field]?.arrayValue?.values || []).map(item => item.stringValue);
+  if (!ids("memberIds").includes(uid)) return null;
+  return { admin: ids("adminIds").includes(uid), current: fields.avatarKey?.stringValue || "" };
+}
+async function readBoundedImage(request, max) {
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(max);
+  let offset = 0;
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      if (offset + value.length > max) { await reader.cancel(); return null; }
+      bytes.set(value,offset); offset += value.length;
+    }
+    return offset ? bytes.slice(0,offset) : null;
+  } finally { reader.releaseLock(); }
+}
+function matchesImage(bytes, mime) {
+  if (mime === "image/jpeg") return bytes.length > 3 && bytes[0]===255 && bytes[1]===216 && bytes[2]===255;
+  if (mime === "image/png") return [137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n);
+  if (mime === "image/webp") return bytes.length>=12 && String.fromCharCode(...bytes.slice(0,4))==="RIFF" && String.fromCharCode(...bytes.slice(8,12))==="WEBP";
+  return false;
+}
+async function groupAvatar(request, env, url, origin) {
+  const [,route,groupId,filename,extra] = url.pathname.split("/");
+  if (route !== "group-avatar" || !safeGroupId(groupId) || extra !== undefined ||
+      (filename !== undefined && !AVATAR_FILENAME.test(filename))) return json({error:"Not found."},404,origin);
+  if (!env.MEDIA) return json({error:"Media unavailable."},503,origin);
+  const actor=await requireUser(request,origin);
+  if (actor.response) return actor.response;
+  try {
+    const access=await groupAccess(request,actor.uid,groupId);
+    if (!access) return json({error:"Group photo unavailable."},404,origin);
+    const prefix="group-avatars/"+groupId+"/";
+    if(request.method==="POST" && filename===undefined){
+      if(!access.admin)return json({error:"Only group admins can change its photo."},403,origin);
+      const mime=(request.headers.get("content-type")||"").split(";")[0];
+      const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[mime];
+      if(!ext)return json({error:"Choose a JPG, PNG or WebP image."},415,origin);
+      const bytes=await readBoundedImage(request,GROUP_AVATAR_LIMIT);
+      if(!bytes||!matchesImage(bytes,mime))return json({error:"Choose a valid image up to 400 KB."},400,origin);
+      const key=crypto.randomUUID()+"."+ext;
+      await env.MEDIA.put(prefix+key,bytes,{httpMetadata:{contentType:mime,cacheControl:"private, no-store"},customMetadata:{category:"group-avatar",groupId,uploadedAt:new Date().toISOString()}});
+      return json({success:true,avatarKey:key},201,origin);
+    }
+    if((request.method==="GET"||request.method==="HEAD") && filename){
+      if(access.current!==filename)return json({error:"Group photo unavailable."},404,origin);
+      const object=await env.MEDIA.get(prefix+filename);
+      if(!object)return json({error:"Group photo unavailable."},404,origin);
+      const headers=corsHeaders(origin);
+      object.writeHttpMetadata(headers);
+      headers.set("cache-control","private, no-store");
+      headers.set("x-content-type-options","nosniff");
+      headers.set("content-disposition","inline");
+      return new Response(request.method==="HEAD"?null:object.body,{headers});
+    }
+    // Cleanup is permitted only for an admin and only after the photo is
+    // no longer referenced by the live group document.
+    if(request.method==="DELETE"&&filename){
+      if(!access.admin||access.current===filename)return json({error:"Cannot delete the active group photo."},403,origin);
+      await env.MEDIA.delete(prefix+filename);
+      return json({success:true},200,origin);
+    }
+    return json({error:"Not found."},404,origin);
+  } catch {
+    return json({error:"Group photo service temporarily unavailable."},502,origin);
+  }
+}
+
 async function uploadMedia(request, env, origin) {
   if (!env.MEDIA) return json({ error: 'Chater media storage is not configured yet.' }, 503, origin);
   const authenticated = await requireUser(request, origin);
@@ -411,6 +495,7 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, storage: "cloudflare-r2", bucketConfigured: Boolean(env.MEDIA) }, 200, origin);
     }
+    if (url.pathname.startsWith("/group-avatar/")) return groupAvatar(request,env,url,origin);
     if ((request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/media/")) {
       return serveMedia(request, env, url);
     }

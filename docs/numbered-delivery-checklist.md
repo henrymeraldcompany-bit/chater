@@ -84,7 +84,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 6 — COMPLETE GROUP SYSTEM** | | |
 | 73 | Create a group. | Verified increment | R3 live group creation |
 | 74 | Add group name and description. | Verified increment | R3 group name and description |
-| 75 | Add group profile picture. | Open | Not yet verified as implemented. |
+| 75 | Add group profile picture. | Verified increment | R37 group-owned private R2 photo, admin change and member-only download, stale pointer denial |
 | 76 | Add and remove group participants. | Verified increment | R3 verified member invitations and removal |
 | 77 | Add group invitation links. | Open | Not yet verified as implemented. |
 | 78 | Add invitation link revocation. | Open | Not yet verified as implemented. |

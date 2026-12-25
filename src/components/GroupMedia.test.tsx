@@ -1,8 +1,10 @@
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
+import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
 const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number}}))
+vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:()=> '4 B'}))
 vi.mock('firebase/firestore',()=>({
@@ -18,6 +20,20 @@ vi.mock('firebase/firestore',()=>({
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null})
+ it('only offers an actual group photo upload to a group admin',async()=>{
+  const view=render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  expect(screen.queryByLabelText('Choose group photo')).not.toBeInTheDocument()
+  view.unmount()
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const photo=new File(['sample'],'photo.png',{type:'image/png'})
+  fireEvent.change(screen.getByLabelText('Choose group photo'),{target:{files:[photo]}})
+  await waitFor(()=>expect(changeGroupAvatar).toHaveBeenCalledWith('alice','test-group',photo,'',expect.any(AbortSignal)))
+  expect(await screen.findByText('Group photo updated.')).toBeInTheDocument()
+ })
  it('opens group polls from the conversation and returns without changing the draft',async()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))

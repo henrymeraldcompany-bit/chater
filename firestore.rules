@@ -381,7 +381,9 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey'])
+          && g.get('avatarKey','') is string
+          && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
           && g.description is string && g.description.size() <= 500
           && g.ownerId is string
@@ -398,7 +400,7 @@ service cloud.firestore {
       }
       function editInfo() {
         return isGroupAdmin()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','description','adminOnly','updatedAt']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','description','adminOnly','avatarKey','updatedAt']);
       }
       function changeRole() {
         let before = resource.data.adminIds.toSet();
@@ -459,6 +461,7 @@ service cloud.firestore {
       allow get, list: if verified() && request.auth.uid in resource.data.memberIds;
       allow create: if verified() && validShape(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('avatarKey','') == ''
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
         && request.resource.data.createdAt == request.time

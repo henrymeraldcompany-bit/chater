@@ -1,5 +1,7 @@
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import {activeMention,mentionSuggestions,insertMention,mentionParts} from '../lib/groupMentions'
+import GroupAvatar from './GroupAvatar'
+import {changeGroupAvatar,isGroupAvatarKey} from '../lib/groupAvatar'
 import GroupEvents from './GroupEvents'
 import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
@@ -17,14 +19,14 @@ import { activeGroupTypers, groupReceipt, groupRecipientStatus, type GroupPresen
 import { firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel, type ChatAttachment } from '../lib/chat'
 
-type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string }
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
 type Message = {id:string; senderId:string; text:string; createdAt:unknown; pending?:boolean; recipientIds?:string[]; attachment?:ChatAttachment; editedAt?:unknown; deletedAt?:unknown; deletedBy?:string; forwarded?:boolean; replyToId?:string; reactions?:Record<string,string>}
 type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
-  adminOnly:data.adminOnly===true,lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||'')
+  adminOnly:data.adminOnly===true,lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
 function timeLabel(value:unknown) {
  const millis=timestampToMillis(value)
@@ -93,7 +95,7 @@ export default function GroupsScreen({uid,readReceiptsEnabled=true}:{uid:string;
   </form>}
   {invites.length>0&&<div className="group-invitations"><h2>Invitations</h2>{invites.map(invite=><article className="group-invite" key={invite.id}><strong>{invite.name}</strong><small>Join to take part and see the group's chat history.</small><div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>void respond(invite,false)}>Decline</button><button type="button" className="primary-button" disabled={busy} onClick={()=>void respond(invite,true)}>Join group</button></div></article>)}</div>}
   {groups.length>0&&<label className="search-box group-search"><input aria-label="Search groups" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search groups"/></label>}
-  {groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><button className="conversation-list-item" type="button" key={group.id} onClick={()=>setSelected(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar"><Users size={22}/></span><span className="conversation-list-copy"><strong>{group.name}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>)}
+  {groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><button className="conversation-list-item" type="button" key={group.id} onClick={()=>setSelected(group.id)} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>)}
   {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
  </section>
 }
@@ -330,6 +332,16 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
    await setDoc(ref,{groupId:group.id,name:group.name,invitedBy:uid,recipientId:target.id,status:'pending',createdAt:serverTimestamp()});setInviteTarget(null);setInviteName('')
   },'Invitation sent.')
  }
+ const avatarUpload=useRef<AbortController|null>(null)
+ useEffect(()=>()=>avatarUpload.current?.abort(),[])
+ const setGroupPhoto=async(file:File|null)=>{
+  if(!isAdmin||busy)return
+  setBusy(true);setNotice('')
+  const controller=new AbortController();avatarUpload.current=controller
+  try{await changeGroupAvatar(uid,group.id,file,group.avatarKey,controller.signal);if(!controller.signal.aborted)setNotice(file?'Group photo updated.':'Group photo removed.')}
+  catch(error){if(!controller.signal.aborted)setNotice(error instanceof Error?error.message:'Could not change group photo.')}
+  finally{if(avatarUpload.current===controller){avatarUpload.current=null;setBusy(false)}}
+ }
  const saveInfo=()=>db&&execute(()=>updateDoc(doc(db,'groups',group.id),{name:name.trim(),description:description.trim(),adminOnly,updatedAt:serverTimestamp()}),'Group information saved.')
  const changeAdmin=(id:string,makeAdmin:boolean)=>db&&execute(()=>updateDoc(doc(db,'groups',group.id),{adminIds:makeAdmin?arrayUnion(id):arrayRemove(id),updatedAt:serverTimestamp()}),makeAdmin?'Admin promoted.':'Admin removed.')
  const confirmChange=()=>{if(!db||!confirm)return;const change=confirm;void execute(async()=>{
@@ -341,9 +353,10 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
   setConfirm(null);if(change.kind==='leave'||change.kind==='close')onClose()
  },'Group updated.')}
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen group-thread" role="dialog" aria-modal="true" aria-label={'Group '+group.name}>
-  <header className="public-profile-toolbar conversation-entry-toolbar"><button type="button" className="icon-button" aria-label="Back to groups" onClick={onClose}><ArrowLeft size={20}/></button><span className="profile-avatar"><Users size={20}/></span><div><strong>{group.name}</strong><span>{typers.length?typers.slice(0,2).map(memberName).join(', ')+(typers.length>2?' and others':'')+' typing…':group.memberIds.length+' members'}</span></div><button type="button" className="icon-button" aria-label="Group polls" onClick={()=>{setPollsOpen(open=>!open);setEventsOpen(false);setSettings(false);setMediaOpen(false)}}><BarChart3 size={20}/></button><button type="button" className="icon-button" aria-label="Group settings" onClick={()=>{setPollsOpen(false);setEventsOpen(false);setSettings(open=>!open)}}><Settings size={20}/></button></header>
+  <header className="public-profile-toolbar conversation-entry-toolbar"><button type="button" className="icon-button" aria-label="Back to groups" onClick={onClose}><ArrowLeft size={20}/></button><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey} size={20}/><div><strong>{group.name}</strong><span>{typers.length?typers.slice(0,2).map(memberName).join(', ')+(typers.length>2?' and others':'')+' typing…':group.memberIds.length+' members'}</span></div><button type="button" className="icon-button" aria-label="Group polls" onClick={()=>{setPollsOpen(open=>!open);setEventsOpen(false);setSettings(false);setMediaOpen(false)}}><BarChart3 size={20}/></button><button type="button" className="icon-button" aria-label="Group settings" onClick={()=>{setPollsOpen(false);setEventsOpen(false);setSettings(open=>!open)}}><Settings size={20}/></button></header>
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
   {eventsOpen?<GroupEvents groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} onClose={()=>setEventsOpen(false)}/>:pollsOpen?<GroupPolls groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} onClose={()=>setPollsOpen(false)}/>:settings?<div className="group-settings">
+   {isAdmin&&<section className="group-editor group-avatar-settings"><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey} size={32}/><label className="secondary-button">Change group photo<input type="file" accept="image/*" aria-label="Choose group photo" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value='';if(file)void setGroupPhoto(file)}}/></label>{group.avatarKey&&<button type="button" className="text-button" disabled={busy} onClick={()=>void setGroupPhoto(null)}>Remove group photo</button>}</section>}
    {isAdmin?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label><label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500}/></label><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)}/>Only admins can send messages</label><button type="submit" className="primary-button" disabled={busy||!name.trim()}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
    {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
    <button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setPollsOpen(true)}}><BarChart3 size={20}/>Group polls</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setEventsOpen(true)}}><CalendarDays size={20}/>Group events</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>Media, links, and docs</button>
