@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, where } from 'firebase/firestore'
+import { addDoc, arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
+import GroupsScreen from './components/GroupsScreen'
 import type { ChatUser } from './lib/chat'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
@@ -1148,6 +1149,10 @@ export default function App() {
     if (!firestoreDb) throw new Error('Chater cannot connect to the account database. Try again when connected.')
     const credential = EmailAuthProvider.credential(authUser.email, password)
     await reauthenticateWithCredential(authUser, credential)
+    const ownGroups = await getDocs(firestoreQuery(collection(firestoreDb, 'groups'), where('memberIds','array-contains',authUser.uid)))
+    if(ownGroups.docs.some(item=>item.data().ownerId===authUser.uid && item.data().memberIds.length>1)){
+      throw new Error('Transfer ownership of any groups you own before deleting your Chater account.')
+    }
     // Delete this user's Cloudinary media first. If cleanup fails, stop here so
     // the Firestore profile and Firebase sign-in account remain available for retry.
     const idToken = await authUser.getIdToken(true)
@@ -1165,6 +1170,14 @@ export default function App() {
       throw new Error(cleanupResult.error || 'Chater could not confirm deletion of your profile pictures and Moments. Your account has not been deleted. Please try again later.')
     }
     const db = firestoreDb
+    for (const group of ownGroups.docs) {
+      const data = group.data()
+      const ref = doc(db,'groups',group.id)
+      if (data.ownerId === authUser.uid && !data.lastMessageId) await deleteDoc(ref)
+      else await updateDoc(ref, data.ownerId === authUser.uid
+        ? {memberIds:[],adminIds:[],updatedAt:serverTimestamp()}
+        : {memberIds:arrayRemove(authUser.uid),adminIds:arrayRemove(authUser.uid),updatedAt:serverTimestamp()})
+    }
     // Remove this account's Moment records while the user is still authenticated.
     // Firestore rules only allow an owner to delete their own Moment documents.
     const momentsSnapshot = await getDocs(firestoreQuery(collection(db, 'moments'), where('uid', '==', authUser.uid)))
@@ -1399,7 +1412,7 @@ export default function App() {
           />
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
-        {activeTab==='Groups'&&<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('new-chat')}/>}
+        {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen scheduledCalls={scheduledCalls} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
         {activeTab==='You'&&<ProfileScreen user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>

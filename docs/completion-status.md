@@ -17,10 +17,17 @@ The original 236-task roadmap is the scope; later product decisions take precede
 - Firestore rules reject forged reaction keys, other-member edits, invalid reply IDs and resurrection of retracted messages. Atomic last-message preview adjustment on edit/retraction.
 - Existing shared-chat account deletion still needs a trusted backend migration. The legacy client physical-delete privileges are not redesigned yet; do not describe Chater as audited or end-to-end encrypted.
 
+## Release 3 — Groups foundation
+
+- Replaced the signed-in Groups placeholder with stored, realtime groups, search, creation, invitations by verified usernames, accept/decline, group chat, name/description editing, admins-only posting, promotion/demotion, owner transfer, member removal/leave and empty-owner disband.
+- Membership admission uses an atomic invite acceptance + group update; Firestore denies non-members, forged messages, unauthorized admin changes and removes access when a member leaves.
+- Owner must transfer ownership before deleting an account with other group members; a sole owner's group is closed or deleted if empty. Ordinary account deletion removes its group memberships.
+- Group history remains visible to admitted members. Group photos, invite links/QR, moderation/polls/events and richer media/actions are still pending.
+
 ## Remaining work / release order
 
 - Private contact/profile settings and username integrity, conversation menus, cross-device message preferences, unread/receipt and typing indicators, pin/favorite/archive, drafts, search, forwarding, scheduled messages and notification controls.
-- Full Groups: actual server-enforced membership/roles, conversations, invitations/admin actions, polls/events/media and moderation.
+- Groups: photos, invite links/QR and configurable approval, activity logs, reply/reaction/mention, search/media, polls/events and moderation.
 - Moments: live scoped subscriptions, expiration and viewer management, privacy choices, replies/reactions, multi-media and author management.
 - Authenticated media storage and delivery: safe upload validation, retry/cancel, attachment previews and download; do not upload confidential chat media to unsigned public URLs. Keep existing Cloudinary profile assets; no paid service activation without approval.
 - Real WebRTC voice/video, signaling and reliability; secure TURN service if necessary; call history and invitations. Do not describe dialer placeholders as calls.

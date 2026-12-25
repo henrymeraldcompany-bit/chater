@@ -1,0 +1,189 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { ArrowLeft, ArrowUpRight, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
+import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { firestoreDb } from '../lib/firebase'
+import { isValidChatMessage, normalizeChatMessage, timestampToMillis } from '../lib/chat'
+
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string }
+type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
+type Message = {id:string; senderId:string; text:string; createdAt:unknown}
+type Member = {id:string; name:string; username:string}
+const readGroup = (id:string,data:Record<string,unknown>):Group => ({
+  id,name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
+  ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
+  adminOnly:data.adminOnly===true,lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||'')
+})
+function timeLabel(value:unknown) {
+ const millis=timestampToMillis(value)
+ return millis?new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(new Date(millis)):''
+}
+export default function GroupsScreen({uid}:{uid:string}) {
+ const [groups,setGroups]=useState<Group[]>([])
+ const [invites,setInvites]=useState<Invite[]>([])
+ const [selected,setSelected]=useState('')
+ const [creating,setCreating]=useState(false)
+ const [name,setName]=useState('')
+ const [description,setDescription]=useState('')
+ const [notice,setNotice]=useState('')
+ const [busy,setBusy]=useState(false)
+ const [search,setSearch]=useState('')
+ const db=firestoreDb
+ useEffect(()=>{
+  if(!db)return
+  const stopGroups=onSnapshot(query(collection(db,'groups'),where('memberIds','array-contains',uid)),snapshot=>{
+   setGroups(snapshot.docs.map(item=>readGroup(item.id,item.data())).sort((a,b)=>timestampToMillis(b.lastMessageAt)-timestampToMillis(a.lastMessageAt)))
+  },()=>setNotice('Your groups could not be loaded. Check your connection.'))
+  const stopInvites=onSnapshot(query(collection(db,'groupInvites'),where('recipientId','==',uid),where('status','==','pending')),snapshot=>{
+   setInvites(snapshot.docs.map(item=>({id:item.id,...item.data()} as Invite)))
+  },()=>setNotice('Your invitations could not be loaded.'))
+  return()=>{stopGroups();stopInvites()}
+ },[uid,db])
+ const group=groups.find(item=>item.id===selected)
+ const create=async(event:FormEvent)=>{
+  event.preventDefault()
+  if(!db||busy||!name.trim())return
+  setBusy(true);setNotice('')
+  try {
+   const ref=await addDoc(collection(db,'groups'),{name:name.trim(),description:description.trim(),ownerId:uid,adminIds:[uid],memberIds:[uid],adminOnly:false,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),lastMessageText:'',lastMessageAt:serverTimestamp(),lastMessageId:''})
+   setSelected(ref.id);setCreating(false);setName('');setDescription('')
+  }catch{setNotice('The group could not be created. Check your connection.')}
+  finally{setBusy(false)}
+ }
+ const respond=async(invite:Invite,accept:boolean)=>{
+  if(!db||busy)return
+  setBusy(true);setNotice('')
+  try{
+   const invitationRef=doc(db,'groupInvites',invite.id)
+   if(accept){
+    const batch=writeBatch(db)
+    batch.update(invitationRef,{status:'accepted',respondedAt:serverTimestamp()})
+    batch.update(doc(db,'groups',invite.groupId),{memberIds:arrayUnion(uid),updatedAt:serverTimestamp()})
+    await batch.commit()
+    setSelected(invite.groupId)
+   }else await updateDoc(invitationRef,{status:'declined',respondedAt:serverTimestamp()})
+  }catch{setNotice('Could not respond to this invitation. It may have changed or the group may be full.')}
+  finally{setBusy(false)}
+ }
+ useEffect(()=>{
+  const back=(event:Event)=>{if(selected||creating){setSelected('');setCreating(false);event.preventDefault()}}
+  window.addEventListener('chater:android-back',back)
+  return()=>window.removeEventListener('chater:android-back',back)
+ },[selected,creating])
+ if(group)return <GroupThread key={group.id} uid={uid} group={group} onClose={()=>setSelected('')}/>
+ return <section className="chater-groups" aria-label="Your groups">
+  <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></header>
+  {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
+  {creating&&<form className="group-editor" onSubmit={create}><div className="groups-heading"><h2>New group</h2><button type="button" className="icon-button" aria-label="Cancel group" onClick={()=>setCreating(false)}><X size={18}/></button></div>
+   <label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required autoFocus placeholder="Give your group a name"/></label>
+   <label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500} placeholder="What's this group about?"/></label>
+   <button type="submit" className="primary-button" disabled={busy||!name.trim()}>{busy?'Creating…':'Create group'}</button>
+  </form>}
+  {invites.length>0&&<div className="group-invitations"><h2>Invitations</h2>{invites.map(invite=><article className="group-invite" key={invite.id}><strong>{invite.name}</strong><small>Join to take part and see the group's chat history.</small><div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>void respond(invite,false)}>Decline</button><button type="button" className="primary-button" disabled={busy} onClick={()=>void respond(invite,true)}>Join group</button></div></article>)}</div>}
+  {groups.length>0&&<label className="search-box group-search"><input aria-label="Search groups" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search groups"/></label>}
+  {groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><button className="conversation-list-item" type="button" key={group.id} onClick={()=>setSelected(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar"><Users size={22}/></span><span className="conversation-list-copy"><strong>{group.name}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>)}
+  {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
+ </section>
+}
+function GroupThread({uid,group,onClose}:{uid:string;group:Group;onClose:()=>void}){
+ const db=firestoreDb
+ const [messages,setMessages]=useState<Message[]>([])
+ const [members,setMembers]=useState<Member[]>([])
+ const [settings,setSettings]=useState(false)
+ const [draft,setDraft]=useState('')
+ const [name,setName]=useState(group.name)
+ const [description,setDescription]=useState(group.description)
+ const [adminOnly,setAdminOnly]=useState(group.adminOnly)
+ const [inviteName,setInviteName]=useState('')
+ const [inviteTarget,setInviteTarget]=useState<Member|null>(null)
+ const [search,setSearch]=useState('')
+ const [notice,setNotice]=useState('')
+ const [busy,setBusy]=useState(false)
+ const [confirm,setConfirm]=useState<{kind:'remove'|'leave'|'transfer'|'close';member:string}|null>(null)
+ const isAdmin=group.adminIds.includes(uid)
+ const isOwner=group.ownerId===uid
+ useEffect(()=>{
+  if(!db)return
+  return onSnapshot(query(collection(db,'groups',group.id,'messages'),orderBy('createdAt','asc')),snapshot=>setMessages(snapshot.docs.map(item=>({id:item.id,...item.data()} as Message))),()=>setNotice('Could not load messages. You may no longer be in this group.'))
+ },[group.id,db])
+ const memberIdsKey=group.memberIds.join('|')
+ useEffect(()=>{
+  if(!db)return
+  let active=true
+  void Promise.all(memberIdsKey.split('|').filter(Boolean).map(async id=>{
+   try {
+    const snapshot=await getDoc(doc(db,'users',id))
+    const data=snapshot.data()
+    return {id,name:String(data?.displayName||data?.username||'Chater member'),username:String(data?.username||'')}
+   }catch{return {id,name:'Chater member',username:''}}
+  })).then(items=>{if(active)setMembers(items)})
+  return()=>{active=false}
+ },[db,memberIdsKey])
+ useEffect(()=>{setName(group.name);setDescription(group.description);setAdminOnly(group.adminOnly)},[group.name,group.description,group.adminOnly])
+ const execute=async(fn:()=>Promise<void>,success:string)=>{
+  if(busy)return
+  setBusy(true);setNotice('')
+  try{await fn();setNotice(success)}
+  catch{setNotice('Could not save that change. Check your connection and permissions.')}
+  finally{setBusy(false)}
+ }
+ const send=async(event:FormEvent)=>{
+  event.preventDefault()
+  if(!db||busy||!isValidChatMessage(draft))return
+  const text=normalizeChatMessage(draft)
+  await execute(async()=>{
+   const ref=doc(collection(db,'groups',group.id,'messages'))
+   const batch=writeBatch(db)
+   batch.set(ref,{senderId:uid,text,createdAt:serverTimestamp()})
+   batch.update(doc(db,'groups',group.id),{lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,updatedAt:serverTimestamp()})
+   await batch.commit();setDraft('')
+  },'')
+ }
+ const lookup=async()=>{
+  if(!db||!inviteName.trim())return
+  setInviteTarget(null);setNotice('')
+  try{
+   const handle=inviteName.trim().toLowerCase().replace(/^@/,'')
+   if(!/^[a-z0-9_]{3,20}$/.test(handle)){setNotice('Enter an exact Chater username.');return}
+   const claim=await getDoc(doc(db,'usernames',handle))
+   const id=claim.data()?.uid
+   if(typeof id!=='string'){setNotice('That username was not found.');return}
+   if(group.memberIds.includes(id)){setNotice('This member is already in the group.');return}
+   const profile=await getDoc(doc(db,'users',id))
+   if(!profile.exists()){setNotice('This profile is unavailable.');return}
+   setInviteTarget({id,name:String(profile.data().displayName||handle),username:handle})
+  }catch{setNotice('Could not find that account.')}
+ }
+ const sendInvite=async()=>{
+  if(!db||!inviteTarget)return
+  const target=inviteTarget
+  await execute(async()=>{
+   const ref=doc(db,'groupInvites',group.id+'__'+target.id)
+   await setDoc(ref,{groupId:group.id,name:group.name,invitedBy:uid,recipientId:target.id,status:'pending',createdAt:serverTimestamp()});setInviteTarget(null);setInviteName('')
+  },'Invitation sent.')
+ }
+ const saveInfo=()=>db&&execute(()=>updateDoc(doc(db,'groups',group.id),{name:name.trim(),description:description.trim(),adminOnly,updatedAt:serverTimestamp()}),'Group information saved.')
+ const changeAdmin=(id:string,makeAdmin:boolean)=>db&&execute(()=>updateDoc(doc(db,'groups',group.id),{adminIds:makeAdmin?arrayUnion(id):arrayRemove(id),updatedAt:serverTimestamp()}),makeAdmin?'Admin promoted.':'Admin removed.')
+ const confirmChange=()=>{if(!db||!confirm)return;const change=confirm;void execute(async()=>{
+  if(change.kind==='close'){
+   if(!group.lastMessageId)await deleteDoc(doc(db,'groups',group.id))
+   else await updateDoc(doc(db,'groups',group.id),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()})
+  }else if(change.kind==='transfer')await updateDoc(doc(db,'groups',group.id),{ownerId:change.member,adminIds:arrayUnion(change.member),updatedAt:serverTimestamp()})
+  else await updateDoc(doc(db,'groups',group.id),{memberIds:arrayRemove(change.member),adminIds:arrayRemove(change.member),updatedAt:serverTimestamp()})
+  setConfirm(null);if(change.kind==='leave'||change.kind==='close')onClose()
+ },'Group updated.')}
+ return <section className="public-profile-screen conversation-entry-screen live-conversation-screen group-thread" role="dialog" aria-modal="true" aria-label={'Group '+group.name}>
+  <header className="public-profile-toolbar conversation-entry-toolbar"><button type="button" className="icon-button" aria-label="Back to groups" onClick={onClose}><ArrowLeft size={20}/></button><span className="profile-avatar"><Users size={20}/></span><div><strong>{group.name}</strong><span>{group.memberIds.length} members</span></div><button type="button" className="icon-button" aria-label="Group settings" onClick={()=>setSettings(open=>!open)}><Settings size={20}/></button></header>
+  {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
+  {settings?<div className="group-settings">
+   {isAdmin?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label><label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500}/></label><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)}/>Only admins can send messages</label><button type="submit" className="primary-button" disabled={busy||!name.trim()}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
+   {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
+   <h3>Members</h3>{members.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
+   {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>Leave group</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>Disband group</button>}
+   {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>Confirm</button></div></div>}
+  </div>:<>
+    <label className="search-box group-search"><input aria-label="Search group messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search messages"/></label>
+    <div className="conversation-thread" role="log" aria-label="Group messages">{messages.length===0&&<div className="conversation-start-note"><strong>No messages yet</strong><p>Start the group conversation.</p></div>}{messages.filter(message=>message.text.toLowerCase().includes(search.toLowerCase())).map(message=><article key={message.id} className={'chat-message '+(message.senderId===uid?'chat-message-sent':'chat-message-received')}><small>{message.senderId===uid?'You':members.find(member=>member.id===message.senderId)?.name||'Chater member'}</small><p>{message.text}</p><time>{timeLabel(message.createdAt)}</time></article>)}</div>
+    {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">Only admins can send messages in this group.</div>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={send}><textarea aria-label="Group message" value={draft} onChange={e=>setDraft(e.target.value)} maxLength={4000} rows={1} placeholder="Write a message…"/><button type="submit" aria-label="Send group message" disabled={busy||!isValidChatMessage(draft)}><ArrowUpRight size={20}/></button></form>}
+  </>}
+ </section>
+}

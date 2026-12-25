@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore'
+import { addDoc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore'
 import App, { extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
+import GroupsScreen from './components/GroupsScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage } from './lib/chat'
 
 vi.mock('firebase/firestore', () => ({
@@ -22,6 +23,9 @@ vi.mock('firebase/firestore', () => ({
   deleteDoc: vi.fn(async () => undefined),
   updateDoc: vi.fn(async () => undefined),
   deleteField: vi.fn(() => 'DELETE_FIELD'),
+  arrayUnion: vi.fn((...values: unknown[])=>({arrayUnion:values})),
+  arrayRemove: vi.fn((...values: unknown[])=>({arrayRemove:values})),
+  writeBatch: vi.fn(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined)})),
   setDoc: vi.fn(async () => undefined),
   runTransaction: vi.fn(async (_db: unknown, callback: (transaction: { get: (ref: unknown) => Promise<{ exists: () => boolean; data: () => Record<string, unknown> | undefined }>; set: (...args: unknown[]) => void; update: (...args: unknown[]) => void; delete: (ref: unknown) => void }) => Promise<void>) => callback({
     get: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
@@ -296,6 +300,19 @@ describe('Chater direct-message rules', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear chat' }))
     expect(window.localStorage.getItem('chater:chat-cleared-at:' + createConversationId('signed-in-user', 'other-user'))).toMatch(/^\d+$/)
     expect(screen.getByRole('status')).toHaveTextContent('Chat cleared on this device')
+  })
+})
+
+describe('Chater Groups', () => {
+  it('creates a real group with the signed-in user as owner and sole member', async () => {
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
+    render(<GroupsScreen uid="test-owner"/>)
+    fireEvent.click(screen.getByRole('button',{name:'Create group'}))
+    fireEvent.change(screen.getByLabelText('Group name'),{target:{value:'Campus study group'}})
+    fireEvent.change(screen.getByLabelText('Description'),{target:{value:'Study and share notes'}})
+    fireEvent.click(screen.getAllByRole('button',{name:'Create group'})[1])
+    await waitFor(()=>expect(addDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({name:'Campus study group',ownerId:'test-owner',memberIds:['test-owner'],adminIds:['test-owner']})))
   })
 })
 

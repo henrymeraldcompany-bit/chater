@@ -1,6 +1,6 @@
 // Run against a local Firestore emulator only. No live project or credentials.
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
-import {doc, collection, getDoc, getDocs, query, where, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField} from 'firebase/firestore';
+import {doc, collection, getDoc, getDocs, query, where, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 const projectId = 'demo-chater';
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -68,5 +68,39 @@ try {
  await assertFails(updateDoc(message(bob,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}));
  await assertSucceeds(writeBatch(alice).update(message(alice,'quoted'),{text:'',deletedAt:serverTimestamp(),reactions:{}}).update(thread(alice),{lastMessageText:'Message deleted'}).commit());
  await assertFails(updateDoc(message(alice,'quoted'),{text:'Recovered',editedAt:serverTimestamp()}));
+ // Group membership is invitation-only, admins control membership and
+ // posting permissions, and a removed member loses access immediately.
+ const group=db=>doc(db,'groups','demo-group');
+ const invite=(db,uid)=>doc(db,'groupInvites','demo-group__'+uid);
+ const groupMessage=(db,key)=>doc(db,'groups','demo-group','messages',key);
+ const groupFields={name:'Test group',description:'Local test',ownerId:'alice',adminIds:['alice'],memberIds:['alice'],adminOnly:false,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),lastMessageText:'',lastMessageId:'',lastMessageAt:serverTimestamp()};
+ await assertFails(setDoc(group(alice),{...groupFields,memberIds:['alice','cathy']}));
+ await assertSucceeds(setDoc(group(alice),groupFields));
+ await assertFails(getDoc(group(bob)));
+ await assertFails(updateDoc(group(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ const invitation=(recipient)=>({groupId:'demo-group',name:'Test group',invitedBy:'alice',recipientId:recipient,status:'pending',createdAt:serverTimestamp()});
+ await assertSucceeds(setDoc(invite(alice,'bob'),invitation('bob')));
+ await assertFails(getDoc(invite(cathy,'bob')));
+ await assertSucceeds(getDocs(query(collection(bob,'groupInvites'),where('recipientId','==','bob'),where('status','==','pending'))));
+ await assertFails(updateDoc(invite(bob,'bob'),{status:'accepted',respondedAt:serverTimestamp()}));
+ await assertSucceeds(writeBatch(bob).update(invite(bob,'bob'),{status:'accepted',respondedAt:serverTimestamp()}).update(group(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}).commit());
+ await assertSucceeds(getDoc(group(bob)));
+ await assertSucceeds(getDocs(query(collection(bob,'groups'),where('memberIds','array-contains','bob'))));
+ const sendGroup=(db,sender,key,text)=>writeBatch(db).set(groupMessage(db,key),{senderId:sender,text,createdAt:serverTimestamp()}).update(group(db),{lastMessageText:text,lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
+ await assertSucceeds(sendGroup(bob,'bob','one','Hi group'));
+ await assertSucceeds(getDoc(groupMessage(alice,'one')));
+ await assertFails(getDoc(groupMessage(cathy,'one')));
+ await assertFails(updateDoc(group(bob),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{adminOnly:true,updatedAt:serverTimestamp()}));
+ await assertFails(sendGroup(bob,'bob','two','Not an admin'));
+ await assertSucceeds(updateDoc(group(alice),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ await assertSucceeds(sendGroup(bob,'bob','two','Admin now'));
+ await assertFails(updateDoc(group(bob),{memberIds:arrayRemove('alice'),adminIds:arrayRemove('alice'),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberIds:arrayRemove('bob'),adminIds:arrayRemove('bob'),updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(groupMessage(bob,'one')));
+ await assertSucceeds(updateDoc(group(alice),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(groupMessage(alice,'one')));
+ const empty=doc(alice,'groups','empty-group');await assertSucceeds(setDoc(empty,groupFields));await assertSucceeds(deleteDoc(empty));
+ console.log('Group regression: invitation-only admission, role enforcement, real group messages and immediate removal passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

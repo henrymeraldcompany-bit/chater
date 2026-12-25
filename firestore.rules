@@ -145,6 +145,157 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    // Groups are visible only to current verified members. Joining is
+    // invitation-based, and permission changes are enforced on the server.
+    match /groups/{groupId} {
+      function groupData() {
+        return get(/databases/$(database)/documents/groups/$(groupId)).data;
+      }
+      function member() {
+        return verified() && request.auth.uid in groupData().memberIds;
+      }
+      function validShape(g) {
+        return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
+          && g.name is string && g.name.size() > 0 && g.name.size() <= 80
+          && g.description is string && g.description.size() <= 500
+          && g.ownerId is string
+          && g.adminIds is list && g.memberIds is list && g.adminOnly is bool
+          && g.memberIds.size() > 0 && g.memberIds.size() <= 256
+          && g.memberIds.toSet().size() == g.memberIds.size()
+          && g.adminIds.toSet().size() == g.adminIds.size()
+          && g.adminIds.toSet().hasOnly(g.memberIds)
+          && g.ownerId in g.adminIds
+          && g.updatedAt == request.time;
+      }
+      function isGroupAdmin() {
+        return verified() && request.auth.uid in resource.data.adminIds;
+      }
+      function editInfo() {
+        return isGroupAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','description','adminOnly','updatedAt']);
+      }
+      function changeRole() {
+        let before = resource.data.adminIds.toSet();
+        let after = request.resource.data.adminIds.toSet();
+        return verified() && resource.data.ownerId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminIds','updatedAt'])
+          && after.difference(before).size() + before.difference(after).size() == 1;
+      }
+      function transferOwner() {
+        return verified() && resource.data.ownerId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerId','adminIds','updatedAt'])
+          && request.resource.data.ownerId in resource.data.memberIds
+          && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().union([request.resource.data.ownerId].toSet());
+      }
+      function removeMember() {
+        let removed = resource.data.memberIds.toSet().difference(request.resource.data.memberIds.toSet());
+        return verified()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds','adminIds','updatedAt'])
+          && request.resource.data.memberIds.toSet().hasOnly(resource.data.memberIds)
+          && removed.size() == 1 && !(resource.data.ownerId in removed)
+          && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().difference(removed)
+          && (
+            request.auth.uid in removed
+            || resource.data.ownerId == request.auth.uid
+            || (isGroupAdmin() && !removed.hasAny(resource.data.adminIds))
+          );
+      }
+      function acceptInvite() {
+        let p = /databases/$(database)/documents/groupInvites/$(groupId + '__' + request.auth.uid);
+        return verified() && !(request.auth.uid in resource.data.memberIds)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds','updatedAt'])
+          && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([request.auth.uid].toSet())
+          && get(p).data.status == 'pending'
+          && get(p).data.recipientId == request.auth.uid && get(p).data.groupId == groupId
+          && get(p).data.invitedBy in resource.data.adminIds
+          && canMessage(get(p).data.invitedBy, request.auth.uid)
+          && getAfter(p).data.status == 'accepted'
+          && getAfter(p).data.respondedAt == request.time;
+      }
+      function appendGroupMessage() {
+        let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.lastMessageId);
+        return verified() && request.auth.uid in resource.data.memberIds
+          && (!resource.data.adminOnly || request.auth.uid in resource.data.adminIds)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText','lastMessageAt','lastMessageId','updatedAt'])
+          && request.resource.data.lastMessageText is string && request.resource.data.lastMessageText.size() <= 180
+          && request.resource.data.lastMessageAt == request.time
+          && !exists(p) && getAfter(p).data.senderId == request.auth.uid
+          && getAfter(p).data.createdAt == request.time;
+      }
+      allow get, list: if verified() && request.auth.uid in resource.data.memberIds;
+      allow create: if verified() && validShape(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.adminIds == [request.auth.uid]
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastMessageText == ''
+        && request.resource.data.lastMessageId == ''
+        && request.resource.data.lastMessageAt == request.time;
+      allow update: if verified() && validShape(request.resource.data)
+        && (editInfo() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage());
+      // A sole owner may close a group; if no messages were ever written the
+      // empty document can be removed outright. Otherwise keep history sealed
+      // until trusted background retention cleanup is implemented.
+      allow update: if verified() && resource.data.ownerId == request.auth.uid
+        && resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds','adminIds','updatedAt'])
+        && request.resource.data.memberIds == [] && request.resource.data.adminIds == []
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if verified() && resource.data.ownerId == request.auth.uid
+        && resource.data.memberIds == [request.auth.uid] && resource.data.lastMessageId == '';
+
+      match /messages/{messageId} {
+        allow read: if member();
+        allow create: if member()
+          && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
+          && request.resource.data.keys().hasOnly(['senderId','text','createdAt'])
+          && request.resource.data.keys().hasAll(['senderId','text','createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageId == messageId
+          && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    match /groupInvites/{inviteId} {
+      function invitationGroup() {
+        return get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data;
+      }
+      function validInvite() {
+        return verified()
+          && request.resource.data.keys().hasOnly(['groupId','name','invitedBy','recipientId','status','createdAt'])
+          && request.resource.data.keys().hasAll(['groupId','name','invitedBy','recipientId','status','createdAt'])
+          && request.resource.data.invitedBy == request.auth.uid
+          && request.resource.data.recipientId is string
+          && inviteId == request.resource.data.groupId + '__' + request.resource.data.recipientId
+          && request.resource.data.status == 'pending'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.name == invitationGroup().name
+          && request.auth.uid in invitationGroup().adminIds
+          && !(request.resource.data.recipientId in invitationGroup().memberIds)
+          && exists(/databases/$(database)/documents/users/$(request.resource.data.recipientId))
+          && canMessage(request.auth.uid,request.resource.data.recipientId);
+      }
+      allow read: if verified() && (request.auth.uid == resource.data.recipientId || request.auth.uid == resource.data.invitedBy);
+      allow create: if validInvite();
+      allow update: if verified() && request.auth.uid == resource.data.recipientId
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','respondedAt'])
+        && request.resource.data.respondedAt == request.time
+        && (request.resource.data.status == 'declined' ||
+          (request.resource.data.status == 'accepted'
+            && request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.memberIds
+            && !(request.auth.uid in get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.memberIds)));
+      allow update: if validInvite() && resource.data.status != 'pending'
+        && resource.data.recipientId == request.resource.data.recipientId
+        && resource.data.groupId == request.resource.data.groupId
+        && resource.data.respondedAt + duration.value(1,'d') < request.time;
+      allow delete: if false;
+    }
+
     // One deterministic two-member conversation is shared by both accounts.
     // Either member can start it directly; no request/acceptance state exists.
     match /conversations/{conversationId} {
