@@ -39,6 +39,19 @@ describe('Group link management and approval',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Revoke link'}))
   await waitFor(()=>expect(setGroupInviteLink).toHaveBeenCalledWith('g','alice','Campus group',f.code,false))
  })
+ it('renders an entirely local QR for the confirmed invite, then hides it on rotation',async()=>{
+  f.setting={code:f.code,expiresAt:Date.now()+86400000,createdBy:'alice'}
+  render(<GroupInviteLinks groupId="g" uid="alice" name="Campus group" adminIds={['alice']}/>)
+  expect(screen.queryByRole('region',{name:'Group invitation QR code'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Show QR code'}))
+  const img=screen.getByRole('img',{name:'Scan this QR code to request to join the group'})
+  expect(img.getAttribute('src')).toMatch(/^data:image\/gif;base64,/)
+  expect(screen.getByRole('link',{name:'Save QR image'})).toHaveAttribute('href',img.getAttribute('src'))
+  expect(screen.getByRole('button',{name:'Copy link'})).toBeEnabled()
+  fireEvent.click(screen.getByRole('button',{name:'Replace link'}))
+  await waitFor(()=>expect(setGroupInviteLink).toHaveBeenCalledWith('g','alice','Campus group',f.code,true))
+  expect(screen.queryByRole('region',{name:'Group invitation QR code'})).not.toBeInTheDocument()
+ })
  it('admin can approve pending current link, but cannot approve a stale link',async()=>{
   f.setting={code:f.code,expiresAt:Date.now()+86400000,createdBy:'alice'}
   f.requests=[{id:'bob',code:f.code},{id:'cathy',code:'b'.repeat(48)}]

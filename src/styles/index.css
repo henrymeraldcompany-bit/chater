@@ -2417,3 +2417,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-link-panel input{width:100%;min-width:0;font-size:12px}
 .group-link-panel [aria-label="Join request lists"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .group-link-panel [aria-label="Join request lists"] button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel));color:var(--accent)}
+.group-invite-qr{display:grid;justify-items:center;gap:8px}
+.group-invite-qr .chater-qr-image{width:min(100%,280px);margin:8px auto}
+.group-qr-download{text-decoration:none}
+.chater-groups>.groups-heading>.group-row-actions{flex-wrap:wrap;justify-content:flex-end}

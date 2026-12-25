@@ -8,7 +8,7 @@ import {GroupInviteLinks} from './GroupInviteLinks'
 import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import PrivateAttachment from './PrivateAttachment'
@@ -34,7 +34,7 @@ function timeLabel(value:unknown) {
  const millis=timestampToMillis(value)
  return millis?new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(new Date(millis)):''
 }
-export default function GroupsScreen({uid,readReceiptsEnabled=true}:{uid:string;readReceiptsEnabled?:boolean}) {
+export default function GroupsScreen({uid,readReceiptsEnabled=true,onScanInvite}:{uid:string;readReceiptsEnabled?:boolean;onScanInvite?:()=>void}) {
  const [groups,setGroups]=useState<Group[]>([])
  const [invites,setInvites]=useState<Invite[]>([])
  const [selected,setSelected]=useState('')
@@ -88,7 +88,7 @@ export default function GroupsScreen({uid,readReceiptsEnabled=true}:{uid:string;
  },[selected,creating])
  if(group)return <GroupThread key={group.id} uid={uid} group={group} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')}/>
  return <section className="chater-groups" aria-label="Your groups">
-  <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></header>
+  <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><div className="group-row-actions">{onScanInvite&&<button type="button" className="secondary-button" onClick={onScanInvite}><QrCode size={18}/>Scan invite</button>}<button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></div></header>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
   {creating&&<form className="group-editor" onSubmit={create}><div className="groups-heading"><h2>New group</h2><button type="button" className="icon-button" aria-label="Cancel group" onClick={()=>setCreating(false)}><X size={18}/></button></div>
    <label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required autoFocus placeholder="Give your group a name"/></label>

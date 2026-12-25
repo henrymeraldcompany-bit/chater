@@ -426,3 +426,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   requester withdrawal, resubmission and admin-only admission rules are
   unchanged; outsider queries remain denied. UI tests cover the replacement
   journey without any automatic requests and the two bounded views.
+
+### R41 — locally generated group invitation QR codes
+- Admins can show or save a QR image of their confirmed, current group
+  invite link while retaining Copy link for same-phone sharing. The exact
+  full invite URL including its fragment is rendered locally into a
+  lossless data GIF with a four-module quiet zone; no third-party QR
+  service receives the link. Revoke/replacement hides the old QR and the
+  existing server validity and admin approval checks are unchanged.
+- Groups provides a Scan invite entry; in-app profile scanning also
+  accepts a pasted or scanned Chater group link and opens the existing
+  invitation preview, never joining automatically or navigating to a
+  foreign origin. Native camera QR detection is used where available,
+  with a locally loaded jsQR fallback on unsupported browsers; scanning
+  is permission-based, throttled, and camera tracks stop on exit.
+- Profile QR generation is also local, eliminating the former external
+  QR image URL. The exact pinned open-source dependencies are
+  qrcode-generator 2.0.4 (MIT) and jsQR 1.4.0 (Apache-2.0);
+  notices are distributed under public/licenses.
+- Independent QR decoding verifies the exact complete invite fragment,
+  profile payload, and local fallback. A synthetic 390×680 Chromium
+  fixture decoded the rendered 280px data image with zero external
+  requests. No production QR invitation was created or shared.

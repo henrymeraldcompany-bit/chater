@@ -20,7 +20,9 @@ import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
 import {GroupJoinLink} from './components/GroupInviteLinks'
-import {inviteCodeFromHash} from './lib/groupInviteLinks'
+import {inviteCodeFromHash,inviteCodeFromScannedUrl} from './lib/groupInviteLinks'
+import LocalQRCode from './components/LocalQRCode'
+import {createLocalFrameScanner} from './lib/qrScanner'
 import SavedMessagesScreen from './components/SavedMessagesScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatUser } from './lib/chat'
 
@@ -87,10 +89,6 @@ function createChaterProfileLink(username: string): string {
   return base.toString()
 }
 
-function createChaterQRCodeImage(username: string): string {
-  const encodedProfileLink = encodeURIComponent(createChaterProfileLink(username))
-  return `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=12&format=png&data=${encodedProfileLink}`
-}
 type PublicUserProfile = UsernameSearchResult & { about: string; location: string; occupation: string }
 async function syncLegacyUsername(uid: string, rawUsername: string, rawDisplayName = ''): Promise<void> {
   const db = firestoreDb
@@ -991,9 +989,17 @@ export default function App() {
     }
   }, [authUser, openPublicProfile])
   const handleScannedQRCode = useCallback(async (rawValue: string): Promise<boolean> => {
+    const invite=inviteCodeFromScannedUrl(rawValue)
+    if(invite){
+      const url=new URL(window.location.href);url.hash='invite='+invite
+      window.history.replaceState(window.history.state,'',url.href)
+      setInviteLinkCode(invite)
+      setQrScannerOpen(false);setQrManualUsername('');setDialog(null)
+      return true
+    }
     const normalized = extractChaterUsernameFromQR(rawValue)
     if (!normalized) {
-      setQrScannerStatus('This QR code is not a valid Chater profile code.')
+      setQrScannerStatus('This QR code is not a valid Chater profile or group invite code.')
       return false
     }
     setQrScannerStatus(`Finding @${normalized}…`)
@@ -1212,55 +1218,59 @@ export default function App() {
     let animationFrame = 0
     let stream: MediaStream | null = null
     const Detector = (window as unknown as { BarcodeDetector?: QRCodeDetectorConstructor }).BarcodeDetector
-    if (!Detector) {
-      setQrScannerStatus('QR scanning is not supported in this browser. You can enter a username below.')
-      return
-    }
+    const video=qrVideoRef.current
     if (!navigator.mediaDevices?.getUserMedia) {
-      setQrScannerStatus('Camera access is unavailable. You can enter a username below.')
+      setQrScannerStatus('Camera access is unavailable. Enter a username or invite link below.')
       return
     }
     const startCamera = async () => {
       try {
-        const detector = new Detector({ formats: ['qr_code'] })
+        let detector:QRCodeDetectorLike|null=null
+        try{if(Detector)detector=new Detector({formats:['qr_code']})}catch{/* Local decoder handles unsupported browsers. */}
+        let localScanner:((video:HTMLVideoElement)=>string)|null=null
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' } },
           audio: false
         })
-        if (cancelled) {
-          stream.getTracks().forEach(track => track.stop())
-          return
-        }
-        const video = qrVideoRef.current
-        if (!video) return
+        if(cancelled||!video){stream.getTracks().forEach(track=>track.stop());return}
         video.srcObject = stream
         await video.play().catch(() => undefined)
-        setQrScannerStatus('Point your camera at a Chater QR code.')
-        const scanFrame = async () => {
+        if(cancelled)return
+        if(!detector)localScanner=await createLocalFrameScanner()
+        if(cancelled)return
+        setQrScannerStatus('Point your camera at a Chater profile or group QR code.')
+        let lastScan=0
+        const scanFrame = async (time:number) => {
           if (cancelled) return
-          const currentVideo = qrVideoRef.current
-          if (currentVideo && currentVideo.readyState >= 2) {
-            try {
-              const detected = await detector.detect(currentVideo)
-              const rawValue = detected[0]?.rawValue
-              if (rawValue && await handleScannedQRCode(rawValue)) return
-            } catch {
-              // Keep scanning if a frame is temporarily unreadable.
+          if(video.readyState>=2&&time-lastScan>=300){
+            lastScan=time
+            let rawValue=''
+            try{
+              if(detector){const detected=await detector.detect(video);rawValue=detected[0]?.rawValue||''}
+              else if(localScanner)rawValue=localScanner(video)
+            }catch{
+              if(detector){
+                detector=null
+                try{localScanner=await createLocalFrameScanner()}
+                catch{stream?.getTracks().forEach(track=>track.stop());video.srcObject=null;if(!cancelled)setQrScannerStatus('Camera scanning is unavailable. Enter the username or invite link below.');return}
+              }
             }
+            if(!cancelled&&rawValue&&await handleScannedQRCode(rawValue))return
           }
-          if (!cancelled) animationFrame = window.requestAnimationFrame(() => { void scanFrame() })
+          if(!cancelled)animationFrame=window.requestAnimationFrame(t=>{void scanFrame(t)})
         }
-        animationFrame = window.requestAnimationFrame(() => { void scanFrame() })
-      } catch {
-        setQrScannerStatus('Camera permission was not granted or the camera is unavailable. You can enter a username below.')
+        animationFrame=window.requestAnimationFrame(t=>{void scanFrame(t)})
+      }catch{
+        stream?.getTracks().forEach(track=>track.stop())
+        if(!cancelled)setQrScannerStatus('Camera permission was not granted or scanning is unavailable. Enter a username or invite link below.')
       }
     }
     void startCamera()
-    return () => {
-      cancelled = true
-      if (animationFrame) window.cancelAnimationFrame(animationFrame)
-      stream?.getTracks().forEach(track => track.stop())
-      if (qrVideoRef.current) qrVideoRef.current.srcObject = null
+    return()=>{
+      cancelled=true
+      if(animationFrame)window.cancelAnimationFrame(animationFrame)
+      stream?.getTracks().forEach(track=>track.stop())
+      if(video)video.srcObject=null
     }
   }, [qrScannerOpen, handleScannedQRCode])
 
@@ -1612,7 +1622,7 @@ export default function App() {
         {activeTab==='Chats' && <>
           <div className="filter-row" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} className={filter===item?'filter-chip selected':'filter-chip'} onClick={()=>setFilter(item)}>{item}</button>)}</div>
           {authUser&&filter==='All'&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
-          {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled}/>:<ConversationList
+          {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onScanInvite={()=>{setQrScannerStatus('Starting camera…');setQrManualUsername('');setQrScannerOpen(true)}}/>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
             activeUserId={conversationTarget?.uid}
@@ -1624,7 +1634,7 @@ export default function App() {
           />}
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
-        {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
+        {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onScanInvite={()=>{setQrScannerStatus('Starting camera…');setQrManualUsername('');setQrScannerOpen(true)}}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
@@ -1867,7 +1877,7 @@ export default function App() {
     {qrDisplayOpen && authUser && profileUsername && <section className="chater-qr-overlay" role="dialog" aria-modal="true" aria-label="Your Chater QR code">
       <div className="chater-qr-card">
         <header><strong>My Chater QR code</strong><button type="button" className="icon-button" aria-label="Close QR code" onClick={()=>setQrDisplayOpen(false)}><X size={20}/></button></header>
-        <img className="chater-qr-image" src={createChaterQRCodeImage(profileUsername)} alt={`QR code for Chater user @${profileUsername}`}/>
+        <LocalQRCode value={createChaterProfileLink(profileUsername)} alt={`QR code for Chater user @${profileUsername}`}/>
         <h2>@{profileUsername}</h2>
         <p>Let someone scan this code to find your public Chater profile.</p>
         <button type="button" className="secondary-button" onClick={async()=>{
@@ -1889,8 +1899,8 @@ export default function App() {
         </div>
         <p className="chater-qr-status" role="status">{qrScannerStatus}</p>
         <form className="chater-qr-manual" onSubmit={event=>{event.preventDefault();void handleScannedQRCode(qrManualUsername)}}>
-          <label htmlFor="chater-qr-manual-username">Or enter a Chater username</label>
-          <div><input id="chater-qr-manual-username" value={qrManualUsername} onChange={event=>setQrManualUsername(event.target.value)} placeholder="@username" autoCapitalize="none" autoCorrect="off"/><button type="submit" className="primary-button" disabled={!qrManualUsername.trim()}>Find</button></div>
+          <label htmlFor="chater-qr-manual-username">Or enter a Chater username or invite link</label>
+          <div><input id="chater-qr-manual-username" value={qrManualUsername} onChange={event=>setQrManualUsername(event.target.value)} placeholder="@username or invite link" autoCapitalize="none" autoCorrect="off"/><button type="submit" className="primary-button" disabled={!qrManualUsername.trim()}>Find</button></div>
         </form>
       </div>
     </section>}

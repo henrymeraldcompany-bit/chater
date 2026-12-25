@@ -5,7 +5,17 @@ const GROUP=/^[A-Za-z0-9_-]{1,128}$/
 export const isInviteCode=(v:unknown):v is string=>typeof v==='string'&&CODE.test(v)
 export function newInviteCode(){return Array.from(crypto.getRandomValues(new Uint8Array(24)),part=>part.toString(16).padStart(2,'0')).join('')}
 export function inviteCodeFromHash(hash:string){const code=new URLSearchParams(hash.replace(/^#/, '')).get('invite');return isInviteCode(code)?code:''}
-export function invitationUrl(code:string){if(!isInviteCode(code))throw Error('Invalid invitation.');const url=new URL(window.location.href);url.search='';url.hash='invite='+code;return url.href}
+export function invitationUrl(code:string){if(!isInviteCode(code))throw Error('Invalid invitation.');const url=new URL(import.meta.env.BASE_URL,window.location.origin);url.search='';url.hash='invite='+code;return url.href}
+const canonicalInviteBase='https://henrymeraldcompany-bit.github.io/chater/'
+export function inviteCodeFromScannedUrl(raw:string,currentBase= new URL(import.meta.env.BASE_URL,window.location.origin).href){
+ try{
+  const url=new URL(raw.trim())
+  if(url.username||url.password)return ''
+  const path=(v:URL)=>v.pathname.replace(/\/+$/,'')||'/'
+  const allowed=[new URL(currentBase),new URL(canonicalInviteBase)].some(base=>base.origin===url.origin&&path(base)===path(url))
+  return allowed?inviteCodeFromHash(url.hash):''
+ }catch{return ''}
+}
 export type GroupLink={groupId:string;groupName:string;expiresAt:number;createdBy:string}
 export function readGroupLink(d:Record<string,unknown>|undefined):GroupLink|null{
  if(!d||typeof d.groupId!=='string'||!GROUP.test(d.groupId)||typeof d.groupName!=='string'||!d.groupName||typeof d.createdBy!=='string'||typeof d.expiresAt!=='number'||!Number.isFinite(d.expiresAt))return null

@@ -12,6 +12,7 @@ vi.mock('firebase/firestore', () => ({
   getDoc: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
   getDocs: vi.fn(async () => ({ docs: [] })),
   getDocsFromServer: vi.fn(async () => ({ docs: [] })),
+  getDocFromServer:vi.fn(async()=>({exists:()=>false,data:()=>undefined})),
   query: vi.fn((...parts: unknown[]) => ({ parts })),
   orderBy: vi.fn((...parts: unknown[]) => ({ parts })),
   onSnapshot: vi.fn((_reference: unknown, next: (snapshot: { docs: unknown[] }) => void) => { next({ docs: [] }); return vi.fn() }),
@@ -741,11 +742,31 @@ describe('Chater application shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Find people by username' }))
     fireEvent.click(screen.getByRole('button', { name: 'Scan Chater QR code' }))
     expect(screen.getByRole('dialog', { name: 'Scan a Chater QR code' })).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Or enter a Chater username'), { target: { value: '@mee_maw' } })
+    fireEvent.change(screen.getByLabelText('Or enter a Chater username or invite link'), { target: { value: '@mee_maw' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find' }))
     expect(await screen.findByRole('dialog', { name: 'Mee Maw profile' })).toBeInTheDocument()
     expect(screen.getByText('A public profile')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Scan a Chater QR code' })).not.toBeInTheDocument()
+  })
+
+  it('routes pasted group QR URL to invitation preview instead of joining or navigating externally',async()=>{
+    const user={uid:'signed-in-user',email:'member@example.com',emailVerified:true,photoURL:null,displayName:'Signed In Member'}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(reload).mockResolvedValue(undefined)
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({username:'signed_in',displayName:'Signed In Member'})} as never)
+    openApp()
+    await screen.findByRole('button',{name:'Find people by username'})
+    fireEvent.click(screen.getByRole('button',{name:'Find people by username'}))
+    fireEvent.click(screen.getByRole('button',{name:'Scan Chater QR code'}))
+    const url='https://henrymeraldcompany-bit.github.io/chater/#invite='+'a'.repeat(48)
+    fireEvent.change(screen.getByLabelText('Or enter a Chater username or invite link'),{target:{value:url}})
+    fireEvent.click(screen.getByRole('button',{name:'Find'}))
+    expect(await screen.findByRole('dialog',{name:'Group invitation'})).toBeInTheDocument()
+    expect(screen.queryByRole('dialog',{name:'Scan a Chater QR code'})).not.toBeInTheDocument()
+    expect(window.location.hash).toBe('#invite='+'a'.repeat(48))
+    expect(screen.queryByRole('button',{name:'Request to join'})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Close group invitation'}))
+    expect(window.location.hash).toBe('')
   })
 
   it('offers ten selectable accent colour presets in settings', () => {
