@@ -163,7 +163,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 148 | Add microphone controls. | Partial | R18 mute/unmute track controls; device QA pending |
 | 149 | Add camera controls. | Partial | R18 video camera enable/disable and local preview; device QA pending |
 | 150 | Add speaker and audio-device controls. | Open | Not yet verified as implemented. |
-| 151 | Add call invitations. | Partial | R18 authenticated in-app ringing, accept/decline and expiry; background push pending |
+| 151 | Add call invitations. | Partial | R23 foreground ring and opt-in background call notification; handset delivery QA pending |
 | 152 | Add call history. | Partial | R19 private recent history, incoming/outgoing type, explicit callback and truthful connection confirmation; older pagination and history removal pending. |
 | 153 | Add missed-call notifications. | Open | Not yet verified as implemented. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
@@ -183,12 +183,12 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
 | 168 | Conduct independent security review. | Open | Not yet verified as implemented. |
 | | **PHASE 11 — NOTIFICATIONS AND BACKUPS** | | |
-| 169 | Implement push notifications. | Open | Not yet verified as implemented. |
+| 169 | Implement push notifications. | Partial | R23 authenticated encrypted Web Push worker and service worker for calls; real-device verification and other types pending. |
 | 170 | Add message notifications. | Open | Not yet verified as implemented. |
 | 171 | Add group notifications. | Open | Not yet verified as implemented. |
-| 172 | Add call notifications. | Open | Not yet verified as implemented. |
+| 172 | Add call notifications. | Partial | R23 opt-in real incoming Web Push, expiry and tap-to-open; Android and Home Screen iOS handset acceptance pending. |
 | 173 | Add Moment notifications. | Open | Not yet verified as implemented. |
-| 174 | Add notification preferences. | Open | Not yet verified as implemented. |
+| 174 | Add notification preferences. | Partial | R23 per-device active-account call notification enable/disable; other notification preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
 | 177 | Add chat export. | Partial | Per-chat plain-text export; broader backup/export pending |

@@ -28,6 +28,7 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: 'index.html',
+        importScripts: ['call-push.js'],
         globPatterns: ['**/*.{js,css,html,svg,woff2}']
       }
     })

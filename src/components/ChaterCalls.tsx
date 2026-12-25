@@ -5,11 +5,12 @@ import {timestampToMillis} from '../lib/chat'
 import {firestoreDb} from '../lib/firebase'
 import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCallSignal,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
 
+import {dismissCallPush} from '../lib/callPush'
 import {CAMERA_CHANNEL,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState,type CameraSelection} from '../lib/callCamera'
 
 type Phase='incoming'|'preparing'|'ringing'|'connecting'|'connected'|'ended'
 type Session={id:string|null;peerId:string;name:string;photo:string;kind:CallKind;phase:Phase;incoming?:CallSignal;notice?:string}
-export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',selfName='You'}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[];selfPhoto?:string;selfName?:string}){
+export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',selfName='You',notifyCall}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[];selfPhoto?:string;selfName?:string;notifyCall?:(id:string)=>void}){
  const db=firestoreDb
  const [session,setSession]=useState<Session|null>(null)
  const active=useRef<Session|null>(null)
@@ -43,6 +44,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const remoteMedia=useRef<HTMLVideoElement|HTMLAudioElement|null>(null)
  const blockedRef=useRef(blocked);blockedRef.current=blocked
  const consumeRef=useRef(consume);consumeRef.current=consume
+ const notifyRef=useRef(notifyCall);notifyRef.current=notifyCall
  const update=useCallback((value:Session|null)=>{active.current=value;setSession(value)},[])
  const patch=useCallback((data:Partial<Session>)=>{if(active.current)update({...active.current,...data})},[update])
  const changeCameraState=useCallback((off:boolean)=>{
@@ -79,6 +81,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const finish=useCallback((notice:string,sendState?:'ended'|'declined')=>{
   const id=active.current?.id
   generation.current++;stopMedia()
+  if(id)void dismissCallPush(id)
   if(db&&id&&sendState)void endCallSignal(db,id,sendState).catch(()=>undefined)
   patch({phase:'ended',notice})
  },[db,stopMedia,patch])
@@ -156,7 +159,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    if(epoch!==generation.current)return
    const id=await createCallSignal(db,uid,req.target.uid,req.kind,offer)
    if(epoch!==generation.current){void endCallSignal(db,id).catch(()=>undefined);return}
-   patch({id,phase:'ringing'});track(id,true);arm(90000,'No answer.')
+   patch({id,phase:'ringing'});track(id,true);arm(90000,'No answer.');notifyRef.current?.(id)
   }catch(error){if(epoch===generation.current)finish(error instanceof Error?error.message:'Unable to make this call.')}
  },[db,uid,prepare,patch,update,track,arm,finish])
  useEffect(()=>{if(request){consumeRef.current();void outgoing(request)}},[request,outgoing])
@@ -185,7 +188,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   if(!db||current?.phase!=='incoming'||!current.incoming?.offer||!current.id)return
   if(!callIsFresh(current.incoming)){finish('This call has expired.','ended');return}
   const epoch=generation.current
-  accepting.current=true;patch({phase:'preparing'})
+  accepting.current=true;patch({phase:'preparing'});void dismissCallPush(current.id)
   try{
    const pc=await prepare(current.kind,epoch)
    await pc.setRemoteDescription({type:'offer',sdp:current.incoming.offer})

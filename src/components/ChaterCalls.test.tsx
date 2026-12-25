@@ -46,8 +46,10 @@ describe('Chater call controls',()=>{
  beforeEach(()=>{vi.clearAllMocks();media.mockImplementation(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track],getVideoTracks:()=>[]}));track.enabled=true;state.incoming=null;state.signal=null;lastPeer=null;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:media}});vi.stubGlobal('RTCPeerConnection',FakePeer)})
  afterEach(()=>{cleanup();vi.unstubAllGlobals();Reflect.deleteProperty(navigator,'mediaDevices')})
  it('rings only after a real offer write and labels connected only after RTC connects',async()=>{
-  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()}/>)
+  const notifyCall=vi.fn()
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()} notifyCall={notifyCall}/>)
   await screen.findByText('Calling…')
+  expect(notifyCall).toHaveBeenCalledWith('qa-call')
   expect(createCallSignal).toHaveBeenCalledWith({},'alice','peer','voice','v=0 synthetic SDP')
   expect(media).toHaveBeenCalledWith({audio:true,video:false})
   act(()=>state.signal?.(signal({...call('accepted'),callerId:'alice',calleeId:'peer',answer:'v=0 answer'})))
