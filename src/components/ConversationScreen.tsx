@@ -250,6 +250,7 @@ export default function ConversationScreen({
           text: typeof data.text === 'string' ? data.text : '',
           createdAt: data.createdAt,
           replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
+          momentReplyId: typeof data.momentReplyId === 'string' ? data.momentReplyId : undefined,
           editedAt: data.editedAt,
           deletedAt: data.deletedAt,
           reactions: typeof data.reactions === 'object' && data.reactions !== null ? data.reactions as Record<string,string> : {}
@@ -689,6 +690,7 @@ export default function ConversationScreen({
             const source = messages.find(item=>item.id===message.replyToId)
             return source && !source.deletedAt && !hiddenIds.includes(source.id) ? (source.senderId === currentUserId ? 'You: ' : target.displayName + ': ') + source.text : 'Original message unavailable'
           })()}</blockquote>}
+          {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
           <p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>
           {!message.deletedAt && message.reactions && Object.keys(message.reactions).length>0 && <span className="chat-reactions">{Object.values(message.reactions).filter(emoji=>emojiOptions.includes(emoji)).join(' ')}</span>}
           <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" aria-label={readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'Read':'Sent'}>{readReceiptsEnabled&&peerReadAt>=timestampToMillis(message.createdAt)&&timestampToMillis(message.createdAt)>0?'✓✓':'✓'}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={()=>setActionMessage(message)}><MoreVertical size={15}/></button></div>

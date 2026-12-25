@@ -2103,3 +2103,16 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .inbox-actions button{display:flex;align-items:center;gap:9px;background:transparent;border:0;text-align:left;width:100%;padding:10px}
 
 .chat-receipt{font-size:12px;font-weight:650;color:var(--accent)}
+
+/* Story interactions sit above the navigation tap zones. */
+.moment-controls{position:absolute;left:0;right:0;bottom:0;padding:8px 14px max(9px,env(safe-area-inset-bottom));z-index:9;background:linear-gradient(transparent,#000b);display:grid;gap:8px;color:white}
+.moment-controls .moment-story-footer{position:static;padding:0;transform:none;background:transparent}
+.moment-action-row,.moment-reply-form{display:flex;align-items:center;gap:9px;justify-content:flex-end}
+.moment-action-row button,.moment-reply-form button,.moment-viewer-sheet button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #ffffff55;border-radius:999px;background:#131718b8;padding:10px 14px;color:white;font-weight:600;font-size:13px}
+.moment-reply-form textarea{flex:1;min-width:0;max-height:100px;resize:vertical;background:#151919dd;color:white;border:1px solid #ffffff77;padding:12px;border-radius:14px}
+.moment-viewer-sheet{max-height:38vh;overflow-y:auto;background:#172024ed;border-radius:16px;padding:12px;display:grid;gap:10px}
+.moment-viewer-sheet h3{font-size:16px;font-weight:700;margin:0}
+.moment-viewer-sheet>div:not(.moment-action-row){display:flex;justify-content:space-between}
+.moment-controls p{font-size:12px;margin:0;color:#fff}
+
+.moment-person-ring.moment-seen{border-color:#a1a1a1!important;background:#73737388!important}.moment-action-row{flex-wrap:wrap}

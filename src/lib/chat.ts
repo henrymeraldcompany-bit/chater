@@ -12,6 +12,7 @@ export type ChatMessage = {
   text: string
   createdAt: unknown
   replyToId?: string
+  momentReplyId?: string
   editedAt?: unknown
   deletedAt?: unknown
   reactions?: Record<string, string>

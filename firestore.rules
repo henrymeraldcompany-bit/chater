@@ -70,6 +70,32 @@ service cloud.firestore {
         && request.resource.data.expiresAt <= request.time.toMillis() + 86400000 + 60000;
       allow update: if false;
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+
+      // A viewer contributes one private record per Moment. Only the owner
+      // may list viewers; other participants can only see their own activity.
+      match /views/{viewerUid} {
+        function momentData() {
+          return get(/databases/$(database)/documents/moments/$(momentId)).data;
+        }
+        function eligibleView() {
+          return verified() && request.auth.uid == viewerUid
+            && viewerUid != momentData().uid && canViewMoments(momentData().uid)
+            && momentData().expiresAt > request.time.toMillis();
+        }
+        function validView() {
+          return request.resource.data.keys().hasOnly(['viewerUid','seenAt','liked'])
+            && request.resource.data.keys().hasAll(['viewerUid','seenAt'])
+            && request.resource.data.viewerUid == viewerUid
+            && request.resource.data.seenAt is timestamp
+            && (!('liked' in request.resource.data) || request.resource.data.liked is bool);
+        }
+        allow read: if verified() && (request.auth.uid == momentData().uid || (request.auth.uid == viewerUid && canViewMoments(momentData().uid)));
+        allow create: if eligibleView() && validView() && request.resource.data.seenAt == request.time;
+        allow update: if eligibleView() && validView()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenAt','liked'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['seenAt']) || request.resource.data.seenAt == request.time);
+        allow delete: if verified() && request.auth.uid == momentData().uid;
+      }
     }
 
     match /users/{userId} {
@@ -80,6 +106,13 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.resource.data.uid == request.auth.uid;
       allow delete: if signedIn() && request.auth.uid == userId;
+
+      match /mutedMoments/{ownerUid} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId && ownerUid != userId
+          && request.resource.data.keys().hasOnly(['uid','updatedAt'])
+          && request.resource.data.uid == ownerUid && request.resource.data.updatedAt == request.time;
+      }
 
       match /settings/privacy {
         allow read, delete: if verified() && request.auth.uid == userId;
@@ -422,7 +455,7 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
         allow create: if verified()
-          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId'])
+          && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId', 'momentReplyId'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.recipientId is string
@@ -433,6 +466,11 @@ service cloud.firestore {
           && (!('replyToId' in request.resource.data)
             || (request.resource.data.replyToId is string
               && exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.replyToId))))
+          && (!('momentReplyId' in request.resource.data)
+            || (request.resource.data.momentReplyId is string
+              && get(/databases/$(database)/documents/moments/$(request.resource.data.momentReplyId)).data.uid == request.resource.data.recipientId
+              && get(/databases/$(database)/documents/moments/$(request.resource.data.momentReplyId)).data.expiresAt > request.time.toMillis()
+              && canViewMoments(request.resource.data.recipientId)))
           && request.resource.data.createdAt == request.time
           && request.auth.uid in conversationAfterWrite().participants
           && request.resource.data.recipientId in conversationAfterWrite().participants

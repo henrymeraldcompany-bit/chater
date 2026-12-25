@@ -44,6 +44,29 @@ try {
  await assertSucceeds(getDoc(moment(bob,'alice')));
  await assertFails(getDoc(moment(cathy,'alice')));
  await assertSucceeds(getDocs(query(collection(bob,'moments'),where('uid','==','alice'))));
+ const view=(db,owner,uid)=>doc(db,'moments',owner,'views',uid);
+ await assertSucceeds(setDoc(view(bob,'alice','bob'),{viewerUid:'bob',seenAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(view(bob,'alice','bob'),{liked:true}));
+ await assertSucceeds(getDocs(collection(alice,'moments','alice','views')));
+ await assertFails(getDocs(collection(bob,'moments','alice','views')));
+ await assertFails(setDoc(view(cathy,'alice','cathy'),{viewerUid:'cathy',seenAt:serverTimestamp(),liked:true}));
+ await assertFails(setDoc(view(bob,'alice','cathy'),{viewerUid:'cathy',seenAt:serverTimestamp()}));
+ await assertSucceeds(runTransaction(bob,async tx=>{
+  await tx.get(thread(bob));
+  tx.update(thread(bob),summary('bob','Nice Moment','moment-reply'));
+  tx.set(message(bob,'moment-reply'),{senderId:'bob',recipientId:'alice',text:'Nice Moment',momentReplyId:'alice',createdAt:serverTimestamp()});
+ }));
+ await assertFails(runTransaction(bob,async tx=>{
+  await tx.get(thread(bob));
+  tx.update(thread(bob),summary('bob','invalid','fake-reply'));
+  tx.set(message(bob,'fake-reply'),{senderId:'bob',recipientId:'alice',text:'invalid',momentReplyId:'bob',createdAt:serverTimestamp()});
+ }));
+ const muted=db=>doc(db,'users','bob','mutedMoments','alice');
+ await assertSucceeds(setDoc(muted(bob),{uid:'alice',updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(muted(alice)));
+ await assertFails(deleteDoc(muted(alice)));
+ await assertSucceeds(deleteDoc(muted(bob)));
+ console.log('Moments regression: per-viewer ownership, likes, owner viewer lists and authorized private replies passed.');
  await assertSucceeds(send(bob,'bob','alice','second','Reply'));
  await assertSucceeds(setDoc(doc(alice,'users','alice','blocked','bob'),{uid:'bob',createdAt:serverTimestamp()}));
  await assertFails(send(bob,'bob','alice','blocked','Blocked'));

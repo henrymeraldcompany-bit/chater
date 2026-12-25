@@ -31,11 +31,18 @@ The original 236-task roadmap is the scope; later product decisions take precede
 - Owner-only cross-device read receipt setting; server rules refuse new read timestamps if disabled, and blocked/unrelated users cannot read or write presence.
 - Inbox preferences are device-specific for now; cross-device unread/pins/favorites/archive and exact unread counts remain pending.
 
+## Release 5 — Moments interactions
+
+- Realtime per-owner feeds restricted to established conversations, with immediate local removal on blocking and periodic expiry filtering.
+- A real viewer record per eligible member, owner-only viewer listing, likes, private replies linked to the direct chat, account-scoped muting, local viewed rings and individual Moment removal.
+- Reply writes are atomic with the conversation summary; Firestore rejects unrelated/unverified viewers, forged replies and foreign view/like records. Owner and viewer privacy tested in isolated emulator.
+- Moment removal deletes metadata and viewer records; the existing public Cloudinary URL may remain accessible outside Chater. Authenticated media delivery/retention, server expiry gate/cleanup, more audience choices and advanced composer features remain pending.
+
 ## Remaining work / release order
 
 - Private contact/profile settings and username integrity, conversation menus, cross-device message/inbox preferences, exact unread counts, forwarding, scheduled messages, disappearing/view-once, and notification controls.
 - Groups: photos, invite links/QR and configurable approval, activity logs, reply/reaction/mention, search/media, polls/events and moderation.
-- Moments: live scoped subscriptions, expiration and viewer management, privacy choices, replies/reactions, multi-media and author management.
+- Moments: audience choices, server expiry and media cleanup, reshare, reporting, multi-media/voice/music/camera editing and advanced composer.
 - Authenticated media storage and delivery: safe upload validation, retry/cancel, attachment previews and download; do not upload confidential chat media to unsigned public URLs. Keep existing Cloudinary profile assets; no paid service activation without approval.
 - Real WebRTC voice/video, signaling and reliability; secure TURN service if necessary; call history and invitations. Do not describe dialer placeholders as calls.
 - Push, offline synchronization, data controls, complete settings, moderation/admin, account cleanup, accessibility/device QA and security review. E2EE requires an established reviewed protocol; do not claim encryption that is not implemented.

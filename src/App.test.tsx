@@ -55,6 +55,7 @@ vi.mock('firebase/auth', async (importOriginal) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(onSnapshot).mockImplementation(((_reference: unknown,next:(snapshot:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
 })
 
 afterEach(() => {
@@ -355,10 +356,10 @@ describe('Chater application shell', () => {
 
     try {
       openApp()
-      await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(1))
+      await waitFor(()=>expect(screen.getByRole('button',{name:'Start a conversation'})).toBeInTheDocument())
       fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }))
       fireEvent.click(screen.getByRole('button', { name: 'Sync contacts' }))
-      await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(1))
       vi.mocked(getDocs).mockResolvedValueOnce({
         docs: [{
           id: 'ada-user',
@@ -421,7 +422,6 @@ describe('Chater application shell', () => {
     vi.mocked(getDoc).mockResolvedValue({ exists: () => true, data: () => ({ username: 'signed_in', displayName: 'Signed In Member' }) } as never)
     openApp()
     await waitFor(() => expect(getDoc).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(1))
     const member = {
       id: 'target-user',
       data: () => ({
@@ -451,7 +451,7 @@ describe('Chater application shell', () => {
     expect(document.querySelector('.username-search-result')).toBeInTheDocument()
     expect(document.querySelector('.username-search-avatar')).toHaveClass('username-search-avatar')
     fireEvent.click(searchIcon)
-    await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(2))
     expect(document.querySelector('.people-search-screen')).toBeInTheDocument()
   })
 
@@ -468,7 +468,6 @@ describe('Chater application shell', () => {
       }) } as never)
     openApp()
     await waitFor(() => expect(getDoc).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(1))
     const member = { id: 'target-user', data: () => ({
       uid: 'target-user', username: 'mee_maw', displayName: 'Mee Maw',
       photoURL: 'https://media.example/avatar.jpg'
@@ -1127,16 +1126,15 @@ describe('Chater application shell', () => {
     const timestamp = (value: number) => ({ toMillis: () => value })
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)
     vi.mocked(reload).mockResolvedValue(undefined)
-    vi.mocked(getDocs).mockResolvedValue({
-      docs: [
-        { id: 'other-1', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/one.jpg', mediaType: 'image', caption: 'First update', createdAt: timestamp(1000), expiresAt: Date.now() + 86400000 }) },
-        { id: 'other-2', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/two.jpg', mediaType: 'image', caption: 'Second update', createdAt: timestamp(2000), expiresAt: Date.now() + 86400000 }) }
-      ]
-    } as never)
-
+    const storyDocs=[
+      { id: 'other-1', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/one.jpg', mediaType: 'image', caption: 'First update', createdAt: timestamp(1000), expiresAt: Date.now() + 86400000 }) },
+      { id: 'other-2', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/two.jpg', mediaType: 'image', caption: 'Second update', createdAt: timestamp(2000), expiresAt: Date.now() + 86400000 }) }
+    ]
     vi.mocked(onSnapshot).mockImplementation(((reference: { parts?: unknown[] }, next: (snapshot: unknown) => void) => {
-      const isConversationQuery = JSON.stringify(reference).includes('array-contains') && JSON.stringify(reference).includes('conversations')
-      next({ docs: isConversationQuery ? [{ id: 'my-user__other-user', data: () => ({ participants: ['my-user', 'other-user'] }) }] : [] })
+      const serialized=JSON.stringify(reference)
+      const isConversationQuery = serialized.includes('array-contains') && serialized.includes('conversations')
+      const isOtherMoments = serialized.includes('moments') && serialized.includes('other-user') && serialized.includes('==')
+      next({ docs: isConversationQuery ? [{ id: 'my-user__other-user', data: () => ({ participants: ['my-user', 'other-user'] }) }] : isOtherMoments?storyDocs:[] })
       return vi.fn()
     }) as never)
 
@@ -1169,6 +1167,12 @@ describe('Chater application shell', () => {
     // A normal tap still advances to the next Moment.
     fireEvent.click(nextMomentButton)
     expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Like Moment'}))
+    await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({viewerUid:'my-user',liked:true}),{merge:true}))
+    fireEvent.click(screen.getByRole('button',{name:'Reply privately'}))
+    fireEvent.change(screen.getByLabelText('Private Moment reply'),{target:{value:'Nice update'}})
+    fireEvent.click(screen.getByRole('button',{name:'Send'}))
+    await screen.findByText('Private reply sent.')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'Moment from Other Person' })).not.toBeInTheDocument()
   })

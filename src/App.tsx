@@ -6,7 +6,7 @@ import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
-import type { ChatUser } from './lib/chat'
+import { createConversationId, isValidChatMessage, normalizeChatMessage, type ChatUser } from './lib/chat'
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
@@ -205,6 +205,10 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<'new-chat' | 'search' | 'settings' | 'register' | 'login' | 'recover' | 'moment' | 'call' | 'schedule' | null>(null)
   const [moments, setMoments] = useState<MomentEntry[]>([])
+  const [mutedMoments,setMutedMoments]=useState<string[]>([])
+  const [showMutedMoments,setShowMutedMoments]=useState(false)
+  const [seenMomentIds,setSeenMomentIds]=useState<string[]>([])
+
   const [momentViewerIndex, setMomentViewerIndex] = useState<number | null>(null)
   const [momentBusy, setMomentBusy] = useState(false)
   const [momentNotice, setMomentNotice] = useState('')
@@ -270,6 +274,29 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  useEffect(()=>{
+    if(!authUser||!firestoreDb){setMutedMoments([]);setSeenMomentIds([]);setShowMutedMoments(false);return}
+    const uid=authUser.uid
+    try{setSeenMomentIds(JSON.parse(localStorage.getItem('chater:moment-seen:'+uid)||'[]'))}catch{setSeenMomentIds([])}
+    setShowMutedMoments(false)
+    return onSnapshot(collection(firestoreDb,'users',uid,'mutedMoments'),snapshot=>setMutedMoments(snapshot.docs.map(item=>item.id)),()=>setMutedMoments([]))
+  },[authUser?.uid])
+  const markMomentSeen=useCallback((id:string)=>{
+    if(!authUser)return
+    setSeenMomentIds(current=>{
+      if(current.includes(id))return current
+      const next=[...current,id].slice(-600)
+      try{localStorage.setItem('chater:moment-seen:'+authUser.uid,JSON.stringify(next))}catch{/* optional local marker */}
+      return next
+    })
+  },[authUser?.uid])
+  const toggleMomentMute=async(owner:string)=>{
+    if(!authUser||!firestoreDb||owner===authUser.uid)return
+    const ref=doc(firestoreDb,'users',authUser.uid,'mutedMoments',owner)
+    if(mutedMoments.includes(owner))await deleteDoc(ref)
+    else await setDoc(ref,{uid:owner,updatedAt:serverTimestamp()})
+  }
+
   const [readReceiptPreference,setReadReceiptPreference]=useState<{uid:string;enabled:boolean}|null>(null)
   const [receiptSaving,setReceiptSaving]=useState(false)
   const readReceiptsEnabled=!!authUser&&readReceiptPreference?.uid===authUser.uid&&readReceiptPreference.enabled
@@ -479,50 +506,50 @@ export default function App() {
   }, [authUser?.uid])
   useEffect(() => {
     if (!authUser || !firestoreDb) { setMoments([]); return }
-    let active = true
-    setMoments([])
     const db = firestoreDb
     const uid = authUser.uid
-    let generation = 0
-    const stop = onSnapshot(firestoreQuery(collection(db, 'conversations'), where('participants', 'array-contains', uid)), snapshot => {
-      const owners = new Set([uid])
-      for (const item of snapshot.docs) {
-        const participants = item.data().participants
-        if (Array.isArray(participants) && participants.length === 2 && participants.includes(uid)) {
-          for (const other of participants) if (typeof other === 'string') owners.add(other)
+    const activeOwners = new Map<string,()=>void>()
+    const ownerMoments = new Map<string,MomentEntry[]>()
+    let active = true
+    setMoments([])
+    const publish = () => {
+      if(!active)return
+      const now=Date.now()
+      setMoments([...ownerMoments.values()].flat().filter(item=>item.mediaUrl&&item.expiresAt>now).sort((left,right)=>right.createdAt-left.createdAt))
+    }
+    const subscribeOwner=(owner:string)=>{
+      if(activeOwners.has(owner))return
+      const unsubscribe=onSnapshot(firestoreQuery(collection(db,'moments'),where('uid','==',owner)),snapshot=>{
+        const entries=snapshot.docs.filter(item=>item.data().uid===owner).map(item=>{
+          const data=item.data()
+          const expiresAt=typeof data.expiresAt==='number'?data.expiresAt:0
+          const savedAt=data.createdAt&&typeof data.createdAt.toMillis==='function'?data.createdAt.toMillis():typeof data.createdAt==='number'?data.createdAt:0
+          return {id:item.id,uid:owner,displayName:typeof data.displayName==='string'?data.displayName:'Chater member',
+            mediaUrl:typeof data.mediaUrl==='string'?data.mediaUrl:'',
+            mediaType:data.mediaType==='audio'?'audio' as const:data.mediaType==='video'?'video' as const:'image' as const,
+            caption:typeof data.caption==='string'?data.caption:'',createdAt:savedAt||(expiresAt?expiresAt-86400000:0),expiresAt}
+        })
+        ownerMoments.set(owner,entries);publish()
+      },()=>{ownerMoments.delete(owner);publish()})
+      activeOwners.set(owner,unsubscribe)
+    }
+    subscribeOwner(uid)
+    const stop=onSnapshot(firestoreQuery(collection(db,'conversations'),where('participants','array-contains',uid)),snapshot=>{
+      const owners=new Set([uid])
+      for(const item of snapshot.docs){
+        const participants=item.data().participants
+        if(Array.isArray(participants)&&participants.length===2&&participants.includes(uid)){
+          for(const other of participants)if(typeof other==='string'&&!blockedUserIds.includes(other))owners.add(other)
         }
       }
-      const version = ++generation
-      void Promise.all([...owners].map(owner =>
-        getDocs(firestoreQuery(collection(db, 'moments'), where('uid', '==', owner)))
-          .then(snapshot => snapshot.docs.filter(item => item.data().uid === owner))
-          .catch(() => [])
-      )).then(results => {
-        if (!active || version !== generation) return
-        const now = Date.now()
-        const entries = results.flat().map(item => {
-          const data = item.data()
-          const expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0
-          const savedAt = data.createdAt && typeof data.createdAt.toMillis === 'function'
-            ? data.createdAt.toMillis() : typeof data.createdAt === 'number' ? data.createdAt : 0
-          return {
-            id: item.id, uid: data.uid as string,
-            displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
-            mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : '',
-            mediaType: data.mediaType === 'audio' ? 'audio' as const : data.mediaType === 'video' ? 'video' as const : 'image' as const,
-            caption: typeof data.caption === 'string' ? data.caption : '',
-            createdAt: savedAt || (expiresAt ? expiresAt - 86400000 : 0), expiresAt
-          }
-        }).filter(item => item.mediaUrl && item.expiresAt > now).sort((left, right) => right.createdAt - left.createdAt)
-        setMoments(entries)
-      })
-    }, () => {
-      // Even if conversation access is temporarily unavailable, never fall
-      // back to a global Moments query.
-      if (active) setMoments([])
-    })
-    return () => { active = false; stop() }
-  }, [authUser])
+      for(const [owner,unsubscribe] of activeOwners)if(!owners.has(owner)){unsubscribe();activeOwners.delete(owner);ownerMoments.delete(owner)}
+      for(const owner of owners)subscribeOwner(owner)
+      publish()
+    },()=>{for(const [owner,unsubscribe] of activeOwners)if(owner!==uid){unsubscribe();activeOwners.delete(owner);ownerMoments.delete(owner)};publish()})
+    // Expired records disappear from the active feed even when no server change occurs.
+    const expiryTimer=window.setInterval(publish,15000)
+    return()=>{active=false;stop();for(const unsubscribe of activeOwners.values())unsubscribe();window.clearInterval(expiryTimer)}
+  }, [authUser?.uid, blockedUserIds])
 
 
   const handleShareMoment = async (file: File, caption: string) => {
@@ -562,8 +589,7 @@ export default function App() {
         expiresAt
       }
       stage = 'Firestore save'
-      const saved = await addDoc(collection(firestoreDb, 'moments'), data)
-      setMoments(current => [{ id: saved.id, ...data, createdAt: Date.now() }, ...current])
+      await addDoc(collection(firestoreDb, 'moments'), data)
       setDialog(null)
       setMomentNotice('')
     } catch (error) {
@@ -1197,16 +1223,18 @@ export default function App() {
     await Promise.all(ownedMoments.map(moment => deleteDoc(doc(db, 'moments', moment.id))))
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
-    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, conversationsSnapshot] = await Promise.all([
+    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, mutedMomentSnapshot, conversationsSnapshot] = await Promise.all([
       getDocs(collection(db, 'users', authUser.uid, 'contacts')),
       getDocs(collection(db, 'users', authUser.uid, 'blocked')),
       getDocs(collection(db, 'users', authUser.uid, 'chatPreferences')),
+      getDocs(collection(db, 'users', authUser.uid, 'mutedMoments')),
       getDocs(firestoreQuery(collection(db, 'conversations'), where('participants', 'array-contains', authUser.uid)))
     ])
     await Promise.all([
       ...contactSnapshot.docs.map(contact => deleteDoc(doc(db, 'users', authUser.uid, 'contacts', contact.id))),
       ...blockedSnapshot.docs.map(block => deleteDoc(doc(db, 'users', authUser.uid, 'blocked', block.id))),
-      ...chatPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'chatPreferences', preference.id)))
+      ...chatPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'chatPreferences', preference.id))),
+      ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id)))
     ])
     // Conversation messages are shared by the two participants. Account
     // deletion removes these threads and their messages rather than leaving
@@ -1307,6 +1335,8 @@ export default function App() {
     }
     return [ownGroup, ...groups.filter(group => group.uid !== authUser?.uid)]
   }, [moments, authUser?.uid, authUser?.displayName, profilePhotoUrl])
+  const visibleMomentGroups=useMemo(()=>momentGroups.filter(group=>showMutedMoments||!mutedMoments.includes(group.uid)),[momentGroups,mutedMoments,showMutedMoments])
+  const activeMutedCount=momentGroups.filter(group=>mutedMoments.includes(group.uid)).length
   const closeMomentViewer = useCallback(() => setMomentViewerIndex(null), [])
   useEffect(() => {
     if (showSplash) return
@@ -1426,7 +1456,7 @@ export default function App() {
             onFindPeople={()=>setDialog('search')}
           />}
         </>}
-        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={momentGroups} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
+        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>setMomentViewerIndex(groupIndex)}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen scheduledCalls={scheduledCalls} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
         {activeTab==='You'&&<ProfileScreen user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
@@ -1714,7 +1744,7 @@ export default function App() {
         </form>
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={momentGroups} initialGroupIndex={momentViewerIndex} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && <MomentViewer groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
   </main>
 }
 
@@ -1735,7 +1765,7 @@ function formatMomentTime(timestamp: number) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void}) {
+function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,mutedCount,showingMuted,onShowMuted}:{groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void;seenIds:string[];mutedCount:number;showingMuted:boolean;onShowMuted:()=>void}) {
   const myGroup = groups.find(group => group.uid === userId)
   const people = groups.filter(group => group.uid !== userId)
   const ownCount = myGroup?.moments.length || 0
@@ -1744,7 +1774,7 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups
     <section className="moments-rail-section" aria-labelledby="moments-rail-title">
       <div className="moments-section-heading">
         <h2 id="moments-rail-title">Moments</h2>
-        <span className="moments-expiry-note">Visible for 24 hours</span>
+        <span className="moments-expiry-note">Visible for 24 hours</span>{mutedCount>0&&<button type="button" className="text-button" onClick={onShowMuted}>{showingMuted?'Hide muted':'Muted ('+mutedCount+')'}</button>}
       </div>
       <div className="moment-card-rail">
         <button type="button" className="moment-person-card my-moment-person-card" onClick={()=>ownCount ? onView(0) : onAdd()}>
@@ -1768,7 +1798,7 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups
                   : latest?.mediaUrl ? <img src={latest.mediaUrl} alt=""/> : <ProfileAvatar displayName={group.displayName}/>}
             </span>
             <span className="moment-card-shade"/>
-            <span className="moment-person-ring"><span>{group.displayName.slice(0,1).toUpperCase()}</span></span>
+            <span className={'moment-person-ring '+(group.moments.every(item=>seenIds.includes(item.id))?'moment-seen':'')}><span>{group.displayName.slice(0,1).toUpperCase()}</span></span>
             <span className="moment-person-name">{group.displayName}</span>
             <span className="moment-card-count">{group.moments.length} {group.moments.length===1?'Moment':'Moments'}</span>
           </button>
@@ -1779,9 +1809,20 @@ function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView}:{groups
   </div>
 }
 
-function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];initialGroupIndex:number;onClose:()=>void}) {
-  const [groupIndex,setGroupIndex] = useState(initialGroupIndex)
-  const [momentIndex,setMomentIndex] = useState(0)
+function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggleMute,mutedOwners}:{groups:MomentGroup[];initialGroupIndex:number;viewerUid:string;onClose:()=>void;onSeen:(id:string)=>void;onToggleMute:(owner:string)=>Promise<void>;mutedOwners:string[]}) {
+  const [groupUid,setGroupUid] = useState(groups[initialGroupIndex]?.uid||'')
+  const [momentId,setMomentId] = useState(groups[initialGroupIndex]?.moments[0]?.id||'')
+  const groupIndex=groups.findIndex(item=>item.uid===groupUid)
+  const momentIndex=Math.max(0,groups[groupIndex]?.moments.findIndex(item=>item.id===momentId)??0)
+  const [liked,setLiked]=useState(false)
+  const [viewerRows,setViewerRows]=useState<{id:string;name:string;liked:boolean}[]>([])
+  const [showViewers,setShowViewers]=useState(false)
+  const [replyOpen,setReplyOpen]=useState(false)
+  const [replyText,setReplyText]=useState('')
+  const [removeConfirm,setRemoveConfirm]=useState(false)
+  const [storyBusy,setStoryBusy]=useState(false)
+  const [storyNotice,setStoryNotice]=useState('')
+
   const [progress,setProgress] = useState(0)
   const [isPaused,setIsPaused] = useState(false)
   const touchStart = useRef<{x:number;y:number}|null>(null)
@@ -1798,13 +1839,13 @@ function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];i
 
   const nextStory = useCallback(() => {
     if (group && momentIndex < group.moments.length - 1) {
-      setMomentIndex(current => current + 1)
+      setMomentId(group.moments[momentIndex+1].id)
       return
     }
     for (let index = groupIndex + 1; index < groups.length; index += 1) {
       if (groups[index].moments.length > 0) {
-        setGroupIndex(index)
-        setMomentIndex(0)
+        setGroupUid(groups[index].uid)
+        setMomentId(groups[index].moments[0].id)
         return
       }
     }
@@ -1813,17 +1854,17 @@ function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];i
 
   const previousStory = useCallback(() => {
     if (momentIndex > 0) {
-      setMomentIndex(current => current - 1)
+      if(group)setMomentId(group.moments[momentIndex-1].id)
       return
     }
     for (let index = groupIndex - 1; index >= 0; index -= 1) {
       if (groups[index].moments.length > 0) {
-        setGroupIndex(index)
-        setMomentIndex(groups[index].moments.length - 1)
+        setGroupUid(groups[index].uid)
+        setMomentId(groups[index].moments[groups[index].moments.length-1].id)
         return
       }
     }
-  }, [momentIndex, groupIndex, groups])
+  }, [momentIndex, groupIndex, groups, group])
 
   const beginPress = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
@@ -1858,6 +1899,7 @@ function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];i
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
       if (event.key === 'Escape') onClose()
       if (event.key === 'ArrowRight') nextStory()
       if (event.key === 'ArrowLeft') previousStory()
@@ -1868,8 +1910,73 @@ function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];i
 
   const currentMomentId = moment?.id
   const currentMomentType = moment?.mediaType
+  const isOwn=!!moment&&moment.uid===viewerUid
+  useEffect(()=>{
+    if(!currentMomentId||!viewerUid||!firestoreDb||isOwn)return
+    const ref=doc(firestoreDb,'moments',currentMomentId,'views',viewerUid)
+    void setDoc(ref,{viewerUid,seenAt:serverTimestamp()},{merge:true}).then(()=>onSeen(currentMomentId)).catch(()=>undefined)
+    return onSnapshot(ref,snapshot=>{if(typeof snapshot.data==='function')setLiked(snapshot.data()?.liked===true)})
+  },[currentMomentId,viewerUid,isOwn,onSeen])
+  useEffect(()=>{
+    if(!isOwn||!firestoreDb||!currentMomentId)return
+    const db=firestoreDb
+    let active=true
+    const unsubscribe=onSnapshot(collection(db,'moments',currentMomentId,'views'),snapshot=>{
+      void Promise.all(snapshot.docs.map(async item=>{
+        const data=item.data()
+        try{
+          const profile=await getDoc(doc(db,'users',item.id))
+          return {id:item.id,name:String(profile.data()?.displayName||profile.data()?.username||'Chater member'),liked:data.liked===true}
+        }catch{return {id:item.id,name:'Chater member',liked:data.liked===true}}
+      })).then(rows=>{if(active)setViewerRows(rows)})
+    },()=>setStoryNotice('Could not load viewers.'))
+    return()=>{active=false;unsubscribe()}
+  },[currentMomentId,isOwn])
+  const toggleLike=async()=>{
+    if(!firestoreDb||!moment||isOwn||storyBusy)return
+    setStoryBusy(true)
+    try{await setDoc(doc(firestoreDb,'moments',moment.id,'views',viewerUid),{viewerUid,seenAt:serverTimestamp(),liked:!liked},{merge:true});setLiked(!liked)}
+    catch{setStoryNotice('Your reaction could not be saved.')}
+    finally{setStoryBusy(false)}
+  }
+  const sendReply=async(event:React.FormEvent)=>{
+    event.preventDefault()
+    if(!firestoreDb||!moment||isOwn||storyBusy||!isValidChatMessage(replyText))return
+    const db=firestoreDb,text=normalizeChatMessage(replyText),recipient=moment.uid
+    setStoryBusy(true)
+    try {
+      const id=createConversationId(viewerUid,recipient)
+      const conversationRef=doc(db,'conversations',id)
+      const messageRef=doc(collection(db,'conversations',id,'messages'))
+      await runTransaction(db,async tx=>{
+        const existing=await tx.get(conversationRef)
+        const summary={lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:messageRef.id,lastMessageSenderId:viewerUid,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}
+        if(existing.exists())tx.update(conversationRef,summary)
+        else tx.set(conversationRef,{participants:[viewerUid,recipient].sort(),createdAt:serverTimestamp(),...summary})
+        tx.set(messageRef,{senderId:viewerUid,recipientId:recipient,createdAt:serverTimestamp(),text,momentReplyId:moment.id})
+      })
+      setReplyText('');setReplyOpen(false);setStoryNotice('Private reply sent.');setIsPaused(false)
+    }catch{setStoryNotice('The reply could not be sent. This Moment may have expired or the account may be blocked.')}
+    finally{setStoryBusy(false)}
+  }
+  const removeOwn=async()=>{
+    if(!firestoreDb||!moment||!isOwn||storyBusy)return
+    setStoryBusy(true)
+    try{
+      const db=firestoreDb
+      const snapshot=await getDocs(collection(db,'moments',moment.id,'views'))
+      await Promise.all(snapshot.docs.map(item=>deleteDoc(doc(db,'moments',moment.id,'views',item.id))))
+      await deleteDoc(doc(db,'moments',moment.id))
+      onClose()
+    }catch{setStoryNotice('Could not remove this Moment. Try again.')}
+    finally{setStoryBusy(false)}
+  }
+  useEffect(() => {
+    if(!group||(!moment&&group.moments.length===0))onClose()
+  },[group,moment,onClose])
   useEffect(() => {
     setProgress(0)
+    setLiked(false);setViewerRows([]);setShowViewers(false);setReplyOpen(false);setReplyText('');setRemoveConfirm(false);setStoryNotice('')
     imageElapsedRef.current = 0
     imageStartedAtRef.current = null
     holdActiveRef.current = false
@@ -1918,7 +2025,7 @@ function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];i
 
   if (!group || !moment) return null
   return <div className="moment-story-overlay" role="dialog" aria-modal="true" aria-label={`Moment from ${group.displayName}`} data-paused={isPaused ? 'true' : 'false'}
-    onTouchStart={event=>{const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
+    onTouchStart={event=>{if(event.target instanceof Element&&event.target.closest('.moment-controls'))return;const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
     onTouchEnd={event=>{
       const start=touchStart.current
       touchStart.current=null
@@ -1953,7 +2060,15 @@ function MomentViewer({groups,initialGroupIndex,onClose}:{groups:MomentGroup[];i
     <button type="button" className="moment-story-tap moment-story-tap-left" aria-label="Previous Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
     <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
     {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
-    <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
+    <div className="moment-controls">
+      {storyNotice&&<p role="status">{storyNotice}</p>}
+      {isOwn? <div className="moment-action-row"><button type="button" onClick={()=>{setShowViewers(true);setIsPaused(true)}}>Viewers ({viewerRows.length})</button><button type="button" onClick={()=>{setRemoveConfirm(true);setIsPaused(true)}}>Remove Moment</button></div>:
+       <div className="moment-action-row"><button type="button" aria-label={liked?'Unlike Moment':'Like Moment'} aria-pressed={liked} disabled={storyBusy} onClick={()=>void toggleLike()}><Heart size={21} fill={liked?'currentColor':'none'}/> {liked?'Liked':'Like'}</button><button type="button" onClick={()=>{setReplyOpen(true);setIsPaused(true)}}>Reply privately</button><button type="button" disabled={storyBusy} onClick={()=>{setStoryBusy(true);void onToggleMute(moment.uid).then(onClose).catch(()=>setStoryNotice('Could not change the muted setting.')).finally(()=>setStoryBusy(false))}}>{mutedOwners.includes(moment.uid)?'Unmute':'Mute'}</button></div>}
+      {replyOpen&&<form className="moment-reply-form" onSubmit={sendReply}><textarea autoFocus aria-label="Private Moment reply" maxLength={4000} placeholder="Write a private reply…" value={replyText} onChange={event=>setReplyText(event.target.value)}/><button type="submit" disabled={storyBusy||!isValidChatMessage(replyText)}>Send</button><button type="button" onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false)}}>Cancel</button></form>}
+      {showViewers&&<section className="moment-viewer-sheet" aria-label="Moment viewers"><h3>{viewerRows.length} {viewerRows.length===1?'viewer':'viewers'}</h3>{viewerRows.map(item=><div key={item.id}><span>{item.name}</span>{item.liked&&<Heart size={17} fill="currentColor"/>}</div>)}<button type="button" onClick={()=>{setShowViewers(false);setIsPaused(false)}}>Close viewers</button></section>}
+      {removeConfirm&&<div className="moment-viewer-sheet" role="group" aria-label="Confirm remove Moment"><h3>Remove this Moment?</h3><p>It will no longer appear in Chater.</p><div className="moment-action-row"><button type="button" disabled={storyBusy} onClick={()=>void removeOwn()}>Remove</button><button type="button" onClick={()=>{setRemoveConfirm(false);setIsPaused(false)}}>Cancel</button></div></div>}
+      <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
+    </div>
   </div>
 }
 function CallsScreen({scheduledCalls,onStartCall,onScheduleCall}:{scheduledCalls:ScheduledCall[];onStartCall:()=>void;onScheduleCall:()=>void}) {
