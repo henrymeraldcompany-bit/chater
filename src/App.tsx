@@ -162,7 +162,7 @@ function readSavedWallpaperImage(userId?: string | null): string {
   try {
     const key = userId ? `${WALLPAPER_IMAGE_STORAGE_KEY}:${userId}` : WALLPAPER_IMAGE_STORAGE_KEY
     const saved = window.localStorage.getItem(key) || ''
-    return /^https:\/\/res\\.cloudinary\\.com\//i.test(saved) ? saved : ''
+    return /^https:\/\/res\.cloudinary\.com\//i.test(saved) ? saved : ''
   } catch { return '' }
 }
 const THEME_STORAGE_KEY = 'chater:preferences:theme'
@@ -301,7 +301,7 @@ export default function App() {
       ? saved.bubbleStyle as BubbleStyle
       : readSavedBubbleStyle(uid)
     const nextWallpaperImage = typeof saved.wallpaperImageUrl === 'string' &&
-      /^https:\/\/res\\.cloudinary\\.com\//i.test(saved.wallpaperImageUrl)
+      /^https:\/\/res\.cloudinary\.com\//i.test(saved.wallpaperImageUrl)
       ? saved.wallpaperImageUrl
       : readSavedWallpaperImage(uid)
     setTheme(nextTheme)
@@ -468,28 +468,48 @@ export default function App() {
   useEffect(() => {
     if (!authUser || !firestoreDb) { setMoments([]); return }
     let active = true
-    getDocs(collection(firestoreDb, 'moments')).then(snapshot => {
-      const now = Date.now()
-      const entries = snapshot.docs.map(item => {
-        const data = item.data()
-        const expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0
-        const savedAt = data.createdAt && typeof data.createdAt.toMillis === 'function'
-          ? data.createdAt.toMillis()
-          : typeof data.createdAt === 'number' ? data.createdAt : 0
-        return {
-          id: item.id,
-          uid: typeof data.uid === 'string' ? data.uid : '',
-          displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
-          mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : '',
-          mediaType: data.mediaType === 'audio' ? 'audio' as const : data.mediaType === 'video' ? 'video' as const : 'image' as const,
-          caption: typeof data.caption === 'string' ? data.caption : '',
-          createdAt: savedAt || (expiresAt ? expiresAt - 86400000 : 0),
-          expiresAt
+    setMoments([])
+    const db = firestoreDb
+    const uid = authUser.uid
+    let generation = 0
+    const stop = onSnapshot(firestoreQuery(collection(db, 'conversations'), where('participants', 'array-contains', uid)), snapshot => {
+      const owners = new Set([uid])
+      for (const item of snapshot.docs) {
+        const participants = item.data().participants
+        if (Array.isArray(participants) && participants.length === 2 && participants.includes(uid)) {
+          for (const other of participants) if (typeof other === 'string') owners.add(other)
         }
-      }).filter(item => item.mediaUrl && item.expiresAt > now).sort((left, right) => right.createdAt - left.createdAt)
-      if (active) setMoments(entries)
-    }).catch(() => { if (active) setMoments([]) })
-    return () => { active = false }
+      }
+      const version = ++generation
+      void Promise.all([...owners].map(owner =>
+        getDocs(firestoreQuery(collection(db, 'moments'), where('uid', '==', owner)))
+          .then(snapshot => snapshot.docs.filter(item => item.data().uid === owner))
+          .catch(() => [])
+      )).then(results => {
+        if (!active || version !== generation) return
+        const now = Date.now()
+        const entries = results.flat().map(item => {
+          const data = item.data()
+          const expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0
+          const savedAt = data.createdAt && typeof data.createdAt.toMillis === 'function'
+            ? data.createdAt.toMillis() : typeof data.createdAt === 'number' ? data.createdAt : 0
+          return {
+            id: item.id, uid: data.uid as string,
+            displayName: typeof data.displayName === 'string' ? data.displayName : 'Chater member',
+            mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : '',
+            mediaType: data.mediaType === 'audio' ? 'audio' as const : data.mediaType === 'video' ? 'video' as const : 'image' as const,
+            caption: typeof data.caption === 'string' ? data.caption : '',
+            createdAt: savedAt || (expiresAt ? expiresAt - 86400000 : 0), expiresAt
+          }
+        }).filter(item => item.mediaUrl && item.expiresAt > now).sort((left, right) => right.createdAt - left.createdAt)
+        setMoments(entries)
+      })
+    }, () => {
+      // Even if conversation access is temporarily unavailable, never fall
+      // back to a global Moments query.
+      if (active) setMoments([])
+    })
+    return () => { active = false; stop() }
   }, [authUser])
 
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { getDoc, getDocs, query, runTransaction, setDoc, where } from 'firebase/firestore'
+import { getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, where } from 'firebase/firestore'
 import App, { extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage } from './lib/chat'
@@ -1090,6 +1090,12 @@ describe('Chater application shell', () => {
         { id: 'other-2', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/two.jpg', mediaType: 'image', caption: 'Second update', createdAt: timestamp(2000), expiresAt: Date.now() + 86400000 }) }
       ]
     } as never)
+
+    vi.mocked(onSnapshot).mockImplementation(((reference: { parts?: unknown[] }, next: (snapshot: unknown) => void) => {
+      const isConversationQuery = JSON.stringify(reference).includes('array-contains') && JSON.stringify(reference).includes('conversations')
+      next({ docs: isConversationQuery ? [{ id: 'my-user__other-user', data: () => ({ participants: ['my-user', 'other-user'] }) }] : [] })
+      return vi.fn()
+    }) as never)
 
     openApp()
     fireEvent.click(screen.getAllByRole('button', { name: 'You' })[0])

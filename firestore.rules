@@ -13,6 +13,30 @@ service cloud.firestore {
       return !isBlocked(firstUid, secondUid) && !isBlocked(secondUid, firstUid);
     }
 
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    // A saved contact or search result does not grant access to Moments.
+    // A real two-member conversation is required, and either block revokes access.
+    function matchingConversation(ownerUid, conversationId) {
+      let path = /databases/$(database)/documents/conversations/$(conversationId);
+      return exists(path)
+        && get(path).data.participants.size() == 2
+        && request.auth.uid in get(path).data.participants
+        && ownerUid in get(path).data.participants;
+    }
+
+    function canViewMoments(ownerUid) {
+      return verified() && (
+        request.auth.uid == ownerUid || (
+          canMessage(request.auth.uid, ownerUid)
+          && (matchingConversation(ownerUid, request.auth.uid + '__' + ownerUid)
+            || matchingConversation(ownerUid, ownerUid + '__' + request.auth.uid))
+        )
+      );
+    }
+
     match /usernames/{username} {
       // Usernames are public identifiers; reads support availability checks.
       allow read: if true;
@@ -26,8 +50,8 @@ service cloud.firestore {
     }
 
     match /moments/{momentId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
+      allow read: if canViewMoments(resource.data.uid);
+      allow create: if verified()
         && request.resource.data.keys().hasOnly([
           'uid', 'displayName', 'mediaUrl', 'mediaType', 'caption', 'createdAt', 'expiresAt'
         ])
@@ -40,8 +64,10 @@ service cloud.firestore {
         && request.resource.data.mediaType in ['image', 'video', 'audio']
         && request.resource.data.caption is string
         && request.resource.data.caption.size() <= 180
-        && (request.resource.data.expiresAt is int
-          || request.resource.data.expiresAt is float);
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is int
+        && request.resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.expiresAt <= request.time.toMillis() + 86400000 + 60000;
       allow update: if false;
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
@@ -122,22 +148,35 @@ service cloud.firestore {
     // One deterministic two-member conversation is shared by both accounts.
     // Either member can start it directly; no request/acceptance state exists.
     match /conversations/{conversationId} {
-      allow read: if signedIn()
-        && request.auth.uid in resource.data.participants;
+      function hasNewMessage() {
+        let messageId = request.resource.data.lastMessageId;
+        let messagePath = /databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId);
+        return messageId is string
+          && !exists(messagePath)
+          && getAfter(messagePath).data.senderId == request.auth.uid
+          && getAfter(messagePath).data.recipientId in request.resource.data.participants
+          && getAfter(messagePath).data.createdAt == request.time;
+      }
 
-      allow create: if signedIn()
+      // Reading a missing deterministic thread must succeed for the atomic
+      // first-message transaction; existing threads stay participant-only.
+      allow get: if verified() && (resource == null || request.auth.uid in resource.data.participants);
+      allow list: if verified() && request.auth.uid in resource.data.participants;
+
+      allow create: if verified()
         && request.resource.data.keys().hasOnly([
           'participants', 'createdAt', 'updatedAt',
-          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt'
+          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'lastMessageId'
         ])
         && request.resource.data.keys().hasAll([
           'participants', 'createdAt', 'updatedAt',
-          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt'
+          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'lastMessageId'
         ])
         && request.resource.data.participants is list
         && request.resource.data.participants.size() == 2
         && request.auth.uid in request.resource.data.participants
         && request.resource.data.participants[0] != request.resource.data.participants[1]
+        && conversationId == request.resource.data.participants[0] + '__' + request.resource.data.participants[1]
         && exists(/databases/$(database)/documents/users/$(request.resource.data.participants[0]))
         && exists(/databases/$(database)/documents/users/$(request.resource.data.participants[1]))
         && canMessage(
@@ -149,19 +188,21 @@ service cloud.firestore {
         && request.resource.data.lastMessageAt == request.time
         && request.resource.data.lastMessageSenderId == request.auth.uid
         && request.resource.data.lastMessageText is string
-        && request.resource.data.lastMessageText.size() <= 180;
+        && request.resource.data.lastMessageText.size() <= 180
+        && hasNewMessage();
 
-      allow update: if signedIn()
+      allow update: if verified()
         && request.auth.uid in resource.data.participants
         && request.resource.data.participants == resource.data.participants
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'updatedAt', 'lastMessageText', 'lastMessageSenderId', 'lastMessageAt'
+          'updatedAt', 'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'lastMessageId'
         ])
         && request.resource.data.lastMessageSenderId == request.auth.uid
         && request.resource.data.lastMessageText is string
         && request.resource.data.lastMessageText.size() <= 180
         && request.resource.data.lastMessageAt == request.time
         && request.resource.data.updatedAt == request.time
+        && hasNewMessage()
         && canMessage(
           request.auth.uid,
           resource.data.participants[0] == request.auth.uid
@@ -178,10 +219,10 @@ service cloud.firestore {
           return getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data;
         }
 
-        allow read: if signedIn()
+        allow read: if verified()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
 
-        allow create: if signedIn()
+        allow create: if verified()
           && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
@@ -194,6 +235,8 @@ service cloud.firestore {
           && request.auth.uid in conversationAfterWrite().participants
           && request.resource.data.recipientId in conversationAfterWrite().participants
           && conversationAfterWrite().participants.size() == 2
+          && conversationAfterWrite().lastMessageId == messageId
+          && conversationAfterWrite().lastMessageAt == request.time
           && canMessage(request.auth.uid, request.resource.data.recipientId);
 
         allow update: if false;

@@ -57,7 +57,7 @@ function readChatTheme(userId: string, conversationId: string): ChatTheme {
 function readChatThemeImage(userId: string, conversationId: string): string {
   try {
     const stored = window.localStorage.getItem('chater:chat-theme-image:' + userId + ':' + conversationId) || ''
-    return /^https:\/\/res\\.cloudinary\\.com\//i.test(stored) ? stored : ''
+    return /^https:\/\/res\.cloudinary\.com\//i.test(stored) ? stored : ''
   } catch {
     return ''
   }
@@ -131,7 +131,7 @@ export default function ConversationScreen({
       if (!active || !snapshot.exists()) return
       const saved = snapshot.data() as Record<string, unknown>
       const savedTheme = chatThemes.some(item => item.id === saved.theme) ? saved.theme as ChatTheme : theme
-      const savedImage = typeof saved.imageUrl === 'string' && /^https:\/\/res\\.cloudinary\\.com\//i.test(saved.imageUrl) ? saved.imageUrl : image
+      const savedImage = typeof saved.imageUrl === 'string' && /^https:\/\/res\.cloudinary\.com\//i.test(saved.imageUrl) ? saved.imageUrl : image
       setChatTheme(savedTheme)
       setChatThemeImageUrl(savedImage)
       try {
@@ -205,7 +205,13 @@ export default function ConversationScreen({
       collection(firestoreDb, 'conversations', conversationId, 'messages'),
       orderBy('createdAt', 'asc')
     )
-    return onSnapshot(messagesQuery, snapshot => {
+    const db = firestoreDb
+    let disposed = false
+    let stopMessages: (() => void) | undefined
+    let stopThread: (() => void) | undefined
+    const subscribe = () => {
+      stopMessages = onSnapshot(messagesQuery, snapshot => {
+      if (disposed) return
       const nextMessages = snapshot.docs.map(item => {
         const data = item.data() as Record<string, unknown>
         return {
@@ -218,10 +224,27 @@ export default function ConversationScreen({
       }).filter(message => message.senderId && message.recipientId && message.text)
       setMessages(nextMessages)
       setMessagesBusy(false)
-    }, () => {
-      setMessagesBusy(false)
-      setMessageNotice('This conversation could not be loaded. Publish Chater’s latest Firestore rules and try again.')
-    })
+      }, () => {
+        if (disposed) return
+        setMessagesBusy(false)
+        const threadRef = doc(db, 'conversations', conversationId)
+        if (stopThread) {
+          setMessageNotice('This conversation could not be loaded. Check your connection and permissions.')
+          return
+        }
+        stopThread = onSnapshot(threadRef, thread => {
+          if (disposed || !thread.exists()) return
+          if (stopThread) { stopThread(); stopThread = undefined }
+          stopMessages?.()
+          setMessageNotice('')
+          subscribe()
+        }, () => {
+          if (!disposed) setMessageNotice('This conversation could not be loaded. Check your connection and permissions.')
+        })
+      })
+    }
+    subscribe()
+    return () => { disposed = true; stopMessages?.(); stopThread?.() }
   }, [conversationId])
 
   useEffect(() => {
@@ -246,9 +269,10 @@ export default function ConversationScreen({
       const participants = [currentUserId, target.uid].sort()
       await runTransaction(db, async transaction => {
         const conversationSnapshot = await transaction.get(conversationRef)
-        const messageSummary = text.replace(/\\s+/g, ' ').slice(0, 180)
+        const messageSummary = text.replace(/\s+/g, ' ').slice(0, 180)
         const latestMessage = {
           lastMessageText: messageSummary,
+          lastMessageId: messageRef.id,
           lastMessageSenderId: currentUserId,
           lastMessageAt: serverTimestamp(),
           updatedAt: serverTimestamp()
@@ -352,7 +376,7 @@ export default function ConversationScreen({
       const sender = message.senderId === currentUserId ? 'You' : target.displayName
       const timestamp = formatMessageTime(message.createdAt)
       return '[' + timestamp + '] ' + sender + ': ' + message.text
-    }).join('\\n')
+    }).join('\n')
     const file = new Blob([exported || 'No messages in this conversation.'], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(file)
     const link = document.createElement('a')

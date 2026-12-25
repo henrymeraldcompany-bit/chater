@@ -1,49 +1,18 @@
 # Chater
 
-**Connect. Converse. Share.**
+**Connect. Converse. Share.** • from GOZIE
 
-Chater is an email-first, username-discoverable messaging platform planned as an installable Progressive Web App.
+Chater is an email-first, username-discoverable messaging platform and progressive web application.
 
-## Current milestone
+[Open Chater](https://henrymeraldcompany-bit.github.io/chater/)
 
-Task 1 establishes the React + TypeScript + Vite + Tailwind CSS v4 foundation, PWA manifest/service worker configuration, brand tokens and initial responsive application shell.
+## Development
 
-## Brand
+- Node.js 22 recommended.
+- `npm install`, `npm run dev`
+- `npm run lint`, `npm test`, `npm run build`
+- [Architecture](docs/architecture.md), [Firebase setup](docs/firebase-setup.md), [completion tracker](docs/completion-status.md).
 
-- Default theme: dark
-- Accent: Amber Gold `#F4A51C`
-- Supporting accent: Orange `#FF7629`
-- Splash: Chater logo and "from GOZIE" for 1.5 seconds
-- Navigation: Chats, Moments, Communities, Calls, You
+The live app includes verified email accounts, public profiles/username discovery, saved contacts, direct text chats and basic Moments, plus account-specific appearance. Groups and calls still need their real backend implementations. The default cyan accent is #00FDFF8B. Chats, Moments, Groups, Calls and You are the five main navigation areas.
 
-## Requirements
-
-- Node.js 20.19+ or 22.12+
-- npm
-
-## Local development
-
-```bash
-npm install
-npm run dev
-```
-
-## Quality checks
-
-```bash
-npm run lint
-npm test
-npm run build
-```
-
-## Environment
-
-Copy `.env.example` to `.env.local` when Firebase integration is introduced. Never commit private service-account keys or secrets.
-
-## Architecture
-
-See [docs/architecture.md](docs/architecture.md).
-
-## Status
-
-The initial shell is a frontend foundation only. Authentication, live messaging, Moments, communities, calls, encryption and uploads are future implementation tasks and are not represented as operational yet.
+The GitHub Pages workflow deploys only the frontend. Firestore security rules must be published separately for project `chater-8f834`. Never commit account passwords, service-account keys or private API secrets. No end-to-end encryption is claimed.

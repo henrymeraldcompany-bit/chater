@@ -1,0 +1,22 @@
+# Chater completion tracker
+
+The original 236-task roadmap is the scope; later product decisions take precedence. The current application remains on the original GitHub Pages URL and Firebase project. Work is released in small, tested increments, not by replacing the application with a mock.
+
+## Release 1 — live messaging foundation
+
+- Replace outdated message-request rules with verified-email, two-participant direct messaging rules.
+- Atomically create the conversation and first message; require a real new message on conversation preview writes.
+- Enforce both directions of a block, and allow a blocked participant to retain their existing read access.
+- Scope Moments metadata reads to the owner and verified members with a real conversation; block either direction, and never query the whole Moments collection. Cloudinary assets are still public URLs; private delivery and expiration cleanup require an authenticated media service.
+- Repair Cloudinary wallpaper URL validation, whitespace summaries and text export.
+- Regression tests: existing 62 frontend tests, production build/lint, and a local, isolated Firestore emulator test for first messages, replies, blocking and Moments access with unrelated/unverified accounts.
+
+## Remaining work / release order
+
+- Private contact/profile settings and username integrity, conversation menus, reply, reaction, edit, sender delete, local delete, unread/receipt and typing indicators, pin/favorite/archive, drafts, search, forwarding, scheduled messages and notification controls.
+- Full Groups: actual server-enforced membership/roles, conversations, invitations/admin actions, polls/events/media and moderation.
+- Moments: live scoped subscriptions, expiration and viewer management, privacy choices, replies/reactions, multi-media and author management.
+- Authenticated media storage and delivery: safe upload validation, retry/cancel, attachment previews and download; do not upload confidential chat media to unsigned public URLs. Keep existing Cloudinary profile assets; no paid service activation without approval.
+- Real WebRTC voice/video, signaling and reliability; secure TURN service if necessary; call history and invitations. Do not describe dialer placeholders as calls.
+- Push, offline synchronization, data controls, complete settings, moderation/admin, account cleanup, accessibility/device QA and security review. E2EE requires an established reviewed protocol; do not claim encryption that is not implemented.
+- Work through every remaining item in the original numbered roadmap; update this tracker with actual test/deployment evidence and open blockers. Never mark a feature complete just because its button exists.
