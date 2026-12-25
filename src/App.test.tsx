@@ -172,6 +172,25 @@ describe('Chater direct-message rules', () => {
     await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'🔥'}))
   })
 
+  it('shows date separators, reply navigation and reaction details in a direct conversation', async () => {
+    const now=Date.now()
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{
+      next({docs:[
+        {id:'first',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Original question',createdAt:now-1000,reactions:{'signed-in-user':'👍','other-user':'👍'}})},
+        {id:'reply',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'My answer',replyToId:'first',createdAt:now})}
+      ]});return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    expect(await screen.findByText('Today')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'You Original question'}))
+    expect(screen.getAllByText('Original question')[0].closest('article')).toHaveClass('chat-message-highlight')
+    fireEvent.click(screen.getByRole('button',{name:'Message reactions'}))
+    const details=screen.getByRole('dialog',{name:'Message reactions'})
+    expect(within(details).getByText('Other User')).toBeInTheDocument()
+    fireEvent.click(within(details).getByRole('button',{name:'Remove'}))
+    await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'DELETE_FIELD'}))
+  })
+
   it('lets the recipient block a sender from the conversation screen', async () => {
     const onBlock = vi.fn(async () => undefined)
     const target = { uid: 'other-user', username: 'other_user', displayName: 'Other User', photoURL: '' }
@@ -330,6 +349,23 @@ describe('Chater direct-message rules', () => {
 })
 
 describe('Chater Groups', () => {
+  it('supports persistent group replies and member-owned emoji reactions', async () => {
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,next:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref)
+      next({docs:key.includes('messages')?[{id:'one',data:()=>({senderId:'peer',text:'Group question',createdAt:Date.now()})}]:key.includes('groupInvites')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer'],adminIds:['test-owner']})}]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="test-owner"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
+    await screen.findByText('Group question')
+    fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
+    fireEvent.click(screen.getByRole('button',{name:'Reply'}))
+    expect(screen.getByText(/Replying to/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Cancel group reply'}))
+    fireEvent.click(screen.getByRole('button',{name:'Group message actions'}))
+    fireEvent.click(screen.getByRole('button',{name:'React 👍'}))
+    await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.test-owner':'👍'}))
+  })
   it('creates a real group with the signed-in user as owner and sole member', async () => {
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)

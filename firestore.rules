@@ -347,14 +347,25 @@ service cloud.firestore {
         allow read: if member();
         allow create: if member()
           && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
-          && request.resource.data.keys().hasOnly(['senderId','text','createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId'])
           && request.resource.data.keys().hasAll(['senderId','text','createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+          && (!('replyToId' in request.resource.data) ||
+            (request.resource.data.replyToId is string &&
+             exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.replyToId))))
           && request.resource.data.createdAt == request.time
           && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageId == messageId
           && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageAt == request.time;
-        allow update, delete: if false;
+        function groupReaction() {
+          let before = resource.data.get('reactions', {});
+          let after = request.resource.data.get('reactions', {});
+          return member() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && after is map && after.diff(before).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍','❤️','😂','😮','😢','🙏','🔥','😍','🥰','😊','🤣','😁','👏','🙌','💯','🎉','💙','💚','💜','💔','😅','🤔','😎','😴','😡','😭','😬','🤯','😱','🤗','😇','🤩','🤝','👀','✅','❌','⭐','✨','💪','👎','🫶','🥳','😋','🤭','🫡','💀','🙈','😤']);
+        }
+        allow update: if groupReaction();
+        allow delete: if false;
       }
     }
 

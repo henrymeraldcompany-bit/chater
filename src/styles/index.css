@@ -2159,3 +2159,13 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .direct-chat-bubble{-webkit-touch-callout:none;user-select:none}
 .direct-chat-bubble .chat-message-meta{position:relative}
 .direct-chat-bubble .chat-message-meta button:focus-visible{outline:2px solid var(--accent)}
+.chat-date-divider{align-self:center;display:inline-block;background:var(--panel);color:var(--text-muted);padding:4px 10px;border-radius:10px;font-size:11px;font-weight:600;box-shadow:0 1px 3px #0002}
+.chat-quote-jump{display:block;text-align:left;width:100%;border:0;border-left:3px solid var(--accent);color:var(--text-muted);cursor:pointer;font:inherit;font-size:12px}
+.chat-quote-jump strong,.chat-quote-jump span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.chat-quote-jump strong{color:var(--accent);margin-bottom:2px}
+.chat-quote-jump:disabled{cursor:default}
+.chat-message-highlight{outline:2px solid var(--accent);outline-offset:3px}
+.chat-jump-latest{position:absolute;bottom:85px;right:16px;z-index:5;color:var(--text-strong);background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:9px 13px;box-shadow:0 3px 12px #0004}
+.chat-reaction-detail{display:flex;align-items:center;gap:12px;padding:10px 6px}
+.chat-reaction-detail span:first-child{flex:1}
+.group-message-author{display:block;padding-bottom:3px}

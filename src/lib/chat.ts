@@ -72,3 +72,13 @@ export function messageReceipt(message: ChatMessage, deliveredAt: number, readAt
   if (showRead && readAt >= stamp) return 'read'
   return Math.max(deliveredAt, readAt) >= stamp ? 'delivered' : 'sent'
 }
+
+export function chatDayLabel(value: unknown): string {
+  const stamp=timestampToMillis(value)
+  if(!stamp)return ''
+  const date=new Date(stamp),today=new Date(),yesterday=new Date()
+  yesterday.setDate(today.getDate()-1)
+  if(date.toDateString()===today.toDateString())return 'Today'
+  if(date.toDateString()===yesterday.toDateString())return 'Yesterday'
+  return new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'}).format(date)
+}

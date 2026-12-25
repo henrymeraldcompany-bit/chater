@@ -169,6 +169,13 @@ try {
  await assertSucceeds(sendGroup(bob,'bob','one','Hi group'));
  await assertSucceeds(getDoc(groupMessage(alice,'one')));
  await assertFails(getDoc(groupMessage(cathy,'one')));
+ await assertSucceeds(updateDoc(groupMessage(alice,'one'),{'reactions.alice':'🔥'}));
+ await assertFails(updateDoc(groupMessage(bob,'one'),{'reactions.alice':'❤️'}));
+ await assertFails(updateDoc(groupMessage(cathy,'one'),{'reactions.cathy':'👍'}));
+ await assertSucceeds(updateDoc(groupMessage(alice,'one'),{'reactions.alice':deleteField()}));
+ const replyGroup=(key,replyToId)=>writeBatch(alice).set(groupMessage(alice,key),{senderId:'alice',text:'Reply',replyToId,createdAt:serverTimestamp()}).update(group(alice),{lastMessageText:'Reply',lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
+ await assertFails(replyGroup('invalid-reply','missing'));
+ await assertSucceeds(replyGroup('valid-reply','one'));
  await assertFails(updateDoc(group(bob),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{adminOnly:true,updatedAt:serverTimestamp()}));
  await assertFails(sendGroup(bob,'bob','two','Not an admin'));
