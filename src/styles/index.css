@@ -2437,3 +2437,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .group-report-preview{padding:10px;border:1px solid var(--border);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .group-editor select{width:100%;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text-strong);font:inherit}
+
+.group-alert-toast{position:fixed;z-index:145;bottom:calc(82px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;width:min(calc(100% - 24px),440px);padding:12px;border:1px solid var(--border);border-radius:15px;background:var(--panel);color:var(--text-strong);box-shadow:0 8px 30px #0007}
+.group-alert-toast>svg{flex:none;color:var(--accent)}.group-alert-toast>div{flex:1;min-width:0;display:grid;gap:3px}.group-alert-toast small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}.group-alert-toast .secondary-button{white-space:nowrap;padding:8px}.group-alert-toast .icon-button{width:30px;flex:none}
+.group-mute-setting{margin-bottom:12px}.conversation-list-copy strong>svg{margin-left:6px;vertical-align:middle;color:var(--text-muted)}

@@ -509,6 +509,24 @@ describe('Chater direct-message rules', () => {
 })
 
 describe('Chater Groups', () => {
+  it('opens an alerted group and offers private mute settings without changing membership',async()=>{
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}]})
+      return vi.fn()
+    }) as never)
+    const changeMute=vi.fn(async()=>{}),consume=vi.fn(),active=vi.fn()
+    const {rerender}=render(<GroupsScreen uid="peer" groupMutes={{mutedIds:[],ready:true,pendingId:'',changeMute}} requestedGroup="grp" onRequestConsumed={consume} onActiveGroup={active}/>)
+    await screen.findByRole('dialog',{name:'Group Study'})
+    expect(consume).toHaveBeenCalled()
+    expect(active).toHaveBeenCalledWith('grp')
+    fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+    fireEvent.click(screen.getByRole('button',{name:'Mute group alerts'}))
+    await waitFor(()=>expect(changeMute).toHaveBeenCalledWith('grp',true))
+    rerender(<GroupsScreen uid="peer" groupMutes={{mutedIds:['grp'],ready:true,pendingId:'',changeMute}} onRequestConsumed={consume} onActiveGroup={active}/>)
+    fireEvent.click(screen.getByRole('button',{name:'Unmute group alerts'}))
+    await waitFor(()=>expect(changeMute).toHaveBeenCalledWith('grp',false))
+  })
   it('opens the announcement board from a group thread and closes it with Android back',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!

@@ -126,7 +126,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 114 | Implement group events. | Verified increment | R33 future group events with local time, place, description, member RSVP, attendee lists, creator/admin cancellation, latest 20 events. |
 | 115 | Implement group shared media and documents. | Verified increment | R14 private group files; R26 searchable categorized media/docs/audio browser and original message jump; physical device QA pending |
 | 116 | Implement group links and document sharing. | Verified increment | R14 private document sharing; R26 safe explicit shared link browser |
-| 117 | Add group notifications and mute controls. | Open | Not yet verified as implemented. |
+| 117 | Add group notifications and mute controls. | Partial | R46 verified foreground group alerts, private cross-device mute and account cleanup; background push pending. |
 | 118 | Add group storage and media management. | Partial | R26 searchable media plus visible attachment counts and combined sizes; quota and retention management pending |
 | | **PHASE 7 — MOMENTS** | | |
 | 119 | Implement text Moments. | Partial | Text Moment composer present; secure media and full testing pending |
@@ -185,10 +185,10 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 11 — NOTIFICATIONS AND BACKUPS** | | |
 | 169 | Implement push notifications. | Partial | R23 authenticated encrypted Web Push worker and service worker for calls; real-device verification and other types pending. |
 | 170 | Add message notifications. | Open | Not yet verified as implemented. |
-| 171 | Add group notifications. | Open | Not yet verified as implemented. |
+| 171 | Add group notifications. | Partial | R46 verified incoming group foreground notices with mute; closed-app push pending. |
 | 172 | Add call notifications. | Partial | R23 opt-in real incoming Web Push, expiry and tap-to-open; Android and Home Screen iOS handset acceptance pending. |
 | 173 | Add Moment notifications. | Open | Not yet verified as implemented. |
-| 174 | Add notification preferences. | Partial | R23 per-device active-account call notification enable/disable; other notification preferences pending. |
+| 174 | Add notification preferences. | Partial | R23 per-device active-account call notification enable/disable; R46 private account group mute; other notification preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
 | 177 | Add chat export. | Partial | Per-chat plain-text export; broader backup/export pending |

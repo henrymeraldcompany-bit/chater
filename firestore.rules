@@ -185,6 +185,17 @@ service cloud.firestore {
         allow update: if false;
       }
 
+      // A personal group-alert preference is never visible to group admins.
+      match /groupMutes/{groupId} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && groupId.size() <= 128
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && request.resource.data.keys().hasOnly(['groupId','updatedAt'])
+          && request.resource.data.groupId == groupId
+          && request.resource.data.updatedAt == request.time;
+      }
+
       match /mutedMoments/{ownerUid} {
         allow read, delete: if verified() && request.auth.uid == userId;
         allow create, update: if verified() && request.auth.uid == userId && ownerUid != userId

@@ -530,3 +530,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Also corrected the existing event history UI: switching to Past or
   Cancelled immediately disables RSVP and cancellation controls, even
   before the next periodic time update; server restrictions are unchanged.
+
+### R46 — group foreground alerts and private mute choices
+- A signed-in verified account listens to its own current group summaries.
+  Initial history, cached/pending snapshots, same-message edits, old
+  messages, self-sends and active-group messages do not raise an alert.
+  A fresh changed summary is checked against the actual server message and
+  its sender, timestamp and membership before a lightweight in-app notice.
+  The notice shows only the group name, coalesces latest changes, expires
+  after ten seconds and can open the group from the main screen without
+  replacing an open conversation or unsent draft. These are foreground
+  alerts, not background push or guaranteed delivery for every message.
+- Group settings now offers Mute/Unmute group alerts, persisted in private
+  owner-only users/{uid}/groupMutes/{groupId} records and reflected in the
+  group list. Writes require current membership; group admins cannot see
+  other members' choices. The account can delete its preference after
+  leaving a group, and account deletion removes these records.
+- Unconfirmed preferences and pending changes suppress alerts rather than
+  displaying misleading notifications; no audio or message-body data is
+  exposed in the notice. Switching accounts cancels old pending checks
+  and clears visible alerts. The current group alert board and private
+  preferences are independently tested; background group push and
+  notification retention remain outstanding.
