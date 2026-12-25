@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, CheckCheck, Clock, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Trash2, Copy, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Trash2, Copy, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import PrivateAttachment from './PrivateAttachment'
+import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
 import { ATTACHMENT_EXTENSIONS, ATTACHMENT_LIMIT, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import { voiceName } from '../lib/mediaPresentation'
@@ -130,6 +131,7 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
  },[db,group.id])
  const [members,setMembers]=useState<Member[]>([])
  const [settings,setSettings]=useState(false)
+ const [mediaOpen,setMediaOpen]=useState(false)
  const [draft,setDraft]=useState('')
  const [file,setFile]=useState<File|null>(null)
  const [readyAttachment,setReadyAttachment]=useState<ChatAttachment|null>(null)
@@ -169,7 +171,7 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
   setAction(null);setReactionDetails(null)
  }
  const jump=(id:string)=>{
-  setSearch('')
+  latestRef.current=false;setAtLatest(false);setSearch('')
   window.setTimeout(()=>Array.from(threadRef.current?.querySelectorAll<HTMLElement>('[data-message-id]')||[]).find(el=>el.dataset.messageId===id)?.scrollIntoView?.({behavior:'smooth',block:'center'}),0)
  }
  const [name,setName]=useState(group.name)
@@ -182,10 +184,10 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
  const [busy,setBusy]=useState(false)
  const [confirm,setConfirm]=useState<{kind:'remove'|'leave'|'transfer'|'close';member:string}|null>(null)
  useEffect(()=>{
-   const back=(event:Event)=>{if(event.defaultPrevented)return;if(voiceOpen){setVoiceOpen(false)}else if(messageInfo){setMessageInfo(null)}else if(action){setAction(null)}else if(reactionDetails){setReactionDetails(null)}else if(editTarget){if(!busy)setEditTarget(null)}else if(retractTarget){if(!busy)setRetractTarget(null)}else if(confirm){setConfirm(null)}else if(settings){setSettings(false)}else return;event.preventDefault()}
+   const back=(event:Event)=>{if(event.defaultPrevented)return;if(voiceOpen){setVoiceOpen(false)}else if(messageInfo){setMessageInfo(null)}else if(mediaOpen){setMediaOpen(false)}else if(action){setAction(null)}else if(reactionDetails){setReactionDetails(null)}else if(editTarget){if(!busy)setEditTarget(null)}else if(retractTarget){if(!busy)setRetractTarget(null)}else if(confirm){setConfirm(null)}else if(settings){setSettings(false)}else return;event.preventDefault()}
    window.addEventListener('chater:android-back',back)
    return()=>window.removeEventListener('chater:android-back',back)
- },[voiceOpen,messageInfo,action,reactionDetails,editTarget,retractTarget,busy,confirm,settings])
+ },[voiceOpen,messageInfo,mediaOpen,action,reactionDetails,editTarget,retractTarget,busy,confirm,settings])
  const matchingMembers=members.filter(member=>(member.name+' @'+member.username).toLowerCase().includes(memberSearch.trim().toLowerCase()))
  const isAdmin=group.adminIds.includes(uid)
  const isOwner=group.ownerId===uid
@@ -194,7 +196,7 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
   return onSnapshot(query(collection(db,'groups',group.id,'messages'),orderBy('createdAt','asc')),{includeMetadataChanges:true},snapshot=>{
    setReceiptReady(!snapshot.metadata.fromCache&&!snapshot.metadata.hasPendingWrites)
    setMessages(snapshot.docs.map(item=>({id:item.id,...item.data(),pending:item.metadata?.hasPendingWrites===true} as Message)))
-  },()=>{setReceiptReady(false);setNotice('Could not load messages. You may no longer be in this group.')})
+  },()=>{setReceiptReady(false);setMessages([]);setNotice('Could not load messages. You may no longer be in this group.')})
  },[group.id,db])
  useEffect(()=>{
   const last=messages.at(-1)
@@ -214,11 +216,11 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
    ack.current.delivered=stamp
    void setDoc(ref,{deliveredAt:latest.createdAt,deliveredMessageId:latest.id},{merge:true}).catch(()=>{if(ack.current.delivered===stamp)ack.current.delivered=0})
   }
-  if(readReceiptsEnabled&&visible&&atLatest&&!settings&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!hidden.includes(latest.id)&&stamp>Math.max(ack.current.read,timestampToMillis(mine?.readAt))){
+  if(readReceiptsEnabled&&visible&&atLatest&&!settings&&!mediaOpen&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!hidden.includes(latest.id)&&stamp>Math.max(ack.current.read,timestampToMillis(mine?.readAt))){
    ack.current.read=stamp
    void setDoc(ref,{readAt:latest.createdAt,readMessageId:latest.id},{merge:true}).catch(()=>{if(ack.current.read===stamp)ack.current.read=0})
   }
- },[db,group.id,messages,receiptReady,uid,presence,readReceiptsEnabled,visible,atLatest,settings,search,messageInfo,action,editTarget,retractTarget,forwardMessage,reactionDetails,hidden])
+ },[db,group.id,messages,receiptReady,uid,presence,readReceiptsEnabled,visible,atLatest,settings,mediaOpen,search,messageInfo,action,editTarget,retractTarget,forwardMessage,reactionDetails,hidden])
  const typers=activeGroupTypers(presence,group.memberIds,uid,now)
  const memberIdsKey=group.memberIds.join('|')
  useEffect(()=>{
@@ -315,6 +317,7 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
   {settings?<div className="group-settings">
    {isAdmin?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label><label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500}/></label><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)}/>Only admins can send messages</label><button type="submit" className="primary-button" disabled={busy||!name.trim()}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
    {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
+   <button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>Media, links, and docs</button>
    <h3>Members</h3><label className="search-box group-search"><input aria-label="Search group members" placeholder="Search members" value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{memberSearch.trim()&&!matchingMembers.length&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
    {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>Leave group</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>Disband group</button>}
    {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>Confirm</button></div></div>}
@@ -329,6 +332,7 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled}:{uid:string;group:G
       {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="group" id={group.id} message={message.id} sent={sender} senderPhoto={members.find(m=>m.id===message.senderId)?.photo}/>}<div className="chat-bubble-body">{(message.text||!!message.deletedAt)&&<p>{message.deletedAt?<em>{message.deletedBy&&message.deletedBy!==message.senderId?'Message deleted by admin '+memberName(message.deletedBy):'This message was deleted'}</em>:message.text}</p>}<div className="chat-message-meta"><time>{message.editedAt&&!message.deletedAt?'Edited · ':''}{timeLabel(message.createdAt)}</time>{sender&&<span className="chat-receipt" data-receipt={receipt} aria-label={receipt==='pending'?'Sending':receipt==='read'?'Read by all':receipt==='delivered'?'Delivered to all':'Sent'}>{receipt==='pending'?<Clock size={14}/>:receipt==='sent'?<Check size={16}/>:<CheckCheck size={17}/>}</span>}<button type="button" aria-label="Group message actions" onClick={e=>openActions(message,e.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
       {hasReactions&&<button type="button" className="chat-reactions" aria-label="Group message reactions" onClick={()=>setReactionDetails(message.id)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}</article></Fragment>
     })}<div ref={endRef}/></div>
+    {mediaOpen&&<ChatMediaBrowser messages={messages.filter(m=>!hidden.includes(m.id))} scope="group" id={group.id} memberName={memberName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jump(id)}}/>}
     {newMessages&&<button className="chat-jump-latest" type="button" onClick={goToEnd}>New messages ↓</button>}
     {replyTo&&<div className="chat-composer-context"><span>Replying to {memberName(replyTo.senderId)}<small>{replyTo.text||replyTo.attachment?.name}</small></span><button type="button" aria-label="Cancel group reply" onClick={()=>setReplyTo(null)}><X size={18}/></button></div>}
     {messageInfo&&(()=>{const msg=messages.find(m=>m.id===messageInfo);return msg?<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet media-browser" role="dialog" aria-label="Group message info"><div className="groups-heading"><h3>Message info</h3><button type="button" className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>Sent: {timeLabel(msg.createdAt)||'Pending'}</p>{msg.recipientIds?.length?msg.recipientIds.map(id=>{const status=groupRecipientStatus(msg,id,presence,readReceiptsEnabled);return <div className="chat-reaction-detail" key={id}><span>{memberName(id)}{!group.memberIds.includes(id)?' (former member)':''}</span><small>{status==='read'?'Read':status==='delivered'?'Delivered':'Not confirmed'}</small></div>}):<p>No recipient confirmations available for this message.</p>}</section></div>:null})()}

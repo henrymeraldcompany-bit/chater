@@ -17,6 +17,16 @@ vi.mock('firebase/firestore',()=>({
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();vi.clearAllMocks()})
+ it('opens the group shared media browser from group settings',async()=>{
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  fireEvent.click(screen.getByRole('button',{name:'Media, links, and docs'}))
+  expect(screen.getByRole('dialog',{name:'Media, links, and docs'})).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Close media browser'}))
+  expect(screen.queryByRole('dialog',{name:'Media, links, and docs'})).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox',{name:'Group message'})).toBeInTheDocument()
+ })
  it('offers a voice recorder and binds a selected file to the group before sending',async()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))

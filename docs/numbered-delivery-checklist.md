@@ -124,10 +124,10 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
 | 113 | Implement group polls. | Open | Not yet verified as implemented. |
 | 114 | Implement group events. | Open | Not yet verified as implemented. |
-| 115 | Implement group shared media and documents. | Partial | R14 actual private group files, inline previews and voice notes; group media browser/physical device QA pending |
-| 116 | Implement group links and document sharing. | Open | Not yet verified as implemented. |
+| 115 | Implement group shared media and documents. | Verified increment | R14 private group files; R26 searchable categorized media/docs/audio browser and original message jump; physical device QA pending |
+| 116 | Implement group links and document sharing. | Verified increment | R14 private document sharing; R26 safe explicit shared link browser |
 | 117 | Add group notifications and mute controls. | Open | Not yet verified as implemented. |
-| 118 | Add group storage and media management. | Open | Not yet verified as implemented. |
+| 118 | Add group storage and media management. | Partial | R26 searchable media plus visible attachment counts and combined sizes; quota and retention management pending |
 | | **PHASE 7 — MOMENTS** | | |
 | 119 | Implement text Moments. | Partial | Text Moment composer present; secure media and full testing pending |
 | 120 | Implement photo Moments. | Partial | Photo Moment composer present; secure media migration pending |

@@ -14,6 +14,7 @@ import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
 import { ATTACHMENT_LIMIT, ATTACHMENT_EXTENSIONS, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
+import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime, voiceName } from '../lib/mediaPresentation'
@@ -181,7 +182,7 @@ export default function ConversationScreen({
     if(hiddenIds.includes(id)||!messages.some(m=>m.id===id&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore))){
       setMessageNotice('That message is no longer visible in your chat.');return
     }
-    setSearchOpen(false);setMessageSearch('');setStarredOnly(false);setHighlighted(id)
+    nearEnd.current=false;setAtLatest(false);setSearchOpen(false);setMessageSearch('');setStarredOnly(false);setHighlighted(id)
     if(jumpTimer.current!==null)clearTimeout(jumpTimer.current)
     jumpTimer.current=window.setTimeout(()=>setHighlighted(''),1800)
   }
@@ -376,7 +377,7 @@ export default function ConversationScreen({
   },[conversationId,target.uid,isBlocked,hasThread])
 
   useEffect(()=>{
-    if(!firestoreDb||isBlocked||!readReceiptsEnabled||!atLatest||searchOpen||starredOnly)return
+    if(!firestoreDb||isBlocked||!readReceiptsEnabled||!atLatest||searchOpen||starredOnly||mediaOpen)return
     const db=firestoreDb
     const inbound=messages.filter(message=>message.recipientId===currentUserId&&!message.pending&&!hiddenIds.includes(message.id)&&timestampToMillis(message.createdAt)>Math.max(0,clearBefore)).at(-1)
     const latest=timestampToMillis(inbound?.createdAt)
@@ -388,7 +389,7 @@ export default function ConversationScreen({
     }
     mark();document.addEventListener('visibilitychange',mark)
     return()=>document.removeEventListener('visibilitychange',mark)
-  },[messages,conversationId,currentUserId,isBlocked,readReceiptsEnabled,atLatest,searchOpen,starredOnly,hiddenIds,clearBefore])
+  },[messages,conversationId,currentUserId,isBlocked,readReceiptsEnabled,atLatest,searchOpen,starredOnly,mediaOpen,hiddenIds,clearBefore])
 
   const signalTyping=(value:string)=>{
     if(!firestoreDb||isBlocked||messages.length===0)return
@@ -819,11 +820,7 @@ export default function ConversationScreen({
     {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.deletedAt?'Message deleted':msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
 
 
-    {mediaOpen&&<div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setMediaOpen(false)}}><section className="chat-action-sheet media-browser" role="dialog" aria-label="Media, links, and docs"><div className="groups-heading"><h3>Media, links, and docs</h3><button type="button" className="icon-button" aria-label="Close media browser" onClick={()=>setMediaOpen(false)}><X size={18}/></button></div>
-      {visibleMessages.filter(message=>message.attachment&&!message.deletedAt).map(message=><PrivateAttachment key={message.id} attachment={message.attachment!} scope="direct" id={conversationId} message={message.id}/>)}
-      {visibleMessages.flatMap(message=>(message.deletedAt?[]:message.text.match(/https?:\/\/[^\s<>"']+/g)||[])).map((link,index)=><a key={index+':'+link} href={link} target="_blank" rel="noopener noreferrer">{link}</a>)}
-      {!visibleMessages.some(message=>message.attachment||/https?:\/\//.test(message.text))&&<p>No media, links or documents in this chat.</p>}
-    </section></div>}
+    {mediaOpen&&<ChatMediaBrowser messages={messages.filter(m=>!hiddenIds.includes(m.id)&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore))} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
     {forwardMessage&&<ForwardMessageDialog uid={currentUserId} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
