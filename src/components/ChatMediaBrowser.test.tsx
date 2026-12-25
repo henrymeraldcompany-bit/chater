@@ -3,7 +3,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import {collectSharedItems} from '../lib/sharedMedia'
 vi.mock('./PrivateAttachment',()=>({default:({scope,id,message}:{scope:string;id:string;message:string})=><p>Private preview: {scope}/{id}/{message}</p>}))
-const message=(id:string,text='',name='',mime='',extra:Record<string,unknown>={})=>({id,senderId:'alice',text,createdAt:Date.now(),...(name?{attachment:{name,mime,size:1024,ticketId:id}}:{}),...extra})
+const message=(id:string,text='',name='',mime='',extra:Record<string,unknown>={})=>({id,senderId:'alice',text,createdAt:1700000000000,...(name?{attachment:{name,mime,size:1024,ticketId:id}}:{}),...extra})
 const msgs=[
  message('pic','','campus.jpg','image/jpeg'),
  message('video','','walk.mp4','video/mp4'),
