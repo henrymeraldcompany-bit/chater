@@ -321,6 +321,14 @@ service cloud.firestore {
           && !exists(p) && getAfter(p).data.senderId == request.auth.uid
           && getAfter(p).data.createdAt == request.time;
       }
+      function reviseGroupPreview() {
+        let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(resource.data.lastMessageId);
+        let revised = getAfter(p).data;
+        return member()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText','updatedAt'])
+          && (revised.get('deletedAt', null) == request.time && revised.deletedBy == request.auth.uid && request.resource.data.lastMessageText == 'Message deleted'
+            || revised.get('editedAt', null) == request.time && revised.senderId == request.auth.uid && request.resource.data.lastMessageText == 'Message edited');
+      }
       allow get, list: if verified() && request.auth.uid in resource.data.memberIds;
       allow create: if verified() && validShape(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid
@@ -331,7 +339,7 @@ service cloud.firestore {
         && request.resource.data.lastMessageId == ''
         && request.resource.data.lastMessageAt == request.time;
       allow update: if verified() && validShape(request.resource.data)
-        && (editInfo() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage());
+        && (editInfo() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview());
       // A sole owner may close a group; if no messages were ever written the
       // empty document can be removed outright. Otherwise keep history sealed
       // until trusted background retention cleanup is implemented.
@@ -354,18 +362,42 @@ service cloud.firestore {
           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
           && (!('replyToId' in request.resource.data) ||
             (request.resource.data.replyToId is string &&
-             exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.replyToId))))
+             exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.replyToId)) &&
+             !('deletedAt' in get(/databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.replyToId)).data)))
           && request.resource.data.createdAt == request.time
           && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageId == messageId
           && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageAt == request.time;
         function groupReaction() {
           let before = resource.data.get('reactions', {});
           let after = request.resource.data.get('reactions', {});
-          return member() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          return member() && !('deletedAt' in resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
             && after is map && after.diff(before).affectedKeys().hasOnly([request.auth.uid])
             && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍','❤️','😂','😮','😢','🙏','🔥','😍','🥰','😊','🤣','😁','👏','🙌','💯','🎉','💙','💚','💜','💔','😅','🤔','😎','😴','😡','😭','😬','🤯','😱','🤗','😇','🤩','🤝','👀','✅','❌','⭐','✨','💪','👎','🫶','🥳','😋','🤭','🫡','💀','🙈','😤']);
         }
-        allow update: if groupReaction();
+        function currentGroupPreviewMatches(label) {
+          return groupData().lastMessageId != messageId ||
+            (getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageText == label
+             && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.updatedAt == request.time);
+        }
+        function groupEdit() {
+          return member() && request.auth.uid == resource.data.senderId
+            && !('deletedAt' in resource.data)
+            && request.time <= resource.data.createdAt + duration.value(15, 'm')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','editedAt'])
+            && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+            && request.resource.data.editedAt == request.time && currentGroupPreviewMatches('Message edited');
+        }
+        function groupRetract() {
+          return member() && (request.auth.uid == resource.data.senderId || request.auth.uid in groupData().adminIds)
+            && !('deletedAt' in resource.data)
+            && request.time <= resource.data.createdAt + duration.value(2, 'd')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','deletedAt','deletedBy','reactions'])
+            && request.resource.data.text == '' && request.resource.data.deletedAt == request.time
+            && request.resource.data.deletedBy == request.auth.uid
+            && request.resource.data.get('reactions', {}) == {}
+            && currentGroupPreviewMatches('Message deleted');
+        }
+        allow update: if groupReaction() || groupEdit() || groupRetract();
         allow delete: if false;
       }
     }

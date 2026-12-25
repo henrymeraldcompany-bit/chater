@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, Clock, Forward, MoreVertical, Reply, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, Clock, Forward, MoreVertical, Reply, Pencil, Trash2, Copy, Plus, Settings, Users, UserPlus, X } from 'lucide-react'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
+import { availableGroupActions, reviseGroupMessage } from '../lib/groupMessageActions'
 import { firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
 type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
-type Message = {id:string; senderId:string; text:string; createdAt:unknown; pending?:boolean; forwarded?:boolean; replyToId?:string; reactions?:Record<string,string>}
+type Message = {id:string; senderId:string; text:string; createdAt:unknown; pending?:boolean; editedAt?:unknown; deletedAt?:unknown; deletedBy?:string; forwarded?:boolean; replyToId?:string; reactions?:Record<string,string>}
 type Member = {id:string; name:string; username:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
@@ -91,6 +92,14 @@ function GroupThread({uid,group,onClose}:{uid:string;group:Group;onClose:()=>voi
  const [members,setMembers]=useState<Member[]>([])
  const [settings,setSettings]=useState(false)
  const [draft,setDraft]=useState('')
+ const [memberSearch,setMemberSearch]=useState('')
+ const [editTarget,setEditTarget]=useState<Message|null>(null)
+ const [editText,setEditText]=useState('')
+ const [retractTarget,setRetractTarget]=useState<Message|null>(null)
+ const hiddenKey='chater:group-hidden:'+uid+':'+group.id
+ const [hidden,setHidden]=useState<string[]>(()=>{try{const ids=JSON.parse(localStorage.getItem(hiddenKey)||'[]');return Array.isArray(ids)?ids.filter(id=>typeof id==='string'):[]}catch{return []}})
+ useEffect(()=>{try{localStorage.setItem(hiddenKey,JSON.stringify(hidden))}catch{/* Device preference only. */}},[hidden,hiddenKey])
+ const hideMessage=(id:string)=>{setHidden(previous=>[...new Set([...previous,id])]);setAction(null);setReplyTo(previous=>previous?.id===id?null:previous);setNotice('Message hidden on this device.')}
  const [replyTo,setReplyTo]=useState<Message|null>(null)
  const [forwardMessage,setForwardMessage]=useState<Message|null>(null)
  const [action,setAction]=useState<Message|null>(null)
@@ -108,7 +117,7 @@ function GroupThread({uid,group,onClose}:{uid:string;group:Group;onClose:()=>voi
  useEffect(()=>()=>{if(pressRef.current)clearTimeout(pressRef.current.timer)},[])
  const memberName=(id:string)=>id===uid?'You':members.find(m=>m.id===id)?.name||'Chater member'
  const react=async(message:Message,emoji:string)=>{
-  if(!db)return
+  if(!db||message.deletedAt)return
   try{await updateDoc(doc(db,'groups',group.id,'messages',message.id),{['reactions.'+uid]:message.reactions?.[uid]===emoji?deleteField():emoji})}
   catch{setNotice('Could not update your reaction.')}
   setAction(null);setReactionDetails(null)
@@ -127,10 +136,11 @@ function GroupThread({uid,group,onClose}:{uid:string;group:Group;onClose:()=>voi
  const [busy,setBusy]=useState(false)
  const [confirm,setConfirm]=useState<{kind:'remove'|'leave'|'transfer'|'close';member:string}|null>(null)
  useEffect(()=>{
-   const back=(event:Event)=>{if(event.defaultPrevented)return;if(action){setAction(null)}else if(reactionDetails){setReactionDetails(null)}else if(confirm){setConfirm(null)}else if(settings){setSettings(false)}else return;event.preventDefault()}
+   const back=(event:Event)=>{if(event.defaultPrevented)return;if(action){setAction(null)}else if(reactionDetails){setReactionDetails(null)}else if(editTarget){if(!busy)setEditTarget(null)}else if(retractTarget){if(!busy)setRetractTarget(null)}else if(confirm){setConfirm(null)}else if(settings){setSettings(false)}else return;event.preventDefault()}
    window.addEventListener('chater:android-back',back)
    return()=>window.removeEventListener('chater:android-back',back)
- },[action,reactionDetails,confirm,settings])
+ },[action,reactionDetails,editTarget,retractTarget,busy,confirm,settings])
+ const matchingMembers=members.filter(member=>(member.name+' @'+member.username).toLowerCase().includes(memberSearch.trim().toLowerCase()))
  const isAdmin=group.adminIds.includes(uid)
  const isOwner=group.ownerId===uid
  useEffect(()=>{
@@ -158,10 +168,22 @@ function GroupThread({uid,group,onClose}:{uid:string;group:Group;onClose:()=>voi
   catch{setNotice('Could not save that change. Check your connection and permissions.')}
   finally{setBusy(false)}
  }
+ const revise=async(event:FormEvent)=>{
+  event.preventDefault()
+  if(!db||busy||(!editTarget&&!retractTarget))return
+  const target=editTarget||retractTarget!
+  setBusy(true);setNotice('')
+  try{
+   await reviseGroupMessage(db,group.id,uid,target.id,editTarget?editText:undefined)
+   setEditTarget(null);setRetractTarget(null);setReplyTo(previous=>previous?.id===target.id?null:previous)
+  }catch(error){setNotice(error instanceof Error?error.message:'Could not change this message. Check your connection.')}
+  finally{setBusy(false)}
+ }
  const send=async(event:FormEvent)=>{
   event.preventDefault()
   if(!db||busy||!isValidChatMessage(draft))return
   const text=normalizeChatMessage(draft)
+  if(replyTo&&messages.some(m=>m.id===replyTo.id&&m.deletedAt)){setReplyTo(null);setNotice('Original message was deleted. Send without a reply.');return}
   await execute(async()=>{
    const ref=doc(collection(db,'groups',group.id,'messages'))
    const batch=writeBatch(db)
@@ -209,23 +231,24 @@ function GroupThread({uid,group,onClose}:{uid:string;group:Group;onClose:()=>voi
   {settings?<div className="group-settings">
    {isAdmin?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label><label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500}/></label><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)}/>Only admins can send messages</label><button type="submit" className="primary-button" disabled={busy||!name.trim()}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
    {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
-   <h3>Members</h3>{members.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
+   <h3>Members</h3><label className="search-box group-search"><input aria-label="Search group members" placeholder="Search members" value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{memberSearch.trim()&&!matchingMembers.length&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
    {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>Leave group</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>Disband group</button>}
    {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>Confirm</button></div></div>}
   </div>:<>
     <label className="search-box group-search"><input aria-label="Search group messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search messages"/></label>
-    <div ref={threadRef} className="conversation-thread" role="log" aria-label="Group messages">{messages.length===0&&<div className="conversation-start-note"><strong>No messages yet</strong><p>Start the group conversation.</p></div>}{messages.filter(message=>message.text.toLowerCase().includes(search.toLowerCase())).map((message,index,visible)=>{
-      const sender=message.senderId===uid,day=chatDayLabel(message.createdAt),source=messages.find(m=>m.id===message.replyToId)
+    <div ref={threadRef} className="conversation-thread" role="log" aria-label="Group messages">{messages.every(message=>hidden.includes(message.id))&&<div className="conversation-start-note"><strong>No messages yet</strong><p>Start the group conversation.</p></div>}{messages.filter(message=>!hidden.includes(message.id)&&(!search.trim()||(!message.deletedAt&&message.text.toLowerCase().includes(search.toLowerCase())))).map((message,index,visible)=>{
+      const sender=message.senderId===uid,day=chatDayLabel(message.createdAt),source=messages.find(m=>m.id===message.replyToId&&!m.deletedAt&&!hidden.includes(m.id))
       const counts=Object.values(message.reactions||{}).filter(emoji=>REACTION_EMOJIS.includes(emoji)).reduce<Record<string,number>>((acc,emoji)=>{acc[emoji]=(acc[emoji]||0)+1;return acc},{})
       const hasReactions=Object.keys(counts).length>0
       return <Fragment key={message.id}>{day&&(index===0||chatDayLabel(visible[index-1].createdAt)!==day)&&<span className="chat-date-divider">{day}</span>}<article data-message-id={message.id} className={'chat-message direct-chat-bubble '+(sender?'chat-message-sent':'chat-message-received')+(hasReactions?' has-reactions':'')} onContextMenu={e=>{e.preventDefault();openActions(message,e.currentTarget)}} onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest('button'))return;const el=e.currentTarget;stopPress();pressRef.current={x:e.clientX,y:e.clientY,timer:window.setTimeout(()=>openActions(message,el),450)}}} onPointerMove={e=>{const press=pressRef.current;if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10)stopPress()}} onPointerUp={stopPress} onPointerCancel={stopPress} onPointerLeave={stopPress}>
-      <small className="group-message-author">{memberName(message.senderId)}</small>{message.forwarded===true&&<small className="chat-forward-label"><Forward size={13}/>Forwarded</small>}{message.replyToId&&<button className="chat-reply-quote chat-quote-jump" type="button" disabled={!source} onClick={()=>jump(message.replyToId!)}><strong>{source?memberName(source.senderId):'Original message unavailable'}</strong>{source&&<span>{source.text}</span>}</button>}
-      <div className="chat-bubble-body"><p>{message.text}</p><div className="chat-message-meta"><time>{timeLabel(message.createdAt)}</time>{sender&&<span className="chat-receipt" data-receipt={message.pending?'pending':'sent'} aria-label={message.pending?'Sending':'Sent'}>{message.pending?<Clock size={14}/>:<Check size={16}/>}</span>}<button type="button" aria-label="Group message actions" onClick={e=>openActions(message,e.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
+      <small className="group-message-author">{memberName(message.senderId)}</small>{message.forwarded===true&&!message.deletedAt&&<small className="chat-forward-label"><Forward size={13}/>Forwarded</small>}{message.replyToId&&!message.deletedAt&&<button className="chat-reply-quote chat-quote-jump" type="button" disabled={!source} onClick={()=>jump(message.replyToId!)}><strong>{source?memberName(source.senderId):'Original message unavailable'}</strong>{source&&<span>{source.text}</span>}</button>}
+      <div className="chat-bubble-body"><p>{message.deletedAt?<em>{message.deletedBy&&message.deletedBy!==message.senderId?'Message deleted by admin '+memberName(message.deletedBy):'This message was deleted'}</em>:message.text}</p><div className="chat-message-meta"><time>{message.editedAt&&!message.deletedAt?'Edited · ':''}{timeLabel(message.createdAt)}</time>{sender&&<span className="chat-receipt" data-receipt={message.pending?'pending':'sent'} aria-label={message.pending?'Sending':'Sent'}>{message.pending?<Clock size={14}/>:<Check size={16}/>}</span>}<button type="button" aria-label="Group message actions" onClick={e=>openActions(message,e.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
       {hasReactions&&<button type="button" className="chat-reactions" aria-label="Group message reactions" onClick={()=>setReactionDetails(message.id)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}</article></Fragment>
     })}</div>
     {replyTo&&<div className="chat-composer-context"><span>Replying to {memberName(replyTo.senderId)}<small>{replyTo.text}</small></span><button type="button" aria-label="Cancel group reply" onClick={()=>setReplyTo(null)}><X size={18}/></button></div>}
     {forwardMessage&&<ForwardMessageDialog uid={uid} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setNotice('Forwarded to '+name+'.')}}/>}
-    {action&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setAction(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message actions"><div className={'chat-reaction-picker floating-reactions'+(expanded?' expanded':'')} style={anchor}>{(expanded?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" key={emoji} aria-label={'React '+emoji} aria-pressed={action.reactions?.[uid]===emoji} onClick={()=>void react(action,emoji)}>{emoji}</button>)}<button type="button" aria-label={expanded?'Fewer reactions':'More reactions'} onClick={()=>setExpanded(v=>!v)}>{expanded?<X size={19}/>:<Plus size={19}/>}</button></div>{(!group.adminOnly||isAdmin)&&<button type="button" onClick={()=>{setReplyTo(action);setAction(null)}}><Reply size={18}/>Reply</button>}{!action.pending&&isValidChatMessage(action.text)&&<button type="button" onClick={()=>{setForwardMessage(action);setAction(null)}}><Forward size={18}/>Forward</button>}<button type="button" onClick={()=>setAction(null)}><X size={18}/>Cancel</button></section></div>}
+    {(editTarget||retractTarget)&&<div className="chat-action-overlay"><section className="chat-action-sheet" role="dialog" aria-modal="true" aria-label={editTarget?'Edit group message':'Delete group message'}><form className="group-editor" onSubmit={revise}><h3>{editTarget?'Edit message':'Delete for everyone?'}</h3>{editTarget?<textarea aria-label="Edit message text" maxLength={4000} rows={3} value={editText} onChange={e=>setEditText(e.target.value)}/>:<p>{retractTarget?.senderId===uid?'This removes your message from the group for everyone.':'As an admin, you will remove this message for every member. Your name will be shown.'}</p>}{notice&&<p role="alert">{notice}</p>}<div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>{setEditTarget(null);setRetractTarget(null)}}>Cancel</button><button type="submit" className="primary-button" disabled={busy||!!editTarget&&!isValidChatMessage(editText)}>{busy?'Saving…':editTarget?'Save edit':'Delete for everyone'}</button></div></form></section></div>}
+    {action&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setAction(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message actions">{!action.deletedAt&&<div className={'chat-reaction-picker floating-reactions'+(expanded?' expanded':'')} style={anchor}>{(expanded?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" key={emoji} aria-label={'React '+emoji} aria-pressed={action.reactions?.[uid]===emoji} onClick={()=>void react(action,emoji)}>{emoji}</button>)}<button type="button" aria-label={expanded?'Fewer reactions':'More reactions'} onClick={()=>setExpanded(v=>!v)}>{expanded?<X size={19}/>:<Plus size={19}/>}</button></div>}{!action.deletedAt&&(!group.adminOnly||isAdmin)&&<button type="button" onClick={()=>{setReplyTo(action);setAction(null)}}><Reply size={18}/>Reply</button>}{!action.deletedAt&&!action.pending&&isValidChatMessage(action.text)&&<button type="button" onClick={()=>{setForwardMessage(action);setAction(null)}}><Forward size={18}/>Forward</button>}{!action.deletedAt&&<button type="button" onClick={()=>{void navigator.clipboard?.writeText(action.text).then(()=>setNotice('Message copied.')).catch(()=>setNotice('Could not copy message.'));setAction(null)}}><Copy size={18}/>Copy</button>}{availableGroupActions(action,uid,isAdmin).edit&&<button type="button" onClick={()=>{setEditTarget(action);setEditText(action.text);setAction(null);setNotice('')}}><Pencil size={18}/>Edit message</button>}<button type="button" onClick={()=>hideMessage(action.id)}><Trash2 size={18}/>Delete for me</button>{availableGroupActions(action,uid,isAdmin).retract&&<button type="button" onClick={()=>{setRetractTarget(action);setAction(null);setNotice('')}}><Trash2 size={18}/>Delete for everyone</button>}<button type="button" onClick={()=>setAction(null)}><X size={18}/>Cancel</button></section></div>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message reactions"><div className="groups-heading"><h3>Reactions</h3><button type="button" className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(m=>m.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([id,emoji])=><div className="chat-reaction-detail" key={id}><span>{memberName(id)}</span><span>{emoji}</span>{id===uid&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(m=>m.id===reactionDetails);if(msg)void react(msg,emoji)}}>Remove</button>}</div>)}</section></div>}
     {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">Only admins can send messages in this group.</div>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={send}><textarea aria-label="Group message" value={draft} onChange={e=>setDraft(e.target.value)} maxLength={4000} rows={1} placeholder="Write a message…"/><button type="submit" aria-label="Send group message" disabled={busy||!isValidChatMessage(draft)}><ArrowUpRight size={20}/></button></form>}
   </>}

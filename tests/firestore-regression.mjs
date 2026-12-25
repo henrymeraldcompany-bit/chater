@@ -191,6 +191,35 @@ try {
  await assertFails(forwardGroup(bob,'bob','quote-forward',{replyToId:'one'}));
  await assertFails(updateDoc(groupMessage(bob,'group-forward'),{forwarded:false}));
  console.log('Forwarding regression: actual direct/group messages, immutable label, destination permissions and invalid payloads passed.');
+ // Group editing and retraction must be server-authorized and update the latest preview atomically.
+ const editGroup=(db,key,text,latest=false)=>{
+   const b=writeBatch(db).update(groupMessage(db,key),{text,editedAt:serverTimestamp()});
+   if(latest)b.update(group(db),{lastMessageText:'Message edited',updatedAt:serverTimestamp()});return b.commit();
+ };
+ const retractGroup=(db,key,by,latest=false)=>{
+   const b=writeBatch(db).update(groupMessage(db,key),{text:'',deletedAt:serverTimestamp(),deletedBy:by,reactions:{}});
+   if(latest)b.update(group(db),{lastMessageText:'Message deleted',updatedAt:serverTimestamp()});return b.commit();
+ };
+ await assertFails(editGroup(alice,'group-forward','Not my message',true));
+ await assertFails(editGroup(bob,'group-forward','Missing preview'));
+ await assertSucceeds(editGroup(bob,'group-forward','Edited fixture',true));
+ await assertSucceeds(editGroup(alice,'valid-reply','Older edited text'));
+ await assertFails(retractGroup(cathy,'group-forward','cathy',true));
+ await assertFails(retractGroup(bob,'valid-reply','bob'));
+ await assertFails(retractGroup(alice,'group-forward','bob',true));
+ await assertSucceeds(retractGroup(alice,'group-forward','alice',true));
+ const mod=(await getDoc(groupMessage(bob,'group-forward'))).data();
+ if(mod.text!==''||mod.deletedBy!=='alice'||!mod.deletedAt)throw Error('Missing moderation tombstone');
+ await assertFails(editGroup(bob,'group-forward','Resurrect',true));
+ await assertFails(updateDoc(groupMessage(bob,'group-forward'),{'reactions.bob':'👍'}));
+ await assertFails(replyGroup('deleted-target-reply','group-forward'));
+ await assertSucceeds(sendGroup(bob,'bob','own-retract','Fixture'));
+ await assertSucceeds(retractGroup(bob,'own-retract','bob',true));
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(groupMessage(ctx.firestore(),'old-message'),{senderId:'bob',text:'old',createdAt:new Date(Date.now()-49*60*60*1000)}));
+ await assertFails(editGroup(bob,'old-message','too late'));
+ await assertFails(retractGroup(alice,'old-message','alice'));
+ await assertFails(updateDoc(group(alice),{lastMessageText:'Fake preview',updatedAt:serverTimestamp()}));
+ console.log('Group message edit/delete regression: sender, admin, atomic previews, expiry and tombstones passed.');
  await assertFails(updateDoc(group(bob),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{adminOnly:true,updatedAt:serverTimestamp()}));
  await assertFails(sendGroup(bob,'bob','two','Not an admin'));

@@ -90,7 +90,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 78 | Add invitation link revocation. | Open | Not yet verified as implemented. |
 | 79 | Add invitation approval controls. | Partial | Direct invitation acceptance; share link approval pending |
 | 80 | Add group QR-code invitations. | Open | Not yet verified as implemented. |
-| 81 | Add group member search. | Open | Not yet verified as implemented. |
+| 81 | Add group member search. | Verified increment | R12 in-group name and username search |
 | 82 | Add group member lists. | Verified increment | R3 member list |
 | 83 | Add group information screen. | Verified increment | R3 group settings/info |
 | 84 | Add group exit functionality. | Verified increment | R3 member exit |
@@ -108,14 +108,14 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 96 | Add approval for new participants. | Verified increment | R3 explicit invitation acceptance; shareable link approval still pending |
 | 97 | Add group announcement messages. | Open | Not yet verified as implemented. |
 | 98 | Add group activity and administration logs. | Open | Not yet verified as implemented. |
-| 99 | Add group moderation and reporting. | Open | Not yet verified as implemented. |
+| 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal with attribution; reports and moderation audit logs pending |
 | 100 | Add protection against invitation spam. | Partial | Basic invitation authorization; rate/spam defenses pending |
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
 | 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
 | 104 | Implement group message forwarding. | Partial | R11 group and direct text forwarding; group media forwarding pending |
-| 105 | Implement group message editing. | Open | Not yet verified as implemented. |
-| 106 | Implement group message deletion. | Open | Not yet verified as implemented. |
+| 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |
+| 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and media pending |
 | 107 | Implement group message pinning. | Open | Not yet verified as implemented. |
 | 108 | Implement group read receipts where appropriate. | Partial | R8 group pending/sent indicators only; per-member delivery/read pending |
 | 109 | Implement group typing indicators. | Open | Not yet verified as implemented. |
