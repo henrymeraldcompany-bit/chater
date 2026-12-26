@@ -27,6 +27,7 @@ import VoiceRecorder from './VoiceRecorder'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime } from '../lib/mediaPresentation'
 import {buildVisibleChatExport,downloadChatText,isLocallyVisibleMessage} from '../lib/chatExport'
+import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
 
 type ConversationScreenProps = {
   currentUserId: string
@@ -387,20 +388,18 @@ export default function ConversationScreen({
     return()=>{stop();if(peerTypingTimer.current!==null)window.clearTimeout(peerTypingTimer.current)}
   },[conversationId,target.uid,isBlocked,hasThread])
 
-  useEffect(()=>{
-    if(!firestoreDb||isBlocked||!readReceiptsEnabled||!atLatest||searchOpen||starredOnly||mediaOpen)return
-    const db=firestoreDb
-    const inbound=messages.filter(message=>message.recipientId===currentUserId&&!message.pending&&!hiddenIds.includes(message.id)&&timestampToMillis(message.createdAt)>Math.max(0,clearBefore)).at(-1)
-    const latest=timestampToMillis(inbound?.createdAt)
-    const mark=()=>{
-      if(!inbound||document.visibilityState==='hidden'||latest<=lastReadRef.current)return
-      lastReadRef.current=latest
-      void setDoc(doc(db,'conversations',conversationId,'presence',currentUserId),{readAt:inbound.createdAt,readMessageId:inbound.id},{merge:true})
-        .catch(()=>{if(lastReadRef.current===latest)lastReadRef.current=0})
+  const latestInbound=messages.filter(message=>message.recipientId===currentUserId&&message.senderId===target.uid&&!message.pending&&!hiddenIds.includes(message.id)&&timestampToMillis(message.createdAt)>Math.max(0,clearBefore)).at(-1)
+  const readStamp=timestampToMillis(latestInbound?.createdAt)
+  useReadPresentation({
+    thread:scrollThread,scopeKey:currentUserId+':'+conversationId,messageId:latestInbound?.id||'',
+    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&readReceiptsEnabled&&atLatest&&!searchOpen&&!starredOnly&&!mediaOpen&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
+    onPresented:async()=>{
+      if(!firestoreDb||!latestInbound||readStamp<=lastReadRef.current)return true
+      lastReadRef.current=readStamp
+      try{await commitReadReceipt(firestoreDb,'conversations',conversationId,currentUserId,latestInbound);return true}
+      catch{if(lastReadRef.current===readStamp)lastReadRef.current=0;return false}
     }
-    mark();document.addEventListener('visibilitychange',mark)
-    return()=>document.removeEventListener('visibilitychange',mark)
-  },[messages,conversationId,currentUserId,isBlocked,readReceiptsEnabled,atLatest,searchOpen,starredOnly,mediaOpen,hiddenIds,clearBefore])
+  })
 
   const signalTyping=(value:string)=>{
     if(!firestoreDb||isBlocked||messages.length===0)return

@@ -2,6 +2,7 @@ import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparatio
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
 import {sendGroupMessage} from '../lib/groupMessageSend'
+import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import {activeMention,mentionSuggestions,insertMention,mentionParts} from '../lib/groupMentions'
 import GroupAvatar,{GroupAvatarDisplay} from './GroupAvatar'
@@ -258,22 +259,27 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled,groupMutes}:{uid:str
   if(first||latestRef.current||last.senderId===uid){endRef.current?.scrollIntoView?.({block:'end'});setNewMessages(false)}
   else setNewMessages(true)
  },[messages,uid])
+ const latestInbound=[...messages].reverse().find(m=>!m.pending&&m.recipientIds?.includes(uid)&&m.senderId!==uid&&timestampToMillis(m.createdAt)>0)
+ const inboundStamp=timestampToMillis(latestInbound?.createdAt)
  useEffect(()=>{
-  if(!db||!receiptReady)return
-  const latest=[...messages].reverse().find(m=>!m.pending&&m.recipientIds?.includes(uid)&&m.senderId!==uid&&timestampToMillis(m.createdAt)>0)
-  if(!latest)return
-  const stamp=timestampToMillis(latest.createdAt)
+  if(!db||!receiptReady||!latestInbound)return
+  const stamp=timestampToMillis(latestInbound.createdAt)
   const ref=doc(db,'groups',group.id,'presence',uid)
-  const mine=presence[uid]
-  if(stamp>Math.max(ack.current.delivered,timestampToMillis(mine?.deliveredAt))){
+  if(stamp>Math.max(ack.current.delivered,timestampToMillis(presence[uid]?.deliveredAt))){
    ack.current.delivered=stamp
-   void setDoc(ref,{deliveredAt:latest.createdAt,deliveredMessageId:latest.id},{merge:true}).catch(()=>{if(ack.current.delivered===stamp)ack.current.delivered=0})
+   void setDoc(ref,{deliveredAt:latestInbound.createdAt,deliveredMessageId:latestInbound.id},{merge:true}).catch(()=>{if(ack.current.delivered===stamp)ack.current.delivered=0})
   }
-  if(readReceiptsEnabled&&visible&&atLatest&&!settings&&!mediaOpen&&!pollsOpen&&!eventsOpen&&!announcementsOpen&&!reportsOpen&&!reportTarget&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!hidden.includes(latest.id)&&stamp>Math.max(ack.current.read,timestampToMillis(mine?.readAt))){
-   ack.current.read=stamp
-   void setDoc(ref,{readAt:latest.createdAt,readMessageId:latest.id},{merge:true}).catch(()=>{if(ack.current.read===stamp)ack.current.read=0})
+ },[db,group.id,latestInbound,receiptReady,uid,presence])
+ useReadPresentation({
+  thread:threadRef,scopeKey:uid+':'+group.id,messageId:latestInbound?.id||'',
+  enabled:!!db&&receiptReady&&readReceiptsEnabled&&visible&&atLatest&&!settings&&!mediaOpen&&!pollsOpen&&!eventsOpen&&!announcementsOpen&&!reportsOpen&&!reportTarget&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!voiceOpen&&!confirm&&!!latestInbound&&!hidden.includes(latestInbound.id)&&inboundStamp>timestampToMillis(presence[uid]?.readAt),
+  onPresented:async()=>{
+   if(!db||!latestInbound||inboundStamp<=Math.max(ack.current.read,timestampToMillis(presence[uid]?.readAt)))return true
+   ack.current.read=inboundStamp
+   try{await commitReadReceipt(db,'groups',group.id,uid,latestInbound);return true}
+   catch{if(ack.current.read===inboundStamp)ack.current.read=0;return false}
   }
- },[db,group.id,messages,receiptReady,uid,presence,readReceiptsEnabled,visible,atLatest,settings,mediaOpen,pollsOpen,eventsOpen,announcementsOpen,reportsOpen,reportTarget,search,messageInfo,action,editTarget,retractTarget,forwardMessage,reactionDetails,hidden])
+ })
  const typers=activeGroupTypers(presence,group.memberIds,uid,now)
  const memberIdsKey=group.memberIds.join('|')
  useEffect(()=>{

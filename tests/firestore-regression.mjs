@@ -235,6 +235,18 @@ try {
  await assertFails(updateDoc(presence(bob,'bob'),{readAt:privateStamp,readMessageId:'privacy-delivery'}));
  await assertSucceeds(setDoc(privacy(bob),{readReceipts:true,updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(presence(bob,'bob'),{readAt:quotedStamp,readMessageId:'quoted'}));
+ // Client presentation acknowledgments now compare the actual prior
+ // server watermark before merging just the read fields.
+ const advanceRead=(db,ref,msgId,stamp)=>runTransaction(db,async tx=>{
+  const prior=await tx.get(ref);
+  if((prior.data()?.readAt?.toMillis()||0)>=stamp.toMillis())return;
+  tx.set(ref,{readAt:stamp,readMessageId:msgId},{merge:true});
+ });
+ await assertSucceeds(advanceRead(bob,presence(bob,'bob'),'privacy-delivery',privateStamp));
+ await assertSucceeds(advanceRead(bob,presence(bob,'bob'),'first',firstStamp));
+ let actualRead=(await getDoc(presence(alice,'bob'))).data();
+ if(actualRead.readMessageId!=='privacy-delivery'||actualRead.deliveredMessageId!=='privacy-delivery'||actualRead.typing!==true)throw Error('Read transaction regressed delivery or typing');
+ await assertFails(updateDoc(presence(bob,'bob'),{readAt:firstStamp,readMessageId:'first'}));
  console.log('Presence regression: receipt and typing ownership, participant access and blocking passed.');
  // An attachment ticket is private, rate limited and destination scoped.
  const ticket=(db,uid,key)=>doc(db,'users',uid,'attachmentTickets',key);
@@ -662,6 +674,10 @@ try {
  await assertSucceeds(updateDoc(groupPresence(bob,'bob'),{typing:true,typingAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(groupPresence(bob,'bob'),{typing:false,typingAt:serverTimestamp()}));
  await assertSucceeds(setDoc(doc(bob,'users','bob','settings','privacy'),{readReceipts:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(advanceRead(bob,groupPresence(bob,'bob'),'group-receipt-next',nextGroupStamp));
+ await assertSucceeds(advanceRead(bob,groupPresence(bob,'bob'),'group-receipt',groupStamp));
+ actualRead=(await getDoc(groupPresence(alice,'bob'))).data();
+ if(actualRead.readMessageId!=='group-receipt-next'||actualRead.deliveredMessageId!=='group-receipt-next'||actualRead.typing!==false)throw Error('Group read transaction regressed receipt or typing');
  console.log('Group delivery/read regression: original recipients, ownership, monotonic confirmations, privacy and typing passed.');
  await assertFails(updateDoc(group(bob),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{adminOnly:true,updatedAt:serverTimestamp()}));

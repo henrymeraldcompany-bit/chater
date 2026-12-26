@@ -63,7 +63,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 5 — PRIVATE MESSAGING** | | |
 | 53 | Build real-time one-to-one messaging. | Verified increment | R1 direct messaging and atomic preview rules tested |
 | 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; push/offline delivery pending |
-| 55 | Implement sent and read receipts. | Verified increment | R7 exact receipt state transitions and permissions tested; recipient must run client |
+| 55 | Implement sent and read receipts. | Verified increment | R7/R60 exact receipt states and owner-private monotonic read transactions; read needs exposed foreground row, delivery remains recipient fetch |
 | 56 | Implement typing indicators. | Verified increment | R4 typing ownership and expiration tested |
 | 57 | Implement online and last-seen preferences. | Partial | R25 real contact-only foreground presence, server last seen, account privacy, multi-session expiry; physical multi-device QA and retention pending. |
 | 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation |
@@ -117,7 +117,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |
 | 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and physical orphan-media cleanup pending |
 | 107 | Implement group message pinning. | Verified increment | R30 administrator-managed shared group pin, member visibility and actual message jump |
-| 108 | Implement group read receipts where appropriate. | Partial | R13 real group client acknowledgements, original-recipient aggregation and privacy setting; background delivery and physical multi-device QA pending |
+| 108 | Implement group read receipts where appropriate. | Partial | R13/R60 group recipient acknowledgements, aggregation, privacy and foreground row presentation; background delivery and physical multi-device QA pending |
 | 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
 | 110 | Implement group mentions (@username). | Partial | R31 current-member autocomplete, insertion at caret, exact text highlighting and own-mention emphasis; stable UID targeting and mention push pending. |
 | 111 | Implement message search within groups. | Verified increment | R3/R8 group text search |

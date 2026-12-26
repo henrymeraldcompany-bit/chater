@@ -825,3 +825,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   cancellation, size/selection limits and unmount. Isolated Firestore
   regression checks immutable owner-scoped note/ticket IDs, rate and
   outsider/unverified denial. No production file selected or uploaded.
+
+### R60 — truthful foreground read presentation
+- Direct and group conversation read confirmation now requires a confirmed
+  incoming row, eligible read preference, near-latest thread, no covering
+  menus, message actions/info, dialogs or other known overlays, and actual
+  meaningful row intersection with the scroll and visual viewport. Three
+  hit tests in the exposed region distinguish a rendered row from one
+  covered by a sticky element or other screen. Full-screen calls, public
+  contact profiles, media viewers and account switches are explicit blockers.
+- A single coalesced animation-frame check watches the candidate during
+  relevant scroll, visibility, resize and DOM/overlay changes, with no
+  Firestore polling. On closure, recheck its actual exposure rather than
+  advancing merely because the sheet disappeared. Unmount/candidate/account
+  changes cancel outstanding checks. A read transaction compares the
+  current server watermark, advances only when newer, and merges just
+  read fields, preserving delivery and typing. Recipient fetch delivery,
+  privacy opt-out, original gray/accent tick styling and group aggregation
+  remain separate. This represents UI presentation, not proof of human attention.
+- Two simulated direct clients: receiver's Message info covers new inbound,
+  sender displays delivered, cached snapshots and offscreen/parent-call/
+  hidden-tab/opt-out states cannot advance, then actual visible row updates
+  to read once. Separate isolated Chromium fixture with real layout and
+  scroll/sheet/call coverage confirmed the same presented/unpresented
+  transition and no duplicate receipt. No real contact message or call.
+  Existing Firestore verification covers both direct/group monotonic
+  transactions and preservation of delivered/typing fields. Physical
+  handset and cross-browser QA remain open.

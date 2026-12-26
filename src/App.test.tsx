@@ -337,6 +337,94 @@ describe('Chater direct-message rules', () => {
     await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{'reactions.signed-in-user':'🔥'}))
   })
 
+  it('keeps a synthetic sender delivered, not read, until the receiving row is presented outside overlays',async()=>{
+    const now=Date.now(),a='sender',b='receiver'
+    const old={id:'old',data:()=>({senderId:b,recipientId:a,text:'Old sent message',createdAt:now-3000}),metadata:{hasPendingWrites:false}}
+    const incoming={id:'new',data:()=>({senderId:a,recipientId:b,text:'New inbound',createdAt:now}),metadata:{hasPendingWrites:false}}
+    type FixtureSnapshot={docs:typeof old[];metadata:{fromCache:boolean;hasPendingWrites:boolean}}
+    let snapshot:FixtureSnapshot={docs:[old],metadata:{fromCache:false,hasPendingWrites:false}}
+    const messagesListeners:((snapshot:FixtureSnapshot)=>void)[]=[]
+    let senderReceipt:(snapshot:unknown)=>void=()=>undefined
+    let receipt:Record<string,unknown>={}
+    let expose=false,disposition:'visible'|'hidden'='visible'
+    let receiverRoot:HTMLElement|null=null
+    const visibleState=vi.spyOn(document,'visibilityState','get').mockImplementation(()=>disposition)
+    const geometry=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+      if(this.classList.contains('conversation-thread'))return new DOMRect(0,100,360,500)
+      if(this.classList.contains('chater-call-overlay'))return new DOMRect(0,0,360,700)
+      if(this.dataset.messageId==='new')return new DOMRect(16,expose?430:700,200,50)
+      return new DOMRect(0,0,100,30)
+    })
+    const originalHit=Object.getOwnPropertyDescriptor(document,'elementFromPoint')
+    Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>receiverRoot?.querySelector('[data-message-id="new"]')||null})
+    const writes=vi.fn()
+    const originalTransaction=vi.mocked(runTransaction).getMockImplementation()
+    vi.mocked(onSnapshot).mockImplementation(((ref:{parts?:unknown[]},options:unknown,next?:(value:unknown)=>void)=>{
+      const cb=(typeof options==='function'?options:next) as (value:unknown)=>void
+      const key=JSON.stringify(ref)
+      if(key.includes('"messages"')){messagesListeners.push(cb);cb(snapshot)}
+      else if(key.includes('"presence"')){if(ref.parts?.at(-1)===b)senderReceipt=cb;cb({data:()=>ref.parts?.at(-1)===b?receipt:{}})}
+      else cb({docs:[],exists:()=>false,data:()=>({}),metadata:{fromCache:false}})
+      return vi.fn()
+    }) as never)
+    vi.mocked(runTransaction).mockImplementation((async(_db:unknown,fn:(tr:unknown)=>Promise<void>)=>{
+      await fn({get:async()=>({data:()=>receipt}),set:(_ref:unknown,patch:Record<string,unknown>)=>{writes(patch);receipt={...receipt,...patch};senderReceipt({data:()=>receipt})}})
+    }) as never)
+    const common={isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    const receiverProps={...common,currentUserId:b,target:{uid:a,username:a,displayName:'Sender',photoURL:''}}
+    const senderProps={...common,currentUserId:a,target:{uid:b,username:b,displayName:'Receiver',photoURL:''}}
+    const settle=async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,60))})}
+    let covering:HTMLElement|undefined
+    try{
+      const receiver=render(<ConversationScreen {...receiverProps}/>)
+      receiverRoot=receiver.container
+      const rec=within(receiver.container)
+      fireEvent.click(rec.getByRole('button',{name:'Message actions'}))
+      fireEvent.click(rec.getByRole('button',{name:'Message info'}))
+      expect(rec.getByRole('dialog',{name:'Message info'})).toBeInTheDocument()
+      const sender=render(<ConversationScreen {...senderProps}/>)
+      const sen=within(sender.container)
+      snapshot={docs:[old,incoming],metadata:{fromCache:false,hasPendingWrites:false}}
+      expose=true
+      act(()=>messagesListeners.forEach(cb=>cb(snapshot)))
+      // Simulate the independent receiver fetch acknowledgment; sender's
+      // actual receipt UI must not turn accent merely because it was fetched.
+      act(()=>{receipt={deliveredAt:now,deliveredMessageId:'new'};senderReceipt({data:()=>receipt})})
+      await settle()
+      expect(sen.getByText('New inbound').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','delivered')
+      expect(writes).not.toHaveBeenCalled()
+      snapshot={...snapshot,metadata:{fromCache:true,hasPendingWrites:false}}
+      act(()=>messagesListeners.forEach(cb=>cb(snapshot)))
+      fireEvent.click(rec.getByRole('button',{name:'Close message info'}))
+      await settle();expect(writes).not.toHaveBeenCalled()
+      expose=false
+      snapshot={...snapshot,metadata:{fromCache:false,hasPendingWrites:false}}
+      act(()=>messagesListeners.forEach(cb=>cb(snapshot)))
+      await settle();expect(writes).not.toHaveBeenCalled()
+      // Near-bottom state alone is insufficient. A parent call covers the
+      // geometry even after the row comes into view.
+      covering=document.createElement('div');covering.className='chater-call-overlay'
+      document.body.append(covering);expose=true
+      fireEvent.scroll(rec.getByRole('log',{name:'Messages'}))
+      await settle();expect(writes).not.toHaveBeenCalled()
+      disposition='hidden';covering.remove();document.dispatchEvent(new Event('visibilitychange'))
+      await settle();expect(writes).not.toHaveBeenCalled()
+      disposition='visible'
+      receiver.rerender(<ConversationScreen {...receiverProps} readReceiptsEnabled={false}/>)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await settle();expect(writes).not.toHaveBeenCalled()
+      receiver.rerender(<ConversationScreen {...receiverProps} readReceiptsEnabled/>)
+      await waitFor(()=>expect(writes).toHaveBeenCalledWith({readAt:now,readMessageId:'new'}))
+      expect(sen.getByText('New inbound').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','read')
+      document.dispatchEvent(new Event('visibilitychange'));fireEvent.scroll(rec.getByRole('log',{name:'Messages'}))
+      await settle();expect(writes).toHaveBeenCalledTimes(1)
+    }finally{
+      covering?.remove();geometry.mockRestore();visibleState.mockRestore()
+      if(originalTransaction)vi.mocked(runTransaction).mockImplementation(originalTransaction)
+      if(originalHit)Object.defineProperty(document,'elementFromPoint',originalHit);else Reflect.deleteProperty(document,'elementFromPoint')
+    }
+  })
+
   it('shows a server-confirmed shared pin in a direct chat and jumps to the original message',async()=>{
     const now=Date.now()
     let pinCallback:(snapshot:unknown)=>void=()=>undefined
