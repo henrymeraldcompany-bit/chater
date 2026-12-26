@@ -36,6 +36,9 @@ describe('direct history bounded query foundation',()=>{
    expect(queryEqual(watchDirectHistoryRange(db,'a__b',null,cursor),query(ref,...order,endAt(cursor.createdAt,cursor.id)))).toBe(true)
    expect(queryEqual(watchDirectHistoryRange(db,'a__b',cursor,through),query(ref,...order,startAfter(cursor.createdAt,cursor.id),endAt(through.createdAt,through.id)))).toBe(true)
    expect(queryEqual(watchDirectHistoryRange(db,'a__b',cursor,null),query(ref,...order,startAfter(cursor.createdAt,cursor.id)))).toBe(true)
+   const group=collection(db,'groups','test-group','messages')
+   expect(queryEqual(discoverDirectHistoryPage(db,'test-group',null,'groups'),query(group,...order,limit(60)))).toBe(true)
+   expect(queryEqual(watchDirectHistoryRange(db,'test-group',cursor,through,'groups'),query(group,...order,startAfter(cursor.createdAt,cursor.id),endAt(through.createdAt,through.id)))).toBe(true)
   }finally{await deleteApp(app)}
  })
  it('replaces windows rather than retaining deleted rows or stale payloads',()=>{

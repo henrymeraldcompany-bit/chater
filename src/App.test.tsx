@@ -1029,7 +1029,8 @@ describe('Chater direct-message rules', () => {
 describe('Chater Groups', () => {
   it('opens an alerted group and offers private mute settings without changing membership',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
-      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['owner', 'peer']})});return vi.fn()}
       next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}]})
       return vi.fn()
     }) as never)
@@ -1047,7 +1048,8 @@ describe('Chater Groups', () => {
   })
   it('opens the announcement board from a group thread and closes it with Android back',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
-      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['owner', 'peer']})});return vi.fn()}
       next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('announcements')?[{id:'notice',data:()=>({title:'Campus notice',body:'Meeting at noon',createdBy:'owner',createdAt:1000,archived:false})}]:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}]})
       return vi.fn()
     }) as never)
@@ -1067,7 +1069,8 @@ describe('Chater Groups', () => {
   })
   it('supports persistent group replies and member-owned emoji reactions', async () => {
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
-      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['test-owner', 'peer']})});return vi.fn()}
       next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'peer',text:'Group question',createdAt:Date.now()})}]:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer'],adminIds:['test-owner']})}]})
       return vi.fn()
     }) as never)
@@ -1092,7 +1095,8 @@ describe('Chater Groups', () => {
   it('shows aggregate delivery and each original recipient status without inventing a read', async()=>{
     const stamp=Date.now()-1000
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
-      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['test-owner', 'peer', 'peer2']})});return vi.fn()}
       const docs=key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'test-owner',text:'Receipt fixture',recipientIds:['peer','peer2'],createdAt:stamp})}]:key.includes('presence')?[{id:'peer',data:()=>({readAt:stamp,readMessageId:'one'})},{id:'peer2',data:()=>({deliveredAt:stamp,deliveredMessageId:'one'})}]:key.includes('groupInvites')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer','peer2'],adminIds:['test-owner']})}]
       next({metadata:{fromCache:false,hasPendingWrites:false},docs});return vi.fn()
     }) as never)

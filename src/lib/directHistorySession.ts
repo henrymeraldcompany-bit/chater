@@ -1,10 +1,11 @@
 import {doc,onSnapshot,type DocumentData,type Firestore,type Query,type QuerySnapshot} from 'firebase/firestore'
-import {confirmedHistoryPage,DIRECT_HISTORY_PAGE_SIZE,discoverDirectHistoryPage,mergeDirectHistoryRanges,watchDirectHistoryRange,type HistoryCursor,type HistoryDocument} from './directHistoryPaging.ts'
+import {confirmedHistoryPage,DIRECT_HISTORY_PAGE_SIZE,discoverDirectHistoryPage,mergeDirectHistoryRanges,watchDirectHistoryRange,type HistoryCursor,type HistoryDocument,type HistoryScope} from './directHistoryPaging.ts'
 import type {ChatAttachment,ChatMessage} from './chat'
 
-export type DirectHistoryState={
- messages:ChatMessage[];confirmed:boolean;busy:boolean;mayHaveOlder:boolean;canLoadOlder:boolean;loadingOlder:boolean;error:string;fatal:boolean;knownEmpty:boolean;missingIds:ReadonlySet<string>
+export type HistoryState<T>={
+ messages:T[];headMessages?:T[];confirmed:boolean;busy:boolean;mayHaveOlder:boolean;canLoadOlder:boolean;loadingOlder:boolean;error:string;fatal:boolean;knownEmpty:boolean;missingIds:ReadonlySet<string>
 }
+export type DirectHistoryState=HistoryState<ChatMessage>
 export const emptyDirectHistory:DirectHistoryState={messages:[],confirmed:false,busy:true,mayHaveOlder:false,canLoadOlder:false,loadingOlder:false,error:'',fatal:false,knownEmpty:false,missingIds:new Set()}
 type Range={docs:HistoryDocument[];confirmed:boolean;confirmedIds:Set<string>}
 function readMessage(item:HistoryDocument,owner:string,peer:string):ChatMessage|null{
@@ -27,6 +28,23 @@ const denied=(error:unknown)=>!!error&&typeof error==='object'&&'code' in error&
  * grows only with newly arriving messages. All callbacks are scoped and
  * invalidated on teardown, including callbacks from replaced listeners. */
 export function createDirectHistorySession(db:Firestore,conversationId:string,owner:string,peer:string,update:(state:DirectHistoryState,prepend?:boolean)=>void){
+ return createHistorySession(db,conversationId,'conversations',owner,item=>readMessage(item,owner,peer),update)
+}
+export type GroupHistoryMessage={id:string;senderId:string;text:string;createdAt:unknown;pending?:boolean;recipientIds?:string[];attachment?:ChatAttachment;editedAt?:unknown;deletedAt?:unknown;deletedBy?:string;forwarded?:boolean;replyToId?:string;reactions?:Record<string,string>}
+export const emptyGroupHistory:HistoryState<GroupHistoryMessage>={...emptyDirectHistory,messages:[]}
+export function createGroupHistorySession(db:Firestore,groupId:string,owner:string,update:(state:HistoryState<GroupHistoryMessage>,prepend?:boolean)=>void){
+ return createHistorySession(db,groupId,'groups',owner,item=>{
+  const data=item.data()
+  if(typeof data.senderId!=='string'||!data.senderId)return null
+  return {id:item.id,senderId:data.senderId,text:typeof data.text==='string'?data.text:'',createdAt:data.createdAt,
+   pending:item.metadata?.hasPendingWrites===true,recipientIds:Array.isArray(data.recipientIds)?data.recipientIds.filter((id:unknown):id is string=>typeof id==='string'):undefined,
+   attachment:data.attachment&&typeof data.attachment==='object'&&'ticketId' in data.attachment?data.attachment as ChatAttachment:undefined,
+   editedAt:data.editedAt,deletedAt:data.deletedAt,deletedBy:typeof data.deletedBy==='string'?data.deletedBy:undefined,
+   replyToId:typeof data.replyToId==='string'?data.replyToId:undefined,forwarded:data.forwarded===true,
+   reactions:data.reactions&&typeof data.reactions==='object'?data.reactions as Record<string,string>:{}}
+ },update)
+}
+function createHistorySession<T>(db:Firestore,conversationId:string,scope:HistoryScope,owner:string,read:(item:HistoryDocument)=>T|null,update:(state:HistoryState<T>,prepend?:boolean)=>void){
  let disposed=false,failed=false,loadingOlder=false,headAnchored=false,headStarting=false,retriedInitial=false,established=false
  let busy=true,error='',knownEmpty=false,mayHaveOlder=false,cursor:HistoryCursor|null=null
  const ranges:Range[]=[]
@@ -48,10 +66,11 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
  const publish=(prepend=false)=>{
   if(disposed)return
   const confirmed=!failed&&allConfirmed()
-  const messages=failed?[]:mergeDirectHistoryRanges(ranges.map(r=>r.docs)).map(d=>readMessage(d,owner,peer)).filter((m):m is ChatMessage=>!!m)
-  update({messages,confirmed,busy,mayHaveOlder,canLoadOlder:!failed&&confirmed&&headAnchored&&mayHaveOlder&&!!cursor&&!loadingOlder,loadingOlder,error,fatal:failed,knownEmpty,missingIds:new Set(missingIds)},prepend)
+  const messages=failed?[]:mergeDirectHistoryRanges(ranges.map(r=>r.docs)).map(read).filter((m):m is T=>m!==null)
+  const headMessages=scope==='groups'&&!failed?mergeDirectHistoryRanges([ranges[0]?.docs??[]]).map(read).filter((m):m is T=>m!==null):undefined
+  update({messages,headMessages,confirmed,busy,mayHaveOlder,canLoadOlder:!failed&&confirmed&&headAnchored&&mayHaveOlder&&!!cursor&&!loadingOlder,loadingOlder,error,fatal:failed,knownEmpty,missingIds:new Set(missingIds)},prepend)
  }
- const fatal=(message='This conversation could not be loaded. Check your connection and permissions.')=>{
+ const fatal=(message=scope==='groups'?'This group could not be loaded. Check your connection and membership.':'This conversation could not be loaded. Check your connection and permissions.')=>{
   if(disposed||failed)return
   failed=true;busy=false;loadingOlder=false;headStarting=false;error=message;ranges.length=0;missingIds.clear();cursor=null;mayHaveOlder=false;closeAll();publish()
  }
@@ -68,11 +87,12 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
  }
  const listenQuery=(q:Query<DocumentData>,next:(s:QuerySnapshot<DocumentData>,stop:()=>void)=>void,fail:(e:unknown,stop:()=>void)=>void)=>
   listen<QuerySnapshot<DocumentData>>((n,e)=>onSnapshot(q,{includeMetadataChanges:true},n,e),next,fail)
- const rangeError=(e:unknown)=>fatal(denied(e)?'This conversation could not be loaded. Check your connection and permissions.':'Chat history stopped syncing. Retry to reload the conversation.')
+ const rangeError=(e:unknown)=>fatal(denied(e)?undefined:scope==='groups'?'Group history stopped syncing. Reopen the group to retry.':'Chat history stopped syncing. Retry to reload the conversation.')
  function subscribeInitial(){
-  listenQuery(discoverDirectHistoryPage(db,conversationId),(snapshot,stopDiscovery)=>{
+  listenQuery(discoverDirectHistoryPage(db,conversationId,null,scope),(snapshot,stopDiscovery)=>{
    if(headStarting||headAnchored)return
    const confirmed=server(snapshot)
+   if(scope==='groups'&&!confirmed&&!established)return
    if(confirmed)established=true
    busy=false;knownEmpty=confirmed&&snapshot.docs.length===0
    replaceRange(0,snapshot,snapshot.docs.length<DIRECT_HISTORY_PAGE_SIZE)
@@ -83,7 +103,7 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
      // Freeze the discovery result until the anchored listener has its first
      // server snapshot; never drop an evicted oldest row during handoff.
      cursor=page.cursor;headStarting=true;error='';publish()
-     listenQuery(watchDirectHistoryRange(db,conversationId,null,cursor),(fixed)=>{
+     listenQuery(watchDirectHistoryRange(db,conversationId,null,cursor,scope),(fixed)=>{
       if(!headAnchored){
        if(!server(fixed))return
        headStarting=false;headAnchored=true;stopDiscovery()
@@ -99,7 +119,7 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
    stopDiscovery()
    // A thread's messages are unreadable before the first send creates the
    // parent. Watch its permitted document once; a second failure is terminal.
-   if(established||headStarting||retriedInitial){fatal();return}
+   if(scope==='groups'||established||headStarting||retriedInitial){fatal();return}
    retriedInitial=true;busy=false;knownEmpty=false;ranges.length=0;mayHaveOlder=false;publish()
    listen<import('firebase/firestore').DocumentSnapshot<DocumentData>>((n,e)=>onSnapshot(doc(db,'conversations',conversationId),n,e),(thread,stopThread)=>{
     if(typeof thread.exists!=='function'||thread.metadata?.fromCache===true)return
@@ -128,7 +148,7 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
    if(denied(e)){fatal();return}
    finish();error='Could not load older messages. Try again.';publish()
   }
-  const stopPage=listenQuery(discoverDirectHistoryPage(db,conversationId,after),(snapshot,stopDiscovery)=>{
+  const stopPage=listenQuery(discoverDirectHistoryPage(db,conversationId,after,scope),(snapshot,stopDiscovery)=>{
    if(!operation.active||!server(snapshot)||snapshot.metadata?.hasPendingWrites===true)return
    const page=confirmedHistoryPage(snapshot)
    if(!page){olderError(Error('Invalid page'),stopDiscovery);return}
@@ -137,7 +157,7 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
    const through=page.mayHaveOlder?page.cursor:null
    const index=ranges.length
    let activated=false
-   const stopRange=listenQuery(watchDirectHistoryRange(db,conversationId,after,through),(fixed,stopFixed)=>{
+   const stopRange=listenQuery(watchDirectHistoryRange(db,conversationId,after,through,scope),(fixed,stopFixed)=>{
     if(!activated){
      if(!operation.active||!server(fixed))return
      // The currently loaded head and earlier pages must still be confirmed
@@ -153,6 +173,15 @@ export function createDirectHistorySession(db:Firestore,conversationId:string,ow
   track(stopPage)
   return true
  }
- subscribeInitial()
+ if(scope==='groups'){
+  let membershipConfirmed=false
+  listen<import('firebase/firestore').DocumentSnapshot<DocumentData>>((n,e)=>onSnapshot(doc(db,'groups',conversationId),{includeMetadataChanges:true},n,e),(group)=>{
+   if(group.metadata?.fromCache!==false||group.metadata?.hasPendingWrites===true)return
+   if(!group.exists()||!Array.isArray(group.data()?.memberIds)||!group.data()?.memberIds.includes(owner)){
+    fatal('You no longer have access to this group.');return
+   }
+   if(!membershipConfirmed){membershipConfirmed=true;subscribeInitial()}
+  },()=>fatal('Could not verify your group membership.'))
+ }else subscribeInitial()
  return {loadOlder,cancelOlder,dispose}
 }

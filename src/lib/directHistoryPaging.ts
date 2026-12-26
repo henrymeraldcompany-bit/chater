@@ -15,14 +15,15 @@ export function confirmedHistoryPage(snapshot:Pick<QuerySnapshot<DocumentData>,'
  return {docs,cursor,mayHaveOlder:docs.length===DIRECT_HISTORY_PAGE_SIZE}
 }
 
-function historyCollection(db:Firestore,conversationId:string){
- return collection(db,'conversations',conversationId,'messages')
+export type HistoryScope='conversations'|'groups'
+function historyCollection(db:Firestore,conversationId:string,scope:HistoryScope){
+ return collection(db,scope,conversationId,'messages')
 }
 
 /** Query at most 60 documents, newest first. The cursor is the full server
  * Timestamp and ID, not a rounded display time or a mutable array offset. */
-export function discoverDirectHistoryPage(db:Firestore,conversationId:string,after:HistoryCursor|null=null){
- return query(historyCollection(db,conversationId),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),
+export function discoverDirectHistoryPage(db:Firestore,conversationId:string,after:HistoryCursor|null=null,scope:HistoryScope='conversations'){
+ return query(historyCollection(db,conversationId,scope),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),
   ...(after?[startAfter(after.createdAt,after.id)]:[]),limit(DIRECT_HISTORY_PAGE_SIZE))
 }
 
@@ -32,8 +33,8 @@ export function discoverDirectHistoryPage(db:Firestore,conversationId:string,aft
  * A range can shrink on physical deletion without moving its boundaries.
  * A short final page can use null through to include the whole older tail.
  */
-export function watchDirectHistoryRange(db:Firestore,conversationId:string,after:HistoryCursor|null,through:HistoryCursor|null){
- return query(historyCollection(db,conversationId),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),
+export function watchDirectHistoryRange(db:Firestore,conversationId:string,after:HistoryCursor|null,through:HistoryCursor|null,scope:HistoryScope='conversations'){
+ return query(historyCollection(db,conversationId,scope),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),
   ...(after?[startAfter(after.createdAt,after.id)]:[]),
   ...(through?[endAt(through.createdAt,through.id)]:[]))
 }

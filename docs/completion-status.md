@@ -1025,3 +1025,43 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Current message creation uses server timestamps. Physical-phone, very
   long-session DOM/memory and production network measurements remain open.
   Group thread pagination and full-history search/backup are separate work.
+
+### R66 — bounded live group history
+
+- Group threads now share the R65 exact Timestamp/document-ID discovery and
+  fixed live range lifecycle. A confirmed membership document is required
+  before opening the newest 60 group messages. Permission denial or removal
+  tears down all history subscriptions and unmounts the entire group thread,
+  including media, pins, composer and open overlays. Account changes remount
+  the group list and thread; cached history cannot establish an initial group
+  authorization or a paging boundary.
+- Older messages load explicitly in disjoint 60-row pages, preserving the
+  first visible row and offset. A slow older request can be canceled and
+  retried without moving its cursor. Live edits, administrator retractions,
+  and new arrivals replace the relevant loaded range. Unloaded quotes and
+  pins show an explicit older-history action; group search and media disclose
+  the loaded scope. Group receipt candidates come only from the live head,
+  preserve original recipient snapshots, and still require actual visible
+  presentation for accent read ticks. Historical page loading is not reading.
+- An isolated rules-backed 1,000-message group fixture found 60 newest rows
+  in 167 ms on the local emulator; exact same-timestamp order, older loading,
+  new arrival, older edit/admin retraction, known-deleted boundary, former
+  recipients and loss of access passed. The direct-history emulator suite
+  also passed unchanged. On a 393 × 852 synthetic Chromium fixture with
+  240 ms artificial query delay, 60 + 60 plus an arrival produced 121 unique
+  rows, preserved the scroll anchor by 0 px, and removal closed all history
+  listeners and open media UI. No real production messages, groups or contacts
+  were modified. These timings do not measure carrier performance or billed
+  reads.
+- Separate synthetic profile-load baseline: 12 messages with the same five
+  authors including the viewing member, 5 vs 256 current members, produced
+  5 vs 256 logical profile lookups; the first rows appeared at approximately
+  328 vs 294 ms, but initial author names appeared at approximately 364 vs
+  4,136 ms using an artificial 8-completions-per-120-ms queue. Reopening and a
+  one-member change increased calls to 15 vs 768. This demonstrates a distinct
+  directory-loading cost under the fixture, not a production latency or bill.
+  Optimize member directory loading separately, preserving mentions, admin
+  member selection, former-member fallback, group receipts and privacy.
+- Remaining: full-history search/backup, real-device performance and network
+  measurements, and a separate directory-loading optimization. Loaded ranges
+  may grow as a user intentionally pages or receives new messages.

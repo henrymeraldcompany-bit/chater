@@ -1,17 +1,19 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number}}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number}}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:(n:number)=>n+' B'}))
-vi.mock('firebase/firestore',()=>({
+vi.mock('firebase/firestore',async(importOriginal)=>({
+ Timestamp:(await importOriginal<typeof import('firebase/firestore')>()).Timestamp,documentId:vi.fn(),startAfter:vi.fn(),endAt:vi.fn(),
  collection:vi.fn((...path:unknown[])=>({path})),doc:vi.fn((...path:unknown[])=>({path,id:'fixture-message'})),query:vi.fn((...path:unknown[])=>({path})),where:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),setDoc:vi.fn(async()=>undefined),
- onSnapshot:vi.fn((ref:unknown,options:unknown,callback?:(s:unknown)=>void)=>{
+ onSnapshot:vi.fn((ref:unknown,options:unknown,callback?:(s:unknown)=>void,error?:(e:unknown)=>void)=>{
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
+  if(JSON.stringify((ref as {path?:unknown[]}).path?.slice(1))==='["groups","test-group"]'){if(error)f.groupErrors.push(error);const stop=vi.fn();f.groupStops.push(stop);next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['alice','bob']})});return stop}
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
   next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
  }),
@@ -20,7 +22,7 @@ vi.mock('firebase/firestore',()=>({
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn()
 }))
 describe('Group media composer',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[]})
  it('only offers an actual group photo upload to a group admin',async()=>{
   const view=render(<GroupsScreen uid="bob"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
@@ -34,6 +36,23 @@ describe('Group media composer',()=>{
   fireEvent.change(screen.getByLabelText('Choose group photo'),{target:{files:[photo]}})
   await waitFor(()=>expect(changeGroupAvatar).toHaveBeenCalledWith('alice','test-group',photo,'',expect.any(AbortSignal)))
   expect(await screen.findByText('Group photo updated.')).toBeInTheDocument()
+ })
+ it('unmounts open message actions and media on group permission loss, ignores delayed callbacks, and scopes the group list by owner',async()=>{
+  f.messages=[{id:'one',data:()=>({senderId:'bob',text:'Private synthetic group message',createdAt:Date.now()-5000})}]
+  const view=render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  expect(screen.getByText('Private synthetic group message')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  fireEvent.click(screen.getByRole('button',{name:'Media, links, and docs'}))
+  expect(screen.getByRole('dialog',{name:'Media, links, and docs'})).toBeInTheDocument()
+  act(()=>f.groupErrors[0]({code:'permission-denied'}))
+  expect(screen.queryByRole('dialog',{name:'Media, links, and docs'})).not.toBeInTheDocument()
+  expect(screen.queryByText('Private synthetic group message')).not.toBeInTheDocument()
+  expect(f.groupStops[0]).toHaveBeenCalled()
+  view.rerender(<GroupsScreen uid="outsider"/>)
+  expect(screen.queryByRole('button',{name:'Open group Test group'})).not.toBeInTheDocument()
+  act(()=>f.groupErrors[0]({code:'permission-denied'}))
+  expect(screen.queryByText('Private synthetic group message')).not.toBeInTheDocument()
  })
  it('opens group polls from the conversation and returns without changing the draft',async()=>{
   render(<GroupsScreen uid="alice"/>)
