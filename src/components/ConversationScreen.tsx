@@ -1,3 +1,4 @@
+import {legacyDirectMute,type DirectNotificationControls} from '../lib/directNotifications'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import {isStoredWallpaper,resolveChaterMedia} from '../lib/media'
@@ -25,6 +26,7 @@ import { attachmentMediaMime, voiceName } from '../lib/mediaPresentation'
 type ConversationScreenProps = {
   currentUserId: string
   currentUserPhoto?: string
+  directMutes?: DirectNotificationControls
   target: ChatUser
   isBlocked: boolean
   readReceiptsEnabled?: boolean
@@ -77,14 +79,6 @@ function readChatThemeImage(userId: string, conversationId: string): string {
   }
 }
 
-function readMutedPreference(conversationId: string): boolean {
-  try {
-    return window.localStorage.getItem('chater:chat-muted:' + conversationId) === 'true'
-  } catch {
-    return false
-  }
-}
-
 function readChatClearBefore(conversationId: string): number {
   try {
     const stored = Number(window.localStorage.getItem('chater:chat-cleared-at:' + conversationId) || 0)
@@ -97,6 +91,7 @@ function readChatClearBefore(conversationId: string): number {
 export default function ConversationScreen({
   currentUserId,
   currentUserPhoto = '',
+  directMutes,
   target,
   isBlocked,
   readReceiptsEnabled=true,
@@ -177,7 +172,7 @@ export default function ConversationScreen({
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
   const [pendingChatWallpaper,setPendingChatWallpaper]=useState<PendingWallpaper|null>(()=>readPendingWallpaper(currentUserId,createConversationId(currentUserId,target.uid)))
   const chatWallpaperVersion=useRef(0)
-  const [muted, setMuted] = useState(() => readMutedPreference(createConversationId(currentUserId, target.uid)))
+  const muted=directMutes?.isMuted(target.uid)??legacyDirectMute(currentUserId,target.uid)
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
   const messageEndRef = useRef<HTMLDivElement | null>(null)
   const goToEnd=()=>{messageEndRef.current?.scrollIntoView?.({behavior:'smooth',block:'end'});setNewMessages(false);nearEnd.current=true;setAtLatest(true)}
@@ -210,7 +205,6 @@ export default function ConversationScreen({
     const theme = readChatTheme(currentUserId, conversationId)
     setChatTheme(theme)
     setChatThemeImageUrl(image)
-    setMuted(readMutedPreference(conversationId))
     setClearBefore(readChatClearBefore(conversationId))
     if (!firestoreDb) return
     let active = true
@@ -662,18 +656,13 @@ export default function ConversationScreen({
   }
   const handleRemoveChatWallpaper=async()=>{await handleThemeChange('default')}
 
-  const handleMuteToggle = () => {
-    const nextMuted = !muted
-    setMuted(nextMuted)
-    try {
-      window.localStorage.setItem('chater:chat-muted:' + conversationId, String(nextMuted))
-    } catch {
-      // The local preference remains active in this view.
-    }
+  const handleMuteToggle = async () => {
+    if(!directMutes?.ready||directMutes.pendingPeer)return
     closeMenu()
-    setMessageNotice(nextMuted
-      ? 'Muted preference saved. Push notifications are not active in Chater yet.'
-      : 'Chat unmuted. Push notifications are not active in Chater yet.')
+    try{
+      await directMutes.changeMute(target.uid,!muted)
+      setMessageNotice(muted?'Chat alerts unmuted.':'Chat alerts muted.')
+    }catch{setMessageNotice('Could not sync chat alerts. Check your connection and try again.')}
   }
 
   const visibleMessages = messages.filter(message => !hiddenIds.includes(message.id) && (!clearBefore || timestampToMillis(message.createdAt) > clearBefore) && (!starredOnly || starredIds.includes(message.id)))
@@ -722,7 +711,7 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => {setStarredOnly(value=>!value);closeMenu()}}><Star size={18}/>{starredOnly ? 'Show all messages' : 'Starred messages'}</button>
             <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>Report</button>
             <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {isBlocked ? 'Unblock' : 'Block'}</button>
-            <button type="button" role="menuitem" onClick={handleMuteToggle}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
+            <button type="button" role="menuitem" disabled={!directMutes?.ready||!!directMutes.pendingPeer} title={!directMutes?.ready?'Connect to sync your alert settings':undefined} onClick={()=>void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>Chat theme</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>More <ChevronRight className="conversation-menu-chevron" size={17}/></button>
           </>}

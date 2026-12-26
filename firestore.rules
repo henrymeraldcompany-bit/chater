@@ -196,6 +196,18 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
       }
 
+      // Explicit false overrides the historic ambiguous device-only mute.
+      match /directMutes/{peerUid} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && peerUid != userId && peerUid.size() <= 128
+          && exists(/databases/$(database)/documents/users/$(peerUid))
+          && request.resource.data.keys().hasOnly(['peerUid','muted','updatedAt'])
+          && request.resource.data.peerUid == peerUid
+          && request.resource.data.muted is bool
+          && request.resource.data.updatedAt == request.time;
+      }
+
       match /mutedMoments/{ownerUid} {
         allow read, delete: if verified() && request.auth.uid == userId;
         allow create, update: if verified() && request.auth.uid == userId && ownerUid != userId

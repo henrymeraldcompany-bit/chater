@@ -1,6 +1,7 @@
+import type {DirectNotificationControls} from '../lib/directNotifications'
 import {resolveChaterMedia} from '../lib/media'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
+import { Archive, BellOff, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import {loadInbox,saveInbox,organization,mergeOrganization,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
@@ -12,6 +13,7 @@ type ConversationListProps = {
   search: string
   filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
   activeUserId?: string | null
+  directMutes?: DirectNotificationControls
   onOpen: (user: ChatUser) => void
   onStartConversation: () => void
   onFindPeople: () => void
@@ -51,7 +53,7 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', activeUserId, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', activeUserId, directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const [prefs,setPrefs]=useState<InboxPreferences>(()=>loadInbox(userId))
   const [menuId,setMenuId]=useState<string|null>(null)
   const [organizationReady,setOrganizationReady]=useState(false)
@@ -284,7 +286,7 @@ export default function ConversationList({ userId, search, filter='All', activeU
       >
         <ConversationAvatar user={item.user}/>
         <span className="conversation-list-copy">
-          <strong>{item.user.displayName}{prefs[item.user.uid]?.favorite&&<Star size={13}/>} {prefs[item.user.uid]?.pinned&&<Pin size={13}/>}</strong>
+          <strong>{item.user.displayName}{directMutes?.isMuted(item.user.uid)&&<BellOff size={13} aria-label="Muted chat alerts"/>}{prefs[item.user.uid]?.favorite&&<Star size={13}/>} {prefs[item.user.uid]?.pinned&&<Pin size={13}/>}</strong>
           <span>{item.lastMessageSenderId === userId ? 'You: ' : ''}{item.lastMessageText || 'Start chatting'}</span>
         </span>
         <time>{formatConversationTime(item.lastMessageAt)}{isUnread(item)&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time>

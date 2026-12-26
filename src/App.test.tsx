@@ -369,6 +369,22 @@ describe('Chater direct-message rules', () => {
     await waitFor(() => expect(onBlock).toHaveBeenCalledWith('other-user'))
   })
 
+  it('uses the private account mute control and reflects confirmed mute state in chat options',async()=>{
+    const target={uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}
+    const changeMute=vi.fn(async()=>undefined)
+    const props={currentUserId:'signed-in-user',target,isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    const {rerender}=render(<ConversationScreen {...props} directMutes={{ready:true,pendingPeer:'',isMuted:()=>false,changeMute}}/>)
+    await screen.findByText('No messages yet')
+    fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Mute notifications'}))
+    await waitFor(()=>expect(changeMute).toHaveBeenCalledWith('other-user',true))
+    await screen.findByText('Chat alerts muted.')
+    rerender(<ConversationScreen {...props} directMutes={{ready:true,pendingPeer:'',isMuted:()=>true,changeMute}}/>)
+    fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Unmute notifications'}))
+    await waitFor(()=>expect(changeMute).toHaveBeenCalledWith('other-user',false))
+  })
+
   it('shows the WhatsApp-style chat menu with its More submenu and contact search', async () => {
     const target = { uid: 'other-user', username: 'other_user', displayName: 'Other User', photoURL: '' }
     render(<ConversationScreen

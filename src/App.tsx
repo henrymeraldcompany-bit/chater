@@ -20,6 +20,7 @@ import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
 import GroupsScreen from './components/GroupsScreen'
 import {useGroupNotifications} from './lib/groupNotifications'
+import {useDirectNotifications} from './lib/directNotifications'
 import {GroupJoinLink} from './components/GroupInviteLinks'
 import {inviteCodeFromHash,inviteCodeFromScannedUrl} from './lib/groupInviteLinks'
 import LocalQRCode from './components/LocalQRCode'
@@ -319,6 +320,7 @@ export default function App() {
   const [activeGroupId,setActiveGroupId]=useState('')
   const [groupRequest,setGroupRequest]=useState<{uid:string;id:string}|null>(null)
   const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId)
+  const directAlerts=useDirectNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',conversationTarget?.uid||'')
   const consumeGroupRequest=useCallback(()=>setGroupRequest(null),[])
   useEffect(()=>{consumeGroupRequest()},[authUser?.uid,consumeGroupRequest])
   const observedUser=useRef<User|null>(null)
@@ -1407,13 +1409,14 @@ export default function App() {
     await Promise.all(ownedMoments.map(moment => deleteDoc(doc(db, 'moments', moment.id))))
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
-    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([
+    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([
       getDocs(collection(db, 'users', authUser.uid, 'contacts')),
       getDocs(collection(db, 'users', authUser.uid, 'blocked')),
       getDocs(collection(db, 'users', authUser.uid, 'chatPreferences')),
       getDocs(collection(db, 'users', authUser.uid, 'inboxPreferences')),
       getDocs(collection(db, 'users', authUser.uid, 'mutedMoments')),
       getDocs(collection(db, 'users', authUser.uid, 'groupMutes')),
+      getDocs(collection(db, 'users', authUser.uid, 'directMutes')),
       getDocs(collection(db, 'users', authUser.uid, 'notes')),
       getDocs(collection(db, 'users', authUser.uid, 'attachmentTickets')),
       getDocs(firestoreQuery(collection(db, 'conversations'), where('participants', 'array-contains', authUser.uid)))
@@ -1425,6 +1428,7 @@ export default function App() {
       ...inboxPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'inboxPreferences', preference.id))),
       ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id))),
       ...groupMuteSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'groupMutes', preference.id))),
+      ...directMuteSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'directMutes', preference.id))),
       ...noteSnapshot.docs.map(note => deleteDoc(doc(db,'users',authUser.uid,'notes',note.id))),
       ...ticketSnapshot.docs.map(ticket => deleteDoc(doc(db,'users',authUser.uid,'attachmentTickets',ticket.id)))
     ])
@@ -1653,6 +1657,7 @@ export default function App() {
             key={authUser?.uid||'guest'}
             filter={filter}
             activeUserId={conversationTarget?.uid}
+            directMutes={directAlerts}
             userId={authUser?.uid || null}
             search={query}
             onOpen={user=>setConversationTarget(user)}
@@ -1890,6 +1895,7 @@ export default function App() {
       currentUserPhoto={profilePhotoUrl}
       readReceiptsEnabled={readReceiptsEnabled}
       target={conversationTarget as ChatUser}
+      directMutes={directAlerts}
       isBlocked={blockedUserIds.includes(conversationTarget.uid)}
       generalWallpaper={wallpaper}
       generalWallpaperImageUrl={visibleWallpaperImage}
@@ -1933,7 +1939,8 @@ export default function App() {
       </div>
     </section>}
     {activeTab==='Moments' && momentViewerIndex !== null && momentViewerUid===(authUser?.uid||'') && <MomentViewer key={'moment-viewer:'+(authUser?.uid||'guest')} dataSaver={dataSaver} groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
-    {groupAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New group message</strong><small>{groupAlerts.alert.name}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=groupAlerts.alert;if(target){setGroupRequest({uid:authUser.uid,id:target.id});openTab('Groups');groupAlerts.dismiss()}}}>Open group</button>}<button type="button" className="icon-button" aria-label="Dismiss group alert" onClick={groupAlerts.dismiss}><X size={18}/></button></aside>}
+    {directAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New message</strong><small>{directAlerts.alert.user.displayName}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=directAlerts.alert;if(target){openTab('Chats');setConversationTarget(target.user);directAlerts.dismiss()}}}>Open chat</button>}<button type="button" className="icon-button" aria-label="Dismiss message alert" onClick={directAlerts.dismiss}><X size={18}/></button></aside>}
+    {!directAlerts.alert&&groupAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New group message</strong><small>{groupAlerts.alert.name}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=groupAlerts.alert;if(target){setGroupRequest({uid:authUser.uid,id:target.id});openTab('Groups');groupAlerts.dismiss()}}}>Open group</button>}<button type="button" className="icon-button" aria-label="Dismiss group alert" onClick={groupAlerts.dismiss}><X size={18}/></button></aside>}
   </main>{accountSwitching&&<div className="account-switching-overlay" role="status" aria-live="polite"><span>Switching account…</span></div>}</MediaDataSaverContext.Provider>
 }
 

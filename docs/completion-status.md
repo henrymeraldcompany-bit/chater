@@ -552,3 +552,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   and clears visible alerts. The current group alert board and private
   preferences are independently tested; background group push and
   notification retention remain outstanding.
+
+### R47 — direct chat foreground alerts and account mute choices
+- A fresh confirmed direct summary is matched to its actual server message,
+  exact sender/recipient and timestamp before an in-app alert; own messages,
+  history on initial load/reconnect, same-message edits, open chats, blocked
+  senders, muted chats and unconfirmed privacy choices are suppressed. New
+  conversations qualify only if created after the foreground baseline.
+  The toast shows only the public sender name, never text or attachment data.
+  It coalesces latest alerts, expires after ten seconds, and opens the chat
+  only from the main screen without interrupting drafts or dialogs. These
+  are foreground notifications, not closed-app push or guaranteed per-message delivery.
+- Mute/unmute in Chat options persists in private verified owner-only
+  users/{uid}/directMutes/{peerUid} records; the inbox shows a muted badge.
+  Explicit false overrides the old device-only setting; ambiguous legacy
+  pair-level mutes are honored conservatively until an account chooses.
+  Other accounts cannot inspect or modify these records. Account deletion
+  removes them. Pending/unconfirmed changes suppress alerts rather than
+  pretending settings are saved. Account switches cancel stale reads.
+- Benchmark: [WhatsApp mute/unmute guidance](https://faq.whatsapp.com/694350718331007/) distinguishes private mute choices from message receipt and unread counts. Chater retains delivery/read receipts and unread state independently; timed mute and closed-app notifications are future work.
