@@ -5,7 +5,8 @@ import {createGroupHistorySession,emptyGroupHistory,type GroupHistoryMessage} fr
 import {sendGroupMessage} from '../lib/groupMessageSend'
 import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
-import {activeMention,mentionSuggestions,insertMention,mentionParts} from '../lib/groupMentions'
+import {createGroupProfileDirectory,emptyGroupDirectory,type GroupProfileDirectory} from '../lib/groupProfileDirectory'
+import {activeMention,mentionSuggestions,insertMention,mentionParts,explicitMentionHandles} from '../lib/groupMentions'
 import GroupAvatar,{GroupAvatarDisplay} from './GroupAvatar'
 import {useGroupAvatar} from '../lib/useGroupAvatar'
 import {changeGroupAvatar,isGroupAvatarKey} from '../lib/groupAvatar'
@@ -55,19 +56,32 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
  const [busy,setBusy]=useState(false)
  const [search,setSearch]=useState('')
  const db=firestoreDb
+ // This instance is keyed by the authenticated UID. No directory entries
+ // are persisted or shared across accounts, groups, or Groups screen mounts.
+ const [profileDirectory]=useState(()=>createGroupProfileDirectory(uid,async id=>{
+  if(!db)return null
+  const snapshot=await getDoc(doc(db,'users',id));return snapshot.data()??null
+ },async handle=>{
+  if(!db)return null
+  const snapshot=await getDoc(doc(db,'usernames',handle));const id=snapshot.data()?.uid
+  return typeof id==='string'?id:null
+ }))
+ useEffect(()=>()=>profileDirectory.clear(),[profileDirectory])
  useEffect(()=>{
   if(!db)return
   let active=true
   const stopGroups=onSnapshot(query(collection(db,'groups'),where('memberIds','array-contains',uid)),snapshot=>{
    if(!active)return
-   setGroups(snapshot.docs.map(item=>readGroup(item.id,item.data())).filter(item=>item.memberIds.includes(uid)).sort((a,b)=>timestampToMillis(b.lastMessageAt)-timestampToMillis(a.lastMessageAt)))
-  },()=>{if(active){setGroups([]);setSelected('');setNotice('Your groups could not be loaded. Check your connection.')}})
+   const next=snapshot.docs.map(item=>readGroup(item.id,item.data())).filter(item=>item.memberIds.includes(uid)).sort((a,b)=>timestampToMillis(b.lastMessageAt)-timestampToMillis(a.lastMessageAt))
+   if(snapshot.metadata?.fromCache===false&&!snapshot.metadata.hasPendingWrites)profileDirectory.retain(new Map(next.map(item=>[item.id,item.memberIds])))
+   setGroups(next)
+  },()=>{if(active){profileDirectory.clear();setGroups([]);setSelected('');setNotice('Your groups could not be loaded. Check your connection.')}})
   const stopInvites=onSnapshot(query(collection(db,'groupInvites'),where('recipientId','==',uid),where('status','==','pending')),snapshot=>{
    if(!active)return
    setInvites(snapshot.docs.map(item=>({id:item.id,...item.data()} as Invite)))
   },()=>setNotice('Your invitations could not be loaded.'))
   return()=>{active=false;stopGroups();stopInvites()}
- },[uid,db])
+ },[uid,db,profileDirectory])
  const group=groups.find(item=>item.id===selected&&item.memberIds.includes(uid))
  const lastOpenGroup=useRef('')
  useEffect(()=>{
@@ -107,7 +121,7 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   window.addEventListener('chater:android-back',back)
   return()=>window.removeEventListener('chater:android-back',back)
  },[selected,creating,group])
- if(group)return <GroupThread key={uid+':'+group.id} uid={uid} group={group} groupMutes={groupMutes} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{setNotice(error);setSelected('')}}/>
+ if(group)return <GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
  return <section className="chater-groups" aria-label="Your groups">
   <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><div className="group-row-actions">{onOpenInvite&&<button type="button" className="secondary-button" onClick={onOpenInvite}><QrCode size={18}/>Open invite</button>}<button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></div></header>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
@@ -122,7 +136,7 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
  </section>
 }
-function GroupThread({uid,group,onClose,onHistoryFailure,readReceiptsEnabled,groupMutes}:{uid:string;group:Group;onClose:()=>void;onHistoryFailure:(error:string)=>void;readReceiptsEnabled:boolean;groupMutes?:MuteProps}){
+function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readReceiptsEnabled,groupMutes}:{uid:string;group:Group;profileDirectory:GroupProfileDirectory;onClose:()=>void;onHistoryFailure:(error:string)=>void;readReceiptsEnabled:boolean;groupMutes?:MuteProps}){
  const db=firestoreDb
  const avatarUrl=useGroupAvatar(uid,group.id,group.avatarKey)
  const [history,setHistory]=useState(emptyGroupHistory)
@@ -168,7 +182,14 @@ function GroupThread({uid,group,onClose,onHistoryFailure,readReceiptsEnabled,gro
   if(!db)return
   return onSnapshot(collection(db,'groups',group.id,'presence'),snapshot=>{setPresence(Object.fromEntries(snapshot.docs.map(item=>[item.id,item.data() as GroupPresence])))},()=>setPresence({}))
  },[db,group.id])
- const [members,setMembers]=useState<Member[]>([])
+ const [directory,setDirectory]=useState(emptyGroupDirectory)
+ const directorySession=useRef<ReturnType<GroupProfileDirectory['open']>>(null)
+ const [directoryRequested,setDirectoryRequested]=useState(false)
+ const authorizedMembers=(history.membershipIds??[]).filter(id=>group.memberIds.includes(id))
+ const authorizedKey=JSON.stringify(authorizedMembers)
+ const authorized=authorizedMembers.includes(uid)&&!history.fatal
+ const members=authorized?directory.profiles.filter(member=>authorizedMembers.includes(member.id)):[]
+ const retryDirectory=()=>directorySession.current?.retry()
  const [settings,setSettings]=useState(false)
  const [mediaOpen,setMediaOpen]=useState(false)
  const [pollsOpen,setPollsOpen]=useState(false)
@@ -179,7 +200,7 @@ function GroupThread({uid,group,onClose,onHistoryFailure,readReceiptsEnabled,gro
  const [draft,setDraft]=useState('')
  const composerRef=useRef<HTMLTextAreaElement|null>(null)
  const [mentionCaret,setMentionCaret]=useState<number|null>(null)
- const currentMembers=members.filter(member=>group.memberIds.includes(member.id))
+ const currentMembers=members
  const mentionToken=mentionCaret===null?null:activeMention(draft,mentionCaret)
  const suggestions=mentionToken?mentionSuggestions(currentMembers,uid,mentionToken.query):[]
  const selectMention=(username:string)=>{
@@ -339,19 +360,37 @@ function GroupThread({uid,group,onClose,onHistoryFailure,readReceiptsEnabled,gro
   }
  })
  const typers=activeGroupTypers(presence,group.memberIds,uid,now)
- const memberIdsKey=group.memberIds.join('|')
- useEffect(()=>{
-  if(!db)return
-  let active=true
-  void Promise.all(memberIdsKey.split('|').filter(Boolean).map(async id=>{
-   try {
-    const snapshot=await getDoc(doc(db,'users',id))
-    const data=snapshot.data()
-    return {id,name:String(data?.displayName||data?.username||'Chater member'),username:String(data?.username||''),photo:String(data?.photoURL||'')}
-   }catch{return {id,name:'Chater member',username:''}}
-  })).then(items=>{if(active)setMembers(items)})
-  return()=>{active=false}
- },[db,memberIdsKey])
+ // Group document (not cached group-list membership) authorizes lookups.
+ // Recent loaded authors and explicit names are ahead of whole-directory
+ // work. Unknown exact standalone @handles are resolved via public claims,
+ // but a profile is never fetched unless its UID is a current member.
+ const visibleDirectoryRows=messages.filter(m=>!hidden.includes(m.id))
+ const priorityIds=[uid,...typers.slice(0,2),sharedPin.pin?.pinnedBy||'',replyTo?.senderId||'',
+  ...visibleDirectoryRows.slice().reverse().flatMap(m=>[m.senderId,m.deletedBy||'']),
+  ...(messageInfo?messages.find(m=>m.id===messageInfo)?.recipientIds??[]:[]),
+  ...Object.keys(messages.find(m=>m.id===reactionDetails)?.reactions??{})]
+ const priorityKey=JSON.stringify([...new Set(priorityIds)].filter(Boolean))
+ const uniqueHandles=new Set<string>()
+ for(let i=visibleDirectoryRows.length-1;i>=0&&uniqueHandles.size<=64;i--){
+  const row=visibleDirectoryRows[i]
+  if(!row.deletedAt)for(const handle of explicitMentionHandles(row.text)){uniqueHandles.add(handle);if(uniqueHandles.size>64)break}
+ }
+ const handles=[...uniqueHandles]
+ const handlesKey=JSON.stringify(handles.slice(0,64))
+ const wantsDirectory=directoryRequested||settings||!!mentionToken||pollsOpen||eventsOpen||announcementsOpen||reportsOpen||!!reportTarget||!!messageInfo||!!reactionDetails
+ const membersKeyRef=useRef(authorizedKey);membersKeyRef.current=authorizedKey
+ useLayoutEffect(()=>{
+  setDirectory(emptyGroupDirectory)
+  if(!authorized)return
+  const session=profileDirectory.open(group.id,JSON.parse(membersKeyRef.current),setDirectory)
+  directorySession.current=session
+  return()=>{session?.close();if(directorySession.current===session)directorySession.current=null}
+ },[authorized,group.id,profileDirectory])
+ useLayoutEffect(()=>{
+  if(!authorized)return
+  directorySession.current?.request(JSON.parse(authorizedKey),JSON.parse(priorityKey),JSON.parse(handlesKey),wantsDirectory)
+ },[authorized,authorizedKey,priorityKey,handlesKey,wantsDirectory])
+ const directoryComplete=authorized&&directory.resolved>=authorizedMembers.length&&!directory.failed
  useEffect(()=>{setName(group.name);setDescription(group.description);setAdminOnly(group.adminOnly)},[group.name,group.description,group.adminOnly])
  const execute=async(fn:()=>Promise<void>,success:string)=>{
   if(busy)return
@@ -474,7 +513,7 @@ function GroupThread({uid,group,onClose,onHistoryFailure,readReceiptsEnabled,gro
    {isAdmin&&<GroupInviteLinks groupId={group.id} uid={uid} name={group.name} adminIds={group.adminIds}/>}
    {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
    {isAdmin&&<button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setReportsOpen(true)}}><ShieldCheck size={20}/>Group reports</button>}<button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setAnnouncementsOpen(true)}}><Megaphone size={20}/>Announcements</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setPollsOpen(true)}}><BarChart3 size={20}/>Group polls</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setEventsOpen(true)}}><CalendarDays size={20}/>Group events</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>Media, links, and docs</button>
-   <h3>Members</h3><label className="search-box group-search"><input aria-label="Search group members" placeholder="Search members" value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{memberSearch.trim()&&!matchingMembers.length&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
+   <h3>Members</h3><label className="search-box group-search"><input aria-label="Search group members" placeholder="Search members" value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{!directoryComplete&&<p className="accent-help" role="status">{!authorized?'Checking membership…':directory.failed?'Some member profiles could not load.':'Loading member names…'} {authorized&&directory.resolved+' of '+authorizedMembers.length}</p>}{directory.failed>0&&<button type="button" className="text-button" onClick={retryDirectory}>Retry member names</button>}{memberSearch.trim()&&!matchingMembers.length&&directoryComplete&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
    {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>Leave group</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>Disband group</button>}
    {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>Confirm</button></div></div>}
   </div>:<>
@@ -500,8 +539,12 @@ function GroupThread({uid,group,onClose,onHistoryFailure,readReceiptsEnabled,gro
     {action&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setAction(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message actions">{!action.deletedAt&&<div className={'chat-reaction-picker floating-reactions'+(expanded?' expanded':'')} style={anchor}>{(expanded?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" key={emoji} aria-label={'React '+emoji} aria-pressed={action.reactions?.[uid]===emoji} onClick={()=>void react(action,emoji)}>{emoji}</button>)}<button type="button" aria-label={expanded?'Fewer reactions':'More reactions'} onClick={()=>setExpanded(v=>!v)}>{expanded?<X size={19}/>:<Plus size={19}/>}</button></div>}{action.senderId===uid&&<button type="button" onClick={()=>{setMessageInfo(action.id);setAction(null)}}><CheckCheck size={18}/>Message info</button>}{!action.deletedAt&&(!group.adminOnly||isAdmin)&&!busy&&!attachmentQueue[0]?.attachment&&<button type="button" onClick={()=>{setReplyTo(action);setAction(null)}}><Reply size={18}/>Reply</button>}{!action.deletedAt&&!action.pending&&!action.attachment&&isValidChatMessage(action.text)&&<button type="button" onClick={()=>{setForwardMessage(action);setAction(null)}}><Forward size={18}/>Forward</button>}{!action.deletedAt&&!!action.text&&<button type="button" onClick={()=>{void navigator.clipboard?.writeText(action.text).then(()=>setNotice('Message copied.')).catch(()=>setNotice('Could not copy message.'));setAction(null)}}><Copy size={18}/>Copy</button>}{isAdmin&&sharedPin.ready&&!action.pending&&(!action.deletedAt||sharedPin.pin?.messageId===action.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===action.id?null:action.id)}><Pin size={18}/>{sharedPin.pin?.messageId===action.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for group'}</button>}{availableGroupActions(action,uid,isAdmin).edit&&!!action.text&&<button type="button" onClick={()=>{setEditTarget(action);setEditText(action.text);setAction(null);setNotice('')}}><Pencil size={18}/>Edit message</button>}{action.senderId!==uid&&!action.pending&&!action.deletedAt&&<button type="button" onClick={()=>{setReportTarget(action);setAction(null)}}><Flag size={18}/>Report message</button>}<button type="button" onClick={()=>hideMessage(action.id)}><Trash2 size={18}/>Delete for me</button>{availableGroupActions(action,uid,isAdmin).retract&&<button type="button" onClick={()=>{setRetractTarget(action);setAction(null);setNotice('')}}><Trash2 size={18}/>Delete for everyone</button>}<button type="button" onClick={()=>setAction(null)}><X size={18}/>Cancel</button></section></div>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message reactions"><div className="groups-heading"><h3>Reactions</h3><button type="button" className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(m=>m.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([id,emoji])=><div className="chat-reaction-detail" key={id}><span>{memberName(id)}</span><span>{emoji}</span>{id===uid&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(m=>m.id===reactionDetails);if(msg)void react(msg,emoji)}}>Remove</button>}</div>)}</section></div>}
     <AttachmentQueuePanel photo={photoPreparation} items={attachmentQueue} busy={attachmentSending} progress={uploadProgress} stage={attachmentStage} onStop={()=>uploadAbort.current?.abort()} onRemove={(entry,index)=>{if(index===0&&entry.attachment){setDraft('');setMentionCaret(null);setReplyTo(null);setNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}/>
+    {mentionToken&&!directoryComplete&&!voiceOpen&&!busy&&<div className="accent-help" role="status">{directory.failed?'Some member names did not load.':'Loading member suggestions…'} {directory.failed>0&&<button type="button" className="text-button" onClick={retryDirectory}>Retry member names</button>}</div>}
+    {!mentionToken&&directory.failed>0&&<div className="accent-help" role="status">Some member names could not load. <button type="button" className="text-button" onClick={retryDirectory}>Retry member names</button></div>}
+    {directory.handleFailed>0&&!directoryComplete&&<div className="accent-help" role="status">Some mention names could not be verified. <button type="button" className="text-button" onClick={retryDirectory}>Retry mention names</button></div>}
+    {handles.length>64&&!directoryComplete&&!directoryRequested&&<button type="button" className="text-button" onClick={()=>setDirectoryRequested(true)}>Load remaining mention names</button>}
     {suggestions.length>0&&!voiceOpen&&!busy&&!attachmentQueue[0]?.attachment&&(!group.adminOnly||isAdmin)&&<section className="group-mention-suggestions" aria-label="Mention a group member"><small>Mention a member</small>{suggestions.map(member=><button key={member.id} type="button" onPointerDown={event=>event.preventDefault()} onClick={()=>selectMention(member.username)}><span>{member.name}</span><small>@{member.username}</small></button>)}</section>}
-    {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">Only admins can send messages in this group.</div>:voiceOpen?<VoiceRecorder autoStart onReady={recording=>{setVoiceOpen(false);void send(undefined,recording)}} onCancel={()=>setVoiceOpen(false)}/>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={e=>void send(e)}><input ref={attachmentInput} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>'.'+ext).join(',')} aria-label="Choose group attachment" onChange={e=>{const selected=Array.from(e.target.files||[]);e.currentTarget.value='';if(!selected.length||sendInFlight.current||photoPreparation.isPreparing())return;try{const queued=prepareAttachmentSelection(selected);if(attachmentQueue.length+queued.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...queued]);setNotice('')}catch(error){setNotice(error instanceof Error?error.message:'Could not select files.')}}}/><button type="button" className="chat-attach-button" aria-label="Attach group file" disabled={busy||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInput.current?.click()}><Paperclip size={21}/></button><textarea ref={composerRef} aria-label="Group message" value={draft} disabled={busy||!!attachmentQueue[0]?.attachment} onChange={e=>{setDraft(e.target.value);signalTyping(e.target.value);setMentionCaret(e.target.selectionStart)}} onSelect={e=>setMentionCaret(e.currentTarget.selectionStart)} onKeyDown={e=>{if(e.key==='Escape')setMentionCaret(null);if(e.key==='Tab'&&!e.shiftKey&&suggestions.length===1&&!attachmentQueue[0]?.attachment){e.preventDefault();selectMention(suggestions[0].username)}}} maxLength={4000} rows={1} placeholder="Write a message…"/>{!draft.trim()&&!attachmentQueue.length?<button type="button" aria-label="Record group voice message" disabled={busy} onClick={()=>setVoiceOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send group message" disabled={busy||!!photoPreparation.busyId||(!isValidChatMessage(draft)&&!attachmentQueue.length)}><ArrowUpRight size={20}/></button>}</form>}
+    {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">Only admins can send messages in this group.</div>:voiceOpen?<VoiceRecorder autoStart onReady={recording=>{setVoiceOpen(false);void send(undefined,recording)}} onCancel={()=>setVoiceOpen(false)}/>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={e=>void send(e)}><input ref={attachmentInput} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>'.'+ext).join(',')} aria-label="Choose group attachment" onChange={e=>{const selected=Array.from(e.target.files||[]);e.currentTarget.value='';if(!selected.length||sendInFlight.current||photoPreparation.isPreparing())return;try{const queued=prepareAttachmentSelection(selected);if(attachmentQueue.length+queued.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...queued]);setNotice('')}catch(error){setNotice(error instanceof Error?error.message:'Could not select files.')}}}/><button type="button" className="chat-attach-button" aria-label="Attach group file" disabled={busy||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInput.current?.click()}><Paperclip size={21}/></button><textarea ref={composerRef} aria-label="Group message" value={draft} disabled={busy||!!attachmentQueue[0]?.attachment} onChange={e=>{setDraft(e.target.value);signalTyping(e.target.value);setMentionCaret(e.target.selectionStart)}} onSelect={e=>setMentionCaret(e.currentTarget.selectionStart)} onKeyDown={e=>{if(e.key==='Escape')setMentionCaret(null);if(e.key==='Tab'&&!e.shiftKey&&directoryComplete&&suggestions.length===1&&!attachmentQueue[0]?.attachment){e.preventDefault();selectMention(suggestions[0].username)}}} maxLength={4000} rows={1} placeholder="Write a message…"/>{!draft.trim()&&!attachmentQueue.length?<button type="button" aria-label="Record group voice message" disabled={busy} onClick={()=>setVoiceOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send group message" disabled={busy||!!photoPreparation.busyId||(!isValidChatMessage(draft)&&!attachmentQueue.length)}><ArrowUpRight size={20}/></button>}</form>}
   </>}
  </section>
 }

@@ -46,3 +46,14 @@ export function mentionParts(text: string, members: MentionMember[]) {
   if (start < text.length) parts.push({ text: text.slice(start) })
   return parts
 }
+
+/** Exact handles only; same boundaries as mentionParts. No email, URL,
+ * partial, or invalid username is sent to the public claim lookup. */
+export function explicitMentionHandles(text:string) {
+ const handles:string[]=[]
+ for(const match of text.matchAll(/@([a-zA-Z0-9_]+)/g)){
+  const index=match.index,handle=match[1].toLowerCase()
+  if(validUsername.test(handle)&&boundary(text[index-1]||'')&&!/[\w@/]/.test(text[index+match[0].length]||''))handles.push(handle)
+ }
+ return handles
+}

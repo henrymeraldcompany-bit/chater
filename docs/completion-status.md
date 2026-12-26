@@ -1065,3 +1065,53 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Remaining: full-history search/backup, real-device performance and network
   measurements, and a separate directory-loading optimization. Loaded ranges
   may grow as a user intentionally pages or receives new messages.
+
+### R67 — incremental group member directory
+
+- The group thread waits for the confirmed membership document before any
+  directory lookup, prioritizes loaded nonhidden authors, visible typers,
+  pinned/retracted message labels and requested receipt recipients instead of
+  reading every group's entire membership on entry. Profile names arrive
+  independently. The directory schedules at most six combined profile and
+  exact username claim reads at a time; duplicate reads share their pending
+  operation. Settings, mention composition, group moderation, events, polls,
+  announcements and message/reaction information intentionally load the
+  current directory with progress and retry controls.
+- Unknown standalone valid @handles in loaded messages use exact public
+  username claims, then check the returned UID against the confirmed current
+  group membership before fetching a profile. An outsider UID is never stored
+  in this directory or fetched as a profile. Embedded email/URL patterns are
+  not resolved. The scan and claim cache are bounded to 64 unique handles;
+  if more are present, an explicit action opens the full current directory.
+  Existing known names, exact mention highlighting, selectors, role checks
+  and original immutable recipient sets are preserved. Former members use
+  fallback labels rather than arbitrary historical profile lookups.
+- The cache is in memory only, scoped to the current authenticated Groups
+  screen and group ID, at most four groups × 256 member labels. Entries
+  refresh after two minutes on reopen or deliberate full-directory entry,
+  not by polling. Removal drops cached member entries and invalidates pending
+  callbacks, and confirmed group removal, account switch or screen unmount
+  clears the associated cache. Closing a thread cancels queued work; actual
+  SDK reads already underway cannot be canceled but stale results are ignored.
+  Profile failures do not loop; explicit retry or reopening can recover.
+- Repeated the R66 comparison using the actual GroupsScreen and 393 × 852
+  isolated Chromium fixture: 12 messages by the same five authors, 5 vs 256
+  current members, 240 ms artificial history query delay and the same profile
+  queue. Initial logical profile lookups were 5 vs 5, rather than 5 vs 256;
+  reopening and changing one member did not start additional author lookups.
+  The first non-viewer author label appeared at about 461 ms vs 497 ms
+  (R66 baseline 364 ms vs 4,136 ms). First rows appeared around 256 vs 299 ms.
+  Requesting the large directory through the composer/settings eventually
+  populated all 256 current members with observed concurrency at most six.
+  Replacing a member maintained correct directory/role controls and removed
+  unavailable identities. Exact unknown mention resolves to a current member;
+  outsider and email do not generate a profile read. R66 long-history
+  regression retained 0 px scroll anchor and cleared open media on revocation.
+  These are synthetic logical calls and timings, not production carrier
+  performance or Firestore billing measurements.
+- Unit coverage includes priority, incremental labels, explicit full-directory
+  retrieval, six-read concurrency, cache reopen/expiry, group isolation,
+  member removal/rejoin, permission loss and account teardown, nonmember
+  claim rejection, failure retry and canceled queued work. Direct/group history
+  emulator regressions passed without changing Firestore rules. Real-device
+  and cross-tab profile freshness remain separate QA.

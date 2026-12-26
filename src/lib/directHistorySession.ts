@@ -3,7 +3,7 @@ import {confirmedHistoryPage,DIRECT_HISTORY_PAGE_SIZE,discoverDirectHistoryPage,
 import type {ChatAttachment,ChatMessage} from './chat'
 
 export type HistoryState<T>={
- messages:T[];headMessages?:T[];confirmed:boolean;busy:boolean;mayHaveOlder:boolean;canLoadOlder:boolean;loadingOlder:boolean;error:string;fatal:boolean;knownEmpty:boolean;missingIds:ReadonlySet<string>
+ messages:T[];headMessages?:T[];membershipIds?:readonly string[];confirmed:boolean;busy:boolean;mayHaveOlder:boolean;canLoadOlder:boolean;loadingOlder:boolean;error:string;fatal:boolean;knownEmpty:boolean;missingIds:ReadonlySet<string>
 }
 export type DirectHistoryState=HistoryState<ChatMessage>
 export const emptyDirectHistory:DirectHistoryState={messages:[],confirmed:false,busy:true,mayHaveOlder:false,canLoadOlder:false,loadingOlder:false,error:'',fatal:false,knownEmpty:false,missingIds:new Set()}
@@ -47,6 +47,7 @@ export function createGroupHistorySession(db:Firestore,groupId:string,owner:stri
 function createHistorySession<T>(db:Firestore,conversationId:string,scope:HistoryScope,owner:string,read:(item:HistoryDocument)=>T|null,update:(state:HistoryState<T>,prepend?:boolean)=>void){
  let disposed=false,failed=false,loadingOlder=false,headAnchored=false,headStarting=false,retriedInitial=false,established=false
  let busy=true,error='',knownEmpty=false,mayHaveOlder=false,cursor:HistoryCursor|null=null
+ let membershipIds:readonly string[]|undefined
  const ranges:Range[]=[]
  const missingIds=new Set<string>()
  let pendingOlder:{active:boolean;stops:Set<()=>void>}|null=null
@@ -68,7 +69,7 @@ function createHistorySession<T>(db:Firestore,conversationId:string,scope:Histor
   const confirmed=!failed&&allConfirmed()
   const messages=failed?[]:mergeDirectHistoryRanges(ranges.map(r=>r.docs)).map(read).filter((m):m is T=>m!==null)
   const headMessages=scope==='groups'&&!failed?mergeDirectHistoryRanges([ranges[0]?.docs??[]]).map(read).filter((m):m is T=>m!==null):undefined
-  update({messages,headMessages,confirmed,busy,mayHaveOlder,canLoadOlder:!failed&&confirmed&&headAnchored&&mayHaveOlder&&!!cursor&&!loadingOlder,loadingOlder,error,fatal:failed,knownEmpty,missingIds:new Set(missingIds)},prepend)
+  update({messages,headMessages,membershipIds:failed?undefined:membershipIds,confirmed,busy,mayHaveOlder,canLoadOlder:!failed&&confirmed&&headAnchored&&mayHaveOlder&&!!cursor&&!loadingOlder,loadingOlder,error,fatal:failed,knownEmpty,missingIds:new Set(missingIds)},prepend)
  }
  const fatal=(message=scope==='groups'?'This group could not be loaded. Check your connection and membership.':'This conversation could not be loaded. Check your connection and permissions.')=>{
   if(disposed||failed)return
@@ -180,7 +181,11 @@ function createHistorySession<T>(db:Firestore,conversationId:string,scope:Histor
    if(!group.exists()||!Array.isArray(group.data()?.memberIds)||!group.data()?.memberIds.includes(owner)){
     fatal('You no longer have access to this group.');return
    }
-   if(!membershipConfirmed){membershipConfirmed=true;subscribeInitial()}
+   const ids=(group.data()!.memberIds as unknown[]).filter((id):id is string=>typeof id==='string')
+   const changed=!membershipIds||membershipIds.length!==ids.length||ids.some((id,index)=>membershipIds?.[index]!==id)
+   membershipIds=ids
+   if(!membershipConfirmed){membershipConfirmed=true;publish();subscribeInitial()}
+   else if(changed)publish()
   },()=>fatal('Could not verify your group membership.'))
  }else subscribeInitial()
  return {loadOlder,cancelOlder,dispose}

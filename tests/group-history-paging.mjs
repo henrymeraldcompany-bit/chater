@@ -42,7 +42,7 @@ try{
  const session=createGroupHistorySession(bob,group,'bob',(next,prepend)=>{state=next;if(prepend)prepends++})
  stops.push(session.dispose)
  await wait(()=>state?.confirmed&&state.canLoadOlder,'confirmed newest page')
- assert.equal(state.messages.length,60);assert.equal(state.headMessages.length,60)
+ assert.equal(state.messages.length,60);assert.equal(state.headMessages.length,60);assert.deepEqual(state.membershipIds,['alice','bob'])
  assert.deepEqual(state.messages.at(-1).recipientIds,['bob','former'])
  assert.equal(state.messages.at(-1).replyToId,row(500))
  assert(session.loadOlder());assert(!session.loadOlder());assert(session.cancelOlder());assert(session.loadOlder())
@@ -68,7 +68,7 @@ try{
  // ranges clear even without any new message writes after membership changes.
  await assertSucceeds(updateDoc(parent(alice),{memberIds:['alice'],adminIds:['alice'],updatedAt:serverTimestamp()}))
  await wait(()=>state?.fatal,'active removal')
- assert.equal(state.messages.length,0);assert.equal(state.canLoadOlder,false);assert(!session.loadOlder())
+ assert.equal(state.membershipIds,undefined);assert.equal(state.messages.length,0);assert.equal(state.canLoadOlder,false);assert(!session.loadOlder())
  await assertFails(getDoc(message(bob,row(900))))
  const prior=state
  await env.withSecurityRulesDisabled(async ctx=>setDoc(message(ctx.firestore(),'after-removal'),{senderId:'alice',recipientIds:[],text:'Not accessible',createdAt:serverTimestamp()}))
