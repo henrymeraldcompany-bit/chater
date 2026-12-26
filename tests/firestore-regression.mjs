@@ -260,6 +260,42 @@ try {
  await assertFails(getDoc(message(cathy,'attached')));
  await assertSucceeds(writeBatch(bob).update(message(bob,'attached'),{text:'',deletedAt:serverTimestamp(),reactions:{},attachment:deleteField()}).update(thread(bob),{lastMessageText:'Message deleted'}).commit());
  console.log('Attachment regression: rate-bound tickets, private notes, destination-bound direct files and retraction passed.');
+ // Saved files use the exact immutable ticket-derived ID. An ambiguous
+ // confirmation retry must read, not overwrite, that same owner's note.
+ const notesUid='qa-notes-owner',notesPeer='qa-notes-outsider';
+ const notesDb=env.authenticatedContext(notesUid,{email_verified:true}).firestore();
+ const notesOther=env.authenticatedContext(notesPeer,{email_verified:true}).firestore();
+ const notesUnverified=env.authenticatedContext(notesUid,{email_verified:false}).firestore();
+ const notesTicket=key=>writeBatch(notesDb).set(rate(notesDb,notesUid),{lastAt:serverTimestamp(),ticketId:key}).set(ticket(notesDb,notesUid,key),ticketData('notes',notesUid,'')).commit();
+ const noteRef=(db,key)=>doc(db,'users',notesUid,'notes',key);
+ const savedFile=key=>({ticketId:key,name:'qa.txt',mime:'text/plain',size:4});
+ const saveNote=(db,key,caption,attachment=savedFile(key))=>runTransaction(db,async tx=>{
+  const ref=noteRef(db,key),prior=await tx.get(ref);
+  if(prior.exists()){
+   const file=prior.data().attachment;
+   if(file?.ticketId===attachment.ticketId&&file.name===attachment.name&&file.mime===attachment.mime&&file.size===attachment.size)return;
+   throw Error('Existing saved file mismatch');
+  }
+  tx.set(ref,{text:caption,attachment,createdAt:serverTimestamp()});
+ });
+ await assertSucceeds(notesTicket('saved-a'));
+ await assertFails(notesTicket('saved-too-fast'));
+ await new Promise(resolve=>setTimeout(resolve,3300));
+ await assertSucceeds(notesTicket('saved-b'));
+ await assertSucceeds(saveNote(notesDb,'saved-a','One caption'));
+ const firstSaved=(await getDoc(noteRef(notesDb,'saved-a'))).data();
+ await assertSucceeds(saveNote(notesDb,'saved-a','One caption'));
+ await assertSucceeds(saveNote(notesDb,'saved-b',''));
+ const again=(await getDoc(noteRef(notesDb,'saved-a'))).data();
+ if(again.text!==firstSaved.text||!again.createdAt.isEqual(firstSaved.createdAt))throw Error('Saved attachment retry rewrote the original');
+ if((await getDocs(collection(notesDb,'users',notesUid,'notes'))).size!==2)throw Error('Duplicate note');
+ await assertFails(setDoc(noteRef(notesDb,'saved-a'),{text:'overwrite',attachment:savedFile('saved-a'),createdAt:serverTimestamp()}));
+ await assertFails(setDoc(noteRef(notesDb,'wrong-id'),{text:'',attachment:savedFile('saved-a'),createdAt:serverTimestamp()}));
+ await assertFails(saveNote(notesOther,'saved-a','Not mine'));
+ await assertFails(saveNote(notesUnverified,'saved-a','Not verified'));
+ await assertFails(getDocs(collection(notesOther,'users',notesUid,'notes')));
+ await assertFails(deleteDoc(noteRef(notesOther,'saved-a')));
+ console.log('Saved file queue: rate-bound tickets, immutable idempotent note, exact IDs and owner-only reads/writes passed.');
  // The updated direct client commits a ticket-derived message ID, then on
  // ambiguous retry checks that exact message without touching the summary.
  const qaSender='qa-file-alice',qaPeer='qa-file-bob',qaConversation=qaSender+'__'+qaPeer;

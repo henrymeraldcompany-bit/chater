@@ -1,35 +1,134 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setDoc } from 'firebase/firestore'
+import { runTransaction,setDoc } from 'firebase/firestore'
 import { uploadPrivateAttachment } from '../lib/attachments'
 import SavedMessagesScreen from './SavedMessagesScreen'
+const {records,writes}=vi.hoisted(()=>({records:new Map<string,Record<string,unknown>>(),writes:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
  collection:vi.fn((...parts:unknown[])=>({parts})),doc:vi.fn((...parts:unknown[])=>({parts,id:'synthetic-note'})),
  onSnapshot:vi.fn((_ref:unknown,next:(snapshot:unknown)=>void)=>{next({docs:[]});return vi.fn()}),
  orderBy:vi.fn(),query:vi.fn(),setDoc:vi.fn(async()=>undefined),deleteDoc:vi.fn(async()=>undefined),
- serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP')
+ serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),
+ runTransaction:vi.fn()
 }))
 vi.mock('../lib/attachments',()=>({
- ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:()=>true,uploadPrivateAttachment:vi.fn(async()=>({ticketId:'test-file',name:'test.txt',mime:'text/plain',size:4})),
- fetchPrivateAttachment:vi.fn(),deletePrivateNoteAttachment:vi.fn(),fileSizeLabel:()=> '4 B'
+ ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt','jpg'],supportedAttachmentName:(name:string)=>/\.(txt|jpg)$/i.test(name),uploadPrivateAttachment:vi.fn(),
+ fetchPrivateAttachment:vi.fn(),deletePrivateNoteAttachment:vi.fn(),fileSizeLabel:(size:number)=>size+' B'
 }))
+const metadata=(name:string,id:string)=>({ticketId:id,name,mime:'text/plain',size:4})
+const makeFile=(name:string)=>new File(['test'],name,{type:'text/plain'})
+const transaction=async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>{
+ return fn({
+  get:async(ref:{parts:unknown[]})=>({exists:()=>records.has(String(ref.parts.at(-1))),data:()=>records.get(String(ref.parts.at(-1)))}),
+  set:(ref:{parts:unknown[]},data:Record<string,unknown>)=>{writes(ref,data);records.set(String(ref.parts.at(-1)),data)}
+ })
+}
+function show(){return render(<SavedMessagesScreen uid="tester" onClose={vi.fn()}/>)}
+function select(files:File[]){fireEvent.change(screen.getByLabelText('Choose saved attachment'),{target:{files}})}
+function save(){fireEvent.click(screen.getByRole('button',{name:'Save message'}))}
 describe('Saved messages',()=>{
- beforeEach(()=>vi.clearAllMocks())
- afterEach(()=>cleanup())
+ beforeEach(()=>{
+  records.clear();vi.clearAllMocks()
+  vi.mocked(runTransaction).mockReset().mockImplementation(transaction as never)
+  vi.mocked(uploadPrivateAttachment).mockReset().mockResolvedValue(metadata('test.txt','test-file'))
+ })
+ afterEach(()=>{cleanup();vi.useRealTimers()})
  it('saves a private text note for the signed-in account',async()=>{
-   render(<SavedMessagesScreen uid="tester" onClose={vi.fn()}/>)
-   fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Private reminder'}})
-   fireEvent.click(screen.getByRole('button',{name:'Save message'}))
+   show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Private reminder'}})
+   save()
    await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),{text:'Private reminder',createdAt:'SERVER_TIMESTAMP'}))
  })
- it('uploads a selected file through the verified private media service and saves the file reference',async()=>{
-   render(<SavedMessagesScreen uid="tester" onClose={vi.fn()}/>)
-   const file=new File(['test'],'test.txt',{type:'text/plain'})
-   fireEvent.change(screen.getByLabelText('Choose saved attachment'),{target:{files:[file]}})
+ it('uploads a selected file only after explicit Save and commits the exact owner and ticket',async()=>{
+   show();const file=makeFile('test.txt')
+   expect(screen.getByLabelText('Choose saved attachment')).toHaveAttribute('multiple')
+   select([file])
    expect(screen.getByText('test.txt')).toBeInTheDocument()
-   fireEvent.click(screen.getByRole('button',{name:'Save message'}))
+   expect(uploadPrivateAttachment).not.toHaveBeenCalled()
+   save()
    await waitFor(()=>expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'tester','notes','tester','',expect.anything(),expect.anything()))
-   await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({attachment:{ticketId:'test-file',name:'test.txt',mime:'text/plain',size:4}})))
+   await waitFor(()=>expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['users','tester','notes','test-file'])}),expect.objectContaining({attachment:metadata('test.txt','test-file')})))
+ })
+ it('serializes up to five files, paces uploads, and does not resend confirmed files or caption on retry',async()=>{
+   const a=makeFile('a.txt'),b=makeFile('b.txt'),c=makeFile('c.txt')
+   show();select([a,b]);select([c])
+   expect(screen.getByText('3 files selected')).toBeInTheDocument()
+   expect(screen.getByText(/12 B total/)).toBeInTheDocument()
+   fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Only first'}})
+   const times:number[]=[]
+   vi.mocked(uploadPrivateAttachment).mockReset().mockImplementation(async file=>{
+    times.push(performance.now())
+    if(times.length===2)throw Error('Synthetic upload failure')
+    return metadata(file.name,file.name[0])
+   })
+   save()
+   await screen.findByText(/1 file saved. Synthetic upload failure/,{},{timeout:8000})
+   expect(screen.getByText('2 files selected')).toBeInTheDocument()
+   expect(screen.getByLabelText('Saved message')).toHaveValue('')
+   expect(records.get('a')?.text).toBe('Only first')
+   save()
+   await waitFor(()=>expect(screen.queryByRole('region',{name:'Selected attachments'})).not.toBeInTheDocument(),{timeout:12000})
+   expect([...records.keys()]).toEqual(['a','b','c'])
+   expect(records.get('b')?.text).toBe('')
+   expect(records.get('c')?.text).toBe('')
+   expect(vi.mocked(uploadPrivateAttachment).mock.calls.map(([file])=>file.name)).toEqual(['a.txt','b.txt','b.txt','c.txt'])
+   expect(times.slice(1).every((time,i)=>time-times[i]>=3200)).toBe(true)
+ },20000)
+ it('reuses an uploaded ticket after ambiguous confirmation and makes no duplicate immutable write',async()=>{
+   vi.mocked(runTransaction).mockImplementationOnce((async(db:unknown,fn:(tx:unknown)=>Promise<void>)=>{
+    await transaction(db,fn);throw new Error('Lost confirmation')
+   }) as never)
+   show();select([makeFile('test.txt')])
+   fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Keep caption'}})
+   save()
+   await screen.findByText('Lost confirmation')
+   expect(screen.getByText('Uploaded · retry saving')).toBeInTheDocument()
+   expect(screen.getByLabelText('Saved message')).toBeDisabled()
+   expect(screen.getByLabelText('Saved message')).toHaveValue('Keep caption')
+   save()
+   await waitFor(()=>expect(screen.queryByRole('region',{name:'Selected attachments'})).not.toBeInTheDocument())
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+   expect(writes).toHaveBeenCalledTimes(1)
+   expect(records.get('test-file')?.text).toBe('Keep caption')
+ })
+ it('rejects mismatched existing attachment metadata without overwriting or uploading again on retry',async()=>{
+   records.set('test-file',{text:'Existing note',attachment:{...metadata('other.txt','test-file'),size:7}})
+   show();select([makeFile('test.txt')]);save()
+   await screen.findByText('The existing saved file could not be verified.')
+   expect(screen.getByText('Uploaded · retry saving')).toBeInTheDocument()
+   save()
+   await waitFor(()=>expect(runTransaction).toHaveBeenCalledTimes(2))
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+   expect(writes).not.toHaveBeenCalled()
+   expect(records.get('test-file')?.text).toBe('Existing note')
+ })
+ it('stops a pending upload and keeps the unsaved queue for explicit retry, showing actual progress',async()=>{
+   let signal:AbortSignal|undefined
+   vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async(_file,_uid,_scope,_target,_id,s,onProgress)=>{
+    signal=s;onProgress?.(41)
+    return new Promise((_resolve,reject)=>s?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true}))
+   })
+   show();select([makeFile('test.txt'),makeFile('b.txt')]);save()
+   await screen.findByText('Uploading 41%')
+   fireEvent.click(screen.getByRole('button',{name:'Stop saving'}))
+   await screen.findByText(/Stopped saving/)
+   expect(signal?.aborted).toBe(true)
+   expect(screen.getByText('2 files selected')).toBeInTheDocument()
+   expect(writes).not.toHaveBeenCalled()
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+ })
+ it('cancels on unmount, refuses invalid batches and never starts uploads while picking',async()=>{
+   let signal:AbortSignal|undefined
+   vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async(_file,_uid,_scope,_target,_id,s)=>{signal=s;return new Promise((_resolve,reject)=>s?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true}))})
+   const view=show()
+   select(Array.from({length:6},(_,i)=>makeFile(i+'.txt')))
+   expect(screen.getByText(/Choose up to 5 files/)).toBeInTheDocument()
+   select([makeFile('bad.exe')]);expect(screen.getByText(/Choose supported/)).toBeInTheDocument()
+   select([new File([],'empty.txt')]);expect(screen.getByText(/between 1 byte/)).toBeInTheDocument()
+   select([makeFile('test.txt')]);expect(uploadPrivateAttachment).not.toHaveBeenCalled()
+   save();await waitFor(()=>expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1))
+   await act(async()=>view.unmount())
+   expect(signal?.aborted).toBe(true)
+   expect(writes).not.toHaveBeenCalled()
  })
 })

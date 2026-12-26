@@ -801,3 +801,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   midnight with two confirmed messages and no cleared, hidden or pending rows.
   No production chat transcript was exported. Group/cross-device full history
   and media-inclusive backup remain separate roadmap work.
+
+### R59 — private Saved Messages multi-file queue
+- Saved Messages now uses the shared attachment queue for up to five files
+  (1 byte through 10 MiB each), including cumulative selection, total size,
+  remaining transfer size, actual XHR percent, optional local Smaller photo
+  / Use original, and Stop saving. Only explicit Save starts transfer, and
+  note text accompanies the first confirmed item, never subsequent files.
+- Sequential uploads respect 3.3 seconds after each attempted upload. A
+  previously uploaded ticket stays in the queue if its note transaction
+  cannot be confirmed. Retry reads the same owner-only immutable note at
+  its existing ticket-derived ID; exact attachment metadata confirms prior
+  success without re-uploading or overwriting. A mismatch fails closed.
+  Confirmed files leave the queue, pending files remain for explicit retry;
+  a caption attached to an unconfirmed uploaded item stays locked. Stop,
+  close or account switch aborts further work and release resources.
+  An already committed file is not undone by stopping. No background queue
+  persistence or byte-level resumable transfer.
+- Existing verified account and notes-only Firestore/R2 permission checks,
+  private attachment renderer, Data Saver and single text notes are
+  unchanged. No new billing or rule deployment. Synthetic component tests
+  cover timed partial success, retry without duplicate write or upload,
+  cancellation, size/selection limits and unmount. Isolated Firestore
+  regression checks immutable owner-scoped note/ticket IDs, rate and
+  outsider/unverified denial. No production file selected or uploaded.

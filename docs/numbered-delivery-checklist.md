@@ -80,7 +80,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 69 | Implement unread-message counters. | Partial | R4 local unread marker; exact counter and sync pending |
 | 70 | Add smart chat folders. | Partial | R4 basic filters; custom folders pending |
 | 71 | Add scheduled messages. | Open | Not yet verified as implemented. |
-| 72 | Add private notes and saved messages. | Verified increment | R6 private notes and attachments, live private upload/download/delete |
+| 72 | Add private notes and saved messages. | Verified increment | R6 private notes and attachments, R59 multi-file queue with immutable ticket confirmation; live private upload/download/delete |
 | | **PHASE 6 — COMPLETE GROUP SYSTEM** | | |
 | 73 | Create a group. | Verified increment | R3 live group creation |
 | 74 | Add group name and description. | Verified increment | R3 group name and description |
@@ -146,7 +146,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 132 | Implement audio sharing. | Partial | R6/R14 private direct and group audio attachments |
 | 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; R57 finalized local preview before explicit Send; actual Android/iPhone cross-device recording pending |
 | 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
-| 135 | Implement multiple-file selection. | Partial | R54/R55 direct and group chats up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel; notes pending. |
+| 135 | Implement multiple-file selection. | Partial | R54/R55/R59 direct, group and Saved Messages up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel. |
 | 136 | Implement upload progress. | Verified increment | R6 actual XHR progress |
 | 137 | Implement pause and resume. | Open | Not yet verified as implemented. |
 | 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry |
