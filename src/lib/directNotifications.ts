@@ -30,6 +30,7 @@ export function useDirectNotifications(uid:string,activePeer:string){
  const [prefs,setPrefs]=useState<Prefs>({uid:'',values:{},ready:false})
  const [blocks,setBlocks]=useState<Blocks>({uid:'',ids:[],ready:false})
  const [pending,setPending]=useState<{uid:string;peer:string}|null>(null)
+ const [peerFeed,setPeerFeed]=useState<{uid:string;ids:string[];ready:boolean}>({uid:'',ids:[],ready:false})
  const [alert,setAlert]=useState<{uid:string;value:DirectAlert}|null>(null)
  const ready=!!uid&&prefs.uid===uid&&prefs.ready
  const values=prefs.uid===uid?prefs.values:{}
@@ -66,6 +67,7 @@ export function useDirectNotifications(uid:string,activePeer:string){
   }finally{if(current.current.uid===uid){current.current.pendingPeer='';setPending(null)}}
  }
  useEffect(()=>{
+  setPeerFeed({uid,ids:[],ready:false})
   if(!db||!uid)return
   let active=true,previous:Map<string,Summary>|null=null,baseline=0
   const eligible=(peer:string)=>{
@@ -74,12 +76,20 @@ export function useDirectNotifications(uid:string,activePeer:string){
   }
   const stop=onSnapshot(query(collection(db,'conversations'),where('participants','array-contains',uid)),{includeMetadataChanges:true},snap=>{
    if(!active)return
-   if(snap.metadata?.fromCache!==false||snap.metadata?.hasPendingWrites){previous=null;setAlert(null);return}
+   if(snap.metadata?.fromCache!==false){previous=null;setAlert(null);setPeerFeed({uid,ids:[],ready:false});return}
+   if(snap.metadata.hasPendingWrites){
+    // Retain only the last server-confirmed peer set on optimistic inbox
+    // writes. Never promote a new pending peer or restart all Moment
+    // listeners merely because a confirmed chat sends a message.
+    previous=null;setAlert(null);return
+   }
    const rows=snap.docs.flatMap(item=>{
     const d=item.data()
     const peer=Array.isArray(d.participants)&&d.participants.length===2&&d.participants.includes(uid)?d.participants.find((x:unknown)=>typeof x==='string'&&x!==uid):''
     return peer&&item.id===createConversationId(uid,peer)?[{id:item.id,peer,messageId:typeof d.lastMessageId==='string'?d.lastMessageId:'',sender:d.lastMessageSenderId,stamp:timestampToMillis(d.lastMessageAt),created:timestampToMillis(d.createdAt)} as Summary]:[]
    })
+   const peers=[...new Set(rows.slice().sort((a,b)=>b.stamp-a.stamp||a.peer.localeCompare(b.peer)).map(row=>row.peer))].slice(0,12)
+   setPeerFeed(old=>old.uid===uid&&old.ready&&old.ids.join('|')===peers.join('|')?old:{uid,ids:peers,ready:true})
    const hits=directCandidates(previous,rows,baseline,uid)
    if(!previous)baseline=Date.now()
    previous=new Map(rows.map(r=>[r.id,r]))
@@ -101,7 +111,7 @@ export function useDirectNotifications(uid:string,activePeer:string){
      }catch{/* A denied, missing or unconfirmed record never raises an alert. */}
     }
    })()
-  },()=>{previous=null;setAlert(null)})
+  },()=>{if(active){previous=null;setAlert(null);setPeerFeed({uid,ids:[],ready:false})}})
   const visibility=()=>{if(document.visibilityState!=='visible'){previous=null;setAlert(null)}}
   document.addEventListener('visibilitychange',visibility)
   return()=>{active=false;stop();document.removeEventListener('visibilitychange',visibility)}
@@ -109,6 +119,6 @@ export function useDirectNotifications(uid:string,activePeer:string){
  const visibleAlert=alert?.uid===uid&&ready&&blockReady&&!pendingPeer&&alert.value.peer!==activePeer&&!blocked.includes(alert.value.peer)&&!directMuted(uid,alert.value.peer,values)?alert.value:null
  useEffect(()=>{if(!alert)return;const t=window.setTimeout(()=>setAlert(old=>old===alert?null:old),10000);return()=>clearTimeout(t)},[alert])
  useEffect(()=>{if(alert&&!visibleAlert)setAlert(null)},[alert,visibleAlert])
- return {ready,blockReady,blocked,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
+ return {ready,blockReady,blocked,recentPeers:peerFeed.uid===uid&&peerFeed.ready?peerFeed.ids:[],peerFeedReady:peerFeed.uid===uid&&peerFeed.ready,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
 }
 export type DirectNotificationControls=Pick<ReturnType<typeof useDirectNotifications>,'ready'|'pendingPeer'|'isMuted'|'changeMute'>

@@ -187,8 +187,8 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 170 | Add message notifications. | Partial | R47 verified fresh foreground direct alerts; closed-app push pending. |
 | 171 | Add group notifications. | Partial | R46 verified incoming group foreground notices with mute; closed-app push pending. |
 | 172 | Add call notifications. | Partial | R23/R61 opt-in real incoming Web Push, expiry, tap-to-open, fail-closed readiness and repair; Android and Home Screen iOS handset acceptance pending. |
-| 173 | Add Moment notifications. | Open | Not yet verified as implemented. |
-| 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; R68 independent device/account missed-call foreground opt-in; other preferences pending. |
+| 173 | Add Moment notifications. | Partial | R69 opt-in foreground alerts for up to 12 recent chat owners; no initial replay, media request, or automatic view. Closed-app Moment push pending. |
+| 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; R68/R69 independent device/account missed-call and Moment foreground opt-ins; other preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
 | 177 | Add chat export. | Partial | R58/R65 confirmed loaded visible text with UTC dates and explicit partial-window disclosure; group/media/full backup export pending |

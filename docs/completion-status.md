@@ -1161,3 +1161,51 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   suppressed. No live contacts, physical calls, or OS push were tested.
   Background missed-push after both apps close, OS tag replacement, actual
   Android and installed iPhone Home Screen device tests remain open.
+
+### R69 — private opt-in foreground Moment alerts
+
+- Reviewed the existing call-push Worker and D1 schema. Its only Firestore
+  read uses the current HTTP caller's verified Firebase bearer to retrieve
+  the exact fresh ringing call, and its only exported handler is fetch.
+  D1 holds device subscriptions and short-lived sent-call deduplication,
+  not authoritative mutable call state. VAPID authenticates delivery to a
+  push provider, not Firestore. Once both apps close, the existing authorized
+  mechanism cannot re-read or finalize the call at its deadline. Do not
+  enqueue/store/replay user Firebase credentials or infer missed state from
+  the old ringing record. No Worker, secret, paid service, or billing
+  change made. Trusted background missed push remains pending.
+- Notifications settings now has a separate default-off account/device
+  foreground Moment opt-in. Reuses confirmed recent conversation peers
+  from the existing direct notification listener: no additional conversation
+  query. Watches at most 12 recent chat owners and strictly newest 20
+  Moment records per owner ordered by server creation timestamp; only
+  while Chater is visible and outside Moments. Existing owner listeners
+  survive reorder or other owners entering/leaving the set; removed/muted
+  owners unsubscribe, and confirmed block/mute readiness is required.
+  Optimistic inbox writes retain only the previous confirmed peer set;
+  they do not promote pending peers or restart all Moment subscriptions.
+  Each newly subscribed owner establishes a silent server baseline.
+- An actual new immutable valid Moment after that baseline must be within
+  30 seconds, unexpired, not muted, blocked or locally seen. Exact server
+  reads independently verify the Moment (therefore current audience and
+  two-way blocks), private viewer record and owner mute preference. No
+  alert from initial, cached, pending, deleted or unauthorized records.
+  Only one verification in flight across bounded owners; simultaneous
+  candidates may be coalesced/skipped rather than overload mobile data.
+  This is not a complete notification feed or closed-app push.
+- A separate bounded IndexedDB keyspace uses the R68 atomic claim
+  implementation to prevent duplicate alerts across same-origin tabs.
+  Only an ID/time claim is stored. Generic toast shows no profile, caption,
+  or media; no media download or viewer write. Open Moments navigates to
+  the normal feed, not autoplay/viewing, and the alert listener stops.
+  Existing Data Saver behavior in that feed is unchanged.
+- Exact newest-20 owner query, nonparticipant denial, private viewer and
+  mute reads, audience changes, reciprocal block and deletion passed in
+  the isolated Firestore rules emulator. No rule widening was required.
+  Added the corresponding moments uid ascending / createdAt descending
+  collection composite index to repository configuration. Actual isolated
+  Chromium with two same-origin documents verified only one generic
+  in-app toast, three exact reads each, no media fetch or view write,
+  Open Moments and replay suppression. No real Moment posted, no real
+  contact notification and no OS permission request. Phone and physical
+  push delivery remain separate QA.
