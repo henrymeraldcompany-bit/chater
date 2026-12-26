@@ -183,12 +183,12 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
 | 168 | Conduct independent security review. | Open | Not yet verified as implemented. |
 | | **PHASE 11 — NOTIFICATIONS AND BACKUPS** | | |
-| 169 | Implement push notifications. | Partial | R23 authenticated encrypted Web Push worker and service worker for calls; real-device verification and other types pending. |
+| 169 | Implement push notifications. | Partial | R23/R61 authenticated encrypted call Web Push with exact subscription and owner-marker readiness/repair; real-device verification and other types pending. |
 | 170 | Add message notifications. | Partial | R47 verified fresh foreground direct alerts; closed-app push pending. |
 | 171 | Add group notifications. | Partial | R46 verified incoming group foreground notices with mute; closed-app push pending. |
-| 172 | Add call notifications. | Partial | R23 opt-in real incoming Web Push, expiry and tap-to-open; Android and Home Screen iOS handset acceptance pending. |
+| 172 | Add call notifications. | Partial | R23/R61 opt-in real incoming Web Push, expiry, tap-to-open, fail-closed readiness and repair; Android and Home Screen iOS handset acceptance pending. |
 | 173 | Add Moment notifications. | Open | Not yet verified as implemented. |
-| 174 | Add notification preferences. | Partial | R23 per-device active-account call notification enable/disable; R46 private account group mute; R47 private direct-chat mute; other notification preferences pending. |
+| 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; other notification preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
 | 177 | Add chat export. | Partial | R58 direct-chat visible loaded confirmed text export with UTC dates; group/media/full backup export pending |

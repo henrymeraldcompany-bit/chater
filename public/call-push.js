@@ -11,7 +11,7 @@ self.addEventListener('push',event=>{
   const cache=await caches.open(CHATER_CALL_CACHE);
   const response=await cache.match(CHATER_CALL_STATE);
   const state=response?await response.json().catch(()=>null):null;
-  if(!state?.enabled||state.uid!==payload.recipient)return;
+  if(state?.enabled!==true||state.uid!==payload.recipient)return;
   await self.registration.showNotification('Incoming Chater '+payload.kind+' call',{
    body:'Someone is calling you. Tap to open Chater and answer.',
    icon:new URL('icons/chater.svg',CHATER_CALL_SCOPE).href,

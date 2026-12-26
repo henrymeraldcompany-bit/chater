@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import ChaterCallHistory from './ChaterCallHistory'
 import {startAfter,limit,onSnapshot,Timestamp,where,runTransaction} from 'firebase/firestore'
@@ -120,10 +120,14 @@ it('disables clearing on an unconfirmed preference and leaves old history intact
  act(()=>listeners.get('calleeId')?.(snap([])))
  act(()=>listeners.get('preference')?.({exists:()=>false,metadata:{fromCache:true,hasPendingWrites:false}}))
  expect(screen.getByRole('button',{name:'Clear call history'})).toBeDisabled()
+ const priorCaller=listeners.get('callerId'),priorCallee=listeners.get('calleeId')
  act(()=>listeners.get('preference')?.({exists:()=>false,metadata:{fromCache:false,hasPendingWrites:false}}))
  fireEvent.click(screen.getByRole('button',{name:'Clear call history'}))
  fireEvent.click(screen.getByRole('button',{name:'Clear for me'}))
  expect(await screen.findByText(/Could not clear history/)).toBeInTheDocument()
+ // The failed write remounts history. Wait for both new live listeners
+ // instead of accidentally delivering synthetic snapshots to disposed ones.
+ await waitFor(()=>{expect(listeners.get('callerId')).not.toBe(priorCaller);expect(listeners.get('calleeId')).not.toBe(priorCallee)})
  act(()=>listeners.get('callerId')?.(snap([row('old',base)])))
  act(()=>listeners.get('calleeId')?.(snap([])))
  expect(await screen.findByText(/Answered · connection unconfirmed/)).toBeInTheDocument()

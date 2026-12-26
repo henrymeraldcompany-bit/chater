@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {webcrypto} from 'node:crypto'
 import type {User} from 'firebase/auth'
-import {enableCallPush,disableCallPush,deactivateCallPush,reconcileCallPush,getCallPushEnabled,notifyIncomingCall} from './callPush'
+import {enableCallPush,disableCallPush,deactivateCallPush,reconcileCallPush,getCallPushEnabled,getCallPushStatus,notifyIncomingCall} from './callPush'
 const user=(uid:string)=>({uid,emailVerified:true,getIdToken:vi.fn(async()=>uid+'-token')}) as unknown as User
 const sub={endpoint:'https://fcm.googleapis.com/fcm/send/synthetic',options:{applicationServerKey:null},toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/synthetic',keys:{p256dh:'public-test',auth:'auth-test'}}),unsubscribe:vi.fn(async()=>true)}
 const state=new Map<string,Response>()
@@ -14,7 +15,8 @@ describe('call notification subscription',()=>{
  beforeEach(()=>{
   vi.clearAllMocks();localStorage.clear();state.clear();existing=null;mockNotification.permission='granted'
   vi.stubGlobal('Notification',mockNotification);vi.stubGlobal('PushManager',class{});vi.stubGlobal('isSecureContext',true)
-  vi.stubGlobal('caches',{open:vi.fn(async()=>cache)})
+  vi.stubGlobal('crypto',webcrypto)
+  vi.stubGlobal('caches',{has:vi.fn(async()=>state.size>0),open:vi.fn(async()=>cache)})
   Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration),getRegistration:vi.fn(async()=>registration)}})
   vi.stubGlobal('fetch',network)
  })
@@ -52,6 +54,82 @@ describe('call notification subscription',()=>{
   expect(await getCallPushEnabled('bob')).toBe(false)
   await deactivateCallPush(bob)
   expect(await [...state.values()][0]!.clone().json()).toMatchObject({uid:null,enabled:false})
+ })
+ it('reports a missing owner marker as needing repair and restores only after exact registration',async()=>{
+  const alice=user('alice')
+  await enableCallPush(alice)
+  state.clear() // Synthetic eviction or sibling app cache cleanup.
+  expect(await getCallPushStatus('alice')).toBe('repair')
+  expect(await getCallPushEnabled('alice')).toBe(false)
+  network.mockClear();permission.mockClear()
+  network.mockImplementationOnce(async()=>{
+   expect(await [...state.values()][0]!.clone().json()).toMatchObject({uid:'alice',enabled:false})
+   return new Response(JSON.stringify({ok:true}),{status:200})
+  })
+  await reconcileCallPush(alice)
+  expect(network).toHaveBeenCalledTimes(1)
+  expect(network.mock.calls[0]?.[0]).toMatch(/register$/)
+  expect(JSON.parse(network.mock.calls[0]![1]!.body as string).subscription).toEqual(sub.toJSON())
+  expect(permission).not.toHaveBeenCalled()
+  expect(registration.pushManager.subscribe).toHaveBeenCalledTimes(1)
+  expect(await getCallPushStatus('alice')).toBe('on')
+ })
+ it('never restores a marker when repair registration fails or account opted out',async()=>{
+  const alice=user('alice')
+  await enableCallPush(alice);state.clear();network.mockClear()
+  network.mockRejectedValueOnce(Error('offline'))
+  await reconcileCallPush(alice)
+  expect(await getCallPushStatus('alice')).toBe('repair')
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({enabled:false})
+  localStorage.removeItem('chater:call-push:enabled:alice')
+  state.clear();network.mockClear()
+  await reconcileCallPush(alice)
+  expect(network).not.toHaveBeenCalled()
+  expect(await getCallPushStatus('alice')).toBe('off')
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({enabled:false})
+ })
+ it('re-registers changed subscription keys even when browser endpoint and owner are unchanged',async()=>{
+  const alice=user('alice')
+  await enableCallPush(alice)
+  existing={...sub,toJSON:()=>({...sub.toJSON(),keys:{p256dh:'new-test-key',auth:'auth-test'}})}
+  expect(await getCallPushStatus('alice')).toBe('repair')
+  network.mockClear()
+  await reconcileCallPush(alice)
+  expect(network).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(network.mock.calls[0]![1]!.body as string).subscription.keys.p256dh).toBe('new-test-key')
+  expect(await getCallPushStatus('alice')).toBe('on')
+ })
+ it('does not revive a marker after switching away during a repair request',async()=>{
+  const alice=user('alice')
+  await enableCallPush(alice);state.clear();network.mockClear()
+  let finish!:(response:Response)=>void
+  let started!:()=>void
+  const pending=new Promise<void>(resolve=>{started=resolve})
+  network.mockImplementationOnce(async()=>{started();return new Promise<Response>(resolve=>{finish=resolve})})
+  const repair=reconcileCallPush(alice)
+  await pending
+  await deactivateCallPush(alice)
+  finish(new Response(JSON.stringify({ok:true}),{status:200}))
+  await repair
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({uid:null,enabled:false})
+  expect(await getCallPushEnabled('alice')).toBe(false)
+ })
+ it('does not overwrite a newer tab owner marker when an old registration resolves late',async()=>{
+  const alice=user('alice')
+  await enableCallPush(alice);state.clear();network.mockClear()
+  let finish!:(response:Response)=>void
+  let started!:()=>void
+  const pending=new Promise<void>(resolve=>{started=resolve})
+  network.mockImplementationOnce(async()=>{started();return new Promise<Response>(resolve=>{finish=resolve})})
+  const repair=reconcileCallPush(alice)
+  await pending
+  const key=[...state.keys()][0]!
+  const sequence=(await state.get(key)!.clone().json()).sequence
+  state.set(key,new Response(JSON.stringify({uid:'bob',enabled:true,sequence:sequence+1})))
+  finish(new Response(JSON.stringify({ok:true}),{status:200}))
+  await repair
+  expect(await state.get(key)!.clone().json()).toMatchObject({uid:'bob',enabled:true})
+  expect(await getCallPushEnabled('alice')).toBe(false)
  })
  it('sends only the existing call ID to the authenticated notification service',async()=>{
   await notifyIncomingCall(user('alice'),'valid-call-id')

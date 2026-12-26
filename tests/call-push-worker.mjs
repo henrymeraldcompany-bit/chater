@@ -70,6 +70,8 @@ vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url
 const fire=async(type,event)=>{let promise;handlers[type]({...event,waitUntil:p=>{promise=p}});await promise};
 await fire('push',{data:{json:()=>payload}});
 assert.equal(shown.length,1);assert.equal(shown[0].title,'Incoming Chater video call');
+state=null;await fire('push',{data:{json:()=>payload}});assert.equal(shown.length,1);
+state={uid:'bob',enabled:'true'};await fire('push',{data:{json:()=>payload}});assert.equal(shown.length,1);
 state={uid:'alice',enabled:true};await fire('push',{data:{json:()=>payload}});assert.equal(shown.length,1);
 state={uid:'bob',enabled:false};await fire('push',{data:{json:()=>payload}});assert.equal(shown.length,1);
 state={uid:'bob',enabled:true};await fire('push',{data:{json:()=>({...payload,expiresAt:1})}});assert.equal(shown.length,1);

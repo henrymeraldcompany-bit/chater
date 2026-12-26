@@ -852,3 +852,33 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Existing Firestore verification covers both direct/group monotonic
   transactions and preservation of delivered/typing fields. Physical
   handset and cross-browser QA remain open.
+
+### R61 — honest background-call notification readiness and repair
+
+- Settings and Calls no longer treat a browser PushSubscription alone as
+  notification readiness. They also require the user's saved opt-in, granted
+  permission, current account, exact registered subscription fingerprint,
+  recent successful registration and the active owner's service-worker
+  Cache Storage marker. Readiness refreshes on focus, visible-page return
+  and registration changes without polling or automatically prompting.
+- When the preference is on but registration or marker is missing, the UI
+  shows **Call notifications need attention**, with Repair and Turn off
+  actions. Verified startup reconciliation can re-register an existing
+  subscription without a permission prompt, but cannot enable a replacement
+  marker until authenticated registration succeeds. On failure or account
+  switch the worker still suppresses the wrong owner's alert. A digest
+  binds the subscription endpoint and keys without duplicating credentials
+  in local storage; prior registrations upgrade on the next successful
+  reconciliation. The worker requires literal enabled=true.
+- The original FUTO Maps service worker revision c4003b3028cc2a9ef4604b95252e539083c4e5f7
+  has origin-wide activation cache deletion, not just its own namespace.
+  Chater and FUTO's separate paths share one origin. A missing marker can
+  suppress incoming calls until a verified Chater session repairs it.
+  This is a synthetic reproducible case, not evidence of a missed user call.
+  FUTO code and production browser caches were not changed; a separate
+  namespace-only cleanup fixture is the comparison. No phone notification,
+  permission request, or real-contact call was sent during testing.
+- The indicator reflects device-side readiness, not guaranteed delivery
+  from the network or OS. Physical Android/iOS tests, cross-app isolation
+  in the FUTO repository and closed-app missed-call/message alerts remain
+  separate work.

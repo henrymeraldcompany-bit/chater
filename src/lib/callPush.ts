@@ -6,7 +6,9 @@ const REGISTRATION='chater:call-push:registered'
 const SEQUENCE='chater:call-push:sequence'
 const preference=(uid:string)=>'chater:call-push:enabled:'+uid
 const stateURL=()=>new URL(import.meta.env.BASE_URL+'__call_push_state__',window.location.origin).href
-type Registration={uid:string;at:number}
+type Registration={uid:string;at:number;fingerprint?:string}
+export type CallPushStatus='off'|'repair'|'on'
+const REGISTRATION_MAX_AGE=7*24*60*60*1000
 let epoch=0,activeUid:string|null=null
 export function callPushSupported(){
  return typeof window!=='undefined'&&window.isSecureContext&&'Notification'in window&&'serviceWorker'in navigator&&'PushManager'in window&&'caches'in window
@@ -33,16 +35,17 @@ function fromBase64Url(value:string){
  return Uint8Array.from(atob(padded),c=>c.charCodeAt(0))
 }
 export async function setCallPushWorkerState(uid:string|null,enabled:boolean,sequence=nextSequence()){
- if(!('caches'in window))return
+ if(!('caches'in window))return false
  const write=async()=>{
   const cache=await caches.open(CACHE)
   const existing=await cache.match(stateURL())
   const prior=existing?await existing.json().catch(()=>null):null
-  if(prior?.sequence>sequence)return
+  if(prior?.sequence>sequence)return false
   await cache.put(stateURL(),new Response(JSON.stringify({uid,enabled,sequence}),{headers:{'content-type':'application/json'}}))
+  return true
  }
- if(navigator.locks)await navigator.locks.request('chater-call-push-state',write)
- else await write()
+ if(navigator.locks)return navigator.locks.request('chater-call-push-state',write)
+ return write()
 }
 async function timedFetch(input:string,options:RequestInit={}){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000)
@@ -54,6 +57,24 @@ async function request(user:User,path:string,data:Record<string,unknown>){
  const body=await response.json().catch(()=>({}))
  if(!response.ok||body.ok!==true||body.stale===true)throw Error(typeof body.error==='string'?body.error:'Call notification registration is unavailable.')
  return body
+}
+async function subscriptionFingerprint(subscription:PushSubscription){
+ const json=subscription.toJSON()
+ // The local digest binds registration to the endpoint and encryption keys,
+ // without storing another copy of the push credential in local storage.
+ const value=JSON.stringify([json.endpoint,json.keys?.p256dh,json.keys?.auth])
+ if(!json.endpoint||!json.keys?.p256dh||!json.keys?.auth)throw Error('Notification subscription is incomplete.')
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))
+ return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
+}
+async function markerIsEnabled(uid:string){
+ if(!await caches.has(CACHE))return false
+ const state=await (await caches.open(CACHE)).match(stateURL())
+ const marker=state?await state.json().catch(()=>null):null
+ return marker?.enabled===true&&marker.uid===uid&&Number.isSafeInteger(marker.sequence)&&marker.sequence>0
+}
+function registeredRecently(previous:Registration|null,uid:string,fingerprint:string){
+ return previous?.uid===uid&&previous.fingerprint===fingerprint&&Number.isFinite(previous.at)&&previous.at<=Date.now()&&Date.now()-previous.at<=REGISTRATION_MAX_AGE
 }
 async function register(user:User,subscription:PushSubscription,key:string,sequence:number){
  await request(user,'/register',{deviceKey:key,sequence,subscription:subscription.toJSON()})
@@ -69,10 +90,20 @@ async function publicKey(){
  if(!response.ok||typeof body.publicKey!=='string')throw Error('Call notification service is unavailable.')
  return fromBase64Url(body.publicKey)
 }
+export async function getCallPushStatus(uid:string):Promise<CallPushStatus>{
+ if(!wantsCallPush(uid))return 'off'
+ try{
+  if(!callPushSupported()||Notification.permission!=='granted'||!localGet(DEVICE))return 'repair'
+  const reg=await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+  const subscription=await reg?.pushManager.getSubscription()
+  if(!subscription)return 'repair'
+  const fingerprint=await subscriptionFingerprint(subscription)
+  if(!registeredRecently(registration(),uid,fingerprint))return 'repair'
+  return await markerIsEnabled(uid)?'on':'repair'
+ }catch{return 'repair'}
+}
 export async function getCallPushEnabled(uid:string){
- if(!callPushSupported()||Notification.permission!=='granted'||!wantsCallPush(uid)||registration()?.uid!==uid)return false
- const reg=await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
- return !!(await reg?.pushManager.getSubscription())
+ return (await getCallPushStatus(uid))==='on'
 }
 export async function enableCallPush(user:User){
  if(!callPushSupported())throw Error('This browser does not support background notifications. On iPhone, open Chater from your Home Screen.')
@@ -86,11 +117,17 @@ export async function enableCallPush(user:User){
  if(subscription?.options.applicationServerKey&&new Uint8Array(subscription.options.applicationServerKey).some((v,i)=>v!==appKey[i])){await subscription.unsubscribe();subscription=null}
  if(!subscription)subscription=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:appKey as BufferSource})
  if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Open Notifications for the active account.')
- await setCallPushWorkerState(user.uid,true,sequence)
  try{
+  const fingerprint=await subscriptionFingerprint(subscription)
+  if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
+  // Keep delivery suppressed until this exact subscription is registered.
+  if(!await setCallPushWorkerState(user.uid,false,sequence))throw Error('Notification setup changed. Try again.')
+  if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
   await register(user,subscription,key,sequence)
   if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
-  localSet(REGISTRATION,JSON.stringify({uid:user.uid,at:Date.now()}))
+  if(!await setCallPushWorkerState(user.uid,true,sequence))throw Error('Notification setup changed. Try again.')
+  if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
+  localSet(REGISTRATION,JSON.stringify({uid:user.uid,at:Date.now(),fingerprint}))
   localSet(preference(user.uid),'true')
   changed()
  }catch(error){if(attempt===epoch)await setCallPushWorkerState(user.uid,false,sequence).catch(()=>undefined);throw error}
@@ -130,12 +167,20 @@ export async function reconcileCallPush(user:User){
   const sub=await reg?.pushManager.getSubscription()
   if(attempt!==epoch)return
   if(!sub||!key){await setCallPushWorkerState(user.uid,false,sequence);localRemove(REGISTRATION);changed();return}
-  await setCallPushWorkerState(user.uid,true,sequence)
-  if(previous?.uid!==user.uid||Date.now()-previous.at>7*24*60*60*1000){
-   if(attempt!==epoch)return
+  const fingerprint=await subscriptionFingerprint(sub)
+  const healthy=registeredRecently(previous,user.uid,fingerprint)&&await markerIsEnabled(user.uid)
+  if(attempt!==epoch||activeUid!==user.uid||!wantsCallPush(user.uid))return
+  if(!healthy){
+   // A deleted or invalid owner marker does not mean the browser
+   // unsubscribed. Re-register its exact existing subscription, without
+   // prompting or creating one, before restoring the fail-closed marker.
+   if(!await setCallPushWorkerState(user.uid,false,sequence))return
+   if(attempt!==epoch||activeUid!==user.uid)return
    await register(user,sub,key,sequence)
-   if(attempt!==epoch)return
-   localSet(REGISTRATION,JSON.stringify({uid:user.uid,at:Date.now()}))
+   if(attempt!==epoch||activeUid!==user.uid||!wantsCallPush(user.uid))return
+   if(!await setCallPushWorkerState(user.uid,true,sequence))return
+   if(attempt!==epoch||activeUid!==user.uid)return
+   localSet(REGISTRATION,JSON.stringify({uid:user.uid,at:Date.now(),fingerprint}))
   }
   changed()
  }catch{if(attempt===epoch){await setCallPushWorkerState(user.uid,false,sequence).catch(()=>undefined);localRemove(REGISTRATION);changed()}}
