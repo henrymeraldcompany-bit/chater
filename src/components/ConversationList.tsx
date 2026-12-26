@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, BellOff, MessageCircle, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import {loadInbox,saveInbox,organization,mergeOrganization,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
+import {loadInbox,saveInbox,organization,mergeOrganization,INBOX_PRESENTED_EVENT,applyInboxPresentation,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
 import {createInboxProfileCache,emptyInboxProfile} from '../lib/inboxProfiles'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 
@@ -12,7 +12,6 @@ type ConversationListProps = {
   userId: string | null
   search: string
   filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
-  activeUserId?: string | null
   directMutes?: DirectNotificationControls
   onOpen: (user: ChatUser) => void
   onStartConversation: () => void
@@ -53,7 +52,7 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', activeUserId, directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const [prefs,setPrefs]=useState<InboxPreferences>(()=>loadInbox(userId))
   const [menuId,setMenuId]=useState<string|null>(null)
   const [organizationReady,setOrganizationReady]=useState(false)
@@ -62,7 +61,7 @@ export default function ConversationList({ userId, search, filter='All', activeU
   const owner=useRef(userId)
   const saving=useRef(false)
   const updatePreference=(id:string,patch:InboxPreference)=>{
-    setPrefs(current=>{const next={...current,[id]:{...current[id],...patch}};saveInbox(userId,next);return next})
+    setPrefs(current=>{const next={...current,[id]:{...current[id],...patch,...(patch.readAt!==undefined?{readAt:Math.max(current[id]?.readAt||0,patch.readAt)}:{})}};saveInbox(userId,next);return next})
   }
   useEffect(()=>{
     owner.current=userId;setPrefs(loadInbox(userId));setMenuId(null);setOrganizationReady(false);setOrganizationBusy(false);saving.current=false;setOrganizationNotice('')
@@ -146,16 +145,19 @@ export default function ConversationList({ userId, search, filter='All', activeU
   },[userId])
   useEffect(()=>{profileCache?.resume();return()=>profileCache?.dispose()},[profileCache])
   useEffect(()=>{
-    if (!userId||!activeUserId) return
-    const found=conversations.find(item=>item.user.uid===activeUserId)
-    const at=found?timestampToMillis(found.lastMessageAt):0
-    if(at>0) setPrefs(current=>{
-      if((current[activeUserId]?.readAt||0)>=at)return current
-      const next={...current,[activeUserId]:{...current[activeUserId],readAt:at}}
-      try{localStorage.setItem('chater:inbox:'+userId,JSON.stringify(next))}catch{/* Optional device preference. */}
-      return next
-    })
-  },[userId,activeUserId,conversations])
+    if(!userId)return
+    const presented=(event:Event)=>{
+      if(owner.current!==userId)return
+      const value=(event as CustomEvent).detail
+      setPrefs(current=>{
+        const next=applyInboxPresentation(current,userId,value)
+        if(next!==current)saveInbox(userId,next)
+        return next
+      })
+    }
+    window.addEventListener(INBOX_PRESENTED_EVENT,presented)
+    return()=>window.removeEventListener(INBOX_PRESENTED_EVENT,presented)
+  },[userId])
 
 
   useEffect(() => {
@@ -281,7 +283,7 @@ export default function ConversationList({ userId, search, filter='All', activeU
       {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"
         className="conversation-list-item"
-        onClick={() => {updatePreference(item.user.uid,{readAt:timestampToMillis(item.lastMessageAt),forceUnread:false});onOpen(item.user)}}
+        onClick={() => onOpen(item.user)}
         aria-label={'Open conversation with ' + item.user.displayName}
       >
         <ConversationAvatar user={item.user}/>

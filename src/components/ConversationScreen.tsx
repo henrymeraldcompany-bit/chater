@@ -28,6 +28,7 @@ import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime } from '../lib/mediaPresentation'
 import {buildVisibleChatExport,downloadChatText,isLocallyVisibleMessage} from '../lib/chatExport'
 import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
+import {markInboxPresented} from '../lib/inboxPreferences'
 
 type ConversationScreenProps = {
   currentUserId: string
@@ -391,10 +392,12 @@ export default function ConversationScreen({
   const latestInbound=messages.filter(message=>message.recipientId===currentUserId&&message.senderId===target.uid&&!message.pending&&!hiddenIds.includes(message.id)&&timestampToMillis(message.createdAt)>Math.max(0,clearBefore)).at(-1)
   const readStamp=timestampToMillis(latestInbound?.createdAt)
   useReadPresentation({
-    thread:scrollThread,scopeKey:currentUserId+':'+conversationId,messageId:latestInbound?.id||'',
-    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&readReceiptsEnabled&&atLatest&&!searchOpen&&!starredOnly&&!mediaOpen&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
+    thread:scrollThread,scopeKey:currentUserId+':'+conversationId+':'+readReceiptsEnabled,messageId:latestInbound?.id||'',
+    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!starredOnly&&!mediaOpen&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
     onPresented:async()=>{
-      if(!firestoreDb||!latestInbound||readStamp<=lastReadRef.current)return true
+      if(!firestoreDb||!latestInbound)return true
+      markInboxPresented({uid:currentUserId,peerUid:target.uid,at:readStamp})
+      if(!readReceiptsEnabled||readStamp<=lastReadRef.current)return true
       lastReadRef.current=readStamp
       try{await commitReadReceipt(firestoreDb,'conversations',conversationId,currentUserId,latestInbound);return true}
       catch{if(lastReadRef.current===readStamp)lastReadRef.current=0;return false}

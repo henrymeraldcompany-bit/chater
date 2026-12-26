@@ -914,3 +914,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   authorized bounded inventory and future immutable provenance mechanism
   must precede any real retention proposal. Existing old media/backups stay
   preserved.
+
+### R63 — direct inbox Unread follows actual presentation
+
+- Opening a direct thread, receiving a new preview, or selecting its peer
+  no longer advances the device-local inbox read marker. The same R60
+  server-confirmed visible-row gate now advances that private account/peer
+  marker, independently of the peer-facing read-receipt privacy setting.
+  Offscreen rows, overlays, hidden tabs, cached/pending rows, blocked threads
+  and unsuccessful fetches cannot automatically clear Unread.
+- An actual presentation emits an account-scoped device-local event and
+  persists a monotonic marker, including when the inbox is not mounted.
+  Mounted inboxes merge only read fields, preserving favorite, pin and
+  archive preferences. Explicit Mark as read/unread still works; tapping
+  a manually unread thread alone does not clear it, and a stale older row
+  cannot undo a newer manual marker. Privacy off keeps the sender's gray
+  delivered ticks even after the receiver's local indicator clears.
+- No extra per-row Firestore subscriptions, writes or reads; R60 receipt
+  transactions remain unchanged and group receipt behavior is retained.
+  This is device-local, direct-chat preview-based unread state, not exact
+  message counts, group unread synchronization or cross-device inbox state.
+  A latest outgoing preview can still obscure an older inbound on another
+  device; older historical incorrectly cleared markers are not reconstructed.
+  Future owner-private inbound counters are separate work.
+- Synthetic receiver/sender and inbox tests cover menus, hidden/cache/offscreen
+  rows, call covers, permission failure, read privacy, manual marking,
+  monotonic stale observations and account isolation. Isolated Chromium
+  exercises real scrolling and overlay geometry, with local Unread clearing
+  while peer receipts remain gray, then peer receipts enabled separately.

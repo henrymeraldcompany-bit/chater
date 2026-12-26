@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDoc, onSnapshot, runTransaction } from 'firebase/firestore'
 import ConversationList from './ConversationList'
+import {markInboxPresented,loadInbox} from '../lib/inboxPreferences'
 
 vi.mock('../lib/firebase', () => ({ firestoreDb: {} }))
 
@@ -108,6 +109,46 @@ describe('ConversationList saved contacts', () => {
     expect(remote).toEqual({favorite:true,archived:true,updatedAt:'server-time'})
   })
 
+  it('does not clear on opening or a failed thread load; only actual presentation or intentional marking clears',async()=>{
+    const user='signed-in-user',peer='peer',now=Date.now()
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Peer',username:'peer',photoURL:''})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      next({docs:ref.path==='conversations'?[{id:'thread',data:()=>({participants:[user,peer],lastMessageAt:now,lastMessageSenderId:peer,lastMessageText:'Unread fixture'})}]:[],metadata:{fromCache:false,hasPendingWrites:false}})
+      return vi.fn()
+    }) as never)
+    const open=vi.fn()
+    const props={userId:user,search:'',onOpen:open,onStartConversation:vi.fn(),onFindPeople:vi.fn()}
+    const view=render(<ConversationList {...props} filter="Unread"/>)
+    const row=await screen.findByRole('button',{name:'Open conversation with Peer'})
+    fireEvent.click(row)
+    expect(open).toHaveBeenCalledTimes(1)
+    // Opening alone (including a load failure/no presentation) does not write.
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    expect(loadInbox(user)[peer]?.readAt).toBeUndefined()
+    act(()=>markInboxPresented({uid:'other-account',peerUid:peer,at:now}))
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    act(()=>markInboxPresented({uid:user,peerUid:peer,at:now-1}))
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    act(()=>markInboxPresented({uid:user,peerUid:peer,at:now}))
+    expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
+    view.rerender(<ConversationList {...props} filter="All"/>)
+    fireEvent.click(screen.getByRole('button',{name:'Chat options for Peer'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Mark as unread'}))
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    act(()=>markInboxPresented({uid:user,peerUid:peer,at:now-1}))
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Open conversation with Peer'}))
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    act(()=>markInboxPresented({uid:user,peerUid:peer,at:now}))
+    expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Chat options for Peer'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Mark as unread'}))
+    fireEvent.click(screen.getByRole('button',{name:'Chat options for Peer'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Mark as read'}))
+    expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
+    expect(loadInbox(user)[peer]).toMatchObject({readAt:now,forceUnread:false})
+    expect(runTransaction).not.toHaveBeenCalled()
+  })
   it('uses confirmed organization from another device without changing local read marker',async()=>{
     localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({'peer':{favorite:true,pinned:true,readAt:999,forceUnread:false}}))
     vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Peer',username:'peer'})} as never)

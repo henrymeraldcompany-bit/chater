@@ -6,6 +6,8 @@ import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthe
 import { addDoc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore'
 import App, { MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
+import ConversationList from './components/ConversationList'
+import {loadInbox} from './lib/inboxPreferences'
 import GroupsScreen from './components/GroupsScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage } from './lib/chat'
 
@@ -363,6 +365,7 @@ describe('Chater direct-message rules', () => {
       const cb=(typeof options==='function'?options:next) as (value:unknown)=>void
       const key=JSON.stringify(ref)
       if(key.includes('"messages"')){messagesListeners.push(cb);cb(snapshot)}
+      else if(key.includes('"conversations"')&&key.includes('"participants"'))cb({docs:[{id:createConversationId(a,b),data:()=>({participants:[a,b],lastMessageAt:now,lastMessageSenderId:a,lastMessageText:'New inbound'})}],metadata:{fromCache:false,hasPendingWrites:false}})
       else if(key.includes('"presence"')){if(ref.parts?.at(-1)===b)senderReceipt=cb;cb({data:()=>ref.parts?.at(-1)===b?receipt:{}})}
       else cb({docs:[],exists:()=>false,data:()=>({}),metadata:{fromCache:false}})
       return vi.fn()
@@ -376,6 +379,9 @@ describe('Chater direct-message rules', () => {
     const settle=async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,60))})}
     let covering:HTMLElement|undefined
     try{
+      const inbox=render(<ConversationList userId={b} filter="Unread" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+      const unread=()=>within(inbox.container).queryByLabelText('Unread')
+      expect(unread()).toBeInTheDocument()
       const receiver=render(<ConversationScreen {...receiverProps}/>)
       receiverRoot=receiver.container
       const rec=within(receiver.container)
@@ -393,26 +399,31 @@ describe('Chater direct-message rules', () => {
       await settle()
       expect(sen.getByText('New inbound').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','delivered')
       expect(writes).not.toHaveBeenCalled()
+      expect(unread()).toBeInTheDocument()
       snapshot={...snapshot,metadata:{fromCache:true,hasPendingWrites:false}}
       act(()=>messagesListeners.forEach(cb=>cb(snapshot)))
       fireEvent.click(rec.getByRole('button',{name:'Close message info'}))
-      await settle();expect(writes).not.toHaveBeenCalled()
+      await settle();expect(writes).not.toHaveBeenCalled();expect(unread()).toBeInTheDocument()
       expose=false
       snapshot={...snapshot,metadata:{fromCache:false,hasPendingWrites:false}}
       act(()=>messagesListeners.forEach(cb=>cb(snapshot)))
-      await settle();expect(writes).not.toHaveBeenCalled()
+      await settle();expect(writes).not.toHaveBeenCalled();expect(unread()).toBeInTheDocument()
       // Near-bottom state alone is insufficient. A parent call covers the
       // geometry even after the row comes into view.
       covering=document.createElement('div');covering.className='chater-call-overlay'
       document.body.append(covering);expose=true
       fireEvent.scroll(rec.getByRole('log',{name:'Messages'}))
-      await settle();expect(writes).not.toHaveBeenCalled()
+      await settle();expect(writes).not.toHaveBeenCalled();expect(unread()).toBeInTheDocument()
       disposition='hidden';covering.remove();document.dispatchEvent(new Event('visibilitychange'))
-      await settle();expect(writes).not.toHaveBeenCalled()
+      await settle();expect(writes).not.toHaveBeenCalled();expect(unread()).toBeInTheDocument()
       disposition='visible'
       receiver.rerender(<ConversationScreen {...receiverProps} readReceiptsEnabled={false}/>)
       document.dispatchEvent(new Event('visibilitychange'))
       await settle();expect(writes).not.toHaveBeenCalled()
+      await waitFor(()=>expect(unread()).not.toBeInTheDocument())
+      expect(loadInbox(b)[a]).toMatchObject({readAt:now,forceUnread:false})
+      expect(loadInbox(a)[b]).toBeUndefined()
+      expect(sen.getByText('New inbound').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','delivered')
       receiver.rerender(<ConversationScreen {...receiverProps} readReceiptsEnabled/>)
       await waitFor(()=>expect(writes).toHaveBeenCalledWith({readAt:now,readMessageId:'new'}))
       expect(sen.getByText('New inbound').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','read')
@@ -423,6 +434,27 @@ describe('Chater direct-message rules', () => {
       if(originalTransaction)vi.mocked(runTransaction).mockImplementation(originalTransaction)
       if(originalHit)Object.defineProperty(document,'elementFromPoint',originalHit);else Reflect.deleteProperty(document,'elementFromPoint')
     }
+  })
+
+  it('keeps an opened inbox row unread when the message subscription is denied',async()=>{
+    const now=Date.now(),uid='receiver-failure',peer='sender-failure'
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?: (snapshot:unknown)=>void,error?:()=>void)=>{
+      const cb=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
+      const key=JSON.stringify(ref)
+      if(key.includes('"conversations"')&&key.includes('"participants"'))cb({docs:[{id:createConversationId(uid,peer),data:()=>({participants:[uid,peer],lastMessageAt:now,lastMessageSenderId:peer,lastMessageText:'Unread before failed load'})}],metadata:{fromCache:false}})
+      else if(key.includes('"messages"'))error?.()
+      else if(key.includes('"conversations"')&&key.includes(createConversationId(uid,peer))&&!key.includes('"presence"')&&typeof options==='function')next?.({code:'permission-denied'})
+      else cb({docs:[],exists:()=>false,data:()=>({}),metadata:{fromCache:false}})
+      return vi.fn()
+    }) as never)
+    const inbox=render(<ConversationList userId={uid} filter="Unread" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    const dot=()=>within(inbox.container).queryByLabelText('Unread')
+    expect(dot()).toBeInTheDocument()
+    const thread=render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Synthetic sender',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await waitFor(()=>expect(within(thread.container).getByText(/conversation could not be loaded/i)).toBeInTheDocument())
+    expect(dot()).toBeInTheDocument()
+    expect(loadInbox(uid)[peer]?.readAt).toBeUndefined()
+    expect(runTransaction).not.toHaveBeenCalled()
   })
 
   it('shows a server-confirmed shared pin in a direct chat and jumps to the original message',async()=>{

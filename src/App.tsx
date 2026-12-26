@@ -1663,7 +1663,6 @@ export default function App() {
           {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
-            activeUserId={conversationTarget?.uid}
             directMutes={directAlerts}
             userId={authUser?.uid || null}
             search={query}
