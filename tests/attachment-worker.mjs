@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import Worker,{validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
+import {REPORT_FORMAT,reportAttachmentStorage} from '../tools/attachment-storage-report.mjs';
 const objects=new Map();
 const env={MEDIA:{
  async put(key,body,options){if(objects.has(key)&&options?.onlyIf)return null;const blob=body instanceof Blob?body:await new Response(body).blob();const object={size:blob.size,blob,customMetadata:options?.customMetadata};objects.set(key,object);return object;},
@@ -50,6 +51,19 @@ assert.equal((await Worker.fetch(request('/attachment-upload?ticket=test-ticket'
 assert.equal((await Worker.fetch(request('/attachment-upload?ticket=test-ticket',alice,'POST','wrong'),env)).status,400);
 const upload=await Worker.fetch(request('/attachment-upload?ticket=test-ticket',alice,'POST','test'),env);
 assert.equal(upload.status,200);assert.deepEqual(await upload.json(),{ok:true,attachment:{ticketId:'test-ticket',name:'test.txt',mime:'text/plain',size:4}});
+// An actual generated upload through the current Worker has no authoritative
+// versioned destination provenance. It must remain unknown even if a report
+// caller guesses an absent record. The diagnostic never mutates its object.
+const existing=objects.get('users/alice/attachments/test-ticket.txt');
+const snapshotTime=Date.now();
+const report=reportAttachmentStorage({format:REPORT_FORMAT,asOf:snapshotTime,hasMore:false,rows:[{
+ object:{key:'users/alice/attachments/test-ticket.txt',size:existing.size,uploadedAt:snapshotTime,customMetadata:existing.customMetadata},
+ exactLookup:{source:'authoritative-server',observedAt:snapshotTime,path:'users/alice/notes/test-ticket',status:'absent'},
+ referenceCoverage:{source:'authoritative-server',observedAt:snapshotTime,status:'complete',references:[]}
+}]});
+assert.deepEqual(report.counts.unknown,{count:1,bytes:4});assert.equal(report.counts.possibleAbandoned.count,0);
+assert.equal(await objects.get('users/alice/attachments/test-ticket.txt').blob.text(),'test');
+
 const blocked=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',stranger),env);
 assert.equal(blocked.status,404);
 const file=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',alice),env);

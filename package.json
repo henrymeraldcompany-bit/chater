@@ -8,8 +8,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test": "vitest run && node tests/attachment-worker.mjs && node tests/call-push-worker.mjs",
-    "test:watch": "vitest"
+    "test": "vitest run && node tests/attachment-worker.mjs && node tests/call-push-worker.mjs && node --test tests/attachment-storage-report.mjs",
+    "test:watch": "vitest",
+    "storage:attachment-report": "node tools/attachment-storage-report.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

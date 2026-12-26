@@ -152,7 +152,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry |
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
-| 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload and provider free-tier cap; usage display/cleanup pending |
+| 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending |
 | 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R56 explicit local smaller still JPEG option in direct and group queues; video/audio compression and resumable uploads pending |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |

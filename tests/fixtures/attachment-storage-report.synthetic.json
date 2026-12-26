@@ -1,0 +1,142 @@
+{
+  "format": "chater-attachment-storage-evidence-v1",
+  "asOf": 1768046400000,
+  "hasMore": true,
+  "rows": [
+    {
+      "object": {
+        "key": "users/synthetic-owner/attachments/done.txt",
+        "size": 100,
+        "uploadedAt": 1767787201000,
+        "customMetadata": {
+          "owner": "synthetic-owner",
+          "category": "attachment",
+          "size": "100"
+        }
+      },
+      "provenance": {
+        "version": "chater-destination-v1",
+        "source": "verified-upload-record",
+        "owner": "synthetic-owner",
+        "ticketId": "done",
+        "scope": "notes",
+        "targetUid": "synthetic-owner",
+        "conversationId": "",
+        "ticketCreatedAt": 1767787200000
+      },
+      "exactLookup": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "path": "users/synthetic-owner/notes/done",
+        "status": "found",
+        "record": {
+          "path": "users/synthetic-owner/notes/done",
+          "attachment": {
+            "ticketId": "done",
+            "name": "synthetic-example.txt",
+            "mime": "text/plain",
+            "size": 100
+          }
+        }
+      },
+      "referenceCoverage": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "status": "complete",
+        "references": []
+      }
+    },
+    {
+      "object": {
+        "key": "users/synthetic-owner/attachments/stopped.txt",
+        "size": 200,
+        "uploadedAt": 1767787201000,
+        "customMetadata": {
+          "owner": "synthetic-owner",
+          "category": "attachment",
+          "size": "200"
+        }
+      },
+      "provenance": {
+        "version": "chater-destination-v1",
+        "source": "verified-upload-record",
+        "owner": "synthetic-owner",
+        "ticketId": "stopped",
+        "scope": "direct",
+        "targetUid": "synthetic-peer",
+        "conversationId": "synthetic-owner__synthetic-peer",
+        "ticketCreatedAt": 1767787200000
+      },
+      "exactLookup": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "path": "conversations/synthetic-owner__synthetic-peer/messages/att_stopped",
+        "status": "absent"
+      },
+      "referenceCoverage": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "status": "complete",
+        "references": []
+      }
+    },
+    {
+      "object": {
+        "key": "users/synthetic-owner/attachments/pending.txt",
+        "size": 300,
+        "uploadedAt": 1768046400000,
+        "customMetadata": {
+          "owner": "synthetic-owner",
+          "category": "attachment",
+          "size": "300"
+        }
+      },
+      "provenance": {
+        "version": "chater-destination-v1",
+        "source": "verified-upload-record",
+        "owner": "synthetic-owner",
+        "ticketId": "pending",
+        "scope": "group",
+        "targetUid": "synthetic-group",
+        "conversationId": "synthetic-group",
+        "ticketCreatedAt": 1768046399000
+      },
+      "exactLookup": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "path": "groups/synthetic-group/messages/att_pending",
+        "status": "absent"
+      },
+      "referenceCoverage": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "status": "complete",
+        "references": []
+      }
+    },
+    {
+      "object": {
+        "key": "users/synthetic-owner/attachments/legacy.txt",
+        "size": 400,
+        "uploadedAt": 1767787201000,
+        "customMetadata": {
+          "owner": "synthetic-owner",
+          "category": "attachment",
+          "size": "400"
+        }
+      },
+      "exactLookup": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "path": "users/synthetic-owner/notes/legacy",
+        "status": "absent"
+      },
+      "referenceCoverage": {
+        "source": "authoritative-server",
+        "observedAt": 1768046400000,
+        "status": "complete",
+        "references": []
+      }
+    }
+  ]
+}

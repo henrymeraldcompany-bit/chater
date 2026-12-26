@@ -22,3 +22,12 @@ required. Original legacy copies are independent of Chater after cutover and
 are held as a rollback backup until their removal is confirmed by the owner.
 No new billing or bucket was enabled. Access-controlled storage is not
 end-to-end encryption.
+
+## Attachment storage-health diagnostics (offline)
+
+The report-only utility at `tools/attachment-storage-report.mjs` accepts a
+bounded private evidence snapshot; see [the evidence contract and synthetic
+example](../../docs/attachment-storage-report.md). Current Worker metadata
+does not prove a versioned destination and is classified unknown. No
+automatic pruning, new Worker routes, bucket policy, or production settings
+were introduced.
