@@ -4,9 +4,10 @@ import {SwitchCamera,RefreshCw,Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
 import {timestampToMillis} from '../lib/chat'
 import {firestoreDb} from '../lib/firebase'
-import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCallSignal,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
+import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCallSignal,expireCallSignal,confirmedMissedCall,CALL_RING_MS,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
 
 import {dismissCallPush} from '../lib/callPush'
+import {wantsMissedCallAlerts} from '../lib/missedCallAlerts'
 import {CAMERA_CHANNEL,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState,type CameraSelection} from '../lib/callCamera'
 
 type Phase='incoming'|'preparing'|'ringing'|'connecting'|'connected'|'ended'
@@ -87,14 +88,39 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   patch({phase:'ended',notice})
  },[db,stopMedia,patch])
  const close=useCallback(()=>{generation.current++;stopMedia();update(null)},[stopMedia,update])
+ const timeoutRing=useCallback(()=>{
+  const call=active.current,id=call?.id
+  if(!db||!id||!call||!['ringing','incoming'].includes(call.phase))return
+  const epoch=generation.current
+  void expireCallSignal(db,id,uid).then(changed=>{
+   if(epoch!==generation.current||active.current?.id!==id)return
+   if(changed){
+    // The confirmed timeout closes a callee's ringing overlay; the separate
+    // opt-in foreground alert can then show the actual missed call.
+    if(call.incoming){if(wantsMissedCallAlerts(uid)){void dismissCallPush(id);close()}else finish('Missed call.')}
+    else finish('No answer.')
+   }
+   // Another participant may have answered or ended first; track() owns
+   // that result. Never turn a lost timeout race into a generic end write.
+  }).catch(()=>{
+   if(epoch===generation.current&&active.current?.id===id&&['ringing','incoming'].includes(active.current.phase))finish('Call expired or could not be confirmed.')
+  })
+ },[db,uid,close,finish])
  const arm=useCallback((ms:number,message:string)=>{clearTimer();timer.current=setTimeout(()=>finish(message,'ended'),ms)},[clearTimer,finish])
  const track=useCallback((id:string,caller:boolean)=>{
   if(!db)return
   unsubscribe.current?.()
-  unsubscribe.current=onSnapshot(doc(db,'calls',id),snapshot=>{
+  unsubscribe.current=onSnapshot(doc(db,'calls',id),{includeMetadataChanges:true},snapshot=>{
    const call=snapshot.exists()?readCall(snapshot.id,snapshot.data()):null
    if(!call){finish('This call is no longer available.');return}
-   if(call.state==='ended'||call.state==='declined'){finish(call.state==='declined'?'Call declined.':'Call ended.');return}
+   if(call.state==='ended'||call.state==='declined'){
+    if(call.endReason==='timeout'){
+     if(snapshot.metadata?.fromCache!==false||snapshot.metadata.hasPendingWrites)return
+     if(!caller&&confirmedMissedCall(call,uid)){if(wantsMissedCallAlerts(uid)){void dismissCallPush(id);close()}else finish('Missed call.');return}
+     if(caller){finish('No answer.');return}
+    }
+    finish(call.state==='declined'?'Call declined.':'Call ended.');return
+   }
    if(!caller&&call.state==='accepted'&&!accepting.current&&active.current?.phase==='incoming'){finish('Answered on another device.');return}
    if(caller&&call.state==='accepted'&&call.answer&&peer.current&&!remoteAnswerApplied.current){
     remoteAnswerApplied.current=true
@@ -103,7 +129,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
     void current.setRemoteDescription({type:'answer',sdp:call.answer}).catch(()=>finish('Unable to connect to the other device.','ended'))
    }
   },()=>finish('Call signaling lost. Check your connection.'))
- },[db,finish,patch,arm])
+ },[db,uid,finish,patch,arm,close])
  const confirmConnection=useCallback(()=>{
   const current=active.current
   if(!db||!current?.id||connectionConfirmed.current||accepting.current||peer.current?.connectionState!=='connected')return
@@ -160,9 +186,9 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    if(epoch!==generation.current)return
    const id=await createCallSignal(db,uid,req.target.uid,req.kind,offer)
    if(epoch!==generation.current){void endCallSignal(db,id).catch(()=>undefined);return}
-   patch({id,phase:'ringing'});track(id,true);arm(90000,'No answer.');notifyRef.current?.(id)
+   patch({id,phase:'ringing'});track(id,true);clearTimer();timer.current=setTimeout(timeoutRing,CALL_RING_MS+250);notifyRef.current?.(id)
   }catch(error){if(epoch===generation.current)finish(error instanceof Error?error.message:'Unable to make this call.')}
- },[db,uid,prepare,patch,update,track,arm,finish])
+ },[db,uid,prepare,patch,update,track,clearTimer,timeoutRing,finish])
  useEffect(()=>{if(request){consumeRef.current();void outgoing(request)}},[request,outgoing])
  useEffect(()=>{
   if(!db)return
@@ -176,18 +202,18 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    if(!alive||active.current||!call.offer||!callIsFresh(call)||blockedRef.current.includes(call.callerId))return
    const epoch=++generation.current
    setConnectedAt(0);setCameraOff(true);setRemoteCameraOff(null);setRemoteVideoReady(false);setCameraNotice('');update({id:call.id,peerId:call.callerId,name:'Chater member',photo:'',kind:call.kind,phase:'incoming',incoming:call})
-   track(call.id,false);clearTimer();timer.current=setTimeout(()=>finish('Missed call.','ended'),Math.max(1000,90000-(Date.now()-timestampToMillis(call.createdAt))))
+   track(call.id,false);clearTimer();timer.current=setTimeout(timeoutRing,Math.max(1000,CALL_RING_MS+5000-(Date.now()-timestampToMillis(call.createdAt))))
    void getDoc(doc(db,'users',call.callerId)).then(profile=>{if(epoch===generation.current&&profile.exists()){const d=profile.data();patch({name:String(d.displayName||d.username||'Chater member'),photo:String(d.photoURL||'')})}}).catch(()=>undefined)
    }
    if(snapshot.metadata?.fromCache){void getDocFromServer(doc(db,'calls',candidate.id)).then(snap=>{const call=snap.exists()?readCall(snap.id,snap.data()):null;if(call)present(call)}).catch(()=>undefined)}
    else present(candidate)
   },()=>undefined)
   return()=>{alive=false;stop()}
- },[db,uid,update,track,patch,clearTimer,finish])
+ },[db,uid,update,track,patch,clearTimer,timeoutRing])
  const accept=async()=>{
   const current=active.current
   if(!db||current?.phase!=='incoming'||!current.incoming?.offer||!current.id)return
-  if(!callIsFresh(current.incoming)){finish('This call has expired.','ended');return}
+  if(!callIsFresh(current.incoming)){timeoutRing();return}
   const epoch=generation.current
   accepting.current=true;patch({phase:'preparing'});void dismissCallPush(current.id)
   try{

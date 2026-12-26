@@ -11,7 +11,7 @@ vi.mock('../lib/callPush',()=>({
 }))
 const account={uid:'alice'} as User
 describe('call notification readiness settings',()=>{
- afterEach(()=>{cleanup();vi.resetAllMocks()})
+ afterEach(()=>{cleanup();vi.resetAllMocks();localStorage.clear()})
  it('shows attention rather than enabled when cache state is lost, rechecks on focus, and allows repair or opt-out',async()=>{
   let status:CallPushStatus='on'
   vi.mocked(getCallPushStatus).mockImplementation(async()=>status)
@@ -30,6 +30,17 @@ describe('call notification readiness settings',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Turn off notifications'}))
   await waitFor(()=>expect(screen.getByRole('button',{name:'Enable call notifications'})).toBeEnabled())
   expect(disableCallPush).toHaveBeenCalledWith(account)
+ })
+ it('opts into foreground missed alerts separately from OS call notifications and isolates owners',async()=>{
+  vi.mocked(getCallPushStatus).mockResolvedValue('off')
+  const {rerender}=render(<CallNotificationSettings user={account}/>)
+  const toggle=screen.getByRole('checkbox',{name:'Show missed-call alerts while Chater is open'})
+  expect(toggle).not.toBeChecked();fireEvent.click(toggle);expect(toggle).toBeChecked()
+  expect(enableCallPush).not.toHaveBeenCalled()
+  rerender(<CallNotificationSettings user={{uid:'bob'} as User}/>)
+  expect(screen.getByRole('checkbox',{name:'Show missed-call alerts while Chater is open'})).not.toBeChecked()
+  rerender(<CallNotificationSettings user={account}/>)
+  expect(screen.getByRole('checkbox',{name:'Show missed-call alerts while Chater is open'})).toBeChecked()
  })
  it('does not show a previous account readiness after switching users',async()=>{
   vi.mocked(getCallPushStatus).mockImplementation(async uid=>uid==='alice'?'on':'off')

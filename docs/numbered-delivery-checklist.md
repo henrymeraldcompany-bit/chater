@@ -165,7 +165,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 150 | Add speaker and audio-device controls. | Open | Not yet verified as implemented. |
 | 151 | Add call invitations. | Partial | R23 foreground ring and opt-in background call notification; handset delivery QA pending |
 | 152 | Add call history. | Partial | R19 private history and truthful connection confirmation; R50 paginated chronological incoming/outgoing history; R52 owner-only cross-device clear history; individual-entry removal pending. |
-| 153 | Add missed-call notifications. | Open | Not yet verified as implemented. |
+| 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; closed-app missed push and real handset QA pending. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
 | 155 | Add screen sharing where supported. | Open | Not yet verified as implemented. |
 | 156 | Improve call reliability on weak networks. | Open | Not yet verified as implemented. |
@@ -188,7 +188,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 171 | Add group notifications. | Partial | R46 verified incoming group foreground notices with mute; closed-app push pending. |
 | 172 | Add call notifications. | Partial | R23/R61 opt-in real incoming Web Push, expiry, tap-to-open, fail-closed readiness and repair; Android and Home Screen iOS handset acceptance pending. |
 | 173 | Add Moment notifications. | Open | Not yet verified as implemented. |
-| 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; other notification preferences pending. |
+| 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; R68 independent device/account missed-call foreground opt-in; other preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
 | 177 | Add chat export. | Partial | R58/R65 confirmed loaded visible text with UTC dates and explicit partial-window disclosure; group/media/full backup export pending |

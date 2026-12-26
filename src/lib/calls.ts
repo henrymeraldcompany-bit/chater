@@ -1,8 +1,8 @@
-import {collection,deleteField,doc,serverTimestamp,updateDoc,writeBatch,type Firestore} from 'firebase/firestore'
+import {collection,deleteField,doc,runTransaction,serverTimestamp,updateDoc,writeBatch,type Firestore} from 'firebase/firestore'
 import {createConversationId,timestampToMillis,type ChatUser} from './chat'
 export type CallKind='voice'|'video'
 export type CallSignalState='ringing'|'accepted'|'ended'|'declined'
-export type CallSignal={id:string;callerId:string;calleeId:string;conversationId:string;kind:CallKind;state:CallSignalState;createdAt:unknown;answeredAt?:unknown;endedAt?:unknown;callerConnectedAt?:unknown;calleeConnectedAt?:unknown;offer?:string;answer?:string}
+export type CallSignal={id:string;callerId:string;calleeId:string;conversationId:string;kind:CallKind;state:CallSignalState;createdAt:unknown;answeredAt?:unknown;endedAt?:unknown;endReason?:'timeout';callerConnectedAt?:unknown;calleeConnectedAt?:unknown;offer?:string;answer?:string}
 export type CallRequest={target:ChatUser;kind:CallKind;requestId:number}
 export const CALL_RING_MS=90000
 export function callIsFresh(call:CallSignal,now=Date.now()){
@@ -11,7 +11,7 @@ export function callIsFresh(call:CallSignal,now=Date.now()){
 }
 export function readCall(id:string,data:Record<string,unknown>):CallSignal|null{
  if(typeof data.callerId!=='string'||typeof data.calleeId!=='string'||typeof data.conversationId!=='string'||!['voice','video'].includes(String(data.kind))||!['ringing','accepted','ended','declined'].includes(String(data.state)))return null
- return {id,callerId:data.callerId,calleeId:data.calleeId,conversationId:data.conversationId,kind:data.kind as CallKind,state:data.state as CallSignalState,createdAt:data.createdAt,answeredAt:data.answeredAt,endedAt:data.endedAt,callerConnectedAt:data.callerConnectedAt,calleeConnectedAt:data.calleeConnectedAt,offer:typeof data.offer==='string'?data.offer:undefined,answer:typeof data.answer==='string'?data.answer:undefined}
+ return {id,callerId:data.callerId,calleeId:data.calleeId,conversationId:data.conversationId,kind:data.kind as CallKind,state:data.state as CallSignalState,createdAt:data.createdAt,answeredAt:data.answeredAt,endedAt:data.endedAt,endReason:data.endReason==='timeout'?'timeout':undefined,callerConnectedAt:data.callerConnectedAt,calleeConnectedAt:data.calleeConnectedAt,offer:typeof data.offer==='string'?data.offer:undefined,answer:typeof data.answer==='string'?data.answer:undefined}
 }
 export async function createCallSignal(db:Firestore,callerId:string,calleeId:string,kind:CallKind,offer:string){
  const ref=doc(collection(db,'calls'))
@@ -26,6 +26,24 @@ export async function acceptCallSignal(db:Firestore,id:string,answer:string){
 }
 export async function endCallSignal(db:Firestore,id:string,state:'ended'|'declined'='ended'){
  await updateDoc(doc(db,'calls',id),{state,endedAt:serverTimestamp(),offer:deleteField(),answer:deleteField()})
+}
+/** A server transaction never overwrites an answer/decline/hang-up that won
+ * the race. Firestore rules verify elapsed time using request.time, not the
+ * device clock, and only permit the new marker on an unanswered ring. */
+export async function expireCallSignal(db:Firestore,id:string,uid:string){
+ const ref=doc(db,'calls',id)
+ return runTransaction(db,async tx=>{
+  const snap=await tx.get(ref),call=snap.exists()?readCall(snap.id,snap.data()):null
+  if(!call||![call.callerId,call.calleeId].includes(uid)||call.state!=='ringing'||call.answeredAt!==undefined||call.callerConnectedAt!==undefined||call.calleeConnectedAt!==undefined||call.answer!==undefined||call.endedAt!==undefined||call.endReason!==undefined)return false
+  tx.update(ref,{state:'ended',endReason:'timeout',endedAt:serverTimestamp(),offer:deleteField(),answer:deleteField()})
+  return true
+ })
+}
+export function confirmedMissedCall(call:CallSignal,uid:string,now=Date.now()){
+ const start=timestampToMillis(call.createdAt),end=timestampToMillis(call.endedAt)
+ return call.calleeId===uid&&call.callerId!==uid&&call.state==='ended'&&call.endReason==='timeout'&&
+  call.answeredAt===undefined&&call.callerConnectedAt===undefined&&call.calleeConnectedAt===undefined&&call.offer===undefined&&call.answer===undefined&&
+  start>0&&end-start>=CALL_RING_MS&&end<=now+5000&&now-end<=30000
 }
 // Only the device whose peer connection actually reports connected writes its own marker.
 export async function confirmCallConnected(db:Firestore,id:string,caller:boolean){

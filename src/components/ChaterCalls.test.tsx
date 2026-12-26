@@ -1,15 +1,15 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import ChaterCalls from './ChaterCalls'
-import {createCallSignal,endCallSignal,acceptCallSignal,confirmCallConnected} from '../lib/calls'
+import {createCallSignal,endCallSignal,expireCallSignal,acceptCallSignal,confirmCallConnected} from '../lib/calls'
 const state=vi.hoisted(()=>({incoming:null as null|((snapshot:unknown)=>void),signal:null as null|((snapshot:unknown)=>void)}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
  collection:vi.fn((...path:unknown[])=>({path})),doc:vi.fn((...path:unknown[])=>({path})),query:vi.fn((...path:unknown[])=>({path})),where:vi.fn((...path:unknown[])=>({path})),
  getDoc:vi.fn(async()=>({exists:()=>true,data:()=>({displayName:'QA member'})})),getDocFromServer:vi.fn(),
- onSnapshot:vi.fn((ref:unknown,next:(s:unknown)=>void)=>{if(JSON.stringify(ref).includes('calleeId'))state.incoming=next;else state.signal=next;return vi.fn()})
+ onSnapshot:vi.fn((ref:unknown,options:unknown,next?:(s:unknown)=>void)=>{const callback=typeof options==='function'?options as (s:unknown)=>void:next!;if(JSON.stringify(ref).includes('calleeId'))state.incoming=callback;else state.signal=callback;return vi.fn()})
 }))
-vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib/calls')>(),createCallSignal:vi.fn(async()=> 'qa-call'),confirmCallConnected:vi.fn(async()=>undefined),acceptCallSignal:vi.fn(async()=>undefined),endCallSignal:vi.fn(async()=>undefined),gatheredDescription:vi.fn(async()=> 'v=0 synthetic SDP')}))
+vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib/calls')>(),createCallSignal:vi.fn(async()=> 'qa-call'),confirmCallConnected:vi.fn(async()=>undefined),acceptCallSignal:vi.fn(async()=>undefined),endCallSignal:vi.fn(async()=>undefined),expireCallSignal:vi.fn(async()=>true),gatheredDescription:vi.fn(async()=> 'v=0 synthetic SDP')}))
 const target={uid:'peer',username:'peer',displayName:'QA peer',photoURL:''}
 const track={enabled:true,stop:vi.fn()}
 let lastPeer:FakePeer|null=null
@@ -44,7 +44,7 @@ const signal=(data:Record<string,unknown>)=>({id:'qa-call',exists:()=>true,data:
 const call=(status='ringing')=>({callerId:'peer',calleeId:'alice',conversationId:'alice__peer',kind:'voice',state:status,createdAt:Date.now(),offer:'v=0 offer'})
 describe('Chater call controls',()=>{
  beforeEach(()=>{vi.clearAllMocks();media.mockImplementation(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track],getVideoTracks:()=>[]}));track.enabled=true;state.incoming=null;state.signal=null;lastPeer=null;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:media}});vi.stubGlobal('RTCPeerConnection',FakePeer)})
- afterEach(()=>{cleanup();vi.unstubAllGlobals();Reflect.deleteProperty(navigator,'mediaDevices')})
+ afterEach(()=>{cleanup();vi.useRealTimers();localStorage.clear();vi.unstubAllGlobals();Reflect.deleteProperty(navigator,'mediaDevices')})
  it('rings only after a real offer write and labels connected only after RTC connects',async()=>{
   const notifyCall=vi.fn()
   render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()} notifyCall={notifyCall}/>)
@@ -73,6 +73,28 @@ describe('Chater call controls',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Accept call'}))
   await waitFor(()=>expect(acceptCallSignal).toHaveBeenCalledWith({},'qa-call','v=0 synthetic SDP'))
   expect(media).toHaveBeenCalled()
+ })
+ it('waits for a confirmed timeout marker before dismissing the incoming overlay, without a generic end write',async()=>{
+  localStorage.setItem('chater:missed-call-alerts:alice','true')
+  render(<ChaterCalls uid="alice" blocked={[]} request={null} consume={vi.fn()}/>)
+  const ringing={...call(),createdAt:Date.now()-89000}
+  act(()=>state.incoming?.({metadata:{fromCache:false},docs:[signal(ringing)]}))
+  await screen.findByRole('button',{name:'Accept call'})
+  const ended={...ringing,state:'ended',endReason:'timeout',endedAt:ringing.createdAt+90000,offer:undefined}
+  act(()=>state.signal?.({...signal(ended),metadata:{fromCache:false,hasPendingWrites:true}}))
+  expect(screen.getByRole('button',{name:'Accept call'})).toBeInTheDocument()
+  act(()=>state.signal?.({...signal(ended),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(endCallSignal).not.toHaveBeenCalled()
+ })
+ it('uses the timeout transaction rather than overwriting an answer with a generic ended signal',async()=>{
+  vi.useFakeTimers()
+  render(<ChaterCalls uid="alice" blocked={[]} request={null} consume={vi.fn()}/>)
+  act(()=>state.incoming?.({metadata:{fromCache:false},docs:[signal({...call(),createdAt:Date.now()-89000})]}))
+  await act(async()=>{await vi.advanceTimersByTimeAsync(6000)})
+  expect(expireCallSignal).toHaveBeenCalledWith({},'qa-call','alice')
+  expect(endCallSignal).not.toHaveBeenCalled()
+  expect(screen.getByText('Missed call.')).toBeInTheDocument()
  })
  it('declines an incoming invitation without accessing microphone or camera',async()=>{
   render(<ChaterCalls uid="alice" blocked={[]} request={null} consume={vi.fn()}/>)

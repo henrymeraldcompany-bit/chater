@@ -1115,3 +1115,49 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   claim rejection, failure retry and canceled queued work. Direct/group history
   emulator regressions passed without changing Firestore rules. Real-device
   and cross-tab profile freshness remain separate QA.
+
+### R68 — authoritative unanswered timeout and foreground missed-call alert
+
+- A terminal `endReason: timeout` is separate from decline, early/manual
+  hang-up, answered-but-unconnected, and normal completion. Firestore accepts
+  this marker only from a call party on an established, still-unblocked,
+  never-answered ringing call after its 90-second server-time deadline; it
+  stamps server ended time and removes offer/answer SDP. The transaction
+  reads current state and cannot overwrite a remote answer or terminal
+  result. The existing generic terminal transition remains compatible for
+  old clients. Legacy ambiguous ended calls are not newly classified as missed.
+- The incoming and outgoing ring timers use this transaction (not the legacy
+  generic end write); the callee waits for confirmed timeout or transaction
+  success before closing the ringing overlay or showing the missed state.
+  Outgoing calls retain No answer. Connection/decline/manual-end paths remain
+  independent. If the timeout cannot be confirmed, do not claim a missed call.
+- Notifications settings and Calls provide an independent account/device
+  opt-in for missed-call alerts while Chater is open. This is not an OS
+  notification or background missed push and never requests OS permission.
+  An owner-scoped newest-20 incoming-call listener records only an actually
+  observed fresh confirmed ring while visible and opted in. Old terminal
+  snapshots, cached/pending updates, cleared history, blocks, outgoing calls,
+  decline, answered/connected or ambiguous ends cannot trigger a new alert.
+  The client verifies the exact terminal call, owner's current cutoff, and
+  two-party permission through a server-authorized presence read before
+  display. Timeout can also be recorded by the foreground observer of a
+  ringing call when the ordinary overlay is busy; server rules still control
+  eligibility. No new remote push service is used.
+- A short bounded IndexedDB read-write claim (64 recent call IDs per account,
+  five-minute freshness) serializes same-origin tabs; failure to claim
+  suppresses the alert. No names, SDP, contact details or credentials are
+  persisted in that claim. The generic in-app toast dismisses any stale
+  incoming OS card for the same call where supported and offers View calls
+  on the normal shell, which opens Calls → Recent without starting a call.
+  Disabled/hidden/revoked scope and account switches cancel the observer;
+  no historical backfill or closed-app missed alert is implied.
+- Isolated Firestore call-timeout fixture tested early and forged writes,
+  answered, declined, manual cancel, outsiders, malformed answered markers,
+  either-party block and server-time SDP cleanup; competing transactions
+  yielded exactly one timeout writer. Full rules regression also passed.
+  Actual isolated Chromium documents within one origin each observed the
+  same synthetic ring and server timeout; exactly one real IndexedDB claim
+  produced a generic toast, the View calls callback worked, replay was
+  suppressed. No live contacts, physical calls, or OS push were tested.
+  Background missed-push after both apps close, OS tag replacement, actual
+  Android and installed iPhone Home Screen device tests remain open.

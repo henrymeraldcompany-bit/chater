@@ -422,6 +422,18 @@ service cloud.firestore {
             && !resource.data.keys().hasAny(['calleeConnectedAt'])
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['calleeConnectedAt'])
             && request.resource.data.calleeConnectedAt == request.time)))
+        // A timeout is not a manual hang-up or decline. It may be recorded
+        // only by a party, from a never-answered ringing call, after the
+        // authoritative 90-second deadline and while both parties can message.
+        || (resource.data.state == 'ringing'
+          && established(resource.data)
+          && !resource.data.keys().hasAny(['answeredAt','callerConnectedAt','calleeConnectedAt','answer','endedAt','endReason'])
+          && request.time >= resource.data.createdAt + duration.value(90,'s')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','endedAt','offer','answer','endReason'])
+          && request.resource.data.state == 'ended'
+          && request.resource.data.endReason == 'timeout'
+          && request.resource.data.endedAt == request.time
+          && !request.resource.data.keys().hasAny(['offer','answer']))
         || (resource.data.state in ['ringing','accepted']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','endedAt','offer','answer'])
           && (request.resource.data.state == 'ended' ||
