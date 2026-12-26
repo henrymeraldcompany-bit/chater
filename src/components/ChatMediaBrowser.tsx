@@ -6,7 +6,7 @@ import {collectSharedItems,type SharedMediaMessage,type SharedMediaKind} from '.
 const PAGE=24
 import PrivateAttachment from './PrivateAttachment'
 
-export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,onJump}:{messages:SharedMediaMessage[];scope:'direct'|'group';id:string;memberName:(uid:string)=>string;onClose:()=>void;onJump:(id:string)=>void}){
+export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,onJump,historyPartial=false,onLoadOlder,onCancelOlder,loadingOlder=false,canLoadOlder=false}:{messages:SharedMediaMessage[];scope:'direct'|'group';id:string;memberName:(uid:string)=>string;onClose:()=>void;onJump:(id:string)=>void;historyPartial?:boolean;onLoadOlder?:()=>void;onCancelOlder?:()=>void;loadingOlder?:boolean;canLoadOlder?:boolean}){
  const [kind,setKind]=useState<SharedMediaKind>('Media')
  const [search,setSearch]=useState('')
  const [limit,setLimit]=useState(PAGE)
@@ -23,9 +23,10 @@ export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,o
   <div className="groups-heading"><h3>Media, links, and docs</h3><button ref={closeButton} type="button" className="icon-button" aria-label="Close media browser" onClick={onClose}><X size={20}/></button></div>
   <div className="shared-media-tabs" role="group" aria-label="Shared item categories">{tabs.map(tab=><button type="button" key={tab} className={'filter-chip'+(kind===tab?' selected':'')} aria-pressed={kind===tab} onClick={()=>{setKind(tab);setLimit(PAGE);setOpened('')}}>{tab} <small>{entries.filter(item=>item.kind===tab).length}</small></button>)}</div>
   <label className="search-box"><Search size={17}/><input aria-label="Search shared items" placeholder="Search name, link or sender" value={search} onChange={e=>{setSearch(e.target.value);setLimit(PAGE);setOpened('')}}/></label>
+  {historyPartial&&<div className="history-status"><span>Showing items from loaded messages only.</span>{onLoadOlder&&<button className="secondary-button" type="button" onClick={loadingOlder?onCancelOlder:onLoadOlder} disabled={!canLoadOlder&&!(loadingOlder&&onCancelOlder)} aria-label={loadingOlder?'Cancel loading older messages':undefined}>{loadingOlder?'Loading… tap to cancel':canLoadOlder?'Load older messages':'Connect to load older messages'}</button>}</div>}
   <div className="shared-media-results">
    {!!entries.length&&<p className="shared-media-summary">{entries.filter(e=>e.attachment).length} shared files · {fileSizeLabel(entries.reduce((sum,e)=>sum+(e.attachment?.size||0),0))} combined</p>}
-   {!matching.length&&<p className="accent-help">{search.trim()?'No matching items.':`No shared ${kind.toLowerCase()} yet.`}</p>}
+   {!matching.length&&<p className="accent-help">{search.trim()?(historyPartial?'No matching items in loaded messages.':'No matching items.'):(historyPartial?`No shared ${kind.toLowerCase()} in loaded messages.`:`No shared ${kind.toLowerCase()} yet.`)}</p>}
    {items.map((item,index)=>{
     const day=chatDayLabel(item.message.createdAt)
     const Icon=item.kind==='Media'?Image:item.kind==='Audio'?Music2:item.kind==='Docs'?File:Link2

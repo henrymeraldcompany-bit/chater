@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises'
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing'
 import {collection,doc,getDoc,getDocsFromServer,onSnapshot,serverTimestamp,setDoc,updateDoc,deleteDoc,Timestamp,writeBatch} from 'firebase/firestore'
 import {confirmedHistoryPage,discoverDirectHistoryPage,watchDirectHistoryRange,mergeDirectHistoryRanges} from '../src/lib/directHistoryPaging.ts'
+import {createDirectHistorySession} from '../src/lib/directHistorySession.ts'
 
 if(!process.env.FIRESTORE_EMULATOR_HOST||!/^localhost:|^127\.0\.0\.1:|^\[::1\]:/.test(process.env.FIRESTORE_EMULATOR_HOST))throw Error('Local emulator required')
 const env=await initializeTestEnvironment({projectId:'demo-chater',firestore:{rules:await readFile(new URL('../firestore.rules',import.meta.url),'utf8')}})
@@ -97,6 +98,39 @@ try{
  assert.equal(ids.length,1000);assert.equal(new Set(ids).size,1000)
  assert.equal(ids[0],'new-message');assert.equal(ids.at(-1),record(0))
  assert(!ids.includes(record(940)))
+ // Exercise the same controller that powers ConversationScreen with real
+ // Firestore snapshots and the existing production rules, not a query mock.
+ let state,prepends=0
+ const session=createDirectHistorySession(bob,conversation,'bob','alice',(next,prepend)=>{state=next;if(prepend)prepends++})
+ stops.push(session.dispose)
+ async function waitForState(predicate){
+  const deadline=Date.now()+15000
+  while(Date.now()<deadline){if(state&&predicate(state))return state;await new Promise(r=>setTimeout(r,30))}
+  throw Error('Direct history session timed out: '+JSON.stringify({confirmed:state?.confirmed,count:state?.messages.length,older:state?.canLoadOlder,error:state?.error}))
+ }
+ const opened=await waitForState(s=>s.confirmed&&s.canLoadOlder)
+ assert.equal(opened.messages.length,60)
+ assert.equal(opened.messages.at(-1).id,'new-message')
+ assert(session.loadOlder());assert(!session.loadOlder());assert(session.cancelOlder());assert(session.loadOlder())
+ const paged=await waitForState(s=>s.confirmed&&!s.loadingOlder&&s.messages.length===120)
+ assert.equal(prepends,1);assert.equal(new Set(paged.messages.map(m=>m.id)).size,120)
+ assert(paged.messages.some(m=>m.id===record(900)&&m.deletedAt))
+ await assertSucceeds(updateDoc(path(alice,record(890)),{text:'new controller edit',editedAt:serverTimestamp()}))
+ await waitForState(s=>s.messages.find(m=>m.id===record(890))?.text==='new controller edit')
+ await assertSucceeds(deleteDoc(path(alice,record(890))))
+ await waitForState(s=>s.messages.length===119&&s.missingIds.has(record(890)))
+ // A second client with no access must never render fixture rows.
+ let deniedState
+ const deniedSession=createDirectHistorySession(outsider,conversation,'outsider','alice',next=>{deniedState=next})
+ stops.push(deniedSession.dispose)
+ const deadline=Date.now()+15000
+ while(!deniedState?.fatal&&Date.now()<deadline)await new Promise(r=>setTimeout(r,30))
+ assert(deniedState?.fatal);assert.equal(deniedState.messages.length,0)
+ session.dispose()
+ const prior=state
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(path(ctx.firestore(),'newer-message'),{senderId:'alice',recipientId:'bob',text:'after teardown',createdAt:serverTimestamp()}))
+ await new Promise(r=>setTimeout(r,150));assert.equal(state,prior)
+ console.log('Live controller: real participant snapshots, 60+60 pages, older edit and delete, exact missing identity, denied outsider, and disposed callback isolation passed.')
  console.log('Direct history: 1,000 fixture documents, initial 60 returned in '+Math.round(initialMs)+'ms on local emulator; exact timestamp/ID cursors, live head arrival, older edit/retraction, boundary delete, all pages and participant denial passed.')
  console.log('Illustrative initial query returns 94% fewer documents; anchoring requires an additional confirmation snapshot. No production billing or latency measured.')
 }finally{stops.forEach(stop=>stop());await env.cleanup()}

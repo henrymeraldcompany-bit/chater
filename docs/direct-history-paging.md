@@ -1,11 +1,11 @@
-# Direct history pilot (R64)
+# Direct history paging (R64–R65)
 
-Current production direct and group thread listeners are still unbounded.
-The TypeScript query foundation and isolated Firestore test establish a safe
-approach before changing the user-visible history. No new indexes or rules
-are required by the emulator. Confirm production index support during rollout.
+R65 integrates the verified query foundation into direct chats. Group history
+remains unbounded until separate membership and navigation QA. No new indexes
+or rules were required by the emulator. The head retains a rolling 60-row query
+while the confirmed result is shorter than 60, then anchors the complete page.
 
-## Contract for the next integration
+## Direct integration contract and group follow-up
 
 - Start with `discoverDirectHistoryPage` (limit 60, descending createdAt,
   descending document ID). Render a recent preview if appropriate, but never
@@ -18,7 +18,7 @@ are required by the emulator. Confirm production index support during rollout.
   confirmed. Abandon all state on account/chat change or denied permission.
 - When the user requests older rows, discover the next 60 strictly after
   the last immutable boundary, then subscribe to that fixed disjoint range.
-  If a page is short the final range may be open toward older messages;
+  If a page is short the final range is open toward older messages;
   exactly 60 means there may be more (an empty request establishes the end).
   Keep all loaded ranges live so edits, retractions and physical deletions
   replace their own range instead of resurrecting stale copies. No cursor

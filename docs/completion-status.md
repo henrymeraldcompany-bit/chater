@@ -984,3 +984,44 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   and explicit partial scope for search, media, starred and text export.
   Keep existing history intact until these UI behaviors are tested. See
   [direct-history-paging](direct-history-paging.md) for the integration contract.
+
+### R65 — live bounded direct conversation history
+
+- The original direct chat now discovers up to 60 most recent server-ordered
+  documents rather than subscribing to the entire history when opened. Short
+  histories retain the bounded live listener. For a confirmed full page, a
+  fixed inclusive head boundary is established before retiring discovery,
+  preserving already shown messages while new messages arrive. Older pages
+  load only on explicit request, in exact timestamp (nanoseconds) and ID
+  order. Each loaded range stays live for edits, retractions and deletion.
+  The user can cancel a slow older-page request without losing earlier
+  loaded messages. No rules changes or production test messages.
+- Older navigation preserves the first visible row's position; a genuine new
+  arrival while reading older messages shows the existing jump-to-latest
+  shortcut. Pending outgoing rows remain visible with clock status. Account
+  departure or denied access closes listeners and prevents stale callbacks;
+  cached snapshots cannot establish cursor boundaries or trigger fresh
+  confirmed export/read receipt. R60/R63 actual foreground exposure remains
+  required. Waiting for first sync is not an empty-chat declaration.
+- Search, starred messages, shared media and R58 text export explicitly
+  disclose the loaded window. Users can request older pages from a quoted
+  reply, unavailable-to-window pin, search, or media browser. Hidden/cleared
+  or known removed rows do not masquerade as unloaded; actual retractions
+  display tombstones and live range deletion replaces the snapshot. There is
+  no background full-history search or falsely deleted unloaded target.
+- Isolated real Firestore emulator with 1,000 synthetic messages confirmed
+  the 60-document initial discovery, fixed range, exact same-time boundaries,
+  60+60 live controller, authorized older edit/deletion, participant denial
+  and teardown. Isolated Chromium with the real chat component, 393×852
+  viewport and 240 ms synthetic query delay confirmed initial 60 rows, later
+  121 including a concurrent new arrival, 0 px anchor shift and working
+  jump to latest. No real contact, file, or receipt write was used. Initial
+  discovery returned 94% fewer rows than the fixture's entire history;
+  full head anchoring does require a second snapshot. This is not a measured
+  production latency or billing saving.
+- Loaded ranges grow as users deliberately page and new messages arrive;
+  closing/reopening starts at the latest 60. A full page with a malformed
+  non-Timestamp boundary cannot safely advance and presents retry guidance.
+  Current message creation uses server timestamps. Physical-phone, very
+  long-session DOM/memory and production network measurements remain open.
+  Group thread pagination and full-history search/backup are separate work.

@@ -15,11 +15,10 @@ import {
   ShieldCheck, Smartphone, Forward, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  addDoc, collection, doc, getDoc, onSnapshot, orderBy,
-  query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
+  addDoc, collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
+import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatMessage, type ChatUser } from '../lib/chat'
 import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 import ChatMediaBrowser from './ChatMediaBrowser'
@@ -29,6 +28,7 @@ import { attachmentMediaMime } from '../lib/mediaPresentation'
 import {buildVisibleChatExport,downloadChatText,isLocallyVisibleMessage} from '../lib/chatExport'
 import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
 import {markInboxPresented} from '../lib/inboxPreferences'
+import {createDirectHistorySession,emptyDirectHistory} from '../lib/directHistorySession'
 
 type ConversationScreenProps = {
   currentUserId: string
@@ -111,7 +111,16 @@ export default function ConversationScreen({
   generalWallpaperImageUrl = '',
   onWallpaperUpload
 }: ConversationScreenProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [history,setHistory]=useState(emptyDirectHistory)
+  const messages=history.messages
+  const messagesConfirmed=history.confirmed
+  const messagesBusy=history.busy
+  const [historyRetry,setHistoryRetry]=useState(0)
+  const historySession=useRef<ReturnType<typeof createDirectHistorySession>|null>(null)
+  const prependAnchor=useRef<{id:string;offset:number}|null>(null)
+  const previousMessageIds=useRef(new Set<string>())
+  const loadOlder=()=>{historySession.current?.loadOlder()}
+  const cancelOlder=()=>{historySession.current?.cancelOlder()}
   const draftKey = 'chater:draft:' + currentUserId + ':' + createConversationId(currentUserId, target.uid)
   const localMessageKey = 'chater:message-actions:' + currentUserId + ':' + createConversationId(currentUserId, target.uid)
   const [attachmentQueue,setAttachmentQueue]=useState<QueuedAttachment[]>([])
@@ -165,8 +174,6 @@ export default function ConversationScreen({
   }
   useEffect(()=>()=>{if(pressRef.current)window.clearTimeout(pressRef.current.timer)},[])
 
-  const [messagesBusy, setMessagesBusy] = useState(true)
-  const [messagesConfirmed,setMessagesConfirmed]=useState(false)
   const [messageSending, setMessageSending] = useState(false)
   const [messageNotice, setMessageNotice] = useState('')
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
@@ -312,80 +319,66 @@ export default function ConversationScreen({
   }, [voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen])
 
   useEffect(() => {
-    setMessagesConfirmed(false)
-    if (!firestoreDb) {
-      setMessagesBusy(false)
-      setMessageNotice('Chater cannot connect to its message database right now.')
+    setHistory(emptyDirectHistory);previousLastId.current='';previousMessageIds.current=new Set();prependAnchor.current=null
+    nearEnd.current=true;setAtLatest(true);setNewMessages(false);lastReadRef.current=0
+    if(!firestoreDb){
+      setHistory({...emptyDirectHistory,busy:false,fatal:true,error:'Chater cannot connect to its message database right now.'})
       return
     }
-    setMessages([])
-    setMessagesBusy(true)
-    const messagesQuery = firestoreQuery(
-      collection(firestoreDb, 'conversations', conversationId, 'messages'),
-      orderBy('createdAt', 'asc')
-    )
-    const db = firestoreDb
-    let disposed = false
-    let stopMessages: (() => void) | undefined
-    let stopThread: (() => void) | undefined
-    const subscribe = () => {
-      stopMessages = onSnapshot(messagesQuery, {includeMetadataChanges:true}, snapshot => {
-      if (disposed) return
-      const nextMessages = snapshot.docs.map(item => {
-        const data = item.data() as Record<string, unknown>
-        return {
-          id: item.id,
-          senderId: typeof data.senderId === 'string' ? data.senderId : '',
-          recipientId: typeof data.recipientId === 'string' ? data.recipientId : '',
-          text: typeof data.text === 'string' ? data.text : '',
-          createdAt: data.createdAt,
-          pending: item.metadata?.hasPendingWrites === true,
-          forwarded: data.forwarded===true,
-          replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
-          momentReplyId: typeof data.momentReplyId === 'string' ? data.momentReplyId : undefined,
-          attachment: data.attachment && typeof data.attachment==='object' && 'ticketId' in data.attachment ? data.attachment as ChatAttachment : undefined,
-          editedAt: data.editedAt,
-          deletedAt: data.deletedAt,
-          reactions: typeof data.reactions === 'object' && data.reactions !== null ? data.reactions as Record<string,string> : {}
+    const session=createDirectHistorySession(firestoreDb,conversationId,currentUserId,target.uid,(next,prepend)=>{
+      if(prepend){
+        const thread=scrollThread.current
+        if(thread){
+          const bounds=thread.getBoundingClientRect()
+          const first=Array.from(thread.querySelectorAll<HTMLElement>('[data-message-id]')).find(el=>{const rect=el.getBoundingClientRect();return rect.bottom>bounds.top&&rect.top<bounds.bottom})
+          if(first?.dataset.messageId)prependAnchor.current={id:first.dataset.messageId,offset:first.getBoundingClientRect().top-bounds.top}
         }
-      }).filter(message => message.senderId && message.recipientId && (message.text || message.attachment || message.deletedAt))
-      setMessages(nextMessages)
-      setMessagesConfirmed(snapshot.metadata?.fromCache===false)
-      setMessagesBusy(false)
-      }, () => {
-        if (disposed) return
-        setMessagesConfirmed(false)
-        setMessagesBusy(false)
-        const threadRef = doc(db, 'conversations', conversationId)
-        if (stopThread) {
-          setMessageNotice('This conversation could not be loaded. Check your connection and permissions.')
-          return
-        }
-        stopThread = onSnapshot(threadRef, thread => {
-          if (disposed || !thread.exists()) return
-          if (stopThread) { stopThread(); stopThread = undefined }
-          stopMessages?.()
-          setMessageNotice('')
-          subscribe()
-        }, () => {
-          if (!disposed) setMessageNotice('This conversation could not be loaded. Check your connection and permissions.')
-        })
-      })
-    }
-    subscribe()
-    return () => { disposed = true; stopMessages?.(); stopThread?.() }
-  }, [conversationId])
+      }
+      if(next.fatal){
+        setActionMessage(null);setReplyTo(null);setEditMessage(null);setForwardMessage(null);setConfirmRetract(null)
+        setMessageInfo(null);setReactionDetails(null);setMediaOpen(false);setHighlighted('')
+      }
+      setHistory(next)
+    })
+    historySession.current=session
+    return()=>{session.dispose();if(historySession.current===session)historySession.current=null}
+  },[conversationId,currentUserId,target.uid,historyRetry])
+
+  useLayoutEffect(()=>{
+    const anchor=prependAnchor.current,thread=scrollThread.current
+    if(!anchor||!thread)return
+    prependAnchor.current=null
+    const row=Array.from(thread.querySelectorAll<HTMLElement>('[data-message-id]')).find(el=>el.dataset.messageId===anchor.id)
+    if(row)thread.scrollTop+=row.getBoundingClientRect().top-thread.getBoundingClientRect().top-anchor.offset
+    nearEnd.current=thread.scrollHeight-thread.scrollTop-thread.clientHeight<100
+    setAtLatest(nearEnd.current)
+  },[messages])
 
   useEffect(() => {
+    const previousIds=previousMessageIds.current
+    previousMessageIds.current=new Set(messages.map(m=>m.id))
     const last=messages.at(-1)
     if(!last||last.id===previousLastId.current)return
     const first=!previousLastId.current
     previousLastId.current=last.id
+    // A removal or prepend is not an incoming message. Do not pull a user
+    // away from their current history position because an old row changed.
+    if(!first&&previousIds.has(last.id))return
     if(first||nearEnd.current||last.senderId===currentUserId){
       messageEndRef.current?.scrollIntoView?.({behavior:first?'instant':'smooth',block:'end'})
       setNewMessages(false)
     }else setNewMessages(true)
   }, [messages,currentUserId])
+
+  useEffect(()=>{
+    if(!messagesConfirmed)return
+    const current=(id:string)=>messages.find(m=>m.id===id)
+    if(actionMessage){const row=current(actionMessage.id);if(!row||row.deletedAt&&!actionMessage.deletedAt)setActionMessage(null);else if(row&&row.text!==actionMessage.text)setActionMessage(row)}
+    if(forwardMessage){const row=current(forwardMessage.id);if(!row||row.deletedAt||row.text!==forwardMessage.text)setForwardMessage(null)}
+    if(confirmRetract&&!current(confirmRetract.id))setConfirmRetract(null)
+    if(messageInfo&&!current(messageInfo))setMessageInfo(null)
+    if(reactionDetails&&!current(reactionDetails))setReactionDetails(null)
+  },[messages,messagesConfirmed,actionMessage,forwardMessage,confirmRetract,messageInfo,reactionDetails])
 
   const hasThread=messages.length>0
   useEffect(()=>{
@@ -592,7 +585,7 @@ export default function ConversationScreen({
     if(result.status!=='ready')return
     try{
       downloadChatText(result.text,result.filename)
-      setMessageNotice('Text export prepared: '+result.count+' confirmed visible message'+(result.count===1?'':'s')+'. Media not included.')
+      setMessageNotice('Text export prepared: '+result.count+' confirmed visible message'+(result.count===1?'':'s')+'. '+(history.mayHaveOlder?'Older unloaded messages and media not included. Load older messages to expand the export.':'Media not included.'))
     }catch{setMessageNotice('Your browser could not start the text download. Please try again.')}
   }
 
@@ -688,6 +681,8 @@ export default function ConversationScreen({
 
   const sharedPin=useSharedPin('direct',conversationId,!isBlocked&&messages.some(m=>!m.pending))
   const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>isLocallyVisibleMessage(m,hiddenMessageSet,clearBefore))
+  const unloadedPin=!!(sharedPin.pin&&history.mayHaveOlder&&!clearBefore&&!history.missingIds.has(sharedPin.pin.messageId)&&!hiddenMessageSet.has(sharedPin.pin.messageId)&&!messages.some(m=>m.id===sharedPin.pin?.messageId))
+  const olderControl=<button type="button" className="secondary-button history-older-button" disabled={!history.canLoadOlder&&!history.loadingOlder} onClick={history.loadingOlder?cancelOlder:loadOlder} aria-label={history.loadingOlder?'Cancel loading older messages':undefined}>{history.loadingOlder?'Loading… tap to cancel':history.canLoadOlder?'Load older messages':'Connect to load older messages'}</button>
   const [pinBusy,setPinBusy]=useState(false)
   const changePin=async(messageId:string|null)=>{
     if(!firestoreDb||!sharedPin.ready||isBlocked||pinBusy)return
@@ -764,7 +759,7 @@ export default function ConversationScreen({
     {searchOpen && <div className="conversation-search-bar">
       <Search size={18}/>
       <input autoFocus aria-label="Search messages" placeholder="Search in this chat" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
-      <span>{messageSearch.trim() ? filteredMessages.length + ' found' : ''}</span>
+      <span>{messageSearch.trim() ? filteredMessages.length + (history.mayHaveOlder?' found in loaded messages':' found') : ''}</span>
       <button type="button" aria-label="Close message search" onClick={() => { setSearchOpen(false); setMessageSearch('') }}><X size={18}/></button>
     </div>}
 
@@ -800,11 +795,15 @@ export default function ConversationScreen({
       </div>
     </form>}
 
+    {unloadedPin&&<div className="history-pin-placeholder"><Pin size={18}/><span>Pinned message may be in older history.</span><button className="text-button" type="button" disabled={!history.canLoadOlder} onClick={loadOlder}>Load older</button></div>}
     {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={sharedPin.pin.pinnedBy===currentUserId?'you':target.displayName} onJump={()=>jumpToMessage(pinnedMessage.id)} onUnpin={()=>void changePin(null)} busy={pinBusy}/>}
     <div ref={scrollThread} className="conversation-thread" role="log" aria-label="Messages" aria-live="polite" style={conversationThreadStyle} onScroll={event=>{const el=event.currentTarget;nearEnd.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;setAtLatest(nearEnd.current);if(nearEnd.current)setNewMessages(false)}}>
       {messagesBusy && <p className="conversation-thread-notice" role="status">Loading messages…</p>}
-      {!messagesBusy && messages.length === 0 && <div className="conversation-start-note"><strong>No messages yet</strong><p>Start the conversation. There are no message requests or approval steps on Chater.</p></div>}
-      {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">No matching messages found.</p>}
+      {history.error&&<div className="history-status" role="status">{history.error}{(history.fatal||!history.canLoadOlder)&&<button className="text-button" type="button" onClick={()=>setHistoryRetry(n=>n+1)}>Retry history</button>}</div>}
+      {history.mayHaveOlder&&!history.fatal&&<div className="history-status">{(searchOpen||starredOnly)&&<span>Showing loaded messages only. Load older messages to expand results.</span>}{olderControl}</div>}
+      {!messagesBusy && !history.fatal && (history.knownEmpty||messagesConfirmed) && messages.length === 0 && <div className="conversation-start-note"><strong>No messages yet</strong><p>Start the conversation. There are no message requests or approval steps on Chater.</p></div>}
+      {!messagesBusy&&!history.fatal&&!history.knownEmpty&&!messagesConfirmed&&!messages.length&&<p className="conversation-thread-notice" role="status">Waiting for chat history to sync…</p>}
+      {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">{history.mayHaveOlder?'No matches in loaded messages.':'No matching messages found.'}</p>}
       {filteredMessages.map((message,index) => {
         const sent = message.senderId === currentUserId
         const receipt=messageReceipt(message,peerDeliveredAt,peerReadAt,readReceiptsEnabled)
@@ -823,6 +822,8 @@ export default function ConversationScreen({
           {message.replyToId && !message.deletedAt && (() => {
             const source=messages.find(item=>item.id===message.replyToId)
             const available=source&&!source.deletedAt&&!hiddenIds.includes(source.id)&&(!clearBefore||timestampToMillis(source.createdAt)>clearBefore)
+            const unloaded=!source&&history.mayHaveOlder&&!history.missingIds.has(message.replyToId!)&&!hiddenIds.includes(message.replyToId!)&&!clearBefore
+            if(unloaded)return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!history.canLoadOlder} onClick={loadOlder}><strong>Original message not loaded</strong><span>Load older messages</span></button>
             return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!available} onClick={()=>jumpToMessage(message.replyToId!)}><strong>{available?(source.senderId===currentUserId?'You':target.displayName):'Original message unavailable'}</strong>{available&&<span>{source.text||source.attachment?.name||'Message'}</span>}</button>
           })()}
           {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
@@ -839,7 +840,7 @@ export default function ConversationScreen({
     {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.deletedAt?'Message deleted':msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
 
 
-    {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}}/>}
+    {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
     {forwardMessage&&<ForwardMessageDialog uid={currentUserId} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">

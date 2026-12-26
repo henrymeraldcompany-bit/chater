@@ -3,7 +3,7 @@ import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { addDoc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from 'firebase/firestore'
+import { addDoc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
 import App, { MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import ConversationList from './components/ConversationList'
@@ -11,7 +11,8 @@ import {loadInbox} from './lib/inboxPreferences'
 import GroupsScreen from './components/GroupsScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage } from './lib/chat'
 
-vi.mock('firebase/firestore', () => ({
+vi.mock('firebase/firestore', async importOriginal => ({
+  Timestamp:(await importOriginal<typeof import('firebase/firestore')>()).Timestamp,
   getFirestore: vi.fn(() => ({})),
   getDoc: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
   getDocs: vi.fn(async () => ({ docs: [] })),
@@ -21,6 +22,7 @@ vi.mock('firebase/firestore', () => ({
   orderBy: vi.fn((...parts: unknown[]) => ({ parts })),
   documentId: vi.fn(() => '__name__'),
   startAfter: vi.fn((...parts: unknown[]) => ({ parts })),
+  endAt: vi.fn((...parts:unknown[])=>({parts})),
   onSnapshot: vi.fn((_reference: unknown, next: (snapshot: { docs: unknown[] }) => void) => { next({ docs: [] }); return vi.fn() }),
   limit: vi.fn((...parts: unknown[]) => ({ parts })),
   where: vi.fn((...parts: unknown[]) => ({ parts })),
@@ -291,6 +293,131 @@ describe('Chater direct-message rules', () => {
     }finally{upload.mockRestore()}
   },20000)
 
+  it('loads direct history in confirmed 60-row ranges, preserves older edits and labels incomplete search/media/export',async()=>{
+    const uid='history-owner',peer='history-peer',id=createConversationId(uid,peer)
+    const stamp=new Timestamp(1700000000,123456000)
+    const rowId=(n:number)=>'row-'+String(n).padStart(4,'0')
+    const item=(n:number,overrides:Record<string,unknown>={},pending=false)=>({id:rowId(n),metadata:{hasPendingWrites:pending},data:()=>({senderId:peer,recipientId:uid,text:n===20?'Older link https://example.test/old':'Message '+n,createdAt:stamp,...(n===99?{replyToId:rowId(20)}:{}),...overrides})})
+    const set=(docs:ReturnType<typeof item>[],fromCache=false,hasPendingWrites=false)=>({docs,metadata:{fromCache,hasPendingWrites}})
+    const page=(top:number,bottom:number)=>Array.from({length:top-bottom+1},(_,i)=>item(top-i))
+    type Listener={ref:unknown;next:(snapshot:unknown)=>void;error:(err:unknown)=>void;stop:ReturnType<typeof vi.fn>}
+    const streams:Listener[]=[]
+    const queryParts=(ref:unknown)=>(ref as {parts:unknown[]}).parts as {parts?:unknown[]}[]
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void,error?:(err:unknown)=>void)=>{
+      const cb=(typeof options==='function'?options:next) as (s:unknown)=>void
+      const key=JSON.stringify(ref)
+      if(key.includes('"messages"')){
+        const listener={ref,next:cb,error:error||vi.fn(),stop:vi.fn()};streams.push(listener);return listener.stop
+      }
+      if(key.includes('"pins"'))cb({exists:()=>true,data:()=>({messageId:rowId(20),pinnedBy:peer,pinnedAt:stamp}),metadata:{fromCache:false,hasPendingWrites:false}})
+      else cb({docs:[],exists:()=>false,data:()=>({}),metadata:{fromCache:false,hasPendingWrites:false}})
+      return vi.fn()
+    }) as never)
+    const download=vi.spyOn(chatExport,'downloadChatText').mockImplementation(()=>{})
+    const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'History peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    try{
+      const view=render(<ConversationScreen {...props}/>)
+      const thread=screen.getByRole('log',{name:'Messages'})
+      const count=()=>thread.querySelectorAll('[data-message-id]').length
+      expect(streams).toHaveLength(1)
+      expect(JSON.stringify(streams[0].ref)).toContain(id)
+      expect(queryParts(streams[0].ref).at(-1)?.parts).toEqual([60])
+      const recent=page(119,60)
+      act(()=>streams[0].next(set(recent,true)))
+      expect(count()).toBe(60);expect(streams).toHaveLength(1)
+      expect(screen.getByRole('button',{name:'Connect to load older messages'})).toBeDisabled()
+      act(()=>streams[0].next(set(recent,false,true)))
+      expect(streams).toHaveLength(1)
+      act(()=>streams[0].next(set(recent)))
+      expect(streams).toHaveLength(2)
+      expect(queryParts(streams[1].ref).at(-1)?.parts).toEqual([stamp,rowId(60)])
+      // The rolling query's next result must not evict the confirmed boundary
+      // before the fixed replacement has its server snapshot.
+      act(()=>streams[0].next(set(page(120,61))))
+      expect(thread.querySelector('[data-message-id="'+rowId(60)+'"]')).not.toBeNull()
+      act(()=>streams[1].next(set(page(120,60),true)))
+      expect(streams[0].stop).not.toHaveBeenCalled()
+      act(()=>streams[1].next(set(page(120,60))))
+      expect(streams[0].stop).toHaveBeenCalledTimes(1);expect(count()).toBe(61)
+      expect(screen.getByText('Original message not loaded')).toBeInTheDocument()
+      expect(screen.getByText(/Pinned message may be in older history/)).toBeInTheDocument()
+      const openMenu=()=>fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+      openMenu();fireEvent.click(screen.getByRole('menuitem',{name:'Search'}))
+      fireEvent.change(screen.getByRole('textbox',{name:'Search messages'}),{target:{value:'Older link'}})
+      expect(screen.getByText('No matches in loaded messages.')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Close message search'}))
+      openMenu();fireEvent.click(screen.getByRole('menuitem',{name:'More'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Export visible chat (text only)'}))
+      expect(download.mock.calls[0][0]).toContain('Currently loaded messages')
+      expect(download.mock.calls[0][0]).not.toContain('Older link')
+      expect(screen.getByText(/Older unloaded messages and media not included/)).toBeInTheDocument()
+      openMenu();fireEvent.click(screen.getByRole('menuitem',{name:'More'}));fireEvent.click(screen.getByRole('menuitem',{name:'Media, links, and docs'}))
+      const media=screen.getByRole('dialog',{name:'Media, links, and docs'})
+      expect(within(media).getByText(/Showing items from loaded messages only/)).toBeInTheDocument()
+      fireEvent.click(within(media).getByRole('button',{name:'Load older messages'}))
+      expect(streams).toHaveLength(3)
+      fireEvent.click(within(media).getByRole('button',{name:'Cancel loading older messages'}))
+      expect(streams[2].stop).toHaveBeenCalledTimes(1)
+      act(()=>streams[2].next(set(page(59,0))))
+      expect(streams).toHaveLength(3);expect(count()).toBe(61)
+      streams.splice(2,1)
+      fireEvent.click(within(media).getByRole('button',{name:'Load older messages'}))
+      expect(streams).toHaveLength(3);expect(queryParts(streams[2].ref).at(-2)?.parts).toEqual([stamp,rowId(60)])
+      act(()=>streams[2].next(set(page(59,0),true)));expect(streams).toHaveLength(3)
+      act(()=>streams[2].next(set(page(59,0))));expect(streams).toHaveLength(4)
+      act(()=>streams[1].next(set([item(122),...page(120,60)])))
+      act(()=>streams[3].next(set(page(59,0))))
+      expect(count()).toBe(122);expect(thread.querySelector('[data-message-id="'+rowId(60)+'"]')).not.toBeNull()
+      fireEvent.click(within(media).getByRole('button',{name:/^Links/}))
+      expect(within(media).getByText('https://example.test/old')).toBeInTheDocument()
+      fireEvent.click(within(media).getByRole('button',{name:'Close media browser'}))
+      expect(screen.getByRole('button',{name:'Go to pinned message'})).toBeInTheDocument()
+      expect(screen.queryByText('Original message not loaded')).not.toBeInTheDocument()
+      act(()=>streams[3].next(set(page(59,0).map(d=>d.id===rowId(20)?item(20,{text:'',deletedAt:stamp}):d))))
+      expect(screen.getByText('This message was deleted')).toBeInTheDocument()
+      expect(screen.queryByRole('button',{name:'Go to pinned message'})).not.toBeInTheDocument()
+      expect(screen.queryByText('Older link https://example.test/old')).not.toBeInTheDocument()
+      act(()=>streams[3].next(set(page(59,0).filter(d=>d.id!==rowId(20)))))
+      expect(thread.querySelector('[data-message-id="'+rowId(20)+'"]')).toBeNull()
+      expect(screen.queryByText(/Pinned message may be in older history/)).not.toBeInTheDocument()
+      // Access loss invalidates all loaded ranges and ignores late callbacks.
+      act(()=>streams[1].error({code:'permission-denied'}))
+      expect(count()).toBe(0);expect(screen.getByRole('button',{name:'Retry history'})).toBeInTheDocument()
+      act(()=>streams[3].next(set(page(59,0))));expect(count()).toBe(0)
+      expect(streams[3].stop).toHaveBeenCalledTimes(1)
+      view.unmount()
+    }finally{download.mockRestore()}
+  })
+
+  it('keeps short histories live, renders pending outgoing rows and ignores callbacks after account change',async()=>{
+    const stamp=new Timestamp(1700000000,1000)
+    const a='first-owner',peer='peer',b='other-owner'
+    const row=(id:string,senderId:string,recipientId:string,pending=false)=>({id,metadata:{hasPendingWrites:pending},data:()=>({senderId,recipientId,text:id,createdAt:pending?null:stamp})})
+    const streams:{next:(s:unknown)=>void;stop:ReturnType<typeof vi.fn>}[]=[]
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void)=>{
+      const cb=(typeof options==='function'?options:next) as (s:unknown)=>void
+      if(JSON.stringify(ref).includes('"messages"')){const entry={next:cb,stop:vi.fn()};streams.push(entry);return entry.stop}
+      cb({docs:[],exists:()=>false,data:()=>({}),metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()
+    }) as never)
+    const props={target:{uid:peer,username:'peer',displayName:'Peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    const first=render(<ConversationScreen {...props} currentUserId={a}/>)
+    act(()=>streams[0].next({docs:[row('First private row',peer,a)],metadata:{fromCache:false,hasPendingWrites:false}}))
+    expect(streams).toHaveLength(1)
+    expect(screen.getByText('First private row')).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'Load older messages'})).not.toBeInTheDocument()
+    act(()=>streams[0].next({docs:[row('Pending outgoing',a,peer,true),row('First private row',peer,a)],metadata:{fromCache:false,hasPendingWrites:true}}))
+    expect(screen.getByText('Pending outgoing').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','pending')
+    act(()=>streams[0].next({docs:[row('Pending outgoing',a,peer),row('First private row',peer,a)],metadata:{fromCache:false,hasPendingWrites:false}}))
+    expect(screen.getByText('Pending outgoing').closest('article')?.querySelector('[data-receipt]')).toHaveAttribute('data-receipt','sent')
+    first.unmount();expect(streams[0].stop).toHaveBeenCalledTimes(1)
+    render(<ConversationScreen {...props} currentUserId={b}/>)
+    act(()=>streams[0].next({docs:[row('First private row',peer,a)],metadata:{fromCache:false,hasPendingWrites:false}}))
+    act(()=>streams[1].next({docs:[row('Other private row',peer,b),row('Wrong participant',peer,a)],metadata:{fromCache:false,hasPendingWrites:false}}))
+    expect(screen.getByText('Other private row')).toBeInTheDocument()
+    expect(screen.queryByText('First private row')).not.toBeInTheDocument()
+    expect(screen.queryByText('Wrong participant')).not.toBeInTheDocument()
+  })
+
   it('exposes reply, reaction, starring and local deletion on real message rows', async () => {
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown, _options: unknown, next: (snapshot: unknown) => void) => {
       next({docs:[{id:'message-1',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'A test message',createdAt:Date.now()})}]})
@@ -390,7 +517,7 @@ describe('Chater direct-message rules', () => {
       expect(rec.getByRole('dialog',{name:'Message info'})).toBeInTheDocument()
       const sender=render(<ConversationScreen {...senderProps}/>)
       const sen=within(sender.container)
-      snapshot={docs:[old,incoming],metadata:{fromCache:false,hasPendingWrites:false}}
+      snapshot={docs:[incoming,old],metadata:{fromCache:false,hasPendingWrites:false}}
       expose=true
       act(()=>messagesListeners.forEach(cb=>cb(snapshot)))
       // Simulate the independent receiver fetch acknowledgment; sender's
@@ -518,8 +645,8 @@ describe('Chater direct-message rules', () => {
     const now=Date.now()
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,_options:unknown,next:(s:unknown)=>void)=>{
       next({docs:[
-        {id:'first',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Original question',createdAt:now-1000,reactions:{'signed-in-user':'👍','other-user':'👍'}})},
-        {id:'reply',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'My answer',replyToId:'first',createdAt:now})}
+        {id:'reply',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'My answer',replyToId:'first',createdAt:now})},
+        {id:'first',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Original question',createdAt:now-1000,reactions:{'signed-in-user':'👍','other-user':'👍'}})}
       ]});return vi.fn()
     }) as never)
     render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
@@ -608,7 +735,7 @@ describe('Chater direct-message rules', () => {
       ['cleared','Cleared secret',now-10000],['hidden','Hidden secret',now-9000],
       ['starred','Starred visible',now-8000],['plain','Unstarred visible',now-7000],
       ['pending','Pending secret',now-6000]
-    ].map(([id,text,createdAt])=>({id,metadata:{hasPendingWrites:id==='pending'},data:()=>({senderId:'signed-in-user',recipientId:'other-user',text,createdAt})}))
+    ].map(([id,text,createdAt])=>({id,metadata:{hasPendingWrites:id==='pending'},data:()=>({senderId:'signed-in-user',recipientId:'other-user',text,createdAt})})).reverse()
     vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void)=>{
       const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
       if(JSON.stringify(ref).includes('"messages"')){

@@ -76,7 +76,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 65 | Implement chat muting. | Partial | R47 private synced direct-chat mute, legacy device choice preserved until explicit change; closed-app push pending. |
 | 66 | Implement disappearing messages. | Open | Not yet verified as implemented. |
 | 67 | Implement view-once media. | Open | Not yet verified as implemented. |
-| 68 | Implement chat search. | Partial | Direct chat text/file search and quote navigation; global content search pending |
+| 68 | Implement chat search. | Partial | R65 loaded-window direct text/file search, explicit older history and quoted navigation; global/full-history content search pending |
 | 69 | Implement unread-message counters. | Partial | R4/R63 local direct unread marker advances only on actual confirmed row presentation or explicit mark, independent of peer receipt privacy; exact counts and cross-device sync pending |
 | 70 | Add smart chat folders. | Partial | R4 basic filters; custom folders pending |
 | 71 | Add scheduled messages. | Open | Not yet verified as implemented. |
@@ -191,7 +191,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; other notification preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
-| 177 | Add chat export. | Partial | R58 direct-chat visible loaded confirmed text export with UTC dates; group/media/full backup export pending |
+| 177 | Add chat export. | Partial | R58/R65 confirmed loaded visible text with UTC dates and explicit partial-window disclosure; group/media/full backup export pending |
 | 178 | Add media backup preferences. | Open | Not yet verified as implemented. |
 | | **PHASE 12 — ADVANCED FEATURES** | | |
 | 179 | Add voice transcription. | Open | Not yet verified as implemented. |
@@ -238,7 +238,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 217 | Test encryption and security. | Partial | Access-control rules tested; audited E2EE pending |
 | 218 | Test weak-network conditions. | Open | Not yet verified as implemented. |
 | 219 | Test large groups. | Open | Not yet verified as implemented. |
-| 220 | Fix performance bottlenecks. | Open | Not yet verified as implemented. |
+| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65 latest-60 direct history with explicit older live ranges and scroll anchor; group history and physical-network QA remain |
 | 221 | Fix accessibility issues. | Partial | Historical foundation; verify and finish. |
 | 222 | Complete production security audit. | Open | Not yet verified as implemented. |
 | | **PHASE 16 — PRODUCTION RELEASE** | | |
