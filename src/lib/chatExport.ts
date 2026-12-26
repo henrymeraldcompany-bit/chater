@@ -1,4 +1,5 @@
 import {timestampToMillis,type ChatMessage} from './chat'
+import type {GroupHistoryMessage} from './directHistorySession'
 
 /** Device-local visibility, independent of temporary search and starred filters. */
 export function isLocallyVisibleMessage(message:ChatMessage,hidden:ReadonlySet<string>,clearBefore:number):boolean{
@@ -46,6 +47,35 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
     '',
     ...rows,
     ''
+  ].join('\n')}
+}
+
+/** Group history can be read by current members, including messages written
+ * before joining. Never include attachment metadata or historical profile IDs. */
+export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,groupName,memberIds,memberNames,mayHaveOlder}:{
+  messages:readonly GroupHistoryMessage[];hidden:ReadonlySet<string>;serverConfirmed:boolean;
+  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean
+}):ChatExportResult{
+  if(!serverConfirmed||!memberIds.includes(owner))return {status:'not-ready'}
+  const activeMembers=new Set(memberIds)
+  const confirmed=messages.filter(m=>{
+    const stamp=timestampToMillis(m.createdAt)
+    return !hidden.has(m.id)&&!m.pending&&!!m.senderId&&stamp>0&&Number.isFinite(new Date(stamp).getTime())&&!!(m.text||m.attachment||m.deletedAt)
+  })
+  if(!confirmed.length)return {status:'empty'}
+  const name=singleLine(groupName)||'Group'
+  const rows=confirmed.map(m=>{
+    const time=new Date(timestampToMillis(m.createdAt)).toISOString()
+    const sender=m.senderId===owner?'You':activeMembers.has(m.senderId)?singleLine(memberNames.get(m.senderId)||'')||'Chater member':'Former or unknown member'
+    const body=m.deletedAt?'[Deleted message]':[m.text,m.attachment?'[Attachment omitted]':''].filter(Boolean).join(' ')
+    return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
+  })
+  // A generic filename keeps private group names out of download listings.
+  return {status:'ready',count:confirmed.length,filename:'chater-group-chat.txt',text:[
+    'Chater — visible group chat: '+name,
+    'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
+    (mayHaveOlder?'Partial history: older messages are not loaded. ':'')+'Only currently loaded messages; excludes locally hidden and unsynced messages. Media files, filenames and attachment links are not included.',
+    '',...rows,''
   ].join('\n')}
 }
 

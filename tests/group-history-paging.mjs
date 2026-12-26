@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing'
-import {doc,getDocsFromServer,getDoc,serverTimestamp,setDoc,updateDoc,Timestamp,writeBatch} from 'firebase/firestore'
+import {doc,getDocsFromServer,getDocFromServer,getDoc,serverTimestamp,setDoc,updateDoc,Timestamp,writeBatch} from 'firebase/firestore'
 import {confirmedHistoryPage,discoverDirectHistoryPage} from '../src/lib/directHistoryPaging.ts'
 import {createGroupHistorySession} from '../src/lib/directHistorySession.ts'
 if(!process.env.FIRESTORE_EMULATOR_HOST||!/^localhost:|^127\.0\.0\.1:|^\[::1\]:/.test(process.env.FIRESTORE_EMULATOR_HOST))throw Error('Local emulator required')
@@ -38,6 +38,10 @@ try{
  assert.equal(opening.docs.length,60);assert.equal(opening.cursor.id,row(940));assert.equal(opening.cursor.createdAt.nanoseconds,123456000)
  console.log('Group discovery returned 60 of 1,000 documents in '+Math.round(performance.now()-started)+'ms (local emulator, not production).')
  await assertFails(getDocsFromServer(discoverDirectHistoryPage(outsider,group,null,'groups')))
+ // R70 export reads exactly the parent online to confirm current membership.
+ const exportGroup=await assertSucceeds(getDocFromServer(parent(bob)))
+ assert.equal(exportGroup.metadata.fromCache,false);assert.equal(exportGroup.metadata.hasPendingWrites,false);assert(exportGroup.data().memberIds.includes('bob'))
+ await assertFails(getDocFromServer(parent(outsider)))
  let state,prepends=0
  const session=createGroupHistorySession(bob,group,'bob',(next,prepend)=>{state=next;if(prepend)prepends++})
  stops.push(session.dispose)
@@ -70,6 +74,7 @@ try{
  await wait(()=>state?.fatal,'active removal')
  assert.equal(state.membershipIds,undefined);assert.equal(state.messages.length,0);assert.equal(state.canLoadOlder,false);assert(!session.loadOlder())
  await assertFails(getDoc(message(bob,row(900))))
+ await assertFails(getDocFromServer(parent(bob)))
  const prior=state
  await env.withSecurityRulesDisabled(async ctx=>setDoc(message(ctx.firestore(),'after-removal'),{senderId:'alice',recipientIds:[],text:'Not accessible',createdAt:serverTimestamp()}))
  await new Promise(r=>setTimeout(r,150));assert.equal(state,prior)

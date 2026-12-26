@@ -1,3 +1,5 @@
+import {buildVisibleGroupExport,downloadChatText} from '../lib/chatExport'
+import {getAuth} from 'firebase/auth'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
@@ -17,8 +19,8 @@ import {GroupInviteLinks} from './GroupInviteLinks'
 import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, Download, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
+import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import PrivateAttachment from './PrivateAttachment'
 import ChatMediaBrowser from './ChatMediaBrowser'
@@ -26,7 +28,7 @@ import VoiceRecorder from './VoiceRecorder'
 import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachments'
 import { availableGroupActions, reviseGroupMessage } from '../lib/groupMessageActions'
 import { activeGroupTypers, groupReceipt, groupRecipientStatus, type GroupPresence } from '../lib/groupPresence'
-import { firestoreDb } from '../lib/firebase'
+import { firebaseApp, firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
 type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string }
@@ -142,6 +144,8 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const [history,setHistory]=useState(emptyGroupHistory)
  const [historyRetry,setHistoryRetry]=useState(0)
  const messages=history.messages
+ const latestHistory=useRef(history)
+ latestHistory.current=history
  const receiptReady=history.confirmed&&!messages.some(m=>m.pending)
  const historySession=useRef<ReturnType<typeof createGroupHistorySession>|null>(null)
  const prependAnchor=useRef<{id:string;offset:number}|null>(null)
@@ -191,6 +195,9 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const members=authorized?directory.profiles.filter(member=>authorizedMembers.includes(member.id)):[]
  const retryDirectory=()=>directorySession.current?.retry()
  const [settings,setSettings]=useState(false)
+ const [exportBusy,setExportBusy]=useState(false)
+ const exportRequest=useRef<object|null>(null)
+ useLayoutEffect(()=>{if(!settings)setExportBusy(false);return()=>{exportRequest.current=null}},[settings,uid,group.id])
  const [mediaOpen,setMediaOpen]=useState(false)
  const [pollsOpen,setPollsOpen]=useState(false)
  const [eventsOpen,setEventsOpen]=useState(false)
@@ -274,6 +281,35 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    return()=>window.removeEventListener('chater:android-back',back)
  },[voiceOpen,messageInfo,mediaOpen,pollsOpen,eventsOpen,announcementsOpen,reportsOpen,reportTarget,action,reactionDetails,editTarget,retractTarget,busy,confirm,settings,onClose])
  const matchingMembers=members.filter(member=>(member.name+' @'+member.username).toLowerCase().includes(memberSearch.trim().toLowerCase()))
+ const exportContext=useRef({hidden,members,authorized})
+ exportContext.current={hidden,members,authorized}
+ const exportGroup=async()=>{
+  if(exportRequest.current||!db||!firebaseApp||getAuth(firebaseApp).currentUser?.uid!==uid||!settings||!authorized||!history.confirmed||history.busy||history.loadingOlder)return
+  const auth=getAuth(firebaseApp),operation={};exportRequest.current=operation
+  const selectedIds=new Set(messages.filter(m=>!m.pending&&!hidden.includes(m.id)).map(m=>m.id))
+  setExportBusy(true);setNotice('')
+  const current=()=>exportRequest.current===operation&&auth.currentUser?.uid===uid
+  try{
+   const snap=await getDocFromServer(doc(db,'groups',group.id))
+   if(!current())return
+   const data=snap.data(),latest=latestHistory.current,context=exportContext.current
+   if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||!snap.exists()||!Array.isArray(data?.memberIds)||!data.memberIds.includes(uid)||!latest.membershipIds?.includes(uid)||!context.authorized||latest.fatal||!latest.confirmed||latest.busy||latest.loadingOlder){
+    setNotice('Could not confirm current group access and history. Reconnect and try again.');return
+   }
+   const hiddenNow=new Set(context.hidden)
+   // Include any local hide preference updated by another same-origin tab.
+   try{const stored=JSON.parse(localStorage.getItem(hiddenKey)||'[]');if(Array.isArray(stored))for(const id of stored)if(typeof id==='string')hiddenNow.add(id)}catch{/* existing in-memory preferences still apply */}
+   const result=buildVisibleGroupExport({
+    messages:latest.messages.filter(m=>selectedIds.has(m.id)),hidden:hiddenNow,serverConfirmed:true,owner:uid,
+    groupName:typeof data.name==='string'?data.name:'Group',memberIds:data.memberIds,
+    memberNames:new Map(context.members.map(m=>[m.id,m.name])),mayHaveOlder:latest.mayHaveOlder||latest.messages.some(m=>!selectedIds.has(m.id)&&!hiddenNow.has(m.id)&&!m.pending)
+   })
+   if(result.status!=='ready'){setNotice(result.status==='empty'?'There are no confirmed visible messages to export.':'Group history is not ready.');return}
+   downloadChatText(result.text,result.filename)
+   setNotice('Text export prepared: '+result.count+' confirmed visible message'+(result.count===1?'':'s')+'. Only loaded text is included.')
+  }catch{if(current())setNotice('Could not verify group access or start the download. Reconnect and try again.')}
+  finally{if(exportRequest.current===operation){exportRequest.current=null;setExportBusy(false)}}
+ }
  const isAdmin=group.adminIds.includes(uid)
  const sharedPin=useSharedPin('group',group.id,group.memberIds.includes(uid))
  const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>!hidden.includes(m.id))
@@ -290,7 +326,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const olderControl=<button type="button" className="secondary-button history-older-button" disabled={!history.canLoadOlder&&!history.loadingOlder} onClick={history.loadingOlder?cancelOlder:loadOlder} aria-label={history.loadingOlder?'Cancel loading older messages':undefined}>{history.loadingOlder?'Loading… tap to cancel':history.canLoadOlder?'Load older messages':'Connect to load older messages'}</button>
  useEffect(()=>{
   if(!db)return
-  setHistory(emptyGroupHistory);prependAnchor.current=null;previousIds.current=new Set();lastId.current='';latestRef.current=true;setAtLatest(true);setNewMessages(false)
+  latestHistory.current=emptyGroupHistory;setHistory(emptyGroupHistory);prependAnchor.current=null;previousIds.current=new Set();lastId.current='';latestRef.current=true;setAtLatest(true);setNewMessages(false)
   const session=createGroupHistorySession(db,group.id,uid,(next,prepend)=>{
    if(prepend){
     const thread=threadRef.current
@@ -300,7 +336,8 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
      if(first?.dataset.messageId)prependAnchor.current={id:first.dataset.messageId,offset:first.getBoundingClientRect().top-bounds.top}
     }
    }
-   setHistory(next)
+   latestHistory.current=next;setHistory(next)
+   if(next.fatal)exportRequest.current=null
    // Unmount the entire thread on lost authorization (including private
    // media, pins, overlays, settings, presence and pending uploads).
    if(next.fatal)failureRef.current(next.error||'Could not load group history.')
@@ -513,6 +550,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    {isAdmin&&<GroupInviteLinks groupId={group.id} uid={uid} name={group.name} adminIds={group.adminIds}/>}
    {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>Invite a member</h3><label>Chater username<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>Find member</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>Send invitation</button></div>}</form>}
    {isAdmin&&<button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setReportsOpen(true)}}><ShieldCheck size={20}/>Group reports</button>}<button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setAnnouncementsOpen(true)}}><Megaphone size={20}/>Announcements</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setPollsOpen(true)}}><BarChart3 size={20}/>Group polls</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setEventsOpen(true)}}><CalendarDays size={20}/>Group events</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>Media, links, and docs</button>
+   <div className="group-mute-setting"><button type="button" className="secondary-button group-media-entry" disabled={exportBusy||!authorized||!history.confirmed||history.busy||history.loadingOlder} onClick={()=>void exportGroup()}><Download size={20}/>{exportBusy?'Checking group access…':'Export visible group chat (text only)'}</button><p className="accent-help">Save confirmed, currently loaded messages to your device. {history.mayHaveOlder?'Older messages are not loaded; return to the chat and load older messages first. ':''}Hidden messages and media are excluded. Keep the downloaded text private.</p></div>
    <h3>Members</h3><label className="search-box group-search"><input aria-label="Search group members" placeholder="Search members" value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{!directoryComplete&&<p className="accent-help" role="status">{!authorized?'Checking membership…':directory.failed?'Some member profiles could not load.':'Loading member names…'} {authorized&&directory.resolved+' of '+authorizedMembers.length}</p>}{directory.failed>0&&<button type="button" className="text-button" onClick={retryDirectory}>Retry member names</button>}{memberSearch.trim()&&!matchingMembers.length&&directoryComplete&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member'}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{group.adminIds.includes(member.id)?'Remove admin':'Make admin'}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>Transfer ownership</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>Remove</button>}</article>)}
    {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>Leave group</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>Disband group</button>}
    {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>Confirm</button></div></div>}

@@ -2,8 +2,8 @@ import * as attachmentApi from './lib/attachments'
 import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { addDoc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
+import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
+import { addDoc, getDoc, getDocFromServer, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
 import App, { MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import ConversationList from './components/ConversationList'
@@ -1027,6 +1027,51 @@ describe('Chater direct-message rules', () => {
 })
 
 describe('Chater Groups', () => {
+  it('exports only loaded group text after a fresh exact membership check, and cancels on access loss',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const group={name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
+    const stamp=new Timestamp(1700000000,123456000)
+    let groupWatch:(s:unknown)=>void=()=>{}
+    const groupSnap=(memberIds=['owner','peer'])=>({metadata:meta,exists:()=>true,data:()=>({...group,memberIds})})
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){groupWatch=next as (s:unknown)=>void;groupWatch(groupSnap());return vi.fn()}
+      const docs=key.includes('messages')?[
+        {id:'one',metadata:meta,data:()=>({senderId:'owner',text:'Visible group text',createdAt:stamp})},
+        {id:'hidden',metadata:meta,data:()=>({senderId:'owner',text:'HIDDEN_SECRET',createdAt:stamp})},
+        {id:'pending',metadata:{hasPendingWrites:true},data:()=>({senderId:'peer',text:'PENDING_SECRET',createdAt:stamp})},
+      ]:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>group}]
+      next({metadata:meta,docs});return vi.fn()
+    }) as never)
+    vi.mocked(getAuth).mockReturnValue({currentUser:{uid:'peer'}} as never)
+    const server=vi.mocked(getDocFromServer)
+    const download=vi.spyOn(chatExport,'downloadChatText').mockImplementation(()=>{})
+    try{
+      localStorage.setItem('chater:group-hidden:peer:grp',JSON.stringify(['hidden']))
+      render(<GroupsScreen uid="peer"/>)
+      fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
+      await screen.findByText('Visible group text')
+      fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+      server.mockResolvedValueOnce(groupSnap() as never)
+      fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
+      await waitFor(()=>expect(download).toHaveBeenCalledTimes(1))
+      expect(server).toHaveBeenCalledWith(expect.objectContaining({parts:[expect.anything(),'groups','grp']}))
+      expect(download.mock.calls[0][0]).toContain('Visible group text')
+      expect(download.mock.calls[0][0]).not.toContain('HIDDEN_SECRET')
+      expect(download.mock.calls[0][0]).not.toContain('PENDING_SECRET')
+      server.mockResolvedValueOnce(groupSnap(['owner']) as never)
+      fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
+      await screen.findByText(/Could not confirm current group access/)
+      expect(download).toHaveBeenCalledTimes(1)
+      let finish:(s:never)=>void=()=>{}
+      server.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+      fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
+      expect(screen.getByRole('button',{name:'Checking group access…'})).toBeDisabled()
+      await act(async()=>{groupWatch(groupSnap(['owner']));finish(groupSnap() as never)})
+      expect(download).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
+    }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
+  })
   it('opens an alerted group and offers private mute settings without changing membership',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!

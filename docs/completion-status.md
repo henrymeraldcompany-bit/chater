@@ -1209,3 +1209,28 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Open Moments and replay suppression. No real Moment posted, no real
   contact notification and no OS permission request. Phone and physical
   push delivery remain separate QA.
+
+### R70 — private loaded group text export
+
+- Group settings offers Export visible group chat (text only). It warns that
+  only loaded history is exported, how to load older text, that hidden and
+  media are excluded, and that the local download should be kept private.
+- One exact server read of the current group confirms membership for the
+  current Firebase user at the time of export. Cached/pending/denied reads,
+  lost membership, unmount/account change, leaving settings, or unconfirmed
+  history suppress the download. Export uses the latest confirmed rows
+  among IDs selected at the user's click; no new history queries and no
+  background full-history scan. Local hidden IDs and pending rows are omitted.
+- UTC timestamps, safe author labels (unknown/former member fallback), and
+  deleted-message placeholders. Attachments are indicated only by a generic
+  placeholder; filenames, tickets, object URLs and metadata are not included.
+  Text authored in chat is preserved. The exported file stays on the device.
+  The group name is not included in its download filename. This is not a
+  media or complete account backup.
+- Isolated mobile Chromium downloaded 59 rows from a 60-row initial page
+  and 119 after explicitly loading a second page in a 1,000-message synthetic
+  group. No extra history query at export, hidden and unloaded rows omitted,
+  rejected server reads and membership loss during a delayed read prevented
+  downloads. Isolated rules emulator confirmed current-member exact parent
+  reads, outsider and removed-member denial, and existing group paging and
+  retraction behavior. No production group export or real messages tested.

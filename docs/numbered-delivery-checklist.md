@@ -191,7 +191,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; R68/R69 independent device/account missed-call and Moment foreground opt-ins; other preferences pending. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
-| 177 | Add chat export. | Partial | R58/R65 confirmed loaded visible text with UTC dates and explicit partial-window disclosure; group/media/full backup export pending |
+| 177 | Add chat export. | Partial | R58/R65/R70 confirmed loaded direct and group visible text, UTC dates, partial-window disclosure and fresh group membership; media/full backup export pending |
 | 178 | Add media backup preferences. | Open | Not yet verified as implemented. |
 | | **PHASE 12 — ADVANCED FEATURES** | | |
 | 179 | Add voice transcription. | Open | Not yet verified as implemented. |
