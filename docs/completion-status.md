@@ -780,3 +780,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   no callback and ended track. Mobile-width viewport had no horizontal
   overflow; external requests blocked, no production microphone or real
   message. This is a synthetic desktop Chromium codec check, not handset QA.
+
+### R58 — export only the visible, confirmed direct-chat transcript
+- Direct chat > More > Export visible chat (text only) builds a local UTF-8
+  transcript from the currently loaded server-confirmed messages. It reuses
+  the same device-only hidden and clear-cutoff filter as the conversation,
+  independent of temporary search and starred views. Pending writes, missing
+  or invalid timestamps and nonparticipants' rows are not exported. Deleted
+  messages retain only a placeholder, never their historical content or
+  attachment metadata.
+- Full ISO timestamps explicitly use UTC. Normal message text is preserved;
+  multiline continuations are indented. Attachment descriptions include
+  sanitized filenames only, never object URLs, private tickets or media
+  bytes. A cached/failed/unconfirmed listener cannot export, and a confirmed
+  empty view generates no download. Metadata-only snapshot transitions update
+  readiness. The export title and notice explain the loaded-text scope.
+- The download remains local, uses a sanitized filename, and releases its
+  temporary object URL after a short delay for asynchronous browser downloads.
+  Isolated Chromium generated an actual 346-byte UTF-8 transcript spanning
+  midnight with two confirmed messages and no cleared, hidden or pending rows.
+  No production chat transcript was exported. Group/cross-device full history
+  and media-inclusive backup remain separate roadmap work.

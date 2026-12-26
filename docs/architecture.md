@@ -59,7 +59,7 @@ Each direct chat includes a top-right options menu for viewing the other member'
 
 - Reports are created under `reports/{reportId}`; Firestore allows a signed-in member to create a narrowly shaped report but does not allow client reads or edits.
 - Clear chat is device-local: it hides older messages and the preview on the current device only. It does not delete the shared Firestore messages or the other participant's copy.
-- Export chat creates a plain-text download in the browser.
+- Direct-chat Export visible chat (text only) downloads currently loaded, server-confirmed, locally visible messages in the browser, independent of search/starred filters. Includes UTC timestamps and safe attachment filenames only; excludes local-clear/hidden and pending rows. No media download or upload is triggered.
 - Per-chat theme and mute preferences are stored locally. Push notifications are not yet connected, so muting is currently a saved preference only.
 - Media, links and documents are not available until attachment support exists. Individual conversation shortcuts are also not supported yet.
 

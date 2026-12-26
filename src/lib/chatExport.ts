@@ -1,0 +1,65 @@
+import {timestampToMillis,type ChatMessage} from './chat'
+
+/** Device-local visibility, independent of temporary search and starred filters. */
+export function isLocallyVisibleMessage(message:ChatMessage,hidden:ReadonlySet<string>,clearBefore:number):boolean{
+  return !hidden.has(message.id)&&(!clearBefore||timestampToMillis(message.createdAt)>clearBefore)
+}
+
+function singleLine(value:string):string{
+  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu,' ').trim()
+}
+
+function safeAttachmentName(value:unknown):string{
+  // A filename, never a stored path, URL, ticket, or raw attachment metadata.
+  if(typeof value!=='string'||/[\\/]/.test(value))return 'file'
+  return singleLine(value).slice(0,240)||'file'
+}
+
+export type ChatExportResult={status:'not-ready'|'empty'}|{status:'ready';text:string;filename:string;count:number}
+
+export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfirmed,currentUserId,peerId,peerName,peerUsername}:{
+  messages:readonly ChatMessage[];hidden:ReadonlySet<string>;clearBefore:number;serverConfirmed:boolean;
+  currentUserId:string;peerId:string;peerName:string;peerUsername:string
+}):ChatExportResult{
+  if(!serverConfirmed)return {status:'not-ready'}
+  const confirmed=messages.filter(message=>{
+    const stamp=timestampToMillis(message.createdAt)
+    const correctPair=(message.senderId===currentUserId&&message.recipientId===peerId)||(message.senderId===peerId&&message.recipientId===currentUserId)
+    return correctPair&&isLocallyVisibleMessage(message,hidden,clearBefore)&&!message.pending&&stamp>0&&Number.isFinite(new Date(stamp).getTime())
+  })
+  if(!confirmed.length)return {status:'empty'}
+  const name=singleLine(peerName)||'Chater member'
+  const rows=confirmed.map(message=>{
+    const time=new Date(timestampToMillis(message.createdAt)).toISOString()
+    const sender=message.senderId===currentUserId?'You':name
+    const body=message.deletedAt?'[Deleted message]':[
+      message.text,
+      message.attachment?'[Attachment: '+safeAttachmentName(message.attachment.name)+']':''
+    ].filter(Boolean).join(' ')
+    return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
+  })
+  const username=peerUsername.replace(/[^a-zA-Z0-9_-]/g,'').slice(0,60)||'contact'
+  return {status:'ready',count:confirmed.length,filename:'chater-'+username+'-chat.txt',text:[
+    'Chater — visible chat with '+name,
+    'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
+    'Currently loaded messages; excludes locally cleared/hidden and unsynced messages. Media files and attachment links are not included.',
+    '',
+    ...rows,
+    ''
+  ].join('\n')}
+}
+
+/** Trigger a local download only, keeping the URL alive for browsers that start it asynchronously. */
+export function downloadChatText(text:string,filename:string):void{
+  const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
+  const link=document.createElement('a')
+  try{
+    link.href=url
+    link.download=filename
+    document.body.appendChild(link)
+    link.click()
+  }finally{
+    link.remove()
+    window.setTimeout(()=>URL.revokeObjectURL(url),30000)
+  }
+}

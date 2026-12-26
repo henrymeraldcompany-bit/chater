@@ -26,6 +26,7 @@ import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime } from '../lib/mediaPresentation'
+import {buildVisibleChatExport,downloadChatText,isLocallyVisibleMessage} from '../lib/chatExport'
 
 type ConversationScreenProps = {
   currentUserId: string
@@ -163,6 +164,7 @@ export default function ConversationScreen({
   useEffect(()=>()=>{if(pressRef.current)window.clearTimeout(pressRef.current.timer)},[])
 
   const [messagesBusy, setMessagesBusy] = useState(true)
+  const [messagesConfirmed,setMessagesConfirmed]=useState(false)
   const [messageSending, setMessageSending] = useState(false)
   const [messageNotice, setMessageNotice] = useState('')
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
@@ -293,6 +295,7 @@ export default function ConversationScreen({
   }, [voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen])
 
   useEffect(() => {
+    setMessagesConfirmed(false)
     if (!firestoreDb) {
       setMessagesBusy(false)
       setMessageNotice('Chater cannot connect to its message database right now.')
@@ -309,7 +312,7 @@ export default function ConversationScreen({
     let stopMessages: (() => void) | undefined
     let stopThread: (() => void) | undefined
     const subscribe = () => {
-      stopMessages = onSnapshot(messagesQuery, snapshot => {
+      stopMessages = onSnapshot(messagesQuery, {includeMetadataChanges:true}, snapshot => {
       if (disposed) return
       const nextMessages = snapshot.docs.map(item => {
         const data = item.data() as Record<string, unknown>
@@ -330,9 +333,11 @@ export default function ConversationScreen({
         }
       }).filter(message => message.senderId && message.recipientId && (message.text || message.attachment || message.deletedAt))
       setMessages(nextMessages)
+      setMessagesConfirmed(snapshot.metadata?.fromCache===false)
       setMessagesBusy(false)
       }, () => {
         if (disposed) return
+        setMessagesConfirmed(false)
         setMessagesBusy(false)
         const threadRef = doc(db, 'conversations', conversationId)
         if (stopThread) {
@@ -560,22 +565,18 @@ export default function ConversationScreen({
   }
 
   const handleExportChat = () => {
-    const exported = messages.map(message => {
-      const sender = message.senderId === currentUserId ? 'You' : target.displayName
-      const timestamp = formatMessageTime(message.createdAt)
-      return '[' + timestamp + '] ' + sender + ': ' + (message.deletedAt?'[Deleted message]':message.text) + (message.attachment?' [Attachment: '+message.attachment.name+']':'')
-    }).join('\n')
-    const file = new Blob([exported || 'No messages in this conversation.'], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(file)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'chater-' + target.username + '-chat.txt'
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
     closeMenu()
-    setMessageNotice('Chat export prepared.')
+    const result=buildVisibleChatExport({
+      messages,hidden:new Set(hiddenIds),clearBefore,serverConfirmed:messagesConfirmed&&!messagesBusy,
+      currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username
+    })
+    if(result.status==='not-ready'){setMessageNotice('Connect to Chater and wait for the chat to sync before exporting.');return}
+    if(result.status==='empty'){setMessageNotice('There are no confirmed visible messages to export.');return}
+    if(result.status!=='ready')return
+    try{
+      downloadChatText(result.text,result.filename)
+      setMessageNotice('Text export prepared: '+result.count+' confirmed visible message'+(result.count===1?'':'s')+'. Media not included.')
+    }catch{setMessageNotice('Your browser could not start the text download. Please try again.')}
   }
 
   const saveChatAppearance = async (theme: ChatTheme, imageUrl: string) => {
@@ -654,13 +655,15 @@ export default function ConversationScreen({
     }catch{setMessageNotice('Could not sync chat alerts. Check your connection and try again.')}
   }
 
-  const visibleMessages = messages.filter(message => !hiddenIds.includes(message.id) && (!clearBefore || timestampToMillis(message.createdAt) > clearBefore) && (!starredOnly || starredIds.includes(message.id)))
+  const hiddenMessageSet=new Set(hiddenIds)
+  const locallyVisibleMessages=messages.filter(message=>isLocallyVisibleMessage(message,hiddenMessageSet,clearBefore))
+  const visibleMessages=starredOnly?locallyVisibleMessages.filter(message=>starredIds.includes(message.id)):locallyVisibleMessages
   const filteredMessages = searchOpen && messageSearch.trim()
     ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
     : visibleMessages
 
   const sharedPin=useSharedPin('direct',conversationId,!isBlocked&&messages.some(m=>!m.pending))
-  const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>!hiddenIds.includes(m.id)&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore))
+  const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>isLocallyVisibleMessage(m,hiddenMessageSet,clearBefore))
   const [pinBusy,setPinBusy]=useState(false)
   const changePin=async(messageId:string|null)=>{
     if(!firestoreDb||!sharedPin.ready||isBlocked||pinBusy)return
@@ -714,7 +717,7 @@ export default function ConversationScreen({
             <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMediaOpen(true) }}><FolderOpen size={18}/>Media, links, and docs</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setClearConfirmOpen(true) }}><Trash2 size={18}/>Clear chat</button>
-            <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>Export chat</button>
+            <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>Export visible chat (text only)</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('To add Chater to your home screen, open your browser menu and choose “Add to Home screen”. Individual chat shortcuts are not supported yet.') }}><Smartphone size={18}/>Add shortcut</button>
           </>}
         </div>}
@@ -812,7 +815,7 @@ export default function ConversationScreen({
     {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.deletedAt?'Message deleted':msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
 
 
-    {mediaOpen&&<ChatMediaBrowser messages={messages.filter(m=>!hiddenIds.includes(m.id)&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore))} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}}/>}
+    {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
     {forwardMessage&&<ForwardMessageDialog uid={currentUserId} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">

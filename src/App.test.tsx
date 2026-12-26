@@ -1,4 +1,5 @@
 import * as attachmentApi from './lib/attachments'
+import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
@@ -289,7 +290,7 @@ describe('Chater direct-message rules', () => {
   },20000)
 
   it('exposes reply, reaction, starring and local deletion on real message rows', async () => {
-    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown, next: (snapshot: unknown) => void) => {
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown, _options: unknown, next: (snapshot: unknown) => void) => {
       next({docs:[{id:'message-1',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'A test message',createdAt:Date.now()})}]})
       return vi.fn()
     }) as never)
@@ -315,7 +316,7 @@ describe('Chater direct-message rules', () => {
   it('shows actual sent, delivered and read states and opens the expanded reaction picker', async () => {
     const now=Date.now()
     let presence:(snapshot:unknown)=>void=()=>undefined
-    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,_options:unknown,next:(s:unknown)=>void)=>{
       next({docs:[
         {id:'read',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Read message',createdAt:now-3000})},
         {id:'delivered',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Delivered message',createdAt:now-2000})},
@@ -395,7 +396,7 @@ describe('Chater direct-message rules', () => {
 
   it('shows date separators, reply navigation and reaction details in a direct conversation', async () => {
     const now=Date.now()
-    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,_options:unknown,next:(s:unknown)=>void)=>{
       next({docs:[
         {id:'first',data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Original question',createdAt:now-1000,reactions:{'signed-in-user':'👍','other-user':'👍'}})},
         {id:'reply',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'My answer',replyToId:'first',createdAt:now})}
@@ -473,8 +474,69 @@ describe('Chater direct-message rules', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'More' }))
     expect(screen.getByRole('menuitem', { name: 'Media, links, and docs' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Clear chat' })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Export chat' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Export visible chat (text only)' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Add shortcut' })).toBeInTheDocument()
+  })
+
+  it('exports confirmed visible direct chat only, independently of starred and search filters',async()=>{
+    const chatId=createConversationId('signed-in-user','other-user')
+    const now=Date.now()
+    localStorage.setItem('chater:message-actions:signed-in-user:'+chatId,JSON.stringify({hidden:['hidden'],starred:['starred']}))
+    localStorage.setItem('chater:chat-cleared-at:'+chatId,String(now-10000))
+    let emit:(snapshot:unknown)=>void=()=>undefined
+    const docs=[
+      ['cleared','Cleared secret',now-10000],['hidden','Hidden secret',now-9000],
+      ['starred','Starred visible',now-8000],['plain','Unstarred visible',now-7000],
+      ['pending','Pending secret',now-6000]
+    ].map(([id,text,createdAt])=>({id,metadata:{hasPendingWrites:id==='pending'},data:()=>({senderId:'signed-in-user',recipientId:'other-user',text,createdAt})}))
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void)=>{
+      const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
+      if(JSON.stringify(ref).includes('"messages"')){
+        expect(options).toEqual({includeMetadataChanges:true})
+        emit=callback;callback({docs,metadata:{fromCache:true}})
+      }else callback({docs:[],data:()=>({}),exists:()=>false,metadata:{fromCache:false}})
+      return vi.fn()
+    }) as never)
+    const download=vi.spyOn(chatExport,'downloadChatText').mockImplementation(()=>{})
+    try{
+      render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'friend',displayName:'Friend',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+      await screen.findByText('Starred visible')
+      const exportMenu=()=>{
+        fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+        fireEvent.click(screen.getByRole('menuitem',{name:'More'}))
+        fireEvent.click(screen.getByRole('menuitem',{name:'Export visible chat (text only)'}))
+      }
+      exportMenu()
+      expect(screen.getByText(/wait for the chat to sync/)).toBeInTheDocument()
+      expect(download).not.toHaveBeenCalled()
+      act(()=>emit({docs,metadata:{fromCache:false}}))
+      fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Starred messages'}))
+      expect(screen.queryByText('Unstarred visible')).not.toBeInTheDocument()
+      exportMenu()
+      expect(download).toHaveBeenCalledTimes(1)
+      const [text,filename]=download.mock.calls[0]
+      expect(filename).toBe('chater-friend-chat.txt')
+      expect(text).toContain('Starred visible')
+      expect(text).toContain('Unstarred visible')
+      expect(text).not.toMatch(/Cleared secret|Hidden secret|Pending secret/)
+      fireEvent.click(screen.getByRole('button',{name:'Show all'}))
+      fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Search'}))
+      fireEvent.change(screen.getByRole('textbox',{name:'Search messages'}),{target:{value:'Unstarred visible'}})
+      expect(screen.queryByText('Starred visible')).not.toBeInTheDocument()
+      exportMenu()
+      expect(download).toHaveBeenCalledTimes(2)
+      expect(download.mock.calls[1][0]).toBe(text)
+      act(()=>emit({docs,metadata:{fromCache:true}}))
+      exportMenu()
+      expect(download).toHaveBeenCalledTimes(2)
+      expect(screen.getByText(/wait for the chat to sync/)).toBeInTheDocument()
+      act(()=>emit({docs:[],metadata:{fromCache:false}}))
+      exportMenu()
+      expect(download).toHaveBeenCalledTimes(2)
+      expect(screen.getByText(/no confirmed visible messages to export/)).toBeInTheDocument()
+    }finally{download.mockRestore()}
   })
 
   it('opens the full contact profile from the chat menu and keeps chat theme controls available', async () => {
