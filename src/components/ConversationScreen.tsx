@@ -8,7 +8,7 @@ import PinnedMessageBanner from './PinnedMessageBanner'
 import {isStoredWallpaper,resolveChaterMedia} from '../lib/media'
 import {usePeerAvailability,formatAvailability} from '../lib/availability'
 import {prepareWallpaper,readPendingWallpaper,storePendingWallpaper,fileFromWallpaperData,type PendingWallpaper} from '../lib/wallpaperUpload'
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Phone, Video, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
   Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Pin, Star, Paperclip,
@@ -44,7 +44,7 @@ type ConversationScreenProps = {
   onCall?: (kind:'voice'|'video')=>void
   generalWallpaper?: string
   generalWallpaperImageUrl?: string
-  onWallpaperUpload?: (file: File, conversationId: string) => Promise<string>
+  onWallpaperUpload?: (file: File, conversationId: string, signal?:AbortSignal) => Promise<string>
 }
 
 type MenuPage = 'main' | 'more' | 'theme'
@@ -185,6 +185,12 @@ export default function ConversationScreen({
   const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false)
   const [pendingChatWallpaper,setPendingChatWallpaper]=useState<PendingWallpaper|null>(()=>readPendingWallpaper(currentUserId,createConversationId(currentUserId,target.uid)))
   const chatWallpaperVersion=useRef(0)
+  const chatWallpaperAbort=useRef<AbortController|null>(null)
+  const beginChatWallpaperOperation=()=>{
+    const version=++chatWallpaperVersion.current
+    chatWallpaperAbort.current?.abort();chatWallpaperAbort.current=null
+    return version
+  }
   const muted=directMutes?.isMuted(target.uid)??legacyDirectMute(currentUserId,target.uid)
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
   const messageEndRef = useRef<HTMLDivElement | null>(null)
@@ -205,6 +211,11 @@ export default function ConversationScreen({
   const chatWallpaperInputRef = useRef<HTMLInputElement | null>(null)
   const conversationId = createConversationId(currentUserId, target.uid)
 
+  // Layout cleanup invalidates work synchronously on an account/thread change
+  // or close, even if fetch ignores abort or a promise has already resolved.
+  // The prepared, owner/thread-scoped preview remains available for retry.
+  useLayoutEffect(()=>()=>{chatWallpaperVersion.current++;chatWallpaperAbort.current?.abort();chatWallpaperAbort.current=null},[currentUserId,conversationId])
+
   useEffect(() => {
     if (!editMessage) try { localStorage.setItem(draftKey, messageDraft) } catch { /* Optional local draft */ }
   }, [messageDraft, draftKey, editMessage])
@@ -213,10 +224,12 @@ export default function ConversationScreen({
   }, [hiddenIds, starredIds, localMessageKey])
   useEffect(() => {
     const revision=++chatWallpaperVersion.current
-    setPendingChatWallpaper(readPendingWallpaper(currentUserId,conversationId))
+    const localPending=readPendingWallpaper(currentUserId,conversationId)
+    setPendingChatWallpaper(localPending)
+    setWallpaperUploadBusy(false)
     const image = readChatThemeImage(currentUserId, conversationId)
     const theme = readChatTheme(currentUserId, conversationId)
-    setChatTheme(theme)
+    setChatTheme(localPending?'custom':theme)
     setChatThemeImageUrl(image)
     setClearBefore(readChatClearBefore(conversationId))
     if (!firestoreDb) return
@@ -226,10 +239,12 @@ export default function ConversationScreen({
       const saved = snapshot.data() as Record<string, unknown>
       const savedTheme = chatThemes.some(item => item.id === saved.theme) ? saved.theme as ChatTheme : theme
       const savedImage = isStoredWallpaper(saved.imageUrl) ? resolveChaterMedia(saved.imageUrl) : image
-      setChatTheme(savedTheme)
-      setChatThemeImageUrl(savedImage)
       const pending=readPendingWallpaper(currentUserId,conversationId)
-      if(pending?.remoteUrl&&pending.remoteUrl===savedImage){storePendingWallpaper(currentUserId,conversationId,null);setPendingChatWallpaper(null)}
+      const confirmed= snapshot.metadata?.fromCache===false && snapshot.metadata?.hasPendingWrites===false
+      const matches=!!(confirmed&&pending?.remoteUrl&&pending.remoteUrl===savedImage&&savedTheme==='custom')
+      setChatTheme(pending&&!matches?'custom':savedTheme)
+      setChatThemeImageUrl(savedImage)
+      if(matches){storePendingWallpaper(currentUserId,conversationId,null);setPendingChatWallpaper(null)}
       try {
         window.localStorage.setItem(chatPreferenceKey(currentUserId, conversationId), savedTheme)
         const key = 'chater:chat-theme-image:' + currentUserId + ':' + conversationId
@@ -581,7 +596,8 @@ export default function ConversationScreen({
     }catch{setMessageNotice('Your browser could not start the text download. Please try again.')}
   }
 
-  const saveChatAppearance = async (theme: ChatTheme, imageUrl: string) => {
+  const saveChatAppearance = async (theme: ChatTheme, imageUrl: string,version:number) => {
+    if(version!==chatWallpaperVersion.current)return false
     setChatTheme(theme)
     setChatThemeImageUrl(imageUrl)
     try {
@@ -602,10 +618,10 @@ export default function ConversationScreen({
         imageUrl,
         updatedAt: serverTimestamp()
       }, { merge: true })
-      setMessageNotice('This chat theme is saved to your Chater account.')
+      if(version===chatWallpaperVersion.current)setMessageNotice('This chat theme is saved to your Chater account.')
       return true
     } catch {
-      setMessageNotice('This chat theme is active on this device, but could not sync to your account. Check your connection and retry sync.')
+      if(version===chatWallpaperVersion.current)setMessageNotice('This chat theme is active on this device, but could not sync to your account. Check your connection and retry sync.')
       return false
     }
   }
@@ -614,21 +630,27 @@ export default function ConversationScreen({
     setPendingChatWallpaper(pending);storePendingWallpaper(currentUserId,conversationId,pending)
   }
   const handleThemeChange=async(theme:ChatTheme)=>{
-    chatWallpaperVersion.current++;setWallpaperUploadBusy(false);updatePendingChatWallpaper(null)
-    await saveChatAppearance(theme,'');closeMenu()
+    const version=beginChatWallpaperOperation();setWallpaperUploadBusy(false);updatePendingChatWallpaper(null);closeMenu()
+    await saveChatAppearance(theme,'',version)
   }
   const syncChatWallpaper=async(pending:PendingWallpaper,file:File|undefined,version:number)=>{
     if(!onWallpaperUpload)throw Error('Image wallpapers are not configured yet.')
     setMessageNotice('Wallpaper applied on this device. Syncing…')
-    const imageUrl=pending.remoteUrl||await onWallpaperUpload(file||fileFromWallpaperData(pending.dataUrl),conversationId)
+    if(version!==chatWallpaperVersion.current)return
+    let imageUrl=pending.remoteUrl
+    if(!imageUrl){
+      const controller=new AbortController();chatWallpaperAbort.current=controller
+      try{imageUrl=await onWallpaperUpload(file||fileFromWallpaperData(pending.dataUrl),conversationId,controller.signal)}
+      finally{if(chatWallpaperAbort.current===controller)chatWallpaperAbort.current=null}
+    }
     if(version!==chatWallpaperVersion.current)return
     updatePendingChatWallpaper({...pending,remoteUrl:imageUrl})
-    const saved=await saveChatAppearance('custom',imageUrl)
+    const saved=await saveChatAppearance('custom',imageUrl,version)
     if(saved&&version===chatWallpaperVersion.current)updatePendingChatWallpaper(null)
   }
   const handleChatWallpaperFile=async(file:File)=>{
     if(!onWallpaperUpload){setMessageNotice('Image wallpapers are not configured yet.');return}
-    const version=++chatWallpaperVersion.current
+    const version=beginChatWallpaperOperation()
     setWallpaperUploadBusy(true);setMessageNotice('Preparing a smaller wallpaper…')
     try{
       const prepared=await prepareWallpaper(file)
@@ -641,7 +663,7 @@ export default function ConversationScreen({
   }
   const retryChatWallpaper=async()=>{
     if(!pendingChatWallpaper)return
-    const version=++chatWallpaperVersion.current;setWallpaperUploadBusy(true);closeMenu()
+    const version=beginChatWallpaperOperation();setWallpaperUploadBusy(true);closeMenu()
     try{await syncChatWallpaper(pendingChatWallpaper,undefined,version)}
     catch{if(version===chatWallpaperVersion.current)setMessageNotice('Wallpaper is active on this device. Retry sync when connected.')}
     finally{if(version===chatWallpaperVersion.current)setWallpaperUploadBusy(false)}

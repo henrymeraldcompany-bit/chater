@@ -33,7 +33,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 25 | Add custom HEX colour selection. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 26 | Save each user's preferred accent colour. | Partial | Historical foundation; verify and finish. |
 | 27 | Add light, dark and system themes. | Reported built | Historical implementation; confirm in final acceptance testing. |
-| 28 | Add chat wallpaper customization. | Partial | Historical foundation; verify and finish. |
+| 28 | Add chat wallpaper customization. | Partial | R25/R27 R2 preview and upload; R64 stale per-chat upload cancellation, scoped retry and latest-choice regression fixed; physical-device QA remains. |
 | 29 | Add message bubble customization. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 30 | Add accessibility and reduced-motion support. | Partial | Baseline accessibility and keyboard controls; comprehensive audit remaining |
 | | **PHASE 3 — ACCOUNT AND AUTHENTICATION** | | |

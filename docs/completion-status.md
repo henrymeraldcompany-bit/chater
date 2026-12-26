@@ -942,3 +942,45 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   monotonic stale observations and account isolation. Isolated Chromium
   exercises real scrolling and overlay geometry, with local Unread clearing
   while peer receipts remain gray, then peer receipts enabled separately.
+
+### R64 — interrupted personal wallpaper sync; bounded direct-history pilot
+
+- Fixed a reproducible ordering regression in personal-chat wallpapers.
+  Before the fix, a delayed image upload in a closed chat could overwrite
+  the newer preset selected in a reopened chat, in both local cache and
+  Firestore. The operation is now invalidated synchronously on close or
+  owner/chat change, and the R2 upload receives an abort signal. Replacing
+  or removing the selected image also invalidates and cancels prior work.
+  Even an upload that ignores cancellation cannot commit the old choice.
+- Prepared previews remain account/chat scoped and can be retried after
+  reopening. If the image was already uploaded, retry writes only the
+  preference, without uploading again. Cached/pending reads cannot declare
+  an upload confirmed; an older read or late completion cannot replace the
+  current choice. A write already handed to the same Firestore client
+  cannot be canceled, but subsequent explicit choices enqueue their own
+  later write; stale acknowledgments do not modify the new UI or pending
+  preview. Cross-device simultaneous preference edits still follow server
+  write order. This does not delete unused uploaded objects.
+- The original R63 failure was reproduced with a deferred upload, then
+  passed after the change. Regression tests also cover account isolation,
+  canceled-preview retry, late pref read, current upload and URL-only
+  retry after failed preference sync, and delayed acknowledgments. Actual
+  isolated Chromium at 393×852 exercised the real chat component and local
+  image preview, close/reopen, preset, late canceled completion and reload.
+  Chater colors and general theme
+  behavior remain unchanged. No real user's files were uploaded or deleted.
+- Direct history performance foundation: exact server Timestamp (including
+  nanoseconds) and document-ID descending cursor, initial discovery limited
+  to 60 documents, then fixed live ranges rather than copying evicted rows
+  out of a rolling query. Isolated emulator with 1,000 synthetic records
+  proved 60 returned initially (94% fewer docs in that query only; ~537 ms
+  local emulator, not mobile or production latency), older cursor boundaries,
+  new arrival, retraction/edit, physical boundary deletion, exact lookup and
+  denied outsiders. The fixed-range handoff requires a second confirmed
+  snapshot and can grow as new messages arrive. No production usage measured.
+- The paging module is deliberately **not wired to the live thread yet**.
+  Integrating it requires stable scroll anchoring, confirmed current range
+  lifecycle/permission handling, pending writes, safe older quote/pin lookup,
+  and explicit partial scope for search, media, starred and text export.
+  Keep existing history intact until these UI behaviors are tested. See
+  [direct-history-paging](direct-history-paging.md) for the integration contract.

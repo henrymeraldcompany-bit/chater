@@ -707,7 +707,7 @@ describe('Chater direct-message rules', () => {
     const file = new File(['personal wallpaper'], 'background.png', { type: 'image/png' })
     fireEvent.change(imageInput, { target: { files: [file] } })
 
-    await waitFor(() => expect(onWallpaperUpload).toHaveBeenCalledWith(file, createConversationId('signed-in-user', 'other-user')))
+    await waitFor(() => expect(onWallpaperUpload).toHaveBeenCalledWith(file, createConversationId('signed-in-user', 'other-user'),expect.any(AbortSignal)))
     await waitFor(() => expect(document.querySelector('.live-conversation-screen')).toHaveAttribute('data-chat-theme', 'custom'))
     expect(document.querySelector('.conversation-thread')?.getAttribute('style')).toContain(imageUrl)
     await waitFor(() => expect(setDoc).toHaveBeenCalledWith(
@@ -717,6 +717,138 @@ describe('Chater direct-message rules', () => {
     ))
   })
 
+
+  it('keeps the newer per-chat preset when a slow image upload completes after close and reopen',async()=>{
+    const uid='wallpaper-owner',peer='wallpaper-peer',conversation=createConversationId(uid,peer)
+    const url='https://chater-media.henrymeraldcompany.workers.dev/media/users/'+uid+'/wallpapers/chats/'+conversation+'/old.png'
+    let finish:(value:string)=>void=()=>undefined
+    const upload=vi.fn<(_file:File,_id:string,_signal?:AbortSignal)=>Promise<string>>(()=>new Promise(resolve=>{finish=resolve}))
+    const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'Wallpaper Peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined),onWallpaperUpload:upload}
+    const baseline=vi.mocked(setDoc).getMockImplementation()
+    let cloud:{theme:string,imageUrl:string}|null=null
+    vi.mocked(setDoc).mockImplementation(async (ref,data)=>{
+      if(JSON.stringify(ref).includes('chatPreferences'))cloud=data as typeof cloud
+    })
+    vi.mocked(getDoc).mockImplementation(async ref=>JSON.stringify(ref).includes('chatPreferences')?{exists:()=>!!cloud,data:()=>cloud,metadata:{fromCache:false,hasPendingWrites:false}} as never:{exists:()=>false} as never)
+    const choose=()=>{fireEvent.click(screen.getByRole('button',{name:'Chat options'}));fireEvent.click(screen.getByRole('menuitem',{name:'Chat theme'}))}
+    const file=new File(['synthetic old image'],'old.png',{type:'image/png'})
+    try{
+      const first=render(<ConversationScreen {...props}/>)
+      fireEvent.change(screen.getByLabelText('Choose this chat wallpaper image'),{target:{files:[file]}})
+      await waitFor(()=>expect(upload).toHaveBeenCalledTimes(1))
+      expect(screen.getByRole('log',{name:'Messages'}).getAttribute('style')).toContain('data:image/png;base64,')
+      first.unmount()
+      const second=render(<ConversationScreen {...props}/>)
+      choose()
+      expect(screen.getByRole('menuitem',{name:'Retry wallpaper sync'})).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('menuitemradio',{name:'Forest'}))
+      await waitFor(()=>expect(cloud).toMatchObject({theme:'forest',imageUrl:''}))
+      await act(async()=>finish(url))
+      expect(cloud).toMatchObject({theme:'forest',imageUrl:''})
+      expect(localStorage.getItem('chater:chat-theme:'+uid+':'+conversation)).toBe('forest')
+      expect(localStorage.getItem('chater:pending-wallpaper:'+uid+':'+conversation)).toBeNull()
+      expect(upload.mock.calls[0]?.[2]?.aborted).toBe(true)
+      second.unmount()
+      render(<ConversationScreen {...props}/>)
+      await waitFor(()=>expect(screen.getByRole('dialog',{name:'Conversation with Wallpaper Peer'})).toHaveAttribute('data-chat-theme','forest'))
+      expect(screen.getByRole('log').getAttribute('style')||'').not.toContain(url)
+    }finally{if(baseline)vi.mocked(setDoc).mockImplementation(baseline)}
+  })
+
+  it('retains a canceled preview for retry and isolates a different active account',async()=>{
+    const uid='wallpaper-first',peer='wallpaper-peer',conversation=createConversationId(uid,peer)
+    const oldUrl='https://chater-media.henrymeraldcompany.workers.dev/media/users/'+uid+'/wallpapers/chats/'+conversation+'/old.png'
+    const newUrl=oldUrl.replace('old.png','new.png')
+    let finish:(value:string)=>void=()=>undefined
+    const upload=vi.fn<(_file:File,_id:string,_signal?:AbortSignal)=>Promise<string>>().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(newUrl)
+    const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'Wallpaper Peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined),onWallpaperUpload:upload}
+    const first=render(<ConversationScreen {...props}/>)
+    fireEvent.change(screen.getByLabelText('Choose this chat wallpaper image'),{target:{files:[new File(['synthetic image'],'image.png',{type:'image/png'})]}})
+    await waitFor(()=>expect(upload).toHaveBeenCalledTimes(1))
+    first.unmount()
+    const other=render(<ConversationScreen {...props} currentUserId="wallpaper-second"/>)
+    await act(async()=>finish(oldUrl))
+    expect(screen.getByRole('log').getAttribute('style')||'').not.toContain('data:image')
+    expect(setDoc).not.toHaveBeenCalledWith(expect.anything(),expect.objectContaining({theme:'custom',imageUrl:oldUrl}),expect.anything())
+    expect(localStorage.getItem('chater:pending-wallpaper:'+uid+':'+conversation)).toContain('data:image/png;base64,')
+    other.unmount()
+    render(<ConversationScreen {...props}/>)
+    fireEvent.click(screen.getByRole('button',{name:'Chat options'}));fireEvent.click(screen.getByRole('menuitem',{name:'Chat theme'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Retry wallpaper sync'}))
+    await waitFor(()=>expect(screen.getByRole('log').getAttribute('style')).toContain(newUrl))
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem('chater:pending-wallpaper:'+uid+':'+conversation)).toBeNull()
+  })
+
+  it('does not let a late wallpaper preference read undo a newer removal',async()=>{
+    const uid='wallpaper-stale',peer='wallpaper-peer',conversation=createConversationId(uid,peer)
+    const url='https://chater-media.henrymeraldcompany.workers.dev/media/users/'+uid+'/wallpapers/chats/'+conversation+'/old.png'
+    let finish:(value:unknown)=>void=()=>undefined
+    localStorage.setItem('chater:chat-theme:'+uid+':'+conversation,'custom')
+    localStorage.setItem('chater:chat-theme-image:'+uid+':'+conversation,url)
+    vi.mocked(getDoc).mockImplementation(async ref=>JSON.stringify(ref).includes('chatPreferences')?new Promise(resolve=>{finish=resolve}) as never:{exists:()=>false} as never)
+    render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    fireEvent.click(screen.getByRole('button',{name:'Chat options'}));fireEvent.click(screen.getByRole('menuitem',{name:'Chat theme'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Remove personal image'}))
+    await act(async()=>finish({exists:()=>true,data:()=>({theme:'custom',imageUrl:url}),metadata:{fromCache:false,hasPendingWrites:false}}))
+    expect(screen.getByRole('dialog',{name:'Conversation with Peer'})).toHaveAttribute('data-chat-theme','default')
+    expect(localStorage.getItem('chater:chat-theme-image:'+uid+':'+conversation)).toBeNull()
+    expect(screen.getByRole('log').getAttribute('style')||'').not.toContain(url)
+  })
+
+  it('retries only the per-chat preference write after the image was uploaded',async()=>{
+    const uid='wallpaper-retry',peer='wallpaper-peer',conversation=createConversationId(uid,peer)
+    const url='https://chater-media.henrymeraldcompany.workers.dev/media/users/'+uid+'/wallpapers/chats/'+conversation+'/image.png'
+    const upload=vi.fn(async()=>url),baseline=vi.mocked(setDoc).getMockImplementation()
+    let writes=0
+    vi.mocked(setDoc).mockImplementation(async ref=>{if(JSON.stringify(ref).includes('chatPreferences')&&++writes===1)throw Error('Synthetic offline preference write')})
+    try{
+      const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'Peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined),onWallpaperUpload:upload}
+      const view=render(<ConversationScreen {...props}/>)
+      fireEvent.change(screen.getByLabelText('Choose this chat wallpaper image'),{target:{files:[new File(['image'],'image.png',{type:'image/png'})]}})
+      await screen.findByText(/could not sync to your account/)
+      expect(localStorage.getItem('chater:pending-wallpaper:'+uid+':'+conversation)).toContain(url)
+      view.unmount()
+      // A cache result cannot establish a confirmed remote preference even
+      // when it exactly matches, so keep the URL-only retry available.
+      vi.mocked(getDoc).mockImplementation(async ref=>JSON.stringify(ref).includes('chatPreferences')?{exists:()=>true,data:()=>({theme:'custom',imageUrl:url}),metadata:{fromCache:true,hasPendingWrites:false}} as never:{exists:()=>false} as never)
+      render(<ConversationScreen {...props}/>)
+      fireEvent.click(screen.getByRole('button',{name:'Chat options'}));fireEvent.click(screen.getByRole('menuitem',{name:'Chat theme'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Retry wallpaper sync'}))
+      await screen.findByText(/saved to your Chater account/)
+      expect(writes).toBe(2);expect(upload).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem('chater:pending-wallpaper:'+uid+':'+conversation)).toBeNull()
+    }finally{if(baseline)vi.mocked(setDoc).mockImplementation(baseline)}
+  })
+
+  it('ignores a late acknowledgment of an already enqueued wallpaper write after a newer preset',async()=>{
+    const uid='wallpaper-writes',peer='wallpaper-peer',conversation=createConversationId(uid,peer)
+    const url='https://chater-media.henrymeraldcompany.workers.dev/media/users/'+uid+'/wallpapers/chats/'+conversation+'/image.png'
+    const upload=vi.fn(async()=>url),baseline=vi.mocked(setDoc).getMockImplementation()
+    let ack:()=>void=()=>undefined
+    const enqueued:string[]=[]
+    vi.mocked(setDoc).mockImplementation(async (ref,data)=>{
+      if(!JSON.stringify(ref).includes('chatPreferences'))return
+      const theme=(data as {theme:string}).theme
+      enqueued.push(theme)
+      // Firestore queues writes from one SDK instance in invocation order;
+      // simulate an acknowledgment delayed behind the subsequent local choice.
+      if(theme==='custom')await new Promise<void>(resolve=>{ack=resolve})
+    })
+    try{
+      render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)} onWallpaperUpload={upload}/>)
+      fireEvent.change(screen.getByLabelText('Choose this chat wallpaper image'),{target:{files:[new File(['image'],'image.png',{type:'image/png'})]}})
+      await waitFor(()=>expect(enqueued).toEqual(['custom']))
+      fireEvent.click(screen.getByRole('button',{name:'Chat options'}));fireEvent.click(screen.getByRole('menuitem',{name:'Chat theme'}))
+      fireEvent.click(screen.getByRole('menuitemradio',{name:'Rose'}))
+      await waitFor(()=>expect(enqueued).toEqual(['custom','rose']))
+      await act(async()=>ack())
+      expect(screen.getByRole('dialog',{name:'Conversation with Peer'})).toHaveAttribute('data-chat-theme','rose')
+      expect(localStorage.getItem('chater:pending-wallpaper:'+uid+':'+conversation)).toBeNull()
+      expect(localStorage.getItem('chater:chat-theme-image:'+uid+':'+conversation)).toBeNull()
+      expect(enqueued).toEqual(['custom','rose'])
+    }finally{if(baseline)vi.mocked(setDoc).mockImplementation(baseline)}
+  })
 
   it('uses Android Back to step through the chat options menu and its theme submenu', async () => {
     const target = { uid: 'other-user', username: 'other_user', displayName: 'Other User', photoURL: '' }

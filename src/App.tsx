@@ -844,9 +844,9 @@ export default function App() {
     if(authUser)updateGeneralPending(authUser.uid,null)
     setWallpaperImageUrl('');setAppearanceNotice('')
   }
-  const handlePersonalChatWallpaperUpload=async(file:File,conversationId:string):Promise<string>=>{
+  const handlePersonalChatWallpaperUpload=async(file:File,conversationId:string,signal?:AbortSignal):Promise<string>=>{
     if(!authUser)throw Error('Sign in to add a personal chat wallpaper.')
-    return uploadWallpaperImage(file,'chat',conversationId)
+    return uploadWallpaperImage(file,'chat',conversationId,signal)
   }
 
   const uploadPhotoForUser = async (user: User, file: File) => {
