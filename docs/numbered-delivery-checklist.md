@@ -153,7 +153,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload and provider free-tier cap; usage display/cleanup pending |
-| 142 | Add media compression and low-data options. | Partial | R15 per-device tap-to-load chat control and 1 MiB automatic preview limit; R43 explicit per-Moment loading; compression pending |
+| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R56 explicit local smaller still JPEG option in direct and group queues; video/audio compression and resumable uploads pending |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Partial | R18 real WebRTC offer/answer, call UI and authorized signaling; two-device media and TURN reliability pending |

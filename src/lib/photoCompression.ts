@@ -1,0 +1,121 @@
+import {assertNotCancelled,type QueuedAttachment} from './attachmentQueue'
+import {ATTACHMENT_LIMIT} from './attachments'
+
+export const PHOTO_TARGET_BYTES=1024*1024
+const MIN_BYTES=256*1024
+const MAX_PIXELS=40_000_000
+const MAX_EDGE=1600
+
+// Only still, ordinary JPEG photos are offered. Never silently transform
+// PNG/WebP/GIF, video, audio, documents, or an already-uploaded ticket.
+export function canMakeSmallerPhoto(item:QueuedAttachment){
+ const file=item.originalFile||item.file
+ return !item.attachment&&/\.jpe?g$/i.test(file.name)&&(!file.type||file.type.toLowerCase()==='image/jpeg')&&file.size>=MIN_BYTES&&file.size<=ATTACHMENT_LIMIT
+}
+export function validateStillJpeg(bytes:Uint8Array){
+ if(bytes.length<8||bytes[0]!==0xff||bytes[1]!==0xd8||bytes.at(-2)!==0xff||bytes.at(-1)!==0xd9)throw Error('This is not an ordinary still JPEG. Original retained.')
+ let offset=2,width=0,height=0,scanStart=0
+ while(offset+3<bytes.length){
+  if(bytes[offset++]!==0xff)throw Error('JPEG header could not be verified.')
+  while(bytes[offset]===0xff)offset++
+  const marker=bytes[offset++]
+  if(marker===0xda){const length=bytes[offset]*256+bytes[offset+1];if(length<2||offset+length>=bytes.length)throw Error('Invalid JPEG scan.');scanStart=offset+length;break}
+  if(marker===0xd9)break
+  if(marker===0x00||marker===0xd8||marker>=0xd0&&marker<=0xd7)throw Error('Unexpected JPEG header.')
+  const len=bytes[offset]*256+bytes[offset+1]
+  if(len<2||offset+len>bytes.length)throw Error('Invalid JPEG metadata.')
+  const data=bytes.subarray(offset+2,offset+len)
+  if(marker===0xe2&&data[0]===77&&data[1]===80&&data[2]===70&&data[3]===0)throw Error('Multi-picture JPEGs are kept original.')
+  if(marker===0xe1){
+   const metadata=new TextDecoder().decode(data)
+   if(/motionphoto|microvideo|container:directory/i.test(metadata))throw Error('Motion photos are kept original.')
+  }
+  if([0xc0,0xc1,0xc2].includes(marker)){
+   if(data.length<6||![1,3].includes(data[5]))throw Error('This JPEG format is kept original.')
+   height=data[1]*256+data[2];width=data[3]*256+data[4]
+  }
+  offset+=len
+ }
+ if(!scanStart)throw Error('JPEG scan could not be verified.')
+ for(let i=scanStart;i<bytes.length-2;i++)if(bytes[i]===0xff&&bytes[i+1]===0xd9)throw Error('Multi-picture or appended media is kept original.')
+ if(!width||!height||width*height>MAX_PIXELS)throw Error('This photo is too large to resize safely on this device.')
+ return {width,height}
+}
+
+type Decoded={image:CanvasImageSource;width:number;height:number;release:()=>void}
+function decodeImageElement(file:File,signal:AbortSignal):Promise<Decoded>{
+ assertNotCancelled(signal)
+ return new Promise((resolve,reject)=>{
+  const url=URL.createObjectURL(file),img=new Image()
+  let released=false
+  const release=()=>{if(!released){released=true;URL.revokeObjectURL(url);img.removeAttribute('src')}}
+  const cleanup=()=>{clearTimeout(timer);signal.removeEventListener('abort',cancel);img.onload=null;img.onerror=null}
+  const fail=(err:Error)=>{cleanup();release();reject(err)}
+  const cancel=()=>fail(new DOMException('Photo conversion cancelled','AbortError'))
+  const timer=setTimeout(()=>fail(Error('Photo could not be opened. Original retained.')),10000)
+  signal.addEventListener('abort',cancel,{once:true})
+  img.onload=()=>{cleanup();resolve({image:img,width:img.naturalWidth,height:img.naturalHeight,release})}
+  img.onerror=()=>fail(Error('Photo could not be opened. Original retained.'))
+  img.src=url
+ })
+}
+async function decodePhoto(file:File,signal:AbortSignal):Promise<Decoded>{
+ assertNotCancelled(signal)
+ if(typeof createImageBitmap==='function'){
+  try{
+   const bitmap=await new Promise<ImageBitmap>((resolve,reject)=>{
+    let done=false
+    const cleanup=()=>{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
+    const fail=(error:unknown)=>{if(!done){done=true;cleanup();reject(error)}}
+    const cancel=()=>fail(new DOMException('Photo conversion cancelled','AbortError'))
+    const timer=setTimeout(()=>fail(Error('Photo could not be opened.')),10000)
+    signal.addEventListener('abort',cancel,{once:true})
+    void Promise.resolve().then(()=>createImageBitmap(file,{imageOrientation:'from-image'})).then(bitmap=>{
+     if(done||signal.aborted){bitmap.close();fail(new DOMException('Photo conversion cancelled','AbortError'));return}
+     done=true;cleanup();resolve(bitmap)
+    },fail)
+   })
+   return {image:bitmap,width:bitmap.width,height:bitmap.height,release:()=>bitmap.close()}
+  }catch(error){if(signal.aborted)throw error}
+ }
+ return decodeImageElement(file,signal)
+}
+function encodeJpeg(canvas:HTMLCanvasElement,quality:number,signal:AbortSignal):Promise<Blob>{
+ assertNotCancelled(signal)
+ return new Promise((resolve,reject)=>{
+  let done=false
+  const settle=(error:Error|null,blob?:Blob|null)=>{if(done)return;done=true;clearTimeout(timer);signal.removeEventListener('abort',cancel);if(error||!blob)reject(error||Error('JPEG encoding failed.'));else resolve(blob)}
+  const cancel=()=>settle(new DOMException('Photo conversion cancelled','AbortError'))
+  const timer=setTimeout(()=>settle(Error('Photo encoding timed out.')),10000)
+  signal.addEventListener('abort',cancel,{once:true})
+  try{canvas.toBlob(blob=>settle(null,blob),'image/jpeg',quality)}catch{settle(Error('JPEG encoding failed.'))}
+ })
+}
+export async function makeSmallerPhoto(file:File,signal:AbortSignal):Promise<File>{
+ assertNotCancelled(signal)
+ if(!canMakeSmallerPhoto({id:'candidate',file}))throw Error('Choose an ordinary JPEG photo to resize.')
+ validateStillJpeg(new Uint8Array(await file.arrayBuffer()))
+ assertNotCancelled(signal)
+ const source=await decodePhoto(file,signal)
+ let canvas:HTMLCanvasElement|undefined
+ try{
+  assertNotCancelled(signal)
+  if(!source.width||!source.height||source.width*source.height>MAX_PIXELS)throw Error('This photo is too large to resize safely.')
+  canvas=document.createElement('canvas')
+  const ctx=canvas.getContext('2d')
+  if(!ctx)throw Error('Photo resizing is unavailable in this browser.')
+  const scale=Math.min(1,MAX_EDGE/Math.max(source.width,source.height))
+  for(const shrink of [1,.8,.64,.5]){
+   assertNotCancelled(signal)
+   canvas.width=Math.max(1,Math.round(source.width*scale*shrink));canvas.height=Math.max(1,Math.round(source.height*scale*shrink))
+   ctx.drawImage(source.image,0,0,canvas.width,canvas.height)
+   for(const quality of [.84,.72,.60]){
+    const blob=await encodeJpeg(canvas,quality,signal)
+    assertNotCancelled(signal)
+    if(blob.type!=='image/jpeg')throw Error('This browser cannot encode JPEG. Original retained.')
+    if(blob.size>0&&blob.size<=PHOTO_TARGET_BYTES&&blob.size<=file.size*.9)return new File([blob],file.name,{type:'image/jpeg',lastModified:file.lastModified})
+   }
+  }
+  throw Error('Could not make a meaningfully smaller photo. Original retained.')
+ }finally{source.release();if(canvas){canvas.width=0;canvas.height=0}}
+}

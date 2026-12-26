@@ -1,0 +1,70 @@
+import {afterEach,expect,it,vi} from 'vitest'
+import {canMakeSmallerPhoto,makeSmallerPhoto,validateStillJpeg} from './photoCompression'
+import {queueAttachment} from './attachmentQueue'
+
+const header=(width=3000,height=4000,metadata:number[]=[])=>
+ [255,216,...metadata,255,192,0,17,8,height>>8,height&255,width>>8,width&255,3,1,17,0,2,17,0,3,17,0,
+  255,218,0,12,3,1,0,2,17,3,17,0,63,0]
+const jpegBytes=(metadata:number[]=[],size=2*1024*1024)=>{
+ const bytes=new Uint8Array(size)
+ bytes.set(header(3000,4000,metadata))
+ bytes.set([255,217],bytes.length-2)
+ return bytes
+}
+function jpegFile(bytes=jpegBytes(),name='photo.jpg',type='image/jpeg'){
+ const file=new File([bytes],name,{type,lastModified:123})
+ Object.defineProperty(file,'arrayBuffer',{value:async()=>bytes.buffer})
+ return file
+}
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('offers only still JPEG candidates and excludes already uploaded files',()=>{
+ const original=jpegFile()
+ expect(canMakeSmallerPhoto(queueAttachment(original))).toBe(true)
+ expect(canMakeSmallerPhoto(queueAttachment(jpegFile(jpegBytes(),'anim.gif','image/gif')))).toBe(false)
+ expect(canMakeSmallerPhoto(queueAttachment(jpegFile(jpegBytes(),'alpha.jpg','image/png')))).toBe(false)
+ expect(canMakeSmallerPhoto({...queueAttachment(original),attachment:{name:'photo.jpg',ticketId:'a',size:1,mime:'image/jpeg'}})).toBe(false)
+ expect(canMakeSmallerPhoto(queueAttachment(new File(['tiny'],'photo.jpg',{type:'image/jpeg'})))).toBe(false)
+})
+it('rejects non-JPEG, unreasonable dimensions, motion JPEG and appended pictures before decode',()=>{
+ expect(validateStillJpeg(jpegBytes())).toEqual({width:3000,height:4000})
+ expect(()=>validateStillJpeg(new Uint8Array([1,2,3]))).toThrow(/still JPEG/)
+ const large=jpegBytes();large.set(header(10000,10000));expect(()=>validateStillJpeg(large)).toThrow(/too large/)
+ const mpf=[255,226,0,6,77,80,70,0];expect(()=>validateStillJpeg(jpegBytes(mpf))).toThrow(/Multi-picture/)
+ const motion=Array.from(new TextEncoder().encode('MotionPhoto=1'))
+ expect(()=>validateStillJpeg(jpegBytes([255,225,0,motion.length+2,...motion]))).toThrow(/Motion photos/)
+ const appended=jpegBytes();appended.set([255,217],appended.length-10)
+ expect(()=>validateStillJpeg(appended)).toThrow(/appended media/)
+})
+it('creates an actual JPEG-typed smaller File, closes bitmap and leaves original bytes/name intact',async()=>{
+ const original=jpegFile(),source={width:4000,height:3000,close:vi.fn()}
+ const decode=vi.fn(async()=>source);vi.stubGlobal('createImageBitmap',decode)
+ const draw=vi.fn();vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(callback=>callback(new Blob([new Uint8Array(350_000)],{type:'image/jpeg'})))
+ const output=await makeSmallerPhoto(original,new AbortController().signal)
+ expect(decode).toHaveBeenCalledWith(original,{imageOrientation:'from-image'})
+ expect(output.size).toBe(350000);expect(output.type).toBe('image/jpeg');expect(output.name).toBe(original.name)
+ expect(output.lastModified).toBe(123);expect(original.size).toBe(2*1024*1024);expect(source.close).toHaveBeenCalledTimes(1)
+ expect(draw).toHaveBeenCalledWith(source,0,0,1600,1200)
+})
+it('does not accept the encoder fallback MIME or a larger result',async()=>{
+ const source={width:4000,height:3000,close:vi.fn()};vi.stubGlobal('createImageBitmap',vi.fn(async()=>source))
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn()} as never)
+ const encode=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(callback=>callback(new Blob([new Uint8Array(350_000)],{type:'image/png'})))
+ await expect(makeSmallerPhoto(jpegFile(),new AbortController().signal)).rejects.toThrow(/cannot encode JPEG/)
+ encode.mockImplementation(callback=>callback(new Blob([new Uint8Array(3*1024*1024)],{type:'image/jpeg'})))
+ await expect(makeSmallerPhoto(jpegFile(),new AbortController().signal)).rejects.toThrow(/meaningfully smaller/)
+ expect(source.close).toHaveBeenCalledTimes(2)
+})
+it('aborts a late image decode and releases the eventual bitmap',async()=>{
+ let resolve!:(value:unknown)=>void
+ const source={width:4000,height:3000,close:vi.fn()}
+ const decoder=vi.fn(()=>new Promise(r=>{resolve=r}));vi.stubGlobal('createImageBitmap',decoder)
+ const control=new AbortController()
+ const result=makeSmallerPhoto(jpegFile(),control.signal)
+ const check=expect(result).rejects.toMatchObject({name:'AbortError'})
+ await new Promise(r=>setTimeout(r,0))
+ expect(decoder).toHaveBeenCalledTimes(1)
+ control.abort();await check
+ resolve(source);await Promise.resolve();await Promise.resolve()
+ expect(source.close).toHaveBeenCalledTimes(1)
+})

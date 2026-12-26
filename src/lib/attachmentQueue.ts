@@ -5,7 +5,7 @@ export const MAX_QUEUED_ATTACHMENTS=5
 export const UPLOAD_SPACING_MS=3300
 let nextQueueId=0
 export function queueAttachment(file:File):QueuedAttachment{return {id:String(++nextQueueId),file}}
-export type QueuedAttachment={id:string;file:File;attachment?:ChatAttachment}
+export type QueuedAttachment={id:string;file:File;originalFile?:File;attachment?:ChatAttachment}
 export function queuedAttachmentBytes(items:readonly QueuedAttachment[]){
  return items.reduce((bytes,item)=>({total:bytes.total+item.file.size,unuploaded:bytes.unuploaded+(item.attachment?0:item.file.size)}),{total:0,unuploaded:0})
 }

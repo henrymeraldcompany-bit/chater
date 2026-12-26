@@ -727,3 +727,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   before overhead; this is not an Airtel/MTN measurement. Optional local photo
   compression, byte-level resumable transfer, saved-message multi-file
   handling and orphan cleanup remain separate.
+
+### R56 — optional smaller photos before sending
+- The shared direct/group attachment queue leaves the selected original file
+  untouched by default. Ordinary still JPG/JPEG files from 256 KiB to 10 MiB
+  offer an explicit Smaller photo action. Local canvas conversion uses
+  orientation-aware decode, a 1600-pixel maximum edge and reduced quality
+  or dimensions until the result is JPEG, at most 1 MiB and at least 10%
+  smaller. Show actual total and per-file sizes before Send; Use original
+  restores the exact selected File. Conversion may reduce quality and remove
+  image metadata. Unsupported/malformed, oversized decoded, motion or
+  multipicture JPEGs remain original; no silent change to other formats.
+- While conversion is in progress Send is locked and Cancel resizing is
+  available. Account/conversation switch or loss of posting permission
+  aborts/discards pending conversion, and late decoded resources release.
+  A converted File is retained in the in-memory queue across normal retry;
+  no re-encoding or quality changes to an uploaded, unconfirmed ticket.
+  No upload before explicit Send; existing rate and private R2/Firestore
+  permissions and separate receive-side Data Saver unchanged.
+- The 120-second XHR total deadline remains. Smaller still photos can reduce
+  transfer time on weak upstream connections; no byte-level resumption, no
+  guarantee for every image, and no carrier or iOS/Android hardware claim.
+- Isolated real Chromium QA with a generated EXIF-rotated camera-size JPEG:
+  10,307,188 original bytes (display orientation 3000×4000) became 988,120 bytes
+  at 1200×1600, still JPEG, with original unchanged. A local synthetic
+  512-kbps upstream transfer delivered exactly 988,120 bytes in 15.6 seconds.
+  External requests were blocked; no production file, object or contact
+  was used. This demonstrates one fixture, not a universal compression ratio.
