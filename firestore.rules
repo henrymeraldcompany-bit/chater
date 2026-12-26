@@ -27,10 +27,22 @@ service cloud.firestore {
         && ownerUid in get(path).data.participants;
     }
 
+    // The owner can narrow the established-contact audience but never
+    // expand it past real direct conversations or either account's block.
+    function momentAudienceAllows(ownerUid) {
+      let path = /databases/$(database)/documents/users/$(ownerUid)/settings/momentAudience;
+      return !exists(path) || (
+        get(path).data.mode == 'contacts'
+        || (get(path).data.mode == 'except' && !(request.auth.uid in get(path).data.peerUids))
+        || (get(path).data.mode == 'only' && request.auth.uid in get(path).data.peerUids)
+      );
+    }
+
     function canViewMoments(ownerUid) {
       return verified() && (
         request.auth.uid == ownerUid || (
           canMessage(request.auth.uid, ownerUid)
+          && momentAudienceAllows(ownerUid)
           && (matchingConversation(ownerUid, request.auth.uid + '__' + ownerUid)
             || matchingConversation(ownerUid, ownerUid + '__' + request.auth.uid))
         )
@@ -208,6 +220,21 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['peerUid','muted','updatedAt'])
           && request.resource.data.peerUid == peerUid
           && request.resource.data.muted is bool
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /settings/momentAudience {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['mode','peerUids','updatedAt'])
+          && request.resource.data.keys().hasAll(['mode','peerUids','updatedAt'])
+          && request.resource.data.mode in ['contacts','except','only']
+          && request.resource.data.peerUids is list
+          && request.resource.data.peerUids.size() <= 100
+          && request.resource.data.peerUids.toSet().size() == request.resource.data.peerUids.size()
+          && !(userId in request.resource.data.peerUids)
+          && request.resource.data.peerUids.join(',').matches('^([A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128})*)?$')
+          && (request.resource.data.mode != 'contacts' || request.resource.data.peerUids.size() == 0)
           && request.resource.data.updatedAt == request.time;
       }
 

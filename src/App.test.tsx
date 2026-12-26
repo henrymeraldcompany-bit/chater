@@ -1748,6 +1748,11 @@ describe('Chater application shell', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign in' }))
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Creator' })).toBeInTheDocument())
     fireEvent.click(screen.getAllByRole('button', { name: 'Moments' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Privacy' }))
+    expect(await screen.findByRole('radio',{name:/All my chats/})).toBeChecked()
+    expect(screen.getByRole('button',{name:'Save privacy'})).toBeDisabled()
+    fireEvent.click(screen.getByRole('button',{name:'Close Moment privacy'}))
+    expect(screen.queryByRole('dialog',{name:'Moment privacy'})).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add a moment' }))
     expect(screen.getByRole('dialog', { name: 'Add Moments' })).toBeInTheDocument()
     for (const label of ['Text', 'Music', 'Layout', 'Voice']) {

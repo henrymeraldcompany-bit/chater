@@ -95,6 +95,48 @@ try {
   tx.update(thread(bob),summary('bob','invalid','fake-reply'));
   tx.set(message(bob,'fake-reply'),{senderId:'bob',recipientId:'alice',text:'invalid',momentReplyId:'bob',createdAt:serverTimestamp()});
  }));
+ // Account-private current Moment audience applies to existing posts,
+ // view/reaction records and Moment replies without changing ordinary chats.
+ const audience=(db,uid='alice')=>doc(db,'users',uid,'settings','momentAudience');
+ const audienceData=(mode,peerUids)=>({mode,peerUids,updatedAt:serverTimestamp()});
+ await assertSucceeds(setDoc(audience(alice),audienceData('except',['bob'])));
+ await assertSucceeds(getDoc(audience(alice)));
+ await assertFails(getDoc(audience(bob)));
+ await assertFails(setDoc(audience(bob),audienceData('contacts',[])));
+ await assertFails(deleteDoc(audience(bob)));
+ await assertFails(setDoc(audience(unverified,'unverified'),audienceData('only',[])));
+ await assertFails(setDoc(audience(alice),audienceData('everyone',[])));
+ await assertFails(setDoc(audience(alice),audienceData('contacts',['bob'])));
+ await assertFails(setDoc(audience(alice),audienceData('only',['alice'])));
+ await assertFails(setDoc(audience(alice),audienceData('only',['bob','bob'])));
+ await assertFails(setDoc(audience(alice),audienceData('only',Array.from({length:101},(_,i)=>'p'+i))));
+ await assertFails(setDoc(audience(alice),audienceData('only',[{uid:'bob'}])));
+ await assertSucceeds(getDoc(moment(alice,'alice')));
+ await assertFails(getDoc(moment(bob,'alice')));
+ await assertFails(getDocs(query(collection(bob,'moments'),where('uid','==','alice'))));
+ await assertFails(getDoc(view(bob,'alice','bob')));
+ await assertFails(updateDoc(view(bob,'alice','bob'),{liked:false}));
+ await assertFails(runTransaction(bob,async tx=>{
+  await tx.get(thread(bob));tx.update(thread(bob),summary('bob','Hidden story','denied-moment-reply'));
+  tx.set(message(bob,'denied-moment-reply'),{senderId:'bob',recipientId:'alice',text:'Hidden story',momentReplyId:'alice',createdAt:serverTimestamp()});
+ }));
+ await assertSucceeds(getDoc(message(bob,'first')));
+ await assertSucceeds(getDocs(collection(alice,'moments','alice','views')));
+ await assertSucceeds(setDoc(audience(alice),audienceData('only',['bob','cathy'])));
+ await assertSucceeds(getDoc(moment(bob,'alice')));
+ await assertSucceeds(getDocs(query(collection(bob,'moments'),where('uid','==','alice'))));
+ await assertFails(getDoc(moment(cathy,'alice')));
+ await assertSucceeds(setDoc(doc(bob,'users','bob','blocked','alice'),{uid:'alice',createdAt:serverTimestamp()}));
+ await assertFails(getDoc(moment(bob,'alice')));
+ await assertSucceeds(deleteDoc(doc(bob,'users','bob','blocked','alice')));
+ await assertSucceeds(setDoc(audience(alice),audienceData('only',[])));
+ await assertFails(getDoc(moment(bob,'alice')));
+ await assertSucceeds(getDoc(moment(alice,'alice')));
+ await assertSucceeds(setDoc(audience(alice),audienceData('contacts',[])));
+ await assertSucceeds(getDoc(moment(bob,'alice')));
+ await assertSucceeds(deleteDoc(audience(alice)));
+ await assertSucceeds(getDoc(moment(bob,'alice')));
+ console.log('Moment audience regression: private preference, exclusion, allowlist, only me, existing chat and block enforcement, actual scoped queries, reactions and replies passed.');
  const muted=db=>doc(db,'users','bob','mutedMoments','alice');
  await assertSucceeds(setDoc(muted(bob),{uid:'alice',updatedAt:serverTimestamp()}));
  await assertFails(getDoc(muted(alice)));

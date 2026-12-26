@@ -628,3 +628,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   removal or missed-call push is claimed in this increment.
 - Firebase's documented [query cursors](https://firebase.google.com/docs/firestore/query-data/query-cursors)
   use a timestamp and document ID to resolve identical sort values.
+
+### R51 — Moment audience privacy
+- Moments → Privacy has three account-specific choices: all established
+  chats, exclude selected chats, or share only with selected chats (empty
+  selection means only the owner). Explicit Save uses a compare-and-update
+  transaction, preventing a concurrent changed choice from being overwritten.
+  Chat choices are read from the server in 40-record pages; the picker
+  preserves selections outside the loaded page and caps the list at 100.
+- Firebase rules enforce the live private preference in addition to existing
+  direct-conversation and both-direction block requirements, for single Moment
+  reads, scoped feeds, viewer receipts/reactions and Moment replies. R48's
+  existing authenticated media Worker reads the actual authorized Moment doc
+  with the caller token so no additional public asset path exists. The owner
+  remains able to view their own posts and past viewer records. Ordinary
+  direct messages are unaffected by the extra audience settings. Account
+  deletion clears the preference after removing owned Moments.
+- The preference affects new requests for current and future Moments; it
+  cannot revoke already downloaded files or legacy public links. Initial
+  default remains all established chats. Benchmark: [WhatsApp status privacy](https://faq.whatsapp.com/502161774931737/)
+  provides comparable audience choices, while Chater applies its preference to
+  current posts as well; legacy asset protection remains a distinct task.

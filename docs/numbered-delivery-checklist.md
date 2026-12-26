@@ -133,7 +133,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 120 | Implement photo Moments. | Partial | Photo Moment composer present; secure media migration pending |
 | 121 | Implement video Moments. | Partial | Video Moment composer present; secure media migration pending |
 | 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending |
-| 123 | Implement Moment privacy settings. | Partial | R1/R5 owner and established-contact audience; R48 authenticated new Moment assets respect live audience; additional audience controls and legacy assets pending |
+| 123 | Implement Moment privacy settings. | Partial | R51 private dynamic all chats, exceptions, selected chats or only me; existing direct chat and blocks required; R48 new media authenticated, legacy public URL access pending |
 | 124 | Implement 24-hour automatic expiry. | Partial | R5 visibility expires; R48 immediate private-media access expiry; R49 bounded scheduled private-file purge; expired Firestore document and legacy retention pending |
 | 125 | Implement Moment viewers. | Verified increment | R5 actual view records and owner list |
 | 126 | Implement Moment reactions. | Verified increment | R5 Moment likes |
