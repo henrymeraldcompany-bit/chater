@@ -664,3 +664,21 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   with a strict createdAt range on the already indexed sort field.
   Benchmark: [WhatsApp call log](https://faq.whatsapp.com/743219147158705/?cms_platform=android);
   [Firestore order and limit](https://firebase.google.com/docs/firestore/query-data/order-limit-data).
+
+### R53 — real favorite call contacts
+- Calls → Favorites now reads the same account-private favorite flags as the
+  Chats list, instead of a permanent empty placeholder. Only real established
+  chats with a server-verified profile and current confirmed own block list
+  are eligible. Bounded 20-contact pages use a document ID cursor. Cached or
+  pending preferences, invalid/absent conversations and blocked accounts cannot
+  trigger callbacks. Voice and video buttons require an explicit user tap and
+  use the existing verified call-signaling rules.
+- Choose favorites in Chats returns to the inbox where users can add favorites.
+  Removing a favorite from Calls merges only the favorite flag through the
+  existing owner-only transaction, preserving archived/pinned settings.
+  Account changes, page navigation and disconnected preference snapshots
+  discard stale profile results. No new Firebase rule or billing change.
+- Benchmark: [WhatsApp favorites](https://faq.whatsapp.com/1681880345919972/?cms_platform=android)
+  shares favorites between Chats and Calls. Chater currently adds them via
+  the existing Chats options and removes them from either view, without
+  duplicating account organization state.

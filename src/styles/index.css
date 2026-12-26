@@ -2456,3 +2456,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moments-section-heading{flex-wrap:wrap}
 
 .call-clear-tools{display:grid;gap:8px;margin-bottom:12px}.call-clear-tools>.text-button{justify-self:end;min-height:40px}.call-clear-confirm{padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}.call-clear-confirm .call-history-filters{margin:8px 0 0}.call-clear-tools button:disabled{opacity:.55}
+
+.call-favorites{display:grid;gap:10px}.call-favorites>.secondary-button{justify-self:start}.call-favorites .chater-call-picker-row{gap:6px}.call-favorites .chater-call-picker-row .icon-button{flex:none;width:40px;min-height:44px}.favorite-remove{color:var(--accent)}.call-favorites-notice{display:flex;align-items:center;justify-content:space-between;gap:8px}.call-favorites-notice p{font-size:13px;color:var(--text-muted)}

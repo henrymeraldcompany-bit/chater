@@ -109,6 +109,6 @@ export function useDirectNotifications(uid:string,activePeer:string){
  const visibleAlert=alert?.uid===uid&&ready&&blockReady&&!pendingPeer&&alert.value.peer!==activePeer&&!blocked.includes(alert.value.peer)&&!directMuted(uid,alert.value.peer,values)?alert.value:null
  useEffect(()=>{if(!alert)return;const t=window.setTimeout(()=>setAlert(old=>old===alert?null:old),10000);return()=>clearTimeout(t)},[alert])
  useEffect(()=>{if(alert&&!visibleAlert)setAlert(null)},[alert,visibleAlert])
- return {ready,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
+ return {ready,blockReady,blocked,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
 }
 export type DirectNotificationControls=Pick<ReturnType<typeof useDirectNotifications>,'ready'|'pendingPeer'|'isMuted'|'changeMute'>

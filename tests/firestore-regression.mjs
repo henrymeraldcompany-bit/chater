@@ -29,6 +29,23 @@ try {
  await assertFails(setDoc(organization(alice,'alice','bob'),{archived:'yes',updatedAt:serverTimestamp()},{merge:true}));
  await assertSucceeds(deleteDoc(organization(alice,'alice','bob')));
  console.log('Owner-only cross-device inbox flags: merge, privacy, receipt isolation and cleanup passed.');
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{favorite:true,pinned:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(organization(alice,'alice','cathy'),{favorite:false,archived:true,updatedAt:serverTimestamp()}));
+ const favoritePage=(db,owner)=>query(collection(db,'users',owner,'inboxPreferences'),where('favorite','==',true),orderBy(documentId()),limit(21));
+ const selected=await assertSucceeds(getDocs(favoritePage(alice,'alice')));
+ if(selected.docs.length!==1||selected.docs[0].id!=='bob')throw Error('Call favorites query included wrong preference');
+ await assertFails(getDocs(favoritePage(bob,'alice')));
+ await assertSucceeds(runTransaction(alice,async tx=>{
+  const ref=organization(alice,'alice','bob');
+  const state=await tx.get(ref);
+  if(state.data().favorite===true)tx.set(ref,{favorite:false,updatedAt:serverTimestamp()},{merge:true});
+ }));
+ const retained=(await getDoc(organization(alice,'alice','bob'))).data();
+ if(retained.favorite!==false||retained.pinned!==true||!(await getDocs(favoritePage(alice,'alice'))).empty)throw Error('Favorite removal changed another field');
+ await assertSucceeds(deleteDoc(organization(alice,'alice','bob')));
+ await assertSucceeds(deleteDoc(organization(alice,'alice','cathy')));
+ console.log('Call favorites: owner scoped filtered query and independent favorite removal passed.');
+
  const directMute=(db,owner,peer)=>doc(db,'users',owner,'directMutes',peer);
  const directMuteData=(peer,muted)=>({peerUid:peer,muted,updatedAt:serverTimestamp()});
  await assertSucceeds(setDoc(directMute(alice,'alice','bob'),directMuteData('bob',true)));

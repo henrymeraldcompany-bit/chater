@@ -1,3 +1,4 @@
+import CallFavorites from './components/CallFavorites'
 import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
@@ -1673,7 +1674,7 @@ export default function App() {
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
-        {activeTab==='Calls'&&<CallsScreen user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')}/>}
+        {activeTab==='Calls'&&<CallsScreen user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
     </section>
@@ -2320,7 +2321,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
     </div>
   </div>
 }
-function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStartCall,onScheduleCall}:{user:User|null;uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;scheduledCalls:ScheduledCall[];onRemoveScheduled:(id:string)=>void;onStartCall:()=>void;onScheduleCall:()=>void}) {
+function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStartCall,onScheduleCall,favoritesBlocksReady,favoritesBlocked,onManageFavorites}:{user:User|null;uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;scheduledCalls:ScheduledCall[];onRemoveScheduled:(id:string)=>void;onStartCall:()=>void;onScheduleCall:()=>void;favoritesBlocksReady:boolean;favoritesBlocked:string[];onManageFavorites:()=>void}) {
   const [showFavorites,setShowFavorites]=useState(false)
   const actions = [
     {label:'Call',icon:PhoneCall,action:onStartCall},
@@ -2337,7 +2338,7 @@ function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,o
     <section className="recent-calls" aria-labelledby="recent-calls-heading">
       <div className="recent-calls-heading"><h2 id="recent-calls-heading">{showFavorites?'Favorites':'Recent'}</h2>{showFavorites&&<button type="button" className="text-button" onClick={()=>setShowFavorites(false)}>Back to recent</button>}</div>
       {showFavorites
-        ? <div className="recent-calls-empty"><div className="recent-calls-icon"><Heart size={26}/></div><strong>No favorite contacts yet</strong><p>Contacts you mark as favorites will appear here.</p></div>
+        ? (uid?<CallFavorites uid={uid} blocked={favoritesBlocked} blocksReady={favoritesBlocksReady} onCall={onCall} onManage={onManageFavorites}/>:<p className="accent-help">Sign in to see your favorites.</p>)
         : <>{uid?<ChaterCallHistory key={uid} uid={uid} blocked={blocked} onCall={onCall} onStartCall={onStartCall}/>:<p className="accent-help">Sign in to see your call history.</p>}
           {scheduledCalls.length>0&&<div className="scheduled-calls-list"><h3>Scheduled calls</h3>{scheduledCalls.map(item=><div className="scheduled-call-item" key={item.id}><span><strong>{item.target.displayName}</strong><small>{item.kind==='voice'?'Voice':'Video'} · {new Date(item.at).toLocaleString()}</small></span><div className="scheduled-call-actions"><button className="icon-button" type="button" disabled={blocked.includes(item.target.uid)} aria-label={`Call ${item.target.displayName}`} onClick={()=>onCall(item.target,item.kind)}>{item.kind==='video'?<Video size={19}/>:<Phone size={19}/>}</button><button className="icon-button" type="button" aria-label={`Remove reminder for ${item.target.displayName}`} onClick={()=>onRemoveScheduled(item.id)}><X size={18}/></button></div></div>)}</div>}
         </>}
