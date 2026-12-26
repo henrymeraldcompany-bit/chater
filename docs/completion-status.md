@@ -754,3 +754,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   512-kbps upstream transfer delivered exactly 988,120 bytes in 15.6 seconds.
   External requests were blocked; no production file, object or contact
   was used. This demonstrates one fixture, not a universal compression ratio.
+
+### R57 — finalize and preview a voice note before sending
+- The shared private direct/group recorder now provides a distinct Finish to
+  preview control during recording or pause. Pause remains resumable; Finish
+  stops capture and releases the microphone, finalizes a local audio file and
+  displays playback/seek, Discard and explicit Send. The review explains that
+  a finalized recording cannot resume. Send can still send directly.
+- A failed unfinished paused preview now points to Finish instead of
+  suggesting a message must be sent. Completed preview failure explains
+  playback retry or discard. One-shot send/finalize guards prevent repeated
+  callbacks; cancellation, stale recorder events, late permission, account
+  switch and unmount clean capture and temporary URLs. Audio playback stops
+  when its preview is replaced or unmounted. Chater's existing colors,
+  waveform, duration-labeled file format and private attachment flow remain.
+  No upload or message callback before explicit Send. No new backend or billing.
+- Comparable flow: [WhatsApp voice preview](https://faq.whatsapp.com/1044960269529733/?cms_platform=web).
+  The [MediaRecorder specification](https://w3c.github.io/mediacapture-record/#dom-mediarecorder-start)
+  only guarantees combined completed recording playback, not unfinished
+  fragments. Physical iPhone/Android and cross-browser codec QA remain open.
+- Isolated Chromium QA using a generated tone fixture as a fake microphone:
+  actual MediaRecorder WebM/Opus capture, pause/resume, Finish, microphone
+  track ended before Send, local playback and seek to 0.8 seconds, explicit
+  one-file callback (18,741 bytes, about 2.3 seconds), separate discard with
+  no callback and ended track. Mobile-width viewport had no horizontal
+  overflow; external requests blocked, no production microphone or real
+  message. This is a synthetic desktop Chromium codec check, not handset QA.

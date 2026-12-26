@@ -16,6 +16,7 @@ export default function WaveformPlayer({url,peaks=[],duration=0,voice=false,auto
   if(!el)return
   setPlaying(false);setPosition(0);setNativeDuration(0)
   if(autoPlay)void el.play().catch(()=>undefined)
+  return()=>{if(!el.paused)el.pause()}
  },[url,autoPlay])
  const play=()=>{const el=ref.current;if(!el)return;if(el.paused)void el.play().catch(()=>onError?.());else el.pause()}
  const readDuration=()=>{const value=ref.current?.duration||0;if(Number.isFinite(value)&&value>0&&(!voice||value<=301))setNativeDuration(value)}
