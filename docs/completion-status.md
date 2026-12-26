@@ -596,3 +596,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   after document deletion, with best-effort physical cleanup. A bounded
   private-only scheduled purge remains to be configured without deleting
   retained legacy backup objects.
+
+### R49 — bounded private Moment file retention
+- Hourly private-only cleanup is configured on the existing media Worker.
+  Each run inspects at most two R2 listing pages of up to 250 objects,
+  continuing from an internal checkpoint and wrapping at the end of the
+  listing. It purges only generated private Moment keys with matching
+  owner, Moment ID, category, supported extension and explicit expired
+  timestamp. Legacy public media, migrated backups, profile photos,
+  wallpapers, attachments and malformed records are excluded.
+- The checkpoint advances only after the page's delete succeeds.
+  The scheduled handler reports failure instead of swallowing it. The
+  internal checkpoint contains counts and cursor only and is not exposed
+  by any public media route. No new bucket or paid-plan activation.
+  Immediate access expiry remains independent of the physical purge;
+  under larger inventories a full scan may take several hourly runs.
+  Expired Firestore document retention is still outstanding.

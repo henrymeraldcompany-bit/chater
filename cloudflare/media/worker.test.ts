@@ -1,85 +1,87 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import mediaWorker from './worker.js'
 
-describe('Chater R2 Moment expiry worker', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
+const cleanupStateKey = 'internal/private-moment-cleanup-v1.json'
+const privateKey = (owner: string, id: string) => `users/${owner}/private-moments/${id}/12345678-1234-4234-8234-123456789abc.jpg`
+const expiring = (owner: string, id: string, expiry: number) => ({
+  key: privateKey(owner,id),
+  customMetadata: { owner, momentId: id, category: 'private-moment', expiresAt: String(expiry) },
+})
+const cleanup = async (media: unknown) => {
+  let work: Promise<unknown> | undefined
+  await mediaWorker.scheduled({}, { MEDIA: media }, { waitUntil: (p: Promise<unknown>) => { work = p } })
+  return work
+}
+const cleanupStore = () => {
+  let state: string | undefined
+  return {
+    get: vi.fn(async () => state ? {size: state.length, json: async () => JSON.parse(state!)} : null),
+    put: vi.fn(async (_key: string, body: string) => { state = body }),
+    delete: vi.fn(async () => undefined),
+    state: () => state ? JSON.parse(state) : null,
+  }
+}
 
-  it('deletes only Moment objects whose 24-hour expiry has passed', async () => {
+describe('Chater R2 private Moment expiry worker', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('purges only matching explicit expired private objects, never legacy backups or malformed metadata', async () => {
     const now = Date.now()
+    const expired = expiring('alice','expired',now-1)
+    const mismatched = expiring('alice','wrong-owner',now-100)
+    mismatched.customMetadata.owner = 'bob'
+    const wrongId = expiring('alice','wrong-id',now-100)
+    wrongId.customMetadata.momentId = 'different'
+    const wrongCategory = expiring('alice','wrong-category',now-100)
+    wrongCategory.customMetadata.category = 'moment'
     const media = {
-      list: vi.fn(async () => ({
-        objects: [
-          {
-            key: 'users/member_1/moments/expired.png',
-            uploaded: new Date(now - 25 * 60 * 60 * 1000),
-            customMetadata: {},
-          },
-          {
-            key: 'users/member_1/moments/active.png',
-            uploaded: new Date(now - 23 * 60 * 60 * 1000),
-            customMetadata: {},
-          },
-          {
-            key: 'users/member_1/moments/expiry-extended.png',
-            uploaded: new Date(now - 26 * 60 * 60 * 1000),
-            customMetadata: { expiresAt: String(now + 60_000) },
-          },
-          {
-            key: 'users/member_1/profile/avatar.png',
-            uploaded: new Date(now - 30 * 24 * 60 * 60 * 1000),
-            customMetadata: {},
-          },
-          {
-            key: 'users/member_2/wallpapers/general/photo.png',
-            uploaded: new Date(now - 30 * 24 * 60 * 60 * 1000),
-            customMetadata: {},
-          },
-        ],
-        truncated: false,
-      })),
-      delete: vi.fn(async () => undefined),
+      ...cleanupStore(),
+      list: vi.fn(async () => ({ objects: [
+        expired, expiring('alice','active',now+60_000), mismatched, wrongId, wrongCategory,
+        {key: privateKey('alice','missing'), uploaded: new Date(now-90_000_000), customMetadata: {}},
+        {key: 'users/alice/moments/legacy.jpg', uploaded: new Date(now-90_000_000), customMetadata: expired.customMetadata},
+        {key: 'users/alice/profile/avatar.jpg', customMetadata: expired.customMetadata},
+        {key: 'users/alice/private-moments/expired/legacy.jpg', customMetadata: expired.customMetadata},
+        {...expiring('alice','invalid',now-1), customMetadata: {...expired.customMetadata, momentId:'invalid',expiresAt:'NaN'}},
+      ], truncated: false })),
     }
-    let scheduledWork: Promise<unknown> | undefined
-    const context = {
-      waitUntil: (promise: Promise<unknown>) => { scheduledWork = promise },
-    }
-
-    await mediaWorker.scheduled({}, { MEDIA: media }, context)
-    await scheduledWork
-
-    expect(media.list).toHaveBeenCalledWith({
-      prefix: 'users/',
-      cursor: undefined,
-      limit: 1000,
-      include: ['customMetadata'],
-    })
+    await cleanup(media)
+    expect(media.list).toHaveBeenCalledWith({prefix:'users/',cursor:undefined,limit:250,include:['customMetadata']})
     expect(media.delete).toHaveBeenCalledTimes(1)
-    expect(media.delete).toHaveBeenCalledWith(['users/member_1/moments/expired.png'])
+    expect(media.delete).toHaveBeenCalledWith([expired.key])
+    expect(media.put).toHaveBeenCalledWith(cleanupStateKey,expect.any(String),expect.any(Object))
+    expect(media.state()).toMatchObject({version:1,cursor:null,inspected:10,deleted:1})
   })
 
-  it('uses the R2 upload time as a fallback for older Moment files without expiry metadata', async () => {
+  it('limits each run to two pages, saves progress, and wraps the next complete sweep', async () => {
     const now = Date.now()
-    const media = {
-      list: vi.fn(async () => ({
-        objects: [{
-          key: 'users/member_3/moments/legacy.mp4',
-          uploaded: new Date(now - 25 * 60 * 60 * 1000),
-          customMetadata: { category: 'moment' },
-        }],
-        truncated: false,
-      })),
-      delete: vi.fn(async () => undefined),
-    }
-    let scheduledWork: Promise<unknown> | undefined
+    const first = expiring('alice','first',now-1), second = expiring('bob','second',now-1), third = expiring('zoe','third',now-1)
+    const media = {...cleanupStore(), list: vi.fn()
+      .mockResolvedValueOnce({objects:[first],truncated:true,cursor:'page2'})
+      .mockResolvedValueOnce({objects:[second],truncated:true,cursor:'page3'})
+      .mockResolvedValueOnce({objects:[third],truncated:false})
+      .mockResolvedValueOnce({objects:[],truncated:false})}
+    await cleanup(media)
+    expect(media.list).toHaveBeenCalledTimes(2)
+    expect(media.state()).toMatchObject({cursor:'page3',deleted:2})
+    await cleanup(media)
+    expect(media.list).toHaveBeenNthCalledWith(3,expect.objectContaining({cursor:'page3'}))
+    expect(media.delete).toHaveBeenNthCalledWith(3,[third.key])
+    expect(media.state()).toMatchObject({cursor:null,deleted:1})
+    await cleanup(media)
+    expect(media.list).toHaveBeenNthCalledWith(4,expect.objectContaining({cursor:undefined}))
+  })
 
-    await mediaWorker.scheduled({}, { MEDIA: media }, {
-      waitUntil: (promise: Promise<unknown>) => { scheduledWork = promise },
-    })
-    await scheduledWork
-
-    expect(media.delete).toHaveBeenCalledWith(['users/member_3/moments/legacy.mp4'])
+  it('does not advance past a failed deletion or an invalid continuation', async () => {
+    const expired = expiring('alice','expired',Date.now()-1)
+    const media = {...cleanupStore(), list: vi.fn().mockResolvedValue({objects:[expired],truncated:true,cursor:'next'})}
+    media.delete.mockRejectedValueOnce(new Error('storage unavailable'))
+    await expect(cleanup(media)).rejects.toThrow('Private Moment expiry cleanup failed')
+    expect(media.put).not.toHaveBeenCalled()
+    media.list.mockResolvedValueOnce({objects:[expired],truncated:true})
+    await expect(cleanup(media)).rejects.toThrow('Private Moment expiry cleanup failed')
+    expect(media.delete).toHaveBeenCalledTimes(1)
+    expect(media.put).not.toHaveBeenCalled()
   })
 })
 
@@ -170,53 +172,7 @@ describe('Chater R2 service routes and pagination', () => {
     expect(response.headers.get('access-control-allow-origin')).toBe('https://chater-r2-preview.pages.dev')
   })
 
-  it('continues Moment expiry cleanup through every R2 list page', async () => {
-    const now = Date.now()
-    const media = {
-      list: vi.fn()
-        .mockResolvedValueOnce({
-          objects: [{
-            key: 'users/member_1/moments/expired-first.png',
-            uploaded: new Date(now - 25 * 60 * 60 * 1000),
-            customMetadata: {}
-          }],
-          truncated: true,
-          cursor: 'next-page'
-        })
-        .mockResolvedValueOnce({
-          objects: [
-            {
-              key: 'users/member_2/moments/expired-second.mp4',
-              uploaded: new Date(now - 26 * 60 * 60 * 1000),
-              customMetadata: {}
-            },
-            {
-              key: 'users/member_2/moments/still-active.mp4',
-              uploaded: new Date(now - 23 * 60 * 60 * 1000),
-              customMetadata: {}
-            }
-          ],
-          truncated: false
-        }),
-      delete: vi.fn(async () => undefined)
-    }
-    let scheduledWork: Promise<unknown> | undefined
-    await mediaWorker.scheduled({}, { MEDIA: media }, {
-      waitUntil: (promise: Promise<unknown>) => { scheduledWork = promise }
-    })
-    await scheduledWork
 
-    expect(media.list).toHaveBeenCalledTimes(2)
-    expect(media.list).toHaveBeenNthCalledWith(2, {
-      prefix: 'users/',
-      cursor: 'next-page',
-      limit: 1000,
-      include: ['customMetadata']
-    })
-    expect(media.delete).toHaveBeenCalledTimes(2)
-    expect(media.delete).toHaveBeenNthCalledWith(1, ['users/member_1/moments/expired-first.png'])
-    expect(media.delete).toHaveBeenNthCalledWith(2, ['users/member_2/moments/expired-second.mp4'])
-  })
 })
 
 it('accepts real verified Firebase signatures for R2 image uploads and rejects unverified sessions and private public URLs',async()=>{
@@ -349,13 +305,4 @@ it('protects newly uploaded Moment media with exact current audience/document bi
   recordExpiry=expires;objectExpiry=Date.now()-1;expect((await get(peer)).status).toBe(404)
   objectExpiry=expires;pointer='';expect((await get(peer)).status).toBe(404)
  }finally{vi.unstubAllGlobals()}
-})
-
-it('also expires private Moment files without touching other user objects',async()=>{
- const now=Date.now(),expired='users/alice/private-moments/moment1/old.jpg'
- const media={list:vi.fn(async()=>({objects:[{key:expired,uploaded:new Date(now-86400000),customMetadata:{expiresAt:String(now-1)}},{key:'users/alice/private-moments/moment2/new.jpg',uploaded:new Date(),customMetadata:{expiresAt:String(now+10000)}},{key:'users/alice/profile/avatar.jpg',uploaded:new Date(now-90000000)}],truncated:false})),delete:vi.fn(async()=>undefined)}
- let work:Promise<unknown>|undefined
- await mediaWorker.scheduled({}, {MEDIA:media},{waitUntil:(promise:Promise<unknown>)=>{work=promise}})
- await work
- expect(media.delete).toHaveBeenCalledWith([expired])
 })

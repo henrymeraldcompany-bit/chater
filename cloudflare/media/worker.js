@@ -438,37 +438,62 @@ async function serveMedia(request, env, url) {
   return new Response(object.body, { headers });
 }
 
+// Only new, explicitly private Moment objects may be purged by this job.
+// Never apply an upload-time fallback to migrated or malformed objects.
+const MOMENT_CLEANUP_STATE = "internal/private-moment-cleanup-v1.json";
+const MOMENT_CLEANUP_PAGE = 250;
+const MOMENT_CLEANUP_MAX_PAGES = 2;
+const PRIVATE_MOMENT_KEY = /^users\/([A-Za-z0-9_-]{1,128})\/private-moments\/([A-Za-z0-9_-]{1,128})\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.([a-z0-9]+)$/;
+
+function expiredPrivateMoment(object, now) {
+  const match = PRIVATE_MOMENT_KEY.exec(object.key);
+  const meta = object.customMetadata;
+  if (!match || !meta || meta.category !== "private-moment" ||
+      meta.owner !== match[1] || meta.momentId !== match[2] ||
+      !Object.values(MIME_EXTENSIONS).includes(match[3]) ||
+      typeof meta.expiresAt !== "string" || !/^\d{13}$/.test(meta.expiresAt)) return false;
+  const expiry = Number(meta.expiresAt);
+  return Number.isSafeInteger(expiry) && expiry > 0 && expiry <= now;
+}
+
 async function deleteExpiredMomentMedia(env, now = Date.now()) {
   if (!env.MEDIA) throw new Error("Chater media storage is not configured.");
+  const saved = await env.MEDIA.get(MOMENT_CLEANUP_STATE);
   let cursor;
+  if (saved) {
+    if (saved.size > 8192) throw new Error("Invalid Moment cleanup checkpoint.");
+    const state = await saved.json();
+    if (state.version !== 1 || !(state.cursor === null || (typeof state.cursor === "string" && state.cursor.length <= 4096))) {
+      throw new Error("Invalid Moment cleanup checkpoint.");
+    }
+    cursor = state.cursor || undefined;
+  }
   let deletedCount = 0;
-  do {
+  let inspected = 0;
+  // Every invocation is bounded; resume the opaque R2 continuation next hour.
+  // Store the cursor only after successful deletion so interrupted work retries.
+  for (let i = 0; i < MOMENT_CLEANUP_MAX_PAGES; i++) {
     const page = await env.MEDIA.list({
       prefix: "users/",
       cursor,
-      limit: 1000,
+      limit: MOMENT_CLEANUP_PAGE,
       include: ["customMetadata"],
     });
-    const expiredKeys = page.objects
-      .filter(object => {
-        if (!/^users\/[A-Za-z0-9_-]{1,128}\/(?:moments\/[A-Za-z0-9_.-]+|private-moments\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_.-]+)$/.test(object.key)) return false;
-        const savedExpiry = Number(object.customMetadata?.expiresAt);
-        const uploadedAt = object.uploaded instanceof Date
-          ? object.uploaded.getTime()
-          : new Date(object.uploaded).getTime();
-        const expiresAt = Number.isSafeInteger(savedExpiry) && savedExpiry > 0
-          ? savedExpiry
-          : uploadedAt + MOMENT_LIFETIME_MS;
-        return Number.isFinite(expiresAt) && expiresAt <= now;
-      })
-      .map(object => object.key);
+    if (page.truncated && (!page.cursor || page.cursor === cursor || page.cursor.length > 4096)) {
+      throw new Error("R2 did not return a valid continuation cursor.");
+    }
+    inspected += page.objects.length;
+    const expiredKeys = page.objects.filter(object => expiredPrivateMoment(object, now)).map(object => object.key);
     if (expiredKeys.length > 0) {
       await env.MEDIA.delete(expiredKeys);
       deletedCount += expiredKeys.length;
     }
     cursor = page.truncated ? page.cursor : undefined;
-    if (page.truncated && !cursor) throw new Error("R2 did not return a continuation cursor.");
-  } while (cursor);
+    await env.MEDIA.put(MOMENT_CLEANUP_STATE, JSON.stringify({
+      version: 1, cursor: cursor || null, checkedAt: now, inspected, deleted: deletedCount,
+    }), { httpMetadata: { contentType: "application/json", cacheControl: "private, no-store" } });
+    if (!cursor) break;
+  }
   return deletedCount;
 }
 
@@ -558,7 +583,7 @@ export default {
         .then(deleted => {
           if (deleted > 0) console.info("Expired Chater Moments removed from R2:", deleted);
         })
-        .catch(error => console.error("Moment expiry cleanup failed:", error))
+        .catch(() => { throw new Error("Private Moment expiry cleanup failed."); })
     );
   },
 };
