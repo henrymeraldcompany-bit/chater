@@ -705,3 +705,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   messages still use single-file selection. Resumable transfer and orphan
   cleanup remain separate. For comparable UX see [WhatsApp media sharing](https://faq.whatsapp.com/453914586839706/?cms_platform=web)
   and [Firestore transaction behavior](https://firebase.google.com/docs/firestore/manage-data/transactions).
+
+### R55 — group attachment queues and total size
+- Group chats now use the same five-file selection, count and per-file
+  validation, paced 3.3-second uploads, actual progress, stop and retained
+  uploaded ticket retry as R54 direct chats. The shared queue panel shows the
+  sum of all remaining selected file sizes, and separately the total for
+  files not yet uploaded when a confirmed ticket is retained. These are
+  full-file payload sizes, not measured HTTP overhead or partial progress.
+- Group message transactions re-read current membership/admin privileges;
+  each new message records the exact current recipient IDs for receipts.
+  An in-progress selection stops instead of silently expanding to a changed
+  group member set, and a new explicit Send uses the current members.
+  Already committed ticket IDs are acknowledged without duplicating messages
+  or changing the latest group preview. Caption/reply and mentions go with
+  only the first message. Account/group exit and loss of posting permission
+  stop pending work; committed messages remain.
+- No Firestore rule or Worker change, no provider change or billing. Original
+  files are preserved; a 120-second whole-request upload timeout still applies.
+  For illustration, a full 10 MiB transfer at 512 kbps needs about 164 seconds
+  before overhead; this is not an Airtel/MTN measurement. Optional local photo
+  compression, byte-level resumable transfer, saved-message multi-file
+  handling and orphan cleanup remain separate.

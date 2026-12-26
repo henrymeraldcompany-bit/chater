@@ -681,6 +681,55 @@ try {
  await assertSucceeds(change.commit());
  if((await getDoc(mediaMsg(cathy,'group-file-message'))).data().attachment)throw Error('Private attachment remained on tombstone');
  console.log('Group attachment regression: scoped tickets, nonmember denial, immutable metadata and retraction passed.');
+ const qOwner='qa-group-owner',qSender='qa-group-sender',qJoin='qa-group-new',qGroup='qa-attachment-group';
+ const qdb=env.authenticatedContext(qSender,{email_verified:true}).firestore();
+ const qOwnerDb=env.authenticatedContext(qOwner,{email_verified:true}).firestore();
+ const qJoinDb=env.authenticatedContext(qJoin,{email_verified:true}).firestore();
+ const qRef=db=>doc(db,'groups',qGroup);
+ const qMsg=(db,key)=>doc(db,'groups',qGroup,'messages','att_'+key);
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore();
+  for(const uid of [qOwner,qSender,qJoin])await setDoc(doc(db,'users',uid),{uid,displayName:'synthetic'});
+  await setDoc(qRef(db),{...groupFields,ownerId:qOwner,memberIds:[qOwner,qSender],adminIds:[qOwner],adminOnly:false});
+ });
+ const qTicket=key=>writeBatch(qdb).set(rate(qdb,qSender),{lastAt:serverTimestamp(),ticketId:key}).set(ticket(qdb,qSender,key),ticketData('group',qGroup,qGroup)).commit();
+ const qSend=(key,caption,expected)=>runTransaction(qdb,async tx=>{
+  const ref=qMsg(qdb,key),group=await tx.get(qRef(qdb)),g=group.data();
+  const prior=await tx.get(ref);
+  if(prior.exists()){
+   if(prior.data().senderId===qSender&&prior.data().attachment?.ticketId===key)return;
+   throw Error('Conflicting attachment');
+  }
+  if(expected.length!==g.memberIds.length||!expected.every(id=>g.memberIds.includes(id)))throw Error('Group membership changed');
+  tx.set(ref,{senderId:qSender,text:caption,recipientIds:g.memberIds.filter(id=>id!==qSender),attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},createdAt:serverTimestamp()});
+  tx.update(qRef(qdb),{lastMessageText:caption||'Attachment: qa.txt',lastMessageAt:serverTimestamp(),lastMessageId:'att_'+key,updatedAt:serverTimestamp()});
+ });
+ await assertSucceeds(qTicket('q-first'));
+ await assertFails(qTicket('q-too-fast'));
+ await assertSucceeds(qSend('q-first','First group caption',[qOwner,qSender]));
+ await new Promise(resolve=>setTimeout(resolve,3300));
+ await assertSucceeds(qTicket('q-second'));
+ await env.withSecurityRulesDisabled(async ctx=>updateDoc(qRef(ctx.firestore()),{memberIds:[qOwner,qSender,qJoin]}));
+ let stopped=false;
+ try{await qSend('q-second','',[qOwner,qSender])}catch(error){stopped=String(error).includes('Group membership changed')}
+ if(!stopped||(await getDoc(qMsg(qdb,'q-second'))).exists())throw Error('Stale group queue did not stop');
+ await assertSucceeds(updateDoc(qRef(qOwnerDb),{adminOnly:true,updatedAt:serverTimestamp()}));
+ await assertFails(qSend('q-second','',[qOwner,qSender,qJoin]));
+ await assertSucceeds(updateDoc(qRef(qOwnerDb),{adminOnly:false,updatedAt:serverTimestamp()}));
+ await assertSucceeds(qSend('q-second','',[qOwner,qSender,qJoin]));
+ const latestBefore=(await getDoc(qRef(qdb))).data();
+ await assertSucceeds(qSend('q-first','First group caption',[qOwner,qSender,qJoin]));
+ const latestAfter=(await getDoc(qRef(qdb))).data();
+ if(latestAfter.lastMessageId!=='att_q-second'||!latestAfter.lastMessageAt.isEqual(latestBefore.lastMessageAt))throw Error('Retry changed group summary');
+ const first=(await assertSucceeds(getDoc(qMsg(qOwnerDb,'q-first')))).data();
+ const second=(await assertSucceeds(getDoc(qMsg(qJoinDb,'q-second')))).data();
+ const groupQueueDocs=await assertSucceeds(getDocs(collection(qOwnerDb,'groups',qGroup,'messages')));
+ if(groupQueueDocs.docs.length!==2||first.text!=='First group caption'||second.text!==''||first.recipientIds.join(',')!==qOwner||second.recipientIds.join(',')!==qOwner+','+qJoin)throw Error('Queued group recipients, caption or message count incorrect');
+ await assertFails(getDoc(qMsg(bob,'q-first')));
+ await assertSucceeds(updateDoc(qRef(qOwnerDb),{memberIds:arrayRemove(qSender),updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(qMsg(qdb,'q-first')));
+ console.log('Queued group files: rate guard, changed membership stop, admin-only deny, immutable recipients, idempotent retry and removed member denial passed.');
+
  console.log('Group regression: invitation-only admission, role enforcement, real group messages and immediate removal passed.');
  // Private call signaling: an established direct conversation, rate-bound offer, receiver-only answer, terminal SDP removal.
  const call=(db,key)=>doc(db,'calls',key);

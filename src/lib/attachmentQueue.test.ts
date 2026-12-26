@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,waitForUploadSlot} from './attachmentQueue'
+import {prepareAttachmentSelection,queueAttachment,queuedAttachmentBytes,sendAttachmentQueue,waitForUploadSlot} from './attachmentQueue'
 const file=(name:string)=>new File(['text'],name,{type:'text/plain'})
 const info=(id:string)=>({ticketId:id,name:id+'.txt',mime:'text/plain',size:4})
 afterEach(()=>vi.useRealTimers())
@@ -45,4 +45,11 @@ it('cancels rate wait without attempting the next transfer',async()=>{
  const good=waitForUploadSlot(3300,new AbortController().signal)
  await vi.advanceTimersByTimeAsync(3300)
  await good
+})
+
+it('counts selected bytes separately from files still requiring upload',()=>{
+ const a=queueAttachment(file('a.txt')),b=queueAttachment(file('b.txt'))
+ expect(queuedAttachmentBytes([a,b])).toEqual({total:8,unuploaded:8})
+ expect(queuedAttachmentBytes([{...a,attachment:info('a')},b])).toEqual({total:8,unuploaded:4})
+ expect(queuedAttachmentBytes([b])).toEqual({total:4,unuploaded:4})
 })

@@ -1,3 +1,4 @@
+import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
 import {sendDirectMessage} from '../lib/directMessageSend'
 import {legacyDirectMute,type DirectNotificationControls} from '../lib/directNotifications'
@@ -18,12 +19,12 @@ import {
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
-import { ATTACHMENT_EXTENSIONS, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
+import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
 import ForwardMessageDialog from './ForwardMessageDialog'
-import { attachmentMediaMime, voiceName } from '../lib/mediaPresentation'
+import { attachmentMediaMime } from '../lib/mediaPresentation'
 
 type ConversationScreenProps = {
   currentUserId: string
@@ -826,11 +827,7 @@ export default function ConversationScreen({
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
     </section></div>}
     {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
-    {attachmentQueue.length>0&&<section className="chat-attachment-queue" aria-label="Selected attachments">
-      <div className="attachment-queue-heading"><strong>{attachmentQueue.length} file{attachmentQueue.length===1?'':'s'} selected</strong>{messageSending&&<button type="button" className="text-button" onClick={()=>uploadAbortRef.current?.abort()}>Stop sending</button>}</div>
-      {attachmentQueue.map((entry,index)=><div className="chat-composer-context" key={entry.id}><span>{voiceName.test(entry.file.name)?'Voice message':entry.file.name}<small>{index===0&&messageSending?(uploadProgress!==null?'Uploading '+uploadProgress+'%':attachmentStage||'Preparing…'):entry.attachment?'Uploaded · retry sending':fileSizeLabel(entry.file.size)+' · Private attachment'}</small></span><button type="button" disabled={messageSending} aria-label={'Remove attachment '+entry.file.name} onClick={()=>{if(index===0&&entry.attachment){setMessageDraft('');setReplyTo(null);setMessageNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}><X size={18}/></button></div>)}
-      {attachmentQueue.length>1&&<small className="accent-help">Files send separately; your caption and reply go with the first file.</small>}
-    </section>}
+    <AttachmentQueuePanel items={attachmentQueue} busy={messageSending} progress={uploadProgress} stage={attachmentStage} onStop={()=>uploadAbortRef.current?.abort()} onRemove={(entry,index)=>{if(index===0&&entry.attachment){setMessageDraft('');setReplyTo(null);setMessageNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}/>
     {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" disabled={messageSending||!!attachmentQueue[0]?.attachment} onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}

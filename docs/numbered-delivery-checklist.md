@@ -141,12 +141,12 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 128 | Add Moment muting. | Verified increment | R5 account-scoped mute |
 | 129 | Add Moment reporting. | Open | Not yet verified as implemented. |
 | | **PHASE 8 — MEDIA AND FILE SHARING** | | |
-| 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54 queued direct uploads; group multi-upload pending |
+| 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54/R55 queued direct and group uploads |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |
 | 132 | Implement audio sharing. | Partial | R6/R14 private direct and group audio attachments |
 | 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; actual Android/iPhone recording pending |
 | 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
-| 135 | Implement multiple-file selection. | Partial | R54 direct chats up to five files, sequential upload rate guard, one caption, partial retry and cancel; group and notes pending. |
+| 135 | Implement multiple-file selection. | Partial | R54/R55 direct and group chats up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel; notes pending. |
 | 136 | Implement upload progress. | Verified increment | R6 actual XHR progress |
 | 137 | Implement pause and resume. | Open | Not yet verified as implemented. |
 | 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry |

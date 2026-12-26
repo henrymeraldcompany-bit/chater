@@ -1,3 +1,6 @@
+import AttachmentQueuePanel from './AttachmentQueuePanel'
+import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
+import {sendGroupMessage} from '../lib/groupMessageSend'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import {activeMention,mentionSuggestions,insertMention,mentionParts} from '../lib/groupMentions'
 import GroupAvatar,{GroupAvatarDisplay} from './GroupAvatar'
@@ -11,13 +14,12 @@ import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import PrivateAttachment from './PrivateAttachment'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
-import { ATTACHMENT_EXTENSIONS, ATTACHMENT_LIMIT, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
-import { voiceName } from '../lib/mediaPresentation'
+import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachments'
 import { availableGroupActions, reviseGroupMessage } from '../lib/groupMessageActions'
 import { activeGroupTypers, groupReceipt, groupRecipientStatus, type GroupPresence } from '../lib/groupPresence'
 import { firestoreDb } from '../lib/firebase'
@@ -159,19 +161,26 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled,groupMutes}:{uid:str
  const mentionToken=mentionCaret===null?null:activeMention(draft,mentionCaret)
  const suggestions=mentionToken?mentionSuggestions(currentMembers,uid,mentionToken.query):[]
  const selectMention=(username:string)=>{
-  if(!mentionToken)return
+  if(!mentionToken||sendInFlight.current)return
   const next=insertMention(draft,mentionToken,username)
   setDraft(next.text);signalTyping(next.text);setMentionCaret(null)
   window.requestAnimationFrame(()=>{const input=composerRef.current;if(input){input.focus();input.setSelectionRange(next.caret,next.caret)}})
  }
  const renderGroupText=(text:string)=>mentionParts(text,currentMembers).map((part,index)=>part.memberId?<span key={index} className={'group-message-mention'+(part.memberId===uid?' own-mention':'')}>{part.text}</span>:part.text)
- const [file,setFile]=useState<File|null>(null)
- const [readyAttachment,setReadyAttachment]=useState<ChatAttachment|null>(null)
+ const [attachmentQueue,setAttachmentQueue]=useState<QueuedAttachment[]>([])
+ const [attachmentStage,setAttachmentStage]=useState('')
+ const [attachmentSending,setAttachmentSending]=useState(false)
+ const sendInFlight=useRef(false)
+ const nextUploadAt=useRef(0)
+ const attachmentMounted=useRef(true)
+ const currentGroupMembers=useRef(group.memberIds)
+ currentGroupMembers.current=group.memberIds
  const [uploadProgress,setUploadProgress]=useState<number|null>(null)
  const [voiceOpen,setVoiceOpen]=useState(false)
  const attachmentInput=useRef<HTMLInputElement|null>(null)
  const uploadAbort=useRef<AbortController|null>(null)
- useEffect(()=>()=>uploadAbort.current?.abort(),[])
+ useEffect(()=>{attachmentMounted.current=true;return()=>{attachmentMounted.current=false;uploadAbort.current?.abort()}},[uid,group.id])
+ useEffect(()=>{if(!group.memberIds.includes(uid)||(group.adminOnly&&!group.adminIds.includes(uid)))uploadAbort.current?.abort()},[group.memberIds,group.adminOnly,group.adminIds,uid])
  const [memberSearch,setMemberSearch]=useState('')
  const [editTarget,setEditTarget]=useState<Message|null>(null)
  const [editText,setEditText]=useState('')
@@ -298,28 +307,53 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled,groupMutes}:{uid:str
  }
  const send=async(event?:FormEvent,recording?:File)=>{
   event?.preventDefault()
-  const selected=recording||file
-  if(!db||busy||(group.adminOnly&&!isAdmin)||(!isValidChatMessage(draft)&&!selected&&!readyAttachment))return
+  const items=recording?[queueAttachment(recording)]:attachmentQueue
+  if(!db||busy||sendInFlight.current||(group.adminOnly&&!isAdmin)||!group.memberIds.includes(uid)||(!isValidChatMessage(draft)&&!items.length))return
   const text=normalizeChatMessage(draft)
-  if(replyTo&&messages.some(m=>m.id===replyTo.id&&m.deletedAt)){setReplyTo(null);setNotice('Original message was deleted. Send without a reply.');return}
-  await execute(async()=>{
-   let attachment=recording?null:readyAttachment
-   if(selected&&!attachment){
-    const controller=new AbortController();uploadAbort.current=controller;setUploadProgress(0)
-    try{attachment=await uploadPrivateAttachment(selected,uid,'group',group.id,group.id,controller.signal,setUploadProgress);setReadyAttachment(attachment)}
-    finally{uploadAbort.current=null;setUploadProgress(null)}
+  if(replyTo&&messages.some(m=>m.id===replyTo.id&&m.deletedAt)&&!items[0]?.attachment){setReplyTo(null);setNotice('Original message was deleted. Send without a reply.');return}
+  const expectedMembers=group.memberIds.slice()
+  sendInFlight.current=true;setBusy(true);setAttachmentSending(!!items.length);setNotice('')
+  const controller=new AbortController();uploadAbort.current=controller
+  let sentCount=0
+  const resetCaption=()=>{setDraft('');setMentionCaret(null);setReplyTo(null);signalTyping('')}
+  try{
+   if(items.length){
+    if(recording)setAttachmentQueue(items)
+    await sendAttachmentQueue(items,controller.signal,{
+     upload:async file=>{
+      const wait=Math.max(0,nextUploadAt.current-performance.now())
+      if(wait>0){setAttachmentStage('Waiting for upload slot…');await waitForUploadSlot(wait,controller.signal)}
+      assertNotCancelled(controller.signal)
+      if(currentGroupMembers.current.length!==expectedMembers.length||!expectedMembers.every(id=>currentGroupMembers.current.includes(id)))throw Error('Group membership changed. Review the group and send remaining files again.')
+      setAttachmentStage('Uploading');setUploadProgress(0)
+      try{return await uploadPrivateAttachment(file,uid,'group',group.id,group.id,controller.signal,progress=>{if(attachmentMounted.current)setUploadProgress(progress)})}
+      finally{nextUploadAt.current=performance.now()+UPLOAD_SPACING_MS;if(attachmentMounted.current)setUploadProgress(null)}
+     },
+     ready:(item,attachment)=>{if(attachmentMounted.current)setAttachmentQueue(old=>old.map(entry=>entry.id===item.id?{...entry,attachment}:entry))},
+     commit:async(attachment,first)=>{
+      setAttachmentStage('Confirming message…')
+      await sendGroupMessage(db,group.id,uid,first?text:'',first?replyTo?.id:undefined,attachment,controller.signal,expectedMembers)
+     },
+     sent:(item,first)=>{
+      sentCount++
+      if(!attachmentMounted.current)return
+      setAttachmentQueue(old=>old.filter(entry=>entry.id!==item.id))
+      if(first)resetCaption()
+     }
+    })
+   }else{
+    await sendGroupMessage(db,group.id,uid,text,replyTo?.id,undefined,controller.signal)
+    if(attachmentMounted.current)resetCaption()
    }
-   const ref=doc(collection(db,'groups',group.id,'messages'))
-   const groupRef=doc(db,'groups',group.id)
-   const summary=text||(attachment?(voiceName.test(attachment.name)?'Voice message':'Attachment: '+attachment.name):'')
-   await runTransaction(db,async tx=>{
-    const snap=await tx.get(groupRef), ids=snap.data()?.memberIds
-    if(!Array.isArray(ids)||!ids.includes(uid))throw Error('Group unavailable')
-    tx.set(ref,{senderId:uid,text,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp(),...(attachment?{attachment}:{}),...(replyTo?{replyToId:replyTo.id}:{})})
-    tx.update(groupRef,{lastMessageText:summary.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,updatedAt:serverTimestamp()})
-   });setDraft('');setMentionCaret(null);setReplyTo(null);setFile(null);setReadyAttachment(null);signalTyping('')
-  },'')
+  }catch(error){
+   if(attachmentMounted.current)setNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+(controller.signal.aborted?'Stopped sending. Tap Send to retry remaining files.':error instanceof Error?error.message:'Could not send the message. Check your connection and permissions.'))
+  }finally{
+   if(uploadAbort.current===controller)uploadAbort.current=null
+   sendInFlight.current=false
+   if(attachmentMounted.current){setAttachmentSending(false);setAttachmentStage('');setUploadProgress(null);setBusy(false)}
+  }
  }
+
  const lookup=async()=>{
   if(!db||!inviteName.trim())return
   setInviteTarget(null);setNotice('')
@@ -390,16 +424,16 @@ function GroupThread({uid,group,onClose,readReceiptsEnabled,groupMutes}:{uid:str
     })}<div ref={endRef}/></div>
     {mediaOpen&&<ChatMediaBrowser messages={messages.filter(m=>!hidden.includes(m.id))} scope="group" id={group.id} memberName={memberName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jump(id)}}/>}
     {newMessages&&<button className="chat-jump-latest" type="button" onClick={goToEnd}>New messages ↓</button>}
-    {replyTo&&<div className="chat-composer-context"><span>Replying to {memberName(replyTo.senderId)}<small>{replyTo.text||replyTo.attachment?.name}</small></span><button type="button" aria-label="Cancel group reply" onClick={()=>setReplyTo(null)}><X size={18}/></button></div>}
+    {replyTo&&<div className="chat-composer-context"><span>Replying to {memberName(replyTo.senderId)}<small>{replyTo.text||replyTo.attachment?.name}</small></span><button type="button" aria-label="Cancel group reply" disabled={busy||!!attachmentQueue[0]?.attachment} onClick={()=>setReplyTo(null)}><X size={18}/></button></div>}
     {messageInfo&&(()=>{const msg=messages.find(m=>m.id===messageInfo);return msg?<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet media-browser" role="dialog" aria-label="Group message info"><div className="groups-heading"><h3>Message info</h3><button type="button" className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>Sent: {timeLabel(msg.createdAt)||'Pending'}</p>{msg.recipientIds?.length?msg.recipientIds.map(id=>{const status=groupRecipientStatus(msg,id,presence,readReceiptsEnabled);return <div className="chat-reaction-detail" key={id}><span>{memberName(id)}{!group.memberIds.includes(id)?' (former member)':''}</span><small>{status==='read'?'Read':status==='delivered'?'Delivered':'Not confirmed'}</small></div>}):<p>No recipient confirmations available for this message.</p>}</section></div>:null})()}
     {forwardMessage&&<ForwardMessageDialog uid={uid} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setNotice('Forwarded to '+name+'.')}}/>}
     {(editTarget||retractTarget)&&<div className="chat-action-overlay"><section className="chat-action-sheet" role="dialog" aria-modal="true" aria-label={editTarget?'Edit group message':'Delete group message'}><form className="group-editor" onSubmit={revise}><h3>{editTarget?'Edit message':'Delete for everyone?'}</h3>{editTarget?<textarea aria-label="Edit message text" maxLength={4000} rows={3} value={editText} onChange={e=>setEditText(e.target.value)}/>:<p>{retractTarget?.senderId===uid?'This removes your message from the group for everyone.':'As an admin, you will remove this message for every member. Your name will be shown.'}</p>}{notice&&<p role="alert">{notice}</p>}<div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>{setEditTarget(null);setRetractTarget(null)}}>Cancel</button><button type="submit" className="primary-button" disabled={busy||!!editTarget&&!isValidChatMessage(editText)}>{busy?'Saving…':editTarget?'Save edit':'Delete for everyone'}</button></div></form></section></div>}
     {reportTarget&&<GroupReportDialog groupId={group.id} uid={uid} target={reportTarget} onClose={()=>setReportTarget(null)} onReported={text=>{setReportTarget(null);setNotice(text)}}/>}
-    {action&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setAction(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message actions">{!action.deletedAt&&<div className={'chat-reaction-picker floating-reactions'+(expanded?' expanded':'')} style={anchor}>{(expanded?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" key={emoji} aria-label={'React '+emoji} aria-pressed={action.reactions?.[uid]===emoji} onClick={()=>void react(action,emoji)}>{emoji}</button>)}<button type="button" aria-label={expanded?'Fewer reactions':'More reactions'} onClick={()=>setExpanded(v=>!v)}>{expanded?<X size={19}/>:<Plus size={19}/>}</button></div>}{action.senderId===uid&&<button type="button" onClick={()=>{setMessageInfo(action.id);setAction(null)}}><CheckCheck size={18}/>Message info</button>}{!action.deletedAt&&(!group.adminOnly||isAdmin)&&<button type="button" onClick={()=>{setReplyTo(action);setAction(null)}}><Reply size={18}/>Reply</button>}{!action.deletedAt&&!action.pending&&!action.attachment&&isValidChatMessage(action.text)&&<button type="button" onClick={()=>{setForwardMessage(action);setAction(null)}}><Forward size={18}/>Forward</button>}{!action.deletedAt&&!!action.text&&<button type="button" onClick={()=>{void navigator.clipboard?.writeText(action.text).then(()=>setNotice('Message copied.')).catch(()=>setNotice('Could not copy message.'));setAction(null)}}><Copy size={18}/>Copy</button>}{isAdmin&&sharedPin.ready&&!action.pending&&(!action.deletedAt||sharedPin.pin?.messageId===action.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===action.id?null:action.id)}><Pin size={18}/>{sharedPin.pin?.messageId===action.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for group'}</button>}{availableGroupActions(action,uid,isAdmin).edit&&!!action.text&&<button type="button" onClick={()=>{setEditTarget(action);setEditText(action.text);setAction(null);setNotice('')}}><Pencil size={18}/>Edit message</button>}{action.senderId!==uid&&!action.pending&&!action.deletedAt&&<button type="button" onClick={()=>{setReportTarget(action);setAction(null)}}><Flag size={18}/>Report message</button>}<button type="button" onClick={()=>hideMessage(action.id)}><Trash2 size={18}/>Delete for me</button>{availableGroupActions(action,uid,isAdmin).retract&&<button type="button" onClick={()=>{setRetractTarget(action);setAction(null);setNotice('')}}><Trash2 size={18}/>Delete for everyone</button>}<button type="button" onClick={()=>setAction(null)}><X size={18}/>Cancel</button></section></div>}
+    {action&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setAction(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message actions">{!action.deletedAt&&<div className={'chat-reaction-picker floating-reactions'+(expanded?' expanded':'')} style={anchor}>{(expanded?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" key={emoji} aria-label={'React '+emoji} aria-pressed={action.reactions?.[uid]===emoji} onClick={()=>void react(action,emoji)}>{emoji}</button>)}<button type="button" aria-label={expanded?'Fewer reactions':'More reactions'} onClick={()=>setExpanded(v=>!v)}>{expanded?<X size={19}/>:<Plus size={19}/>}</button></div>}{action.senderId===uid&&<button type="button" onClick={()=>{setMessageInfo(action.id);setAction(null)}}><CheckCheck size={18}/>Message info</button>}{!action.deletedAt&&(!group.adminOnly||isAdmin)&&!busy&&!attachmentQueue[0]?.attachment&&<button type="button" onClick={()=>{setReplyTo(action);setAction(null)}}><Reply size={18}/>Reply</button>}{!action.deletedAt&&!action.pending&&!action.attachment&&isValidChatMessage(action.text)&&<button type="button" onClick={()=>{setForwardMessage(action);setAction(null)}}><Forward size={18}/>Forward</button>}{!action.deletedAt&&!!action.text&&<button type="button" onClick={()=>{void navigator.clipboard?.writeText(action.text).then(()=>setNotice('Message copied.')).catch(()=>setNotice('Could not copy message.'));setAction(null)}}><Copy size={18}/>Copy</button>}{isAdmin&&sharedPin.ready&&!action.pending&&(!action.deletedAt||sharedPin.pin?.messageId===action.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===action.id?null:action.id)}><Pin size={18}/>{sharedPin.pin?.messageId===action.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for group'}</button>}{availableGroupActions(action,uid,isAdmin).edit&&!!action.text&&<button type="button" onClick={()=>{setEditTarget(action);setEditText(action.text);setAction(null);setNotice('')}}><Pencil size={18}/>Edit message</button>}{action.senderId!==uid&&!action.pending&&!action.deletedAt&&<button type="button" onClick={()=>{setReportTarget(action);setAction(null)}}><Flag size={18}/>Report message</button>}<button type="button" onClick={()=>hideMessage(action.id)}><Trash2 size={18}/>Delete for me</button>{availableGroupActions(action,uid,isAdmin).retract&&<button type="button" onClick={()=>{setRetractTarget(action);setAction(null);setNotice('')}}><Trash2 size={18}/>Delete for everyone</button>}<button type="button" onClick={()=>setAction(null)}><X size={18}/>Cancel</button></section></div>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Group message reactions"><div className="groups-heading"><h3>Reactions</h3><button type="button" className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(m=>m.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([id,emoji])=><div className="chat-reaction-detail" key={id}><span>{memberName(id)}</span><span>{emoji}</span>{id===uid&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(m=>m.id===reactionDetails);if(msg)void react(msg,emoji)}}>Remove</button>}</div>)}</section></div>}
-    {(file||readyAttachment)&&<div className="chat-composer-context"><span>{voiceName.test(readyAttachment?.name||file?.name||'')?'Voice message':readyAttachment?.name||file?.name}<small>{uploadProgress!==null?'Uploading '+uploadProgress+'%':fileSizeLabel(readyAttachment?.size||file?.size||0)+' · Private attachment'}</small></span><button type="button" aria-label={uploadProgress!==null?'Cancel upload':'Remove attachment'} onClick={()=>{if(uploadAbort.current)uploadAbort.current.abort();else{setFile(null);setReadyAttachment(null)}}}><X size={18}/></button></div>}
-    {suggestions.length>0&&!voiceOpen&&(!group.adminOnly||isAdmin)&&<section className="group-mention-suggestions" aria-label="Mention a group member"><small>Mention a member</small>{suggestions.map(member=><button key={member.id} type="button" onPointerDown={event=>event.preventDefault()} onClick={()=>selectMention(member.username)}><span>{member.name}</span><small>@{member.username}</small></button>)}</section>}
-    {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">Only admins can send messages in this group.</div>:voiceOpen?<VoiceRecorder autoStart onReady={recording=>{setFile(recording);setReadyAttachment(null);setVoiceOpen(false);void send(undefined,recording)}} onCancel={()=>setVoiceOpen(false)}/>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={e=>void send(e)}><input ref={attachmentInput} type="file" hidden accept={ATTACHMENT_EXTENSIONS.map(ext=>'.'+ext).join(',')} aria-label="Choose group attachment" onChange={e=>{const selected=e.target.files?.[0];e.currentTarget.value='';if(!selected)return;if(!supportedAttachmentName(selected.name)||selected.size<=0||selected.size>ATTACHMENT_LIMIT){setNotice('Choose a supported file up to 10 MB.');return}setFile(selected);setReadyAttachment(null);setNotice('')}}/><button type="button" className="chat-attach-button" aria-label="Attach group file" disabled={busy} onClick={()=>attachmentInput.current?.click()}><Paperclip size={21}/></button><textarea ref={composerRef} aria-label="Group message" value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);signalTyping(e.target.value);setMentionCaret(e.target.selectionStart)}} onSelect={e=>setMentionCaret(e.currentTarget.selectionStart)} onKeyDown={e=>{if(e.key==='Escape')setMentionCaret(null);if(e.key==='Tab'&&!e.shiftKey&&suggestions.length===1){e.preventDefault();selectMention(suggestions[0].username)}}} maxLength={4000} rows={1} placeholder="Write a message…"/>{!draft.trim()&&!file&&!readyAttachment?<button type="button" aria-label="Record group voice message" disabled={busy} onClick={()=>setVoiceOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send group message" disabled={busy||(!isValidChatMessage(draft)&&!file&&!readyAttachment)}><ArrowUpRight size={20}/></button>}</form>}
+    <AttachmentQueuePanel items={attachmentQueue} busy={attachmentSending} progress={uploadProgress} stage={attachmentStage} onStop={()=>uploadAbort.current?.abort()} onRemove={(entry,index)=>{if(index===0&&entry.attachment){setDraft('');setMentionCaret(null);setReplyTo(null);setNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}/>
+    {suggestions.length>0&&!voiceOpen&&!busy&&!attachmentQueue[0]?.attachment&&(!group.adminOnly||isAdmin)&&<section className="group-mention-suggestions" aria-label="Mention a group member"><small>Mention a member</small>{suggestions.map(member=><button key={member.id} type="button" onPointerDown={event=>event.preventDefault()} onClick={()=>selectMention(member.username)}><span>{member.name}</span><small>@{member.username}</small></button>)}</section>}
+    {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">Only admins can send messages in this group.</div>:voiceOpen?<VoiceRecorder autoStart onReady={recording=>{setVoiceOpen(false);void send(undefined,recording)}} onCancel={()=>setVoiceOpen(false)}/>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={e=>void send(e)}><input ref={attachmentInput} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>'.'+ext).join(',')} aria-label="Choose group attachment" onChange={e=>{const selected=Array.from(e.target.files||[]);e.currentTarget.value='';if(!selected.length||sendInFlight.current)return;try{const queued=prepareAttachmentSelection(selected);if(attachmentQueue.length+queued.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...queued]);setNotice('')}catch(error){setNotice(error instanceof Error?error.message:'Could not select files.')}}}/><button type="button" className="chat-attach-button" aria-label="Attach group file" disabled={busy||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS} onClick={()=>attachmentInput.current?.click()}><Paperclip size={21}/></button><textarea ref={composerRef} aria-label="Group message" value={draft} disabled={busy||!!attachmentQueue[0]?.attachment} onChange={e=>{setDraft(e.target.value);signalTyping(e.target.value);setMentionCaret(e.target.selectionStart)}} onSelect={e=>setMentionCaret(e.currentTarget.selectionStart)} onKeyDown={e=>{if(e.key==='Escape')setMentionCaret(null);if(e.key==='Tab'&&!e.shiftKey&&suggestions.length===1&&!attachmentQueue[0]?.attachment){e.preventDefault();selectMention(suggestions[0].username)}}} maxLength={4000} rows={1} placeholder="Write a message…"/>{!draft.trim()&&!attachmentQueue.length?<button type="button" aria-label="Record group voice message" disabled={busy} onClick={()=>setVoiceOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send group message" disabled={busy||(!isValidChatMessage(draft)&&!attachmentQueue.length)}><ArrowUpRight size={20}/></button>}</form>}
   </>}
  </section>
 }

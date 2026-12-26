@@ -1,0 +1,31 @@
+import {collection,doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
+import {assertNotCancelled} from './attachmentQueue'
+import type {ChatAttachment} from './chat'
+import {voiceName} from './mediaPresentation'
+
+export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,text:string,replyToId?:string,attachment?:ChatAttachment,signal?:AbortSignal,expectedMembers?:readonly string[]){
+ const groupRef=doc(db,'groups',groupId)
+ const ref=attachment?doc(db,'groups',groupId,'messages','att_'+attachment.ticketId):doc(collection(db,'groups',groupId,'messages'))
+ await runTransaction(db,async tx=>{
+  if(signal)assertNotCancelled(signal)
+  const group=await tx.get(groupRef),data=group.data(),ids=data?.memberIds
+  if(!Array.isArray(ids)||!ids.includes(uid))throw Error('Group unavailable or you are no longer a member.')
+  // A committed file may be acknowledged even when posting permissions changed
+  // after its commit. No new write is made in that branch.
+  if(attachment){
+   const previous=await tx.get(ref)
+   if(previous.exists()){
+    const d=previous.data()
+    if(d?.senderId===uid&&(d.attachment?.ticketId===attachment.ticketId||d.deletedAt))return
+    throw Error('The existing attachment reference could not be verified.')
+   }
+  }
+  if(data?.adminOnly===true&&(!Array.isArray(data.adminIds)||!data.adminIds.includes(uid)))throw Error('Only admins can send messages in this group.')
+  // Avoid silently sending an in-progress batch to a changed member set.
+  if(expectedMembers&&(ids.length!==expectedMembers.length||!expectedMembers.every(id=>ids.includes(id))))throw Error('Group membership changed. Review the group and send remaining files again.')
+  if(signal)assertNotCancelled(signal)
+  const summary=text||(attachment?(voiceName.test(attachment.name)&&attachment.mime.startsWith('audio/')?'Voice message':'Attachment: '+attachment.name):'')
+  tx.set(ref,{senderId:uid,text,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp(),...(attachment?{attachment}:{}),...(replyToId?{replyToId}:{})})
+  tx.update(groupRef,{lastMessageText:summary.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,updatedAt:serverTimestamp()})
+ })
+}

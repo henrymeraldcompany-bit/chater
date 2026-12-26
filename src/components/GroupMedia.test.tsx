@@ -7,7 +7,7 @@ const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:str
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
-vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:()=> '4 B'}))
+vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:(n:number)=>n+' B'}))
 vi.mock('firebase/firestore',()=>({
  collection:vi.fn((...path:unknown[])=>({path})),doc:vi.fn((...path:unknown[])=>({path,id:'fixture-message'})),query:vi.fn((...path:unknown[])=>({path})),where:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),setDoc:vi.fn(async()=>undefined),
  onSnapshot:vi.fn((ref:unknown,options:unknown,callback?:(s:unknown)=>void)=>{
@@ -16,7 +16,7 @@ vi.mock('firebase/firestore',()=>({
   next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
- runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({data:()=>({memberIds:['alice','bob']})}),set:f.set,update:f.update})),
+ runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn()
 }))
 describe('Group media composer',()=>{
@@ -107,4 +107,30 @@ describe('Group media composer',()=>{
   expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'alice','group','test-group','test-group',expect.anything(),expect.anything())
   expect(f.update).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({lastMessageText:'Attachment: qa.txt'}))
  })
+ it('queues multiple group files, preserves caption once, and retries only remaining files',async()=>{
+  const upload=vi.mocked(uploadPrivateAttachment)
+  upload.mockResolvedValueOnce({ticketId:'group-a',name:'a.txt',mime:'text/plain',size:4})
+    .mockRejectedValueOnce(new Error('Synthetic group upload failure'))
+    .mockResolvedValueOnce({ticketId:'group-b',name:'b.txt',mime:'text/plain',size:5})
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  const picker=screen.getByLabelText('Choose group attachment')
+  expect(picker).toHaveAttribute('multiple')
+  fireEvent.change(picker,{target:{files:[new File(['test'],'a.txt',{type:'text/plain'}),new File(['tests'],'b.txt',{type:'text/plain'})]}})
+  expect(screen.getByText('2 files selected')).toBeInTheDocument()
+  expect(screen.getByText(/9 B total/)).toBeInTheDocument()
+  expect(upload).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:'Group caption'}})
+  fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+  await screen.findByText(/1 file sent. Synthetic group upload failure/,{},{timeout:9000})
+  expect(screen.getByText('1 file selected')).toBeInTheDocument()
+  expect(screen.getByText(/5 B total/)).toBeInTheDocument()
+  expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('')
+  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:expect.arrayContaining(['att_group-a'])}),expect.objectContaining({text:'Group caption',recipientIds:['bob'],attachment:expect.objectContaining({ticketId:'group-a'})}))
+  fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+  await waitFor(()=>expect(screen.queryByRole('region',{name:'Selected attachments'})).not.toBeInTheDocument(),{timeout:9000})
+  expect(upload.mock.calls.map(([file])=>file.name)).toEqual(['a.txt','b.txt','b.txt'])
+  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:expect.arrayContaining(['att_group-b'])}),expect.objectContaining({text:'',recipientIds:['bob'],attachment:expect.objectContaining({ticketId:'group-b'})}))
+ },20000)
+
 })
