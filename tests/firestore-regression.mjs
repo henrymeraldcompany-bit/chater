@@ -688,6 +688,38 @@ try {
  await assertFails(getDocs(historyQuery(cathy,'callerId','alice',historyCursor)));
  await assertFails(getDocs(historyQuery(unverified,'callerId','alice',historyCursor)));
  console.log('Participant call-history pagination: 84 same-timestamp records, exact two-direction cursors, no gaps/duplicates, outsider denial passed.');
+ const clearPref=(db,owner)=>doc(db,'users',owner,'settings','callHistory');
+ await assertFails(setDoc(clearPref(alice,'alice'),{clearedThrough:historyStamp}));
+ await assertFails(setDoc(clearPref(bob,'alice'),{clearedThrough:serverTimestamp()}));
+ await assertFails(setDoc(clearPref(unverified,'unverified'),{clearedThrough:serverTimestamp()}));
+ await assertFails(setDoc(clearPref(alice,'alice'),{clearedThrough:serverTimestamp(),other:'extra'}));
+ await assertSucceeds(runTransaction(alice,async tx=>{
+  const ref=clearPref(alice,'alice');await tx.get(ref);tx.set(ref,{clearedThrough:serverTimestamp()});
+ }));
+ const cutoff=(await assertSucceeds(getDoc(clearPref(alice,'alice')))).data().clearedThrough;
+ await assertFails(getDoc(clearPref(bob,'alice')));
+ await assertFails(getDoc(clearPref(guest,'alice')));
+ await assertFails(deleteDoc(clearPref(bob,'alice')));
+ const filteredHistory=(db,field,user,cursor=null)=>query(collection(db,'calls'),where(field,'==',user),where('createdAt','>',cutoff),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),...(cursor?[startAfter(cursor.data().createdAt,cursor.id)]:[]),limit(41));
+ for(const field of ['callerId','calleeId']){
+  if(!(await assertSucceeds(getDocs(filteredHistory(alice,field,'alice')))).empty)throw Error('Cleared history still visible');
+ }
+ if(!(await assertSucceeds(getDoc(call(bob,'call-one')))).exists())throw Error('Clearing history altered peer call record');
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore(), batch=writeBatch(db);
+  batch.set(call(db,'clear-boundary-equal'),{callerId:'alice',calleeId:'bob',conversationId:id,kind:'voice',state:'ended',createdAt:cutoff});
+  const after=Timestamp.fromMillis(cutoff.toMillis()+1000);
+  for(let i=0;i<44;i++)batch.set(call(db,'after-clear-'+String(i).padStart(3,'0')),{callerId:i%2?'alice':'bob',calleeId:i%2?'bob':'alice',conversationId:id,kind:'voice',state:'ended',createdAt:after});
+  await batch.commit();
+ });
+ const newRows=(await Promise.all(['callerId','calleeId'].map(field=>assertSucceeds(getDocs(filteredHistory(alice,field,'alice')))))).flatMap(q=>q.docs).sort((a,b)=>a.id>b.id?-1:1);
+ if(newRows.length!==44||newRows.some(r=>!r.id.startsWith('after-clear-')))throw Error('Strict clear boundary broken');
+ const afterPage=(await Promise.all(['callerId','calleeId'].map(field=>assertSucceeds(getDocs(filteredHistory(alice,field,'alice',newRows[39])))))).flatMap(q=>q.docs);
+ if(afterPage.length!==4||afterPage.some(r=>newRows.slice(0,40).some(old=>old.id===r.id)))throw Error('Filtered history paging failed');
+ await assertFails(getDocs(filteredHistory(cathy,'callerId','alice')));
+ await assertSucceeds(deleteDoc(clearPref(alice,'alice')));
+ console.log('Private call-history cutoff: verified owner-only server time, unchanged peer records, exact boundary, new calls and cursor pages passed.');
+
  console.log('Call signaling regression: established participant, rate, receiver-only answer, expiry, terminal cleanup passed.');
  // Account availability: only established unblocked peers, owner-only server time,
  // fresh client heartbeat, explicit privacy, and bounded recipient queries.

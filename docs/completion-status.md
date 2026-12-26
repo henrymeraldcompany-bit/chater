@@ -649,3 +649,18 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   default remains all established chats. Benchmark: [WhatsApp status privacy](https://faq.whatsapp.com/502161774931737/)
   provides comparable audience choices, while Chater applies its preference to
   current posts as well; legacy asset protection remains a distinct task.
+
+### R52 — personal call history clearing
+- Calls → Recent calls → Clear call history offers an explicit confirmation.
+  The owner-only settings/callHistory server timestamp hides calls started
+  at or before the clearing boundary on all updated clients; new calls remain.
+  It does not delete shared call records, end active calls, remove scheduled
+  calls or change another participant's view. Account deletion cleans up
+  the private preference. There is no per-item removal or physical erasure
+  in this release.
+- The preference must first be server-confirmed. A transaction fails offline
+  rather than scheduling a later clear, and pending writes do not establish
+  a new cutoff. Confirmed changes reset both paginated participant queries
+  with a strict createdAt range on the already indexed sort field.
+  Benchmark: [WhatsApp call log](https://faq.whatsapp.com/743219147158705/?cms_platform=android);
+  [Firestore order and limit](https://firebase.google.com/docs/firestore/query-data/order-limit-data).

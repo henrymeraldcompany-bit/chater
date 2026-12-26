@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.mocked(getDoc).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
   vi.mocked(getDocs).mockResolvedValue({docs:[]} as never)
   vi.mocked(reload).mockResolvedValue(undefined)
-  vi.mocked(onSnapshot).mockImplementation(((_reference: unknown,optionsOrNext:unknown,next?: (snapshot:unknown)=>void)=>{const callback=typeof optionsOrNext==='function'?optionsOrNext:next;callback?.({docs:[],empty:true,metadata:{fromCache:false}});return vi.fn()}) as never)
+  vi.mocked(onSnapshot).mockImplementation(((_reference: unknown,optionsOrNext:unknown,next?: (snapshot:unknown)=>void)=>{const callback=typeof optionsOrNext==='function'?optionsOrNext:next;callback?.(JSON.stringify(_reference).includes('callHistory')?{exists:()=>false,metadata:{fromCache:false,hasPendingWrites:false}}:{docs:[],empty:true,metadata:{fromCache:false}});return vi.fn()}) as never)
 })
 
 afterEach(() => {

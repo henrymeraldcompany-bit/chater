@@ -1412,6 +1412,7 @@ export default function App() {
     const ownedMoments = momentsSnapshot.docs
     await Promise.all(ownedMoments.map(moment => deleteDoc(doc(db, 'moments', moment.id))))
     await deleteDoc(doc(db,'users',authUser.uid,'settings','momentAudience'))
+    await deleteDoc(doc(db,'users',authUser.uid,'settings','callHistory'))
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
     const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([

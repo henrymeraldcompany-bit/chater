@@ -1,7 +1,7 @@
 import {resolveChaterMedia} from '../lib/media'
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {ArrowDownLeft,ArrowUpRight,Phone,Video,UserRound} from 'lucide-react'
-import {collection,doc,documentId,getDoc,limit,onSnapshot,orderBy,query,startAfter,where,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
+import {collection,doc,documentId,getDoc,limit,onSnapshot,orderBy,query,runTransaction,serverTimestamp,startAfter,where,Timestamp,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
 import {timestampToMillis,type ChatUser} from '../lib/chat'
 import {callHistoryStatus,readCall,type CallKind,type CallSignal} from '../lib/calls'
@@ -10,7 +10,92 @@ import {CALL_HISTORY_PAGE_SIZE as PAGE,mergeCallHistoryPage} from '../lib/callHi
 type HistoryDoc=QueryDocumentSnapshot<DocumentData>
 type HistoryStream={docs:HistoryDoc[];confirmed:boolean}
 type CallCursor={id:string;createdAt:unknown}
-export default function ChaterCallHistory({uid,blocked,onCall,onStartCall}:{uid:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;onStartCall:()=>void}){
+type HistoryProps={uid:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;onStartCall:()=>void}
+type ClearPreference={cutoff:Timestamp|null;confirmed:boolean}
+export default function ChaterCallHistory(props:HistoryProps){
+ return <PersonalCallHistory key={props.uid} {...props}/>
+}
+function isLaterCutoff(cutoff:Timestamp,previousKey:string){
+ const [seconds,nanos]=previousKey.split(':').map(Number)
+ return cutoff.seconds>seconds||(cutoff.seconds===seconds&&cutoff.nanoseconds>nanos)
+}
+function PersonalCallHistory(props:HistoryProps){
+ const {uid}=props
+ const [preference,setPreference]=useState<ClearPreference|null>(null)
+ const [error,setError]=useState('')
+ const [waitingForServer,setWaitingForServer]=useState(false)
+ const [reload,setReload]=useState(0)
+ const [confirm,setConfirm]=useState(false)
+ const [clearing,setClearing]=useState(false)
+ const [awaitingCutoff,setAwaitingCutoff]=useState<string|null>(null)
+ const [writeNotice,setWriteNotice]=useState('')
+ const busy=useRef(false)
+ useEffect(()=>{
+  const db=firestoreDb
+  if(!db){setError('Call history is unavailable.');return}
+  let active=true
+  const stop=onSnapshot(doc(db,'users',uid,'settings','callHistory'),{includeMetadataChanges:true},snap=>{
+   if(!active)return
+   if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){
+    setWaitingForServer(true)
+    setPreference(old=>old?.confirmed?{...old,confirmed:false}:old)
+    return
+   }
+   const cutoff=snap.exists()?snap.data()?.clearedThrough:null
+   if(snap.exists()&&!(cutoff instanceof Timestamp)){
+    setError('Could not verify your call history settings.');setPreference(null);return
+   }
+   setError('');setWaitingForServer(false)
+   setPreference(old=>{
+    const same=old&&(old.cutoff===cutoff||(old.cutoff&&cutoff&&old.cutoff.isEqual(cutoff)))
+    return same?(old.confirmed?old:{...old,confirmed:true}):{cutoff,confirmed:true}
+   })
+  },()=>{if(active){setPreference(null);setError('Could not load your call history settings.')}})
+  return()=>{active=false;stop()}
+ },[uid,reload])
+ const cutoff=preference?.cutoff
+ const cutoffKey=cutoff?cutoff.seconds+':'+cutoff.nanoseconds:'all'
+ useEffect(()=>{
+  if(!clearing&&awaitingCutoff!==null&&preference?.confirmed&&cutoff&&(awaitingCutoff==='all'||isLaterCutoff(cutoff,awaitingCutoff))){
+   setAwaitingCutoff(null);setConfirm(false);setWriteNotice('Call history cleared for your account.')
+  }
+ },[awaitingCutoff,clearing,preference,cutoff,cutoffKey])
+ async function clearHistory(){
+  const db=firestoreDb
+  if(!db||!preference?.confirmed||!confirm||busy.current)return
+  busy.current=true;setClearing(true);setAwaitingCutoff(cutoffKey);setWriteNotice('')
+  try{
+   const ref=doc(db,'users',uid,'settings','callHistory')
+   // Transactions fail offline rather than queueing a destructive preference
+   // change for an unexpected later date. Server time is the exact boundary.
+   const previousKey=await runTransaction(db,async tx=>{
+    const previous=await tx.get(ref)
+    const old=previous.exists()?previous.data()?.clearedThrough:null
+    if(old!==null&&!(old instanceof Timestamp))throw Error('Invalid history setting')
+    tx.set(ref,{clearedThrough:serverTimestamp()})
+    return old?old.seconds+':'+old.nanoseconds:'all'
+   })
+   setAwaitingCutoff(previousKey)
+   setConfirm(false);setWriteNotice('Waiting for the confirmed history update…')
+  }catch{setAwaitingCutoff(null);setWriteNotice('Could not clear history. Reconnect and try again.')}
+  finally{busy.current=false;setClearing(false)}
+ }
+ if(error)return <div className="recent-calls-empty"><p role="alert">{error}</p><button className="secondary-button" type="button" onClick={()=>{setError('');setPreference(null);setReload(n=>n+1)}}>Retry</button></div>
+ if(!preference)return <div className="recent-calls-empty"><p className="accent-help" role="status">{waitingForServer?'Connect to verify your current call history…':'Loading recent calls…'}</p>{waitingForServer&&<button className="secondary-button" type="button" onClick={()=>setReload(n=>n+1)}>Retry</button>}</div>
+ return <>
+  <div className="call-clear-tools">
+   <button type="button" className="text-button" disabled={!preference.confirmed||clearing||awaitingCutoff!==null||confirm} onClick={()=>{setWriteNotice('');setConfirm(true)}}>Clear call history</button>
+   {confirm&&<section className="call-clear-confirm" aria-label="Confirm clearing call history">
+    <strong>Clear your call history?</strong>
+    <p className="accent-help">Calls started before confirmation will be hidden from your call list on all your devices. Other participants' records, active calls and scheduled calls are unchanged. This does not erase shared call records.</p>
+    <div className="call-history-filters"><button type="button" disabled={clearing} onClick={()=>{setConfirm(false);setWriteNotice('')}}>Cancel</button><button type="button" disabled={clearing||!preference.confirmed} onClick={()=>void clearHistory()}>{clearing?'Clearing…':'Clear for me'}</button></div>
+   </section>}
+   {writeNotice&&<p className="accent-help" role="status">{writeNotice}</p>}
+  </div>
+  {clearing||awaitingCutoff!==null?<p className="accent-help" role="status">Updating your call history…</p>:<CallHistoryPage key={cutoffKey} {...props} cutoff={cutoff??null}/>}
+ </>
+}
+function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff}:HistoryProps&{cutoff:Timestamp|null}){
  const [streams,setStreams]=useState<[HistoryStream|null,HistoryStream|null]>([null,null])
  const [cursors,setCursors]=useState<(CallCursor|null)[]>([null])
  const cursor=cursors[cursors.length-1]
@@ -26,7 +111,7 @@ export default function ChaterCallHistory({uid,blocked,onCall,onStartCall}:{uid:
   setNotice('');setStreams([null,null])
   let active=true
   const stop=(['callerId','calleeId'] as const).map((field,i)=>onSnapshot(query(
-   collection(db,'calls'),where(field,'==',uid),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),
+   collection(db,'calls'),where(field,'==',uid),...(cutoff?[where('createdAt','>',cutoff)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),
    ...(cursor?[startAfter(cursor.createdAt,cursor.id)]:[]),limit(PAGE+1)
   ),{includeMetadataChanges:true},snapshot=>{
    if(!active)return
@@ -41,7 +126,7 @@ export default function ChaterCallHistory({uid,blocked,onCall,onStartCall}:{uid:
    setNow(Date.now())
   },()=>{if(active)setNotice('Could not load call history. Check your connection and retry.')}))
   return()=>{active=false;stop.forEach(fn=>fn())}
- },[uid,reload,cursor])
+ },[uid,reload,cursor,cutoff])
  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),15000);return()=>clearInterval(t)},[])
  const page=useMemo(()=>mergeCallHistoryPage(streams.map(s=>s?.docs??[])),[streams])
  const entries=useMemo(()=>page.rows.map(item=>readCall(item.id,item.data())).filter((c):c is CallSignal=>!!c&&(c.callerId===uid||c.calleeId===uid)),[page,uid])

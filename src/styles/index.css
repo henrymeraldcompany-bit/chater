@@ -2454,3 +2454,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-audience-choices{display:grid;gap:7px;margin:12px 0}.moment-audience-choices label span{flex:1;min-width:0;overflow-wrap:anywhere}
 .moment-audience-count,.moment-audience-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.moment-audience-count{margin-bottom:8px}
 .moments-section-heading{flex-wrap:wrap}
+
+.call-clear-tools{display:grid;gap:8px;margin-bottom:12px}.call-clear-tools>.text-button{justify-self:end;min-height:40px}.call-clear-confirm{padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}.call-clear-confirm .call-history-filters{margin:8px 0 0}.call-clear-tools button:disabled{opacity:.55}

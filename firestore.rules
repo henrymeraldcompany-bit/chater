@@ -146,6 +146,15 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // One private server-time cutoff hides older calls in this owner's UI.
+      // It never mutates shared call records or another participant's history.
+      match /settings/callHistory {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['clearedThrough'])
+          && request.resource.data.clearedThrough == request.time;
+      }
+
       match /settings/uploadRate {
         allow read: if verified() && request.auth.uid == userId;
         allow create: if verified() && request.auth.uid == userId
