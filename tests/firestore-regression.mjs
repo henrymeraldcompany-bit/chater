@@ -1,6 +1,6 @@
 // Run against a local Firestore emulator only. No live project or credentials.
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
-import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, startAfter, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
+import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, startAfter, documentId, Timestamp, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 const projectId = 'demo-chater';
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -616,6 +616,36 @@ try {
  await env.withSecurityRulesDisabled(async ctx=>setDoc(call(ctx.firestore(),'expired-call'),{callerId:'alice',calleeId:'bob',conversationId:id,kind:'video',state:'ringing',offer:'fixture',createdAt:new Date(Date.now()-100000)}));
  await assertFails(updateDoc(call(bob,'expired-call'),{state:'accepted',answer:'late',answeredAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(call(bob,'expired-call'),{state:'declined',endedAt:serverTimestamp(),offer:deleteField()}));
+ // Equal timestamp on both directions, including exact nanoseconds and ID
+ // tie-breaking: reproduce the two participant queries with the global cursor.
+ const historyStamp=new Timestamp(1700000000,123456789);
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore(), batch=writeBatch(db);
+  for(let i=0;i<84;i++){
+   const incoming=i%2===0;
+   batch.set(call(db,'history-page-'+String(i).padStart(3,'0')),{callerId:incoming?'bob':'alice',calleeId:incoming?'alice':'bob',conversationId:id,kind:'voice',state:'ended',createdAt:historyStamp});
+  }
+  batch.set(call(db,'history-page-outsider'),{callerId:'bob',calleeId:'cathy',conversationId:'bob__cathy',kind:'voice',state:'ended',createdAt:historyStamp});
+  await batch.commit();
+ });
+ const historyQuery=(db,field,user,cursor)=>query(collection(db,'calls'),where(field,'==',user),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),...(cursor?[startAfter(cursor.data().createdAt,cursor.id)]:[]),limit(41));
+ const loaded=[];
+ let historyCursor=null;
+ for(let i=0;i<3;i++){
+  const queries=await Promise.all(['callerId','calleeId'].map(field=>assertSucceeds(getDocs(historyQuery(alice,field,'alice',historyCursor)))));
+  const sorted=queries.flatMap(result=>result.docs).sort((a,b)=>{
+   const t1=a.data().createdAt,t2=b.data().createdAt;
+   return t2.seconds-t1.seconds||t2.nanoseconds-t1.nanoseconds||(a.id===b.id?0:a.id<b.id?1:-1);
+  });
+  const page=sorted.slice(0,40);
+  if(!page.length)throw Error('Unexpected empty history page');
+  loaded.push(...page.map(row=>row.id));historyCursor=page.at(-1);
+ }
+ const fixtureIds=loaded.filter(id=>id.startsWith('history-page-'));
+ if(fixtureIds.length!==84||new Set(fixtureIds).size!==84||fixtureIds.some((id,i)=>id!=='history-page-'+String(83-i).padStart(3,'0')))throw Error('Call cursor gaps, duplicate rows or incorrect equal-time order');
+ await assertFails(getDocs(historyQuery(cathy,'callerId','alice',historyCursor)));
+ await assertFails(getDocs(historyQuery(unverified,'callerId','alice',historyCursor)));
+ console.log('Participant call-history pagination: 84 same-timestamp records, exact two-direction cursors, no gaps/duplicates, outsider denial passed.');
  console.log('Call signaling regression: established participant, rate, receiver-only answer, expiry, terminal cleanup passed.');
  // Account availability: only established unblocked peers, owner-only server time,
  // fresh client heartbeat, explicit privacy, and bounded recipient queries.

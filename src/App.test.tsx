@@ -15,6 +15,8 @@ vi.mock('firebase/firestore', () => ({
   getDocFromServer:vi.fn(async()=>({exists:()=>false,data:()=>undefined})),
   query: vi.fn((...parts: unknown[]) => ({ parts })),
   orderBy: vi.fn((...parts: unknown[]) => ({ parts })),
+  documentId: vi.fn(() => '__name__'),
+  startAfter: vi.fn((...parts: unknown[]) => ({ parts })),
   onSnapshot: vi.fn((_reference: unknown, next: (snapshot: { docs: unknown[] }) => void) => { next({ docs: [] }); return vi.fn() }),
   limit: vi.fn((...parts: unknown[]) => ({ parts })),
   where: vi.fn((...parts: unknown[]) => ({ parts })),

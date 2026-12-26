@@ -612,3 +612,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Immediate access expiry remains independent of the physical purge;
   under larger inventories a full scan may take several hourly runs.
   Expired Firestore document retention is still outstanding.
+
+### R50 — complete chronological call-history browsing
+- Calls → Recent calls now offers Older calls, Newer calls and Back to recent
+  calls. Each page merges up to 41 incoming and 41 outgoing records from the
+  verified account's two private Firestore queries, displays at most 40, and
+  uses the last displayed timestamp plus document ID for both next-page
+  queries. This preserves exact nanosecond ordering and equal-time boundaries
+  across the two directions without skipping or duplicating records.
+- Only server-confirmed pages establish cursors; offline/pending snapshots
+  cannot advance. Old listeners are detached on page changes. A failed page
+  can be retried or returned to recent calls. The unanswered filter clearly
+  applies to the current page. Existing call status evidence, blocked-contact
+  protection and explicit callback interaction are unchanged. No personal
+  removal or missed-call push is claimed in this increment.
+- Firebase's documented [query cursors](https://firebase.google.com/docs/firestore/query-data/query-cursors)
+  use a timestamp and document ID to resolve identical sort values.
