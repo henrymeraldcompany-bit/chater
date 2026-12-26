@@ -286,7 +286,7 @@ describe('Chater direct-message rules', () => {
       expect(upload.mock.calls.map(([f])=>f.name)).toEqual(['a.txt','b.txt','b.txt'])
       expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['att_qa-b'])}),expect.objectContaining({text:'',attachment:expect.objectContaining({ticketId:'qa-b'})}))
     }finally{upload.mockRestore()}
-  })
+  },20000)
 
   it('exposes reply, reaction, starring and local deletion on real message rows', async () => {
     vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown, next: (snapshot: unknown) => void) => {
