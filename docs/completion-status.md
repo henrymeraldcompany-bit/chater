@@ -682,3 +682,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   shares favorites between Chats and Calls. Chater currently adds them via
   the existing Chats options and removes them from either view, without
   duplicating account organization state.
+
+### R54 — queued direct-chat attachments
+- Direct conversations accept up to five selected files, each 1 byte–10 MiB
+  and within the existing allowed formats. Users may add/remove files before
+  sending; a single explicit Send processes the queue sequentially. The
+  caption and reply go on the first confirmed message only, not every file.
+  Real XHR progress is shown; the next ticket is delayed at least 3.3 seconds
+  after the previous upload attempt, preserving the existing server 3-second
+  rate guard even on fast transfers.
+- Confirmed uploaded tickets are retained in the mounted queue before sending
+  the message. Ticket-derived message IDs and an exact existing-message
+  transaction check prevent a retry from duplicating an already committed
+  attachment or replacing the newest conversation preview. A partial failure
+  removes confirmed successes only and keeps the remaining files. Stop cancels
+  a pending transfer or rate wait and stops further messages; a transaction
+  already committed cannot be recalled. Account/conversation changes abort
+  the queue. No new storage provider, billing, index or Firestore rule.
+- The queue is in-memory, not an offline/background uploader. If an uploaded
+  ticket expires, remove/reselect the unsent file after checking chat history;
+  no automatic reupload of an ambiguous committed message. Group and saved
+  messages still use single-file selection. Resumable transfer and orphan
+  cleanup remain separate. For comparable UX see [WhatsApp media sharing](https://faq.whatsapp.com/453914586839706/?cms_platform=web)
+  and [Firestore transaction behavior](https://firebase.google.com/docs/firestore/manage-data/transactions).

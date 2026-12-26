@@ -1,3 +1,4 @@
+import * as attachmentApi from './lib/attachments'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
@@ -253,6 +254,38 @@ describe('Chater direct-message rules', () => {
     expect(isValidChatMessage('  hello  ')).toBe(true)
     expect(isValidChatMessage('   ')).toBe(false)
     expect(isValidChatMessage('x'.repeat(4001))).toBe(false)
+  })
+
+  it('sends selected direct files separately, keeps a partially failed queue, and uses the caption only once',async()=>{
+    const file=(name:string)=>new File(['test'],name,{type:'text/plain'})
+    const upload=vi.spyOn(attachmentApi,'uploadPrivateAttachment')
+    upload.mockResolvedValueOnce({ticketId:'qa-a',name:'a.txt',mime:'text/plain',size:4})
+      .mockRejectedValueOnce(new Error('Synthetic upload failure'))
+      .mockResolvedValueOnce({ticketId:'qa-b',name:'b.txt',mime:'text/plain',size:4})
+    const writes=vi.fn()
+    const commit=async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({
+      get:async()=>({exists:()=>false}),set:writes,update:vi.fn()
+    })
+    vi.mocked(runTransaction).mockImplementationOnce(commit as never).mockImplementationOnce(commit as never)
+    try{
+      render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+      const input=screen.getByLabelText('Choose private attachment')
+      expect(input).toHaveAttribute('multiple')
+      fireEvent.change(input,{target:{files:[file('a.txt'),file('b.txt')]}})
+      expect(screen.getByText('2 files selected')).toBeInTheDocument()
+      fireEvent.change(screen.getByRole('textbox',{name:'Message'}),{target:{value:'One caption'}})
+      expect(upload).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+      await screen.findByText(/1 file sent. Synthetic upload failure/,{},{timeout:8000})
+      expect(screen.queryByText('a.txt')).not.toBeInTheDocument()
+      expect(screen.getByText('b.txt')).toBeInTheDocument()
+      expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('')
+      expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['att_qa-a'])}),expect.objectContaining({text:'One caption',attachment:expect.objectContaining({ticketId:'qa-a'})}))
+      fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+      await waitFor(()=>expect(screen.queryByRole('region',{name:'Selected attachments'})).not.toBeInTheDocument(),{timeout:8000})
+      expect(upload.mock.calls.map(([f])=>f.name)).toEqual(['a.txt','b.txt','b.txt'])
+      expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['att_qa-b'])}),expect.objectContaining({text:'',attachment:expect.objectContaining({ticketId:'qa-b'})}))
+    }finally{upload.mockRestore()}
   })
 
   it('exposes reply, reaction, starring and local deletion on real message rows', async () => {

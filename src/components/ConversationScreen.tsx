@@ -1,3 +1,5 @@
+import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
+import {sendDirectMessage} from '../lib/directMessageSend'
 import {legacyDirectMute,type DirectNotificationControls} from '../lib/directNotifications'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import PinnedMessageBanner from './PinnedMessageBanner'
@@ -16,7 +18,7 @@ import {
 } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatAttachment, type ChatMessage, type ChatUser } from '../lib/chat'
-import { ATTACHMENT_LIMIT, ATTACHMENT_EXTENSIONS, supportedAttachmentName, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
+import { ATTACHMENT_EXTENSIONS, fileSizeLabel, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
@@ -107,14 +109,18 @@ export default function ConversationScreen({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const draftKey = 'chater:draft:' + currentUserId + ':' + createConversationId(currentUserId, target.uid)
   const localMessageKey = 'chater:message-actions:' + currentUserId + ':' + createConversationId(currentUserId, target.uid)
-  const [file,setFile]=useState<File|null>(null)
+  const [attachmentQueue,setAttachmentQueue]=useState<QueuedAttachment[]>([])
   const [voiceRecorderOpen,setVoiceRecorderOpen]=useState(false)
-  const [readyAttachment,setReadyAttachment]=useState<ChatAttachment|null>(null)
+  const [attachmentStage,setAttachmentStage]=useState('')
+  const sendInFlight=useRef(false)
+  const nextUploadAt=useRef(0)
+  const attachmentMounted=useRef(true)
   const [uploadProgress,setUploadProgress]=useState<number|null>(null)
   const [mediaOpen,setMediaOpen]=useState(false)
   const attachmentInputRef=useRef<HTMLInputElement|null>(null)
   const uploadAbortRef=useRef<AbortController|null>(null)
-  useEffect(()=>()=>uploadAbortRef.current?.abort(),[])
+  useEffect(()=>{attachmentMounted.current=true;return()=>{attachmentMounted.current=false;uploadAbortRef.current?.abort()}},[])
+  useEffect(()=>{if(isBlocked)uploadAbortRef.current?.abort()},[isBlocked])
   const [messageDraft, setMessageDraft] = useState(() => { try { return localStorage.getItem(draftKey) || '' } catch { return '' } })
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const [editMessage, setEditMessage] = useState<ChatMessage | null>(null)
@@ -407,11 +413,15 @@ export default function ConversationScreen({
 
   const handleSendMessage = async (event?: FormEvent<HTMLFormElement>, recording?: File) => {
     event?.preventDefault()
-    const selectedFile=recording||file
-    if (!firestoreDb || isBlocked || messageSending || (!isValidChatMessage(messageDraft)&&!selectedFile&&!readyAttachment)) return
+    const items=recording?[queueAttachment(recording)]:attachmentQueue
+    const db=firestoreDb
+    if (!db || isBlocked || sendInFlight.current || messageSending || (!isValidChatMessage(messageDraft)&&!items.length)) return
     const text = normalizeChatMessage(messageDraft)
-    setMessageSending(true)
-    setMessageNotice('')
+    sendInFlight.current=true;setMessageSending(true);setMessageNotice('')
+    const controller=new AbortController()
+    uploadAbortRef.current=controller
+    let sentCount=0
+    const resetCaption=()=>{setMessageDraft('');setReplyTo(null);signalTyping('')}
     try {
       if (editMessage) {
         await changeOwnMessage(editMessage, text)
@@ -419,68 +429,44 @@ export default function ConversationScreen({
         try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}
         return
       }
-      let attachment=recording?null:readyAttachment
-      if(selectedFile&&!attachment){
-        const controller=new AbortController()
-        uploadAbortRef.current=controller;setUploadProgress(0)
-        try{
-          attachment=await uploadPrivateAttachment(selectedFile,currentUserId,'direct',target.uid,conversationId,controller.signal,setUploadProgress)
-          setReadyAttachment(attachment)
-        }finally{uploadAbortRef.current=null;setUploadProgress(null)}
-      }
-      const db = firestoreDb
-      const conversationRef = doc(db, 'conversations', conversationId)
-      const messageRef = doc(collection(db, 'conversations', conversationId, 'messages'))
-      const participants = [currentUserId, target.uid].sort()
-      await runTransaction(db, async transaction => {
-        const conversationSnapshot = await transaction.get(conversationRef)
-        const messageSummary = (text || (attachment ? (voiceName.test(attachment.name)&&attachment.mime.startsWith('audio/')?'Voice message':'Attachment: '+attachment.name) : '')).replace(/\s+/g, ' ').slice(0, 180)
-        const latestMessage = {
-          lastMessageText: messageSummary,
-          lastMessageId: messageRef.id,
-          lastMessageSenderId: currentUserId,
-          lastMessageAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        }
-        if (conversationSnapshot.exists()) {
-          const existingParticipants = conversationSnapshot.data()?.participants
-          if (!Array.isArray(existingParticipants) ||
-            existingParticipants.length !== 2 ||
-            !participants.every(uid => existingParticipants.includes(uid))) {
-            throw new Error('This conversation is not available for these accounts.')
+      if(items.length){
+        if(recording)setAttachmentQueue(items)
+        await sendAttachmentQueue(items,controller.signal,{
+          upload:async file=>{
+            const wait=Math.max(0,nextUploadAt.current-performance.now())
+            if(wait>0){setAttachmentStage('Waiting for upload slot…');await waitForUploadSlot(wait,controller.signal)}
+            assertNotCancelled(controller.signal)
+            setAttachmentStage('Uploading');setUploadProgress(0)
+            try{return await uploadPrivateAttachment(file,currentUserId,'direct',target.uid,conversationId,controller.signal,progress=>{if(attachmentMounted.current)setUploadProgress(progress)})}
+            finally{nextUploadAt.current=performance.now()+UPLOAD_SPACING_MS;setUploadProgress(null)}
+          },
+          ready:(item,attachment)=>{if(attachmentMounted.current)setAttachmentQueue(old=>old.map(entry=>entry.id===item.id?{...entry,attachment}:entry))},
+          commit:async(attachment,first)=>{
+            setAttachmentStage('Confirming message…')
+            await sendDirectMessage(db,conversationId,currentUserId,target.uid,first?text:'',first?replyTo?.id:undefined,attachment,controller.signal)
+          },
+          sent:(item,first)=>{
+            sentCount++
+            if(!attachmentMounted.current)return
+            setAttachmentQueue(old=>old.filter(entry=>entry.id!==item.id))
+            if(first)resetCaption()
           }
-          transaction.update(conversationRef, latestMessage)
-        } else {
-          transaction.set(conversationRef, {
-            participants,
-            createdAt: serverTimestamp(),
-            ...latestMessage
-          })
-        }
-        transaction.set(messageRef, {
-          senderId: currentUserId,
-          recipientId: target.uid,
-          text,
-          ...(replyTo ? {replyToId: replyTo.id} : {}),
-          ...(attachment ? {attachment} : {}),
-          createdAt: serverTimestamp()
         })
-      })
-      setMessageDraft('')
-      setReplyTo(null)
-      setFile(null);setReadyAttachment(null)
-      signalTyping('')
+      }else{
+        await sendDirectMessage(db,conversationId,currentUserId,target.uid,text,replyTo?.id,undefined,controller.signal)
+        if(attachmentMounted.current)resetCaption()
+      }
     } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code || '')
-        : ''
-      setMessageNotice(code === 'permission-denied'
-        ? 'This message was not sent. The recipient may have blocked your account, or the latest Firestore rules have not been published yet.'
-        : error instanceof Error && error.message
-          ? error.message
-          : 'Your message could not be sent. Check your connection and try again.')
+      if(!attachmentMounted.current)return
+      const code=typeof error==='object'&&error!==null&&'code' in error?String(error.code||''):''
+      const explanation=controller.signal.aborted?'Stopped sending. Tap Send to retry remaining files.':code==='permission-denied'
+        ? 'This message could not be confirmed. Check your connection and the recipient’s permissions.'
+        : error instanceof Error?error.message:'Your message could not be sent. Check your connection and try again.'
+      setMessageNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+explanation)
     } finally {
-      setMessageSending(false)
+      if(uploadAbortRef.current===controller)uploadAbortRef.current=null
+      sendInFlight.current=false
+      if(attachmentMounted.current){setAttachmentStage('');setUploadProgress(null);setMessageSending(false)}
     }
   }
 
@@ -829,26 +815,30 @@ export default function ConversationScreen({
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
       {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>Message info</button>}
-      {!actionMessage.deletedAt && !isBlocked && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
+      {!actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
       {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
       {!actionMessage.deletedAt&&!actionMessage.pending&&!actionMessage.attachment&&isValidChatMessage(actionMessage.text)&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>Forward</button>}
       {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both'}</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
-      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
+      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue.length && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
       <button type="button" onClick={()=>{setHiddenIds(ids=>[...ids,actionMessage.id]);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<2*86400000 && <button type="button" onClick={()=>{setConfirmRetract(actionMessage);setActionMessage(null)}}><Trash2 size={18}/>Delete for everyone</button>}
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
     </section></div>}
     {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
-    {(file||readyAttachment)&&<div className="chat-composer-context"><span>{(voiceName.test(readyAttachment?.name||file?.name||'')?'Voice message':readyAttachment?.name||file?.name)}<small>{uploadProgress!==null?'Uploading '+uploadProgress+'%':fileSizeLabel(readyAttachment?.size||file?.size||0)+' · Private attachment'}</small></span><button type="button" aria-label={uploadProgress!==null?'Cancel upload':'Remove attachment'} onClick={()=>{if(uploadAbortRef.current)uploadAbortRef.current.abort();else{setFile(null);setReadyAttachment(null)}}}><X size={18}/></button></div>}
-    {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
+    {attachmentQueue.length>0&&<section className="chat-attachment-queue" aria-label="Selected attachments">
+      <div className="attachment-queue-heading"><strong>{attachmentQueue.length} file{attachmentQueue.length===1?'':'s'} selected</strong>{messageSending&&<button type="button" className="text-button" onClick={()=>uploadAbortRef.current?.abort()}>Stop sending</button>}</div>
+      {attachmentQueue.map((entry,index)=><div className="chat-composer-context" key={entry.id}><span>{voiceName.test(entry.file.name)?'Voice message':entry.file.name}<small>{index===0&&messageSending?(uploadProgress!==null?'Uploading '+uploadProgress+'%':attachmentStage||'Preparing…'):entry.attachment?'Uploaded · retry sending':fileSizeLabel(entry.file.size)+' · Private attachment'}</small></span><button type="button" disabled={messageSending} aria-label={'Remove attachment '+entry.file.name} onClick={()=>{if(index===0&&entry.attachment){setMessageDraft('');setReplyTo(null);setMessageNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}><X size={18}/></button></div>)}
+      {attachmentQueue.length>1&&<small className="accent-help">Files send separately; your caption and reply go with the first file.</small>}
+    </section>}
+    {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" disabled={messageSending||!!attachmentQueue[0]?.attachment} onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
-    {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setFile(recording);setReadyAttachment(null);setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
+    {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
       : !voiceRecorderOpen&&<form className="conversation-entry-composer live-conversation-composer" onSubmit={event=>void handleSendMessage(event)}>
-          <input ref={attachmentInputRef} type="file" hidden accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=event.target.files?.[0];event.currentTarget.value='';if(!chosen)return;if(!supportedAttachmentName(chosen.name)){setMessageNotice('This file format is not supported.');return}if(chosen.size>ATTACHMENT_LIMIT||chosen.size===0){setMessageNotice('Choose a file up to 10 MB.');return}setFile(chosen);setReadyAttachment(null);setMessageNotice('')}}/>
-          <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={messageSending||!!editMessage||voiceRecorderOpen} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
+          <input ref={attachmentInputRef} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=Array.from(event.target.files||[]);event.currentTarget.value='';if(!chosen.length||sendInFlight.current)return;try{const selected=prepareAttachmentSelection(chosen);if(attachmentQueue.length+selected.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...selected]);setMessageNotice('')}catch(error){setMessageNotice(error instanceof Error?error.message:'Could not select files.')}}}/>
+          <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={messageSending||!!editMessage||voiceRecorderOpen||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
           <textarea
             aria-label="Message"
             placeholder="Write a message…"
@@ -856,9 +846,9 @@ export default function ConversationScreen({
             maxLength={4000}
             value={messageDraft}
             onChange={event=>{setMessageDraft(event.target.value);signalTyping(event.target.value)}}
-            disabled={messageSending}
+            disabled={messageSending||!!attachmentQueue[0]?.attachment}
           />
-          {!messageDraft.trim()&&!file&&!readyAttachment&&!editMessage?<button type="button" aria-label="Record voice message" disabled={messageSending||voiceRecorderOpen} onClick={()=>setVoiceRecorderOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send message" disabled={messageSending||voiceRecorderOpen || (!isValidChatMessage(messageDraft)&&!file&&!readyAttachment)}><ArrowUpRight size={19}/></button>}
+          {!messageDraft.trim()&&!attachmentQueue.length&&!editMessage?<button type="button" aria-label="Record voice message" disabled={messageSending||voiceRecorderOpen} onClick={()=>setVoiceRecorderOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send message" disabled={messageSending||voiceRecorderOpen || (!isValidChatMessage(messageDraft)&&!attachmentQueue.length)}><ArrowUpRight size={19}/></button>}
         </form>}
   </section>
 }

@@ -16,7 +16,9 @@ export async function uploadPrivateAttachment(file:File,uid:string,scope:'notes'
  if(!firestoreDb)throw new Error('Chater database is unavailable.')
  if(!supportedAttachmentName(file.name))throw new Error('Choose a supported photo, audio, video, text or office document format.')
  if(file.size<=0 || file.size>ATTACHMENT_LIMIT)throw new Error('Choose a file between 1 byte and 10 MB.')
+ if(signal?.aborted)throw new DOMException('Upload cancelled','AbortError')
  const token=await tokenFor(uid)
+ if(signal?.aborted)throw new DOMException('Upload cancelled','AbortError')
  const db=firestoreDb
  const ticket=doc(collection(db,'users',uid,'attachmentTickets'))
  const attachment={ticketId:ticket.id,name:file.name.length<=160?file.name:file.name.slice(0,150)+'.'+file.name.split('.').pop(),mime:/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.type)&&file.type.length<=100?file.type:'application/octet-stream',size:file.size}

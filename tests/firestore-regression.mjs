@@ -260,6 +260,47 @@ try {
  await assertFails(getDoc(message(cathy,'attached')));
  await assertSucceeds(writeBatch(bob).update(message(bob,'attached'),{text:'',deletedAt:serverTimestamp(),reactions:{},attachment:deleteField()}).update(thread(bob),{lastMessageText:'Message deleted'}).commit());
  console.log('Attachment regression: rate-bound tickets, private notes, destination-bound direct files and retraction passed.');
+ // The updated direct client commits a ticket-derived message ID, then on
+ // ambiguous retry checks that exact message without touching the summary.
+ const qaSender='qa-file-alice',qaPeer='qa-file-bob',qaConversation=qaSender+'__'+qaPeer;
+ const qa=env.authenticatedContext(qaSender,{email_verified:true}).firestore();
+ const qaOther=env.authenticatedContext(qaPeer,{email_verified:true}).firestore();
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore();
+  await setDoc(doc(db,'users',qaSender),{uid:qaSender,displayName:'synthetic'});
+  await setDoc(doc(db,'users',qaPeer),{uid:qaPeer,displayName:'synthetic'});
+ });
+ const qaThread=doc(qa,'conversations',qaConversation);
+ const makeTicket=key=>writeBatch(qa).set(rate(qa,qaSender),{lastAt:serverTimestamp(),ticketId:key}).set(ticket(qa,qaSender,key),ticketData('direct',qaPeer,qaConversation)).commit();
+ await assertSucceeds(makeTicket('queued-a'));
+ await assertFails(makeTicket('queued-too-fast'));
+ await new Promise(resolve=>setTimeout(resolve,3300));
+ await assertSucceeds(makeTicket('queued-b'));
+ const qaSend=(key,caption)=>runTransaction(qa,async tx=>{
+  const ref=doc(qa,'conversations',qaConversation,'messages','att_'+key);
+  const snap=await tx.get(qaThread);
+  if(snap.exists()){
+   const prior=await tx.get(ref);
+   if(prior.exists()){
+    const d=prior.data();
+    if(d.senderId===qaSender&&d.recipientId===qaPeer&&d.attachment?.ticketId===key)return;
+    throw Error('Conflicting attachment');
+   }
+   tx.update(qaThread,summary(qaSender,caption||'Attachment: qa.txt','att_'+key));
+  }else tx.set(qaThread,{participants:[qaSender,qaPeer],createdAt:serverTimestamp(),...summary(qaSender,caption||'Attachment: qa.txt','att_'+key)});
+  tx.set(ref,{senderId:qaSender,recipientId:qaPeer,text:caption,attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},createdAt:serverTimestamp()});
+ });
+ await assertSucceeds(qaSend('queued-a','Batch caption'));
+ await assertSucceeds(qaSend('queued-b',''));
+ const lastBefore=(await getDoc(qaThread)).data();
+ await assertSucceeds(qaSend('queued-a','Batch caption'));
+ const lastAfter=(await getDoc(qaThread)).data();
+ if(lastAfter.lastMessageId!=='att_queued-b'||!lastBefore.lastMessageAt.isEqual(lastAfter.lastMessageAt))throw Error('Retry rewrote latest summary');
+ const queueDocs=await assertSucceeds(getDocs(collection(qaOther,'conversations',qaConversation,'messages')));
+ if(queueDocs.docs.length!==2||queueDocs.docs.filter(d=>d.data().text==='Batch caption').length!==1)throw Error('Duplicate attachment or caption');
+ await assertFails(getDoc(doc(cathy,'conversations',qaConversation,'messages','att_queued-a')));
+ console.log('Queued direct attachments: real first conversation, rate guard, two exact messages, one caption, idempotent retry and outsider denial passed.');
+
  // Group membership is invitation-only, admins control membership and
  // posting permissions, and a removed member loses access immediately.
  const linkGroup=db=>doc(db,'groups','link-group');
