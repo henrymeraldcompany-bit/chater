@@ -133,7 +133,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 120 | Implement photo Moments. | Partial | Photo Moment composer present; secure media migration pending |
 | 121 | Implement video Moments. | Partial | Video Moment composer present; secure media migration pending |
 | 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending |
-| 123 | Implement Moment privacy settings. | Partial | R1/R5 owner and established-contact audience; additional privacy options and asset access pending |
+| 123 | Implement Moment privacy settings. | Partial | R1/R5 owner and established-contact audience; R48 authenticated new Moment assets respect live audience; additional audience controls and legacy assets pending |
 | 124 | Implement 24-hour automatic expiry. | Partial | R5 active-feed visibility expires; trusted backend deletion pending |
 | 125 | Implement Moment viewers. | Verified increment | R5 actual view records and owner list |
 | 126 | Implement Moment reactions. | Verified increment | R5 Moment likes |
@@ -154,7 +154,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload and provider free-tier cap; usage display/cleanup pending |
 | 142 | Add media compression and low-data options. | Partial | R15 per-device tap-to-load chat control and 1 MiB automatic preview limit; R43 explicit per-Moment loading; compression pending |
-| 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; legacy media pending |
+| 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Partial | R18 real WebRTC offer/answer, call UI and authorized signaling; two-device media and TURN reliability pending |
 | 145 | Implement one-to-one video calls. | Partial | R21 real WebRTC camera tracks, front/rear switch and remote profile icon with video off; physical switch/off QA pending |
@@ -174,7 +174,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 158 | Implement secure key management. | Open | Not yet verified as implemented. |
 | 159 | Encrypt private messages. | Open | Not yet verified as implemented. |
 | 160 | Implement appropriate group encryption. | Open | Not yet verified as implemented. |
-| 161 | Secure media and file access. | Partial | Private direct/notes attachment access; legacy public media migration and E2EE pending |
+| 161 | Secure media and file access. | Partial | Private direct/notes/group attachments, R48 new Moment assets; legacy public media and E2EE pending |
 | 162 | Configure database security rules. | Verified increment | R1–R8 scoped Firestore rules published after emulator validation |
 | 163 | Configure storage security rules. | Partial | Authenticated Cloudinary raw private assets; public legacy assets pending |
 | 164 | Add abuse prevention and rate limits. | Partial | Upload rate limit and block policy; comprehensive abuse protection remaining |

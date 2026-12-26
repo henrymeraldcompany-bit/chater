@@ -47,7 +47,7 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin, publicMedia = false) {
   const headers = new Headers({
     "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
-    "access-control-allow-headers": "Authorization, Content-Type, X-Chater-Media-Category, X-Chater-Media-Scope, X-Chater-Conversation-Id, X-Chater-Group-Id, X-Chater-Moment-Expires-At",
+    "access-control-allow-headers": "Authorization, Content-Type, X-Chater-Media-Category, X-Chater-Media-Scope, X-Chater-Conversation-Id, X-Chater-Group-Id, X-Chater-Moment-Expires-At, X-Chater-Moment-Id",
     "access-control-max-age": "86400",
     "vary": "Origin",
   });
@@ -183,7 +183,6 @@ function safeGroupId(value) {
 function mediaObjectKey(uid, category, scope, conversationId, groupId, extension) {
   const filename = crypto.randomUUID() + "." + extension;
   if (category === "profile") return "users/" + uid + "/profile/" + filename;
-  if (category === "moment") return "users/" + uid + "/moments/" + filename;
   if (category === "group" && safeGroupId(groupId)) {
     return "users/" + uid + "/groups/" + groupId + "/avatar/" + filename;
   }
@@ -288,6 +287,46 @@ async function groupAvatar(request, env, url, origin) {
   }
 }
 
+// New Moment media never uses the public /media route. A live Firestore
+// read made with the viewer token applies the same audience/block rules
+// as the Moment feed. The exact document pointer binds the R2 object.
+const MOMENT_FILENAME=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(?:jpg|png|webp|gif|mp4|webm|mov|mp3|m4a|aac|ogg|wav|weba)$/;
+function privateMomentUrl(owner,id,file,env){
+  return (env.CHATER_MEDIA_PUBLIC_BASE_URL || DEFAULT_PUBLIC_MEDIA_BASE).replace(/\/$/,"")+"/moment-media/"+owner+"/"+id+"/"+file;
+}
+async function privateMoment(request,env,url,origin){
+  const [,route,owner,id,filename,extra]=url.pathname.split("/");
+  const unavailable=()=>json({error:"Moment media unavailable."},404,origin);
+  if(route!=="moment-media"||!safeGroupId(owner)||!safeGroupId(id)||!MOMENT_FILENAME.test(filename||"")||extra!==undefined||url.search)return unavailable();
+  if(request.method!=="GET"&&request.method!=="HEAD")return unavailable();
+  if(!env.MEDIA)return json({error:"Media unavailable."},503,origin);
+  const actor=await requireUser(request,origin);
+  if(actor.response)return actor.response;
+  try{
+    const response=await fetch("https://firestore.googleapis.com/v1/projects/"+FIREBASE_PROJECT_ID+"/databases/(default)/documents/moments/"+encodeURIComponent(id),{
+      headers:{authorization:request.headers.get("authorization")||""},cache:"no-store"
+    });
+    if(!response.ok)return unavailable();
+    const fields=(await response.json()).fields||{};
+    const expiry=Number(fields.expiresAt?.integerValue);
+    if(fields.uid?.stringValue!==owner||fields.mediaUrl?.stringValue!==privateMomentUrl(owner,id,filename,env)||
+      !Number.isSafeInteger(expiry)||expiry<=Date.now())return unavailable();
+    const object=await env.MEDIA.get("users/"+owner+"/private-moments/"+id+"/"+filename);
+    if(!object)return unavailable();
+    const metadata=object.customMetadata||{};
+    const objectExpiry=Number(metadata.expiresAt);
+    const mime=object.httpMetadata?.contentType||"";
+    if(metadata.owner!==owner||metadata.momentId!==id||metadata.category!=="private-moment"||
+      !Number.isSafeInteger(objectExpiry)||objectExpiry<=Date.now()||objectExpiry!==expiry||
+      !Object.hasOwn(MIME_EXTENSIONS,mime)||mime.split("/")[0]!==fields.mediaType?.stringValue)return unavailable();
+    const headers=corsHeaders(origin);
+    object.writeHttpMetadata(headers);
+    headers.set("cache-control","private, no-store");headers.set("content-type",mime);
+    headers.set("x-content-type-options","nosniff");headers.set("content-disposition","inline");
+    return new Response(request.method==="HEAD"?null:object.body,{headers});
+  }catch{return json({error:"Moment media temporarily unavailable."},502,origin);}
+}
+
 async function uploadMedia(request, env, origin) {
   if (!env.MEDIA) return json({ error: 'Chater media storage is not configured yet.' }, 503, origin);
   const authenticated = await requireUser(request, origin);
@@ -297,6 +336,7 @@ async function uploadMedia(request, env, origin) {
   const scope = request.headers.get('x-chater-media-scope') || '';
   const conversationId = request.headers.get('x-chater-conversation-id') || '';
   const groupId = request.headers.get('x-chater-group-id') || '';
+  const momentId = request.headers.get('x-chater-moment-id') || '';
   const momentExpiresAt = request.headers.has('x-chater-moment-expires-at')?Number(request.headers.get('x-chater-moment-expires-at')):Date.now()+MOMENT_LIFETIME_MS;
   const mimeType = (request.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
   const extension = Object.hasOwn(MIME_EXTENSIONS, mimeType) ? MIME_EXTENSIONS[mimeType] : undefined;
@@ -322,6 +362,7 @@ async function uploadMedia(request, env, origin) {
   if (category === 'group' && (!isImage || contentLength > MAX_PROFILE_BYTES)) {
     return json({ error: 'Group pictures must be JPG, PNG, WebP or GIF and no larger than 5 MB.' }, 413, origin);
   }
+  if (category === 'moment' && !safeGroupId(momentId)) return json({error:'Update Chater before sharing a Moment.'},400,origin);
   if (category === 'moment' && contentLength > MAX_MOMENT_BYTES) {
     return json({ error: 'Moments must be 50 MB or smaller.' }, 413, origin);
   }
@@ -335,7 +376,7 @@ async function uploadMedia(request, env, origin) {
 
   let key;
   try {
-    key = mediaObjectKey(authenticated.uid, category, scope, conversationId, groupId, extension);
+    key = category === 'moment' ? 'users/'+authenticated.uid+'/private-moments/'+momentId+'/'+crypto.randomUUID()+'.'+extension : mediaObjectKey(authenticated.uid, category, scope, conversationId, groupId, extension);
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : 'Invalid upload details.' }, 400, origin);
   }
@@ -344,16 +385,16 @@ async function uploadMedia(request, env, origin) {
     await env.MEDIA.put(key, request.body, {
       httpMetadata: {
         contentType: mimeType,
-        cacheControl: 'public, max-age=31536000, immutable',
+        cacheControl: category === 'moment' ? 'private, no-store' : 'public, max-age=31536000, immutable',
       },
       customMetadata: {
         owner: authenticated.uid,
-        category,
+        category: category === 'moment' ? 'private-moment' : category,
         uploadedAt: new Date().toISOString(),
-        ...(category === 'moment' ? { expiresAt: String(momentExpiresAt) } : {}),
+        ...(category === 'moment' ? { expiresAt: String(momentExpiresAt), momentId } : {}),
       },
     });
-    return json({ success: true, url: publicMediaUrl(key, env), objectKey: key }, 201, origin);
+    return json({ success: true, url: category === 'moment' ? privateMomentUrl(authenticated.uid,momentId,key.split('/').at(-1),env) : publicMediaUrl(key, env), objectKey: key }, 201, origin);
   } catch {
     return json({ error: 'Cloudflare R2 could not save this file. Check your connection and retry.' }, 502, origin);
   }
@@ -410,7 +451,7 @@ async function deleteExpiredMomentMedia(env, now = Date.now()) {
     });
     const expiredKeys = page.objects
       .filter(object => {
-        if (!/^users\/[A-Za-z0-9_-]{1,128}\/moments\/[A-Za-z0-9_.-]+$/.test(object.key)) return false;
+        if (!/^users\/[A-Za-z0-9_-]{1,128}\/(?:moments\/[A-Za-z0-9_.-]+|private-moments\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_.-]+)$/.test(object.key)) return false;
         const savedExpiry = Number(object.customMetadata?.expiresAt);
         const uploadedAt = object.uploaded instanceof Date
           ? object.uploaded.getTime()
@@ -495,6 +536,7 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, storage: "cloudflare-r2", bucketConfigured: Boolean(env.MEDIA) }, 200, origin);
     }
+    if (url.pathname.startsWith("/moment-media/")) return privateMoment(request,env,url,origin);
     if (url.pathname.startsWith("/group-avatar/")) return groupAvatar(request,env,url,origin);
     if ((request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/media/")) {
       return serveMedia(request, env, url);

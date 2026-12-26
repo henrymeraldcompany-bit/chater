@@ -17,6 +17,7 @@ type ChaterMediaUploadOptions = {
   conversationId?: string
   groupId?: string
   expiresAt?: number
+  momentId?: string
   timeoutMs?: number
   signal?: AbortSignal
 }
@@ -41,8 +42,32 @@ export function isChaterMediaUrl(value: unknown): value is string {
   }
 }
 
+/** Only this exact configured origin and private path may receive a token. */
+export function privateMomentParts(value:unknown):{owner:string;id:string;file:string}|null {
+ if(typeof value!=='string')return null
+ try{
+  const url=new URL(value),base=new URL(CHATER_MEDIA_BASE_URL)
+  if(url.protocol!=='https:'||url.origin!==base.origin||url.search||url.hash||url.username||url.password)return null
+  const match=url.pathname.match(/^\/moment-media\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(?:jpg|png|webp|gif|mp4|webm|mov|mp3|m4a|aac|ogg|wav|weba))$/)
+  return match?{owner:match[1],id:match[2],file:match[3]}:null
+ }catch{return null}
+}
+export async function loadPrivateMoment(user:TokenUser,url:string,owner:string,id:string,signal:AbortSignal):Promise<Blob>{
+ const parts=privateMomentParts(url)
+ if(!parts||parts.owner!==owner||parts.id!==id||signal.aborted)throw Error('Moment media unavailable.')
+ const token=await user.getIdToken()
+ if(signal.aborted)throw new DOMException('Cancelled','AbortError')
+ const response=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal})
+ const mime=response.headers.get('content-type')||''
+ if(!response.ok||!/^(image|video|audio)\//.test(mime))throw Error('Moment media unavailable.')
+ const blob=await response.blob()
+ if(!blob.size||blob.size>50*1024*1024||signal.aborted)throw Error('Moment media unavailable.')
+ return blob
+}
+
 export async function deleteChaterMedia(user: TokenUser, mediaUrl: string): Promise<void> {
-  if (!isChaterMediaUrl(mediaUrl)) {
+  const privateParts=privateMomentParts(mediaUrl)
+  if (!isChaterMediaUrl(mediaUrl)&&!privateParts) {
     throw new Error('This is not a Chater Cloudflare R2 media URL.')
   }
 
@@ -50,7 +75,7 @@ export async function deleteChaterMedia(user: TokenUser, mediaUrl: string): Prom
   try {
     const url = new URL(mediaUrl)
     const rawKey = url.pathname.slice('/media/'.length)
-    objectKey = rawKey.split('/').map(decodeURIComponent).join('/')
+    objectKey = privateParts?'users/'+privateParts.owner+'/private-moments/'+privateParts.id+'/'+privateParts.file:rawKey.split('/').map(decodeURIComponent).join('/')
   } catch {
     throw new Error('Chater could not identify this stored media file.')
   }
@@ -59,7 +84,7 @@ export async function deleteChaterMedia(user: TokenUser, mediaUrl: string): Prom
   if (
     !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid) ||
     !objectKey.startsWith('users/' + user.uid + '/') ||
-    !allowedKey.test(objectKey) ||
+    (!privateParts&&!allowedKey.test(objectKey)) ||
     objectKey.includes('..') ||
     objectKey.length > 1200
   ) {
@@ -96,7 +121,11 @@ export async function uploadChaterMedia(
   if (options.scope) headers['X-Chater-Media-Scope'] = options.scope
   if (options.conversationId) headers['X-Chater-Conversation-Id'] = options.conversationId
   if (options.groupId) headers['X-Chater-Group-Id'] = options.groupId
-  if (options.category === 'moment' && options.expiresAt) headers['X-Chater-Moment-Expires-At'] = String(options.expiresAt)
+  if (options.category === 'moment') {
+    if(!options.momentId||!/^[A-Za-z0-9_-]{1,128}$/.test(options.momentId)||!options.expiresAt)throw Error('Missing Moment upload identity.')
+    headers['X-Chater-Moment-Expires-At'] = String(options.expiresAt)
+    headers['X-Chater-Moment-Id']=options.momentId
+  }
 
   const controller = new AbortController()
   const abort=()=>controller.abort()
@@ -111,7 +140,9 @@ export async function uploadChaterMedia(
       signal: controller.signal,
     })
     const result = await response.json().catch(() => ({})) as ChaterMediaUploadResponse
-    if (!response.ok || !result.success || !isChaterMediaUrl(result.url) || !new URL(result.url).pathname.startsWith('/media/users/'+encodeURIComponent(user.uid)+'/')) {
+    const privateParts=privateMomentParts(result.url)
+    const valid=options.category==='moment'?privateParts?.owner===user.uid&&privateParts?.id===options.momentId:isChaterMediaUrl(result.url)&&new URL(result.url).pathname.startsWith('/media/users/'+encodeURIComponent(user.uid)+'/')
+    if (!response.ok || !result.success || !valid || typeof result.url!=='string') {
       throw new Error(result.error || 'Chater could not upload this file to Cloudflare R2. Please try again.')
     }
     return result.url

@@ -50,7 +50,7 @@ try {
  const thread=db=>doc(db,'conversations',id);
  const message=(db,key)=>doc(db,'conversations',id,'messages',key);
  const moment=(db,owner)=>doc(db,'moments',owner);
- const momentData=owner=>({uid:owner,displayName:owner,mediaUrl:'https://example.test/image',mediaType:'image',caption:'test only',createdAt:serverTimestamp(),expiresAt:Date.now()+86400000});
+ const momentData=owner=>({uid:owner,displayName:owner,mediaUrl:'https://chater-media.henrymeraldcompany.workers.dev/moment-media/'+owner+'/'+owner+'/12345678-1234-1234-1234-123456789abc.png',mediaType:'image',caption:'test only',createdAt:serverTimestamp(),expiresAt:Date.now()+86400000});
  const summary=(sender,text,key)=>({lastMessageText:text,lastMessageSenderId:sender,lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()});
  const send=(db,sender,recipient,key,text)=>runTransaction(db,async tx=>{
   const snap=await tx.get(thread(db));
@@ -59,6 +59,9 @@ try {
   else tx.set(thread(db),{participants:['alice','bob'],createdAt:serverTimestamp(),...info});
   tx.set(message(db,key),{senderId:sender,recipientId:recipient,text,createdAt:serverTimestamp()});
  });
+ await assertFails(setDoc(moment(alice,'alice'),{...momentData('alice'),mediaUrl:'https://example.test/image'}));
+ await assertFails(setDoc(moment(alice,'alice'),{...momentData('alice'),mediaUrl:momentData('bob').mediaUrl}));
+ await assertFails(setDoc(moment(alice,'wrong-id'),momentData('alice')));
  await assertSucceeds(setDoc(moment(alice,'alice'),momentData('alice')));
  await assertSucceeds(setDoc(moment(bob,'bob'),momentData('bob')));
  await assertSucceeds(getDoc(moment(alice,'alice')));

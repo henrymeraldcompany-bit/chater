@@ -571,3 +571,28 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   removes them. Pending/unconfirmed changes suppress alerts rather than
   pretending settings are saved. Account switches cancel stale reads.
 - Benchmark: [WhatsApp mute/unmute guidance](https://faq.whatsapp.com/694350718331007/) distinguishes private mute choices from message receipt and unread counts. Chater retains delivery/read receipts and unread state independently; timed mute and closed-app notifications are future work.
+
+### R48 — private new Moment media
+- New photo, video and audio Moments receive a preassigned document ID.
+  Uploads are stored beneath the uploader's private-moments ID path; the
+  public media route cannot serve those objects. The authenticated Worker
+  reads the exact current Moment document using the viewer's Firebase
+  token, honoring current conversation audience and either block, checking
+  exact owner, filename, MIME and matching document/object expiry. Deleted,
+  expired, unpublished, wrong-path and unauthorized media are denied.
+- The client obtains media only on mounted viewer request (explicit in
+  Data Saver), sends the token only to the configured exact private origin,
+  uses temporary object URLs and revokes on close/change/account switch or
+  expiry. Rail previews no longer request private original files; original
+  Data Saver and genuine image-load/play view receipts remain intact.
+- New Firestore writes require the production private route bound to the
+  authenticated owner and document ID. Old clients must refresh to publish;
+  existing public legacy Moment objects are preserved for compatibility and
+  remain subject to their existing delivery expiry. Already downloaded
+  copies cannot be recalled. This is access control, not end-to-end encryption.
+  The tested expiry-cleanup handler includes private Moment paths, but no
+  production Cron is currently configured. Access expires on the server
+  regardless. Explicit owner removal denies further access immediately
+  after document deletion, with best-effort physical cleanup. A bounded
+  private-only scheduled purge remains to be configured without deleting
+  retained legacy backup objects.

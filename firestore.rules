@@ -71,6 +71,9 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.displayName is string
         && request.resource.data.mediaUrl is string
+        && request.auth.uid.matches('^[A-Za-z0-9_-]{1,128}$')
+        && momentId.matches('^[A-Za-z0-9_-]{1,128}$')
+        && request.resource.data.mediaUrl.matches('^https://chater-media[.]henrymeraldcompany[.]workers[.]dev/moment-media/' + request.auth.uid + '/' + momentId + '/[a-f0-9-]{36}[.](jpg|png|webp|gif|mp4|webm|mov|mp3|m4a|aac|ogg|wav|weba)$')
         && request.resource.data.mediaType in ['image', 'video', 'audio']
         && request.resource.data.caption is string
         && request.resource.data.caption.size() <= 180

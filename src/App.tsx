@@ -1,4 +1,5 @@
-import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia} from './lib/media'
+import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
+import {usePrivateMoment} from './lib/usePrivateMoment'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {useForegroundAvailability} from './lib/availability'
 import {prepareWallpaper,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
@@ -13,7 +14,7 @@ import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/medi
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
-import { addDoc, arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
+import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import { MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
@@ -732,7 +733,7 @@ export default function App() {
 
 
   const handleShareMoment = async (file: File, caption: string) => {
-    if (!authUser || !firestoreDb) {
+    if (!authUser?.emailVerified || !firestoreDb) {
       setMomentNotice('Sign in to publish a Moment. Your selected file has not been uploaded.')
       return
     }
@@ -747,7 +748,9 @@ export default function App() {
     let stage: 'R2 upload' | 'Firestore save' = 'R2 upload'
     try {
       const expiresAt=Date.now()+24*60*60*1000
-      const uploadedUrl=await uploadChaterMedia(authUser,file,{category:'moment',expiresAt,timeoutMs:600000,signal:controller.signal})
+      const ref=doc(firestoreDb,'moments',crypto.randomUUID())
+      const uploadedUrl=await uploadChaterMedia(authUser,file,{category:'moment',momentId:ref.id,expiresAt,timeoutMs:600000,signal:controller.signal})
+      if(observedUser.current?.uid!==authUser.uid)throw Error('Account changed before the Moment could be shared.')
       const mediaType: MomentEntry['mediaType'] = isAudio ? 'audio' : isVideo ? 'video' : 'image'
       const data = {
         uid: authUser.uid,
@@ -759,7 +762,7 @@ export default function App() {
         expiresAt
       }
       stage = 'Firestore save'
-      await addDoc(collection(firestoreDb, 'moments'), data)
+      await setDoc(ref,data)
       setDialog(null)
       setMomentNotice('')
     } catch (error) {
@@ -1514,7 +1517,7 @@ export default function App() {
     const groups = Array.from(byOwner.entries()).map(([uid, entries]) => {
       const ordered = [...entries].sort((left, right) => left.createdAt - right.createdAt)
       const latest = ordered[ordered.length - 1]
-      const imagePreview = [...ordered].reverse().find(item => item.mediaType === 'image')
+      const imagePreview = [...ordered].reverse().find(item => item.mediaType === 'image'&&!privateMomentParts(item.mediaUrl))
       return {
         uid,
         displayName: latest?.displayName || 'Chater member',
@@ -1938,7 +1941,7 @@ export default function App() {
         {qrScannerStatus&&<p className="chater-qr-status" role="status">{qrScannerStatus}</p>}
       </div>
     </section>}
-    {activeTab==='Moments' && momentViewerIndex !== null && momentViewerUid===(authUser?.uid||'') && <MomentViewer key={'moment-viewer:'+(authUser?.uid||'guest')} dataSaver={dataSaver} groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
+    {activeTab==='Moments' && momentViewerIndex !== null && momentViewerUid===(authUser?.uid||'') && <MomentViewer key={'moment-viewer:'+(authUser?.uid||'guest')} dataSaver={dataSaver} groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} viewerUser={authUser} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
     {directAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New message</strong><small>{directAlerts.alert.user.displayName}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=directAlerts.alert;if(target){openTab('Chats');setConversationTarget(target.user);directAlerts.dismiss()}}}>Open chat</button>}<button type="button" className="icon-button" aria-label="Dismiss message alert" onClick={directAlerts.dismiss}><X size={18}/></button></aside>}
     {!directAlerts.alert&&groupAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New group message</strong><small>{groupAlerts.alert.name}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=groupAlerts.alert;if(target){setGroupRequest({uid:authUser.uid,id:target.id});openTab('Groups');groupAlerts.dismiss()}}}>Open group</button>}<button type="button" className="icon-button" aria-label="Dismiss group alert" onClick={groupAlerts.dismiss}><X size={18}/></button></aside>}
   </main>{accountSwitching&&<div className="account-switching-overlay" role="status" aria-live="polite"><span>Switching account…</span></div>}</MediaDataSaverContext.Provider>
@@ -1975,7 +1978,7 @@ export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,s
       <div className="moment-card-rail">
         <button type="button" className="moment-person-card my-moment-person-card" onClick={()=>ownCount ? onView(0) : onAdd()}>
           <span className="moment-person-image">
-            {dataSaver&&myGroup&&ownCount>0 ? <MomentDataPlaceholder type={previewOf(myGroup).mediaType}/> : myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={resolveChaterMedia(photoURL)} alt=""/> : <ProfileAvatar displayName={displayName}/>}
+            {myGroup&&ownCount>0&&(dataSaver||!!privateMomentParts(previewOf(myGroup).mediaUrl)) ? <MomentDataPlaceholder type={previewOf(myGroup).mediaType}/> : myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={resolveChaterMedia(photoURL)} alt=""/> : <ProfileAvatar displayName={displayName}/>}
           </span>
           <span className="moment-card-shade"/>
           <span className="moment-person-name">My Moments</span>
@@ -1987,7 +1990,7 @@ export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,s
           const groupIndex=groups.indexOf(group)
           return <button type="button" className="moment-person-card" key={group.uid} onClick={()=>onView(groupIndex)}>
             <span className="moment-person-image">
-              {dataSaver&&latest ? <MomentDataPlaceholder type={latest.mediaType}/> : latest?.mediaType==='video'
+              {latest&&(dataSaver||!!privateMomentParts(latest.mediaUrl)) ? <MomentDataPlaceholder type={latest.mediaType}/> : latest?.mediaType==='video'
                 ? <video src={latest.mediaUrl} muted playsInline preload="metadata"/>
                 : latest?.mediaType==='audio'
                   ? <span className="moment-audio-card-icon"><Mic size={30}/></span>
@@ -2010,7 +2013,7 @@ function MomentDataPlaceholder({type}:{type:MomentEntry['mediaType']}){
   return <span className="moment-data-placeholder" aria-hidden="true"><Icon size={30}/><small>{type==='image'?'Photo':type==='video'?'Video':'Audio'}</small></span>
 }
 
-export function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,onToggleMute,mutedOwners,dataSaver=false}:{dataSaver?:boolean;groups:MomentGroup[];initialGroupIndex:number;viewerUid:string;onClose:()=>void;onSeen:(id:string)=>void;onToggleMute:(owner:string)=>Promise<void>;mutedOwners:string[]}) {
+export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null,onClose,onSeen,onToggleMute,mutedOwners,dataSaver=false}:{dataSaver?:boolean;groups:MomentGroup[];initialGroupIndex:number;viewerUid:string;viewerUser?:Pick<User,'uid'|'getIdToken'>|null;onClose:()=>void;onSeen:(id:string)=>void;onToggleMute:(owner:string)=>Promise<void>;mutedOwners:string[]}) {
   const [groupUid,setGroupUid] = useState(groups[initialGroupIndex]?.uid||'')
   const [momentId,setMomentId] = useState(groups[initialGroupIndex]?.moments[0]?.id||'')
   const groupIndex=groups.findIndex(item=>item.uid===groupUid)
@@ -2037,14 +2040,18 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,
   const group = groups[groupIndex]
   const moment = group?.moments[momentIndex]
   // A preview URL is itself a Moment file, never a profile avatar in Data Saver.
-  const avatarURL = group?.photoURL || (!dataSaver?group?.previewURL:'') || ''
+  const avatarURL = group?.photoURL || (!dataSaver&&!privateMomentParts(group?.previewURL)?group?.previewURL:'') || ''
   const mediaKey=moment?JSON.stringify([viewerUid,moment.id,moment.mediaUrl]):''
   const liveMediaKey=useRef(mediaKey);liveMediaKey.current=mediaKey
   const requestedMediaKey=useRef('')
   const [mediaState,setMediaState]=useState<{key:string;requested:boolean;ready:boolean;error:boolean}|null>(null)
   const currentMedia=mediaState?.key===mediaKey?mediaState:null
-  const mediaAttached=!!moment&&(!dataSaver||!!currentMedia?.requested)&&!currentMedia?.error
+  const mediaRequested=!!moment&&(!dataSaver||!!currentMedia?.requested)&&!currentMedia?.error
+  const privateMedia=usePrivateMoment(viewerUser,viewerUid,moment,mediaRequested)
+  const mediaSource=privateMedia.isPrivate?privateMedia.url:moment?.mediaUrl||''
+  const mediaAttached=mediaRequested&&!!mediaSource
   const mediaReady=mediaAttached&&!!currentMedia?.ready
+  useEffect(()=>{if(privateMedia.error&&mediaRequested)setMediaState({key:mediaKey,requested:requestedMediaKey.current===mediaKey,ready:false,error:true})},[privateMedia.error,mediaRequested,mediaKey])
   const loadMedia=()=>{requestedMediaKey.current=mediaKey;setMediaState({key:mediaKey,requested:true,ready:false,error:false})}
   const cancelMedia=()=>{requestedMediaKey.current='';videoRef.current?.pause();audioRef.current?.pause();setMediaState(null)}
   const confirmMediaReady=()=>{
@@ -2190,6 +2197,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,
       const snapshot=await getDocs(collection(db,'moments',moment.id,'views'))
       await Promise.all(snapshot.docs.map(item=>deleteDoc(doc(db,'moments',moment.id,'views',item.id))))
       await deleteDoc(doc(db,'moments',moment.id))
+      if(viewerUser?.uid===moment.uid&&privateMomentParts(moment.mediaUrl))void deleteChaterMedia(viewerUser,moment.mediaUrl).catch(()=>undefined)
       onClose()
     }catch{setStoryNotice('Could not remove this Moment. Try again.')}
     finally{setStoryBusy(false)}
@@ -2274,22 +2282,22 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,onClose,onSeen,
     </header>
     <div className="moment-story-media">
       {mediaAttached&&(moment.mediaType==='video'
-        ? <video ref={videoRef} key={mediaKey} src={moment.mediaUrl} autoPlay controls playsInline onPlaying={confirmMediaReady} onError={failMedia} onTimeUpdate={event=>{
+        ? <video ref={videoRef} key={mediaKey} src={mediaSource} autoPlay controls playsInline onPlaying={confirmMediaReady} onError={failMedia} onTimeUpdate={event=>{
             const video=event.currentTarget
             if(video.duration>0)setProgress((video.currentTime/video.duration)*100)
           }} onEnded={nextStory}/>
         : moment.mediaType==='audio'
-          ? <div className="moment-audio-playback"><audio ref={audioRef} key={mediaKey} src={moment.mediaUrl} autoPlay controls onPlaying={confirmMediaReady} onError={failMedia} onTimeUpdate={event=>{
+          ? <div className="moment-audio-playback"><audio ref={audioRef} key={mediaKey} src={mediaSource} autoPlay controls onPlaying={confirmMediaReady} onError={failMedia} onTimeUpdate={event=>{
               const audio=event.currentTarget
               if(audio.duration>0)setProgress((audio.currentTime/audio.duration)*100)
             }} onEnded={nextStory}/><span>Audio Moment</span></div>
-          : <img key={mediaKey} src={moment.mediaUrl} alt={moment.caption || `Moment from ${group.displayName}`} onLoad={confirmMediaReady} onError={failMedia}/>)}
+          : <img key={mediaKey} src={mediaSource} alt={moment.caption || `Moment from ${group.displayName}`} onLoad={confirmMediaReady} onError={failMedia}/>)}
       {(!mediaAttached||!mediaReady)&&<div className="moment-load-card">
         <MomentDataPlaceholder type={moment.mediaType}/>
-        <strong>{currentMedia?.error?'Could not load this Moment':mediaAttached?'Loading Moment…':'Data saver is on'}</strong>
-        <p>{currentMedia?.error?'Check your connection and try again.':mediaAttached?'You can skip this Moment at any time.':'Media is not downloaded until you choose to load it.'}</p>
-        {!mediaAttached?<button type="button" className="primary-button" onClick={loadMedia}>{currentMedia?.error?'Retry':moment.mediaType==='image'?'Load photo':moment.mediaType==='video'?'Load and play video':'Load and play audio'}</button>:<>
-          {moment.mediaType!=='image'&&<button type="button" className="primary-button" onClick={playMedia}>Play</button>}
+        <strong>{currentMedia?.error?'Could not load this Moment':mediaRequested?'Loading Moment…':'Data saver is on'}</strong>
+        <p>{currentMedia?.error?'Check your connection and try again.':mediaRequested?'You can skip this Moment at any time.':'Media is not downloaded until you choose to load it.'}</p>
+        {!mediaRequested?<button type="button" className="primary-button" onClick={loadMedia}>{currentMedia?.error?'Retry':moment.mediaType==='image'?'Load photo':moment.mediaType==='video'?'Load and play video':'Load and play audio'}</button>:<>
+          {mediaAttached&&moment.mediaType!=='image'&&<button type="button" className="primary-button" onClick={playMedia}>Play</button>}
           {dataSaver&&<button type="button" className="secondary-button" onClick={cancelMedia}>Cancel load</button>}
         </>}
       </div>}

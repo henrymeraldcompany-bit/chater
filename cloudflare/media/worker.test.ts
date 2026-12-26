@@ -299,3 +299,63 @@ it('keeps new group photos privately bound to verified live membership and admin
   expect(media.delete).toHaveBeenCalledWith('group-avatars/group1/'+key)
  }finally{vi.unstubAllGlobals()}
 })
+
+it('protects newly uploaded Moment media with exact current audience/document binding, token and expiry',async()=>{
+ try{
+  const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify'])
+  const jwk=await crypto.subtle.exportKey('jwk',keys.publicKey);Object.assign(jwk,{kid:'r2-moment-private-qa'})
+  const enc=(s:string)=>btoa(s).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_')
+  const token=async(uid:string,verified=true)=>{
+   const now=Math.floor(Date.now()/1000)
+   const first=enc(JSON.stringify({alg:'RS256',kid:'r2-moment-private-qa'}))+'.'+enc(JSON.stringify({aud:'chater-8f834',iss:'https://securetoken.google.com/chater-8f834',sub:uid,exp:now+60,iat:now,auth_time:now,email_verified:verified}))
+   return first+'.'+enc(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keys.privateKey,new TextEncoder().encode(first)))))
+  }
+  const owner=await token('alice'),peer=await token('bob'),outsider=await token('cathy'),unverified=await token('alice',false)
+  const expires=Date.now()+3600000
+  let pointer='',allowedPeer=true,recordExpiry=expires,objectExpiry=expires
+  const fetchMock=vi.fn(async(input:string,init?:RequestInit)=>{
+   if(input.includes('www.googleapis.com'))return Response.json({keys:[jwk]})
+   expect(input).toBe('https://firestore.googleapis.com/v1/projects/chater-8f834/databases/(default)/documents/moments/moment1')
+   const bearer=new Headers(init?.headers).get('authorization')
+   if(bearer!=='Bearer '+owner&&(bearer!=='Bearer '+peer||!allowedPeer))return new Response(null,{status:403})
+   if(!pointer)return new Response(null,{status:404})
+   return Response.json({fields:{uid:{stringValue:'alice'},mediaUrl:{stringValue:pointer},mediaType:{stringValue:'image'},expiresAt:{integerValue:String(recordExpiry)}}})
+  })
+  vi.stubGlobal('fetch',fetchMock)
+  const bytes=new Uint8Array([137,80,78,71,13,10,26,10,1,2,3])
+  const media={put:vi.fn(async()=>({})),get:vi.fn(async()=>({body:bytes,httpMetadata:{contentType:'image/png'},customMetadata:{owner:'alice',category:'private-moment',momentId:'moment1',expiresAt:String(objectExpiry)},writeHttpMetadata:(h:Headers)=>h.set('content-type','image/png')}))}
+  const env={MEDIA:media}
+  const upload=(bearer:string,id?:string)=>new Request('https://chater-media.henrymeraldcompany.workers.dev/upload',{method:'POST',body:bytes,headers:{authorization:'Bearer '+bearer,'content-type':'image/png','content-length':String(bytes.length),'x-chater-media-category':'moment','x-chater-moment-expires-at':String(expires),...(id?{'x-chater-moment-id':id}:{})}})
+  expect((await mediaWorker.fetch(upload(owner),env)).status).toBe(400)
+  expect((await mediaWorker.fetch(upload(unverified,'moment1'),env)).status).toBe(401)
+  const uploaded=await mediaWorker.fetch(upload(owner,'moment1'),env);expect(uploaded.status).toBe(201)
+  const {url,objectKey}=await uploaded.json()
+  expect(objectKey).toMatch(/^users\/alice\/private-moments\/moment1\//)
+  expect(url).toMatch(/^https:\/\/chater-media\.henrymeraldcompany\.workers\.dev\/moment-media\/alice\/moment1\//)
+  expect(media.put).toHaveBeenCalledWith(objectKey,expect.anything(),expect.objectContaining({httpMetadata:{contentType:'image/png',cacheControl:'private, no-store'},customMetadata:expect.objectContaining({momentId:'moment1',category:'private-moment',owner:'alice'})}))
+  const get=(bearer?:string,target=url,method='GET')=>mediaWorker.fetch(new Request(target,{method,headers:bearer?{authorization:'Bearer '+bearer}:{}}),env)
+  expect((await get(peer)).status).toBe(404) // not published
+  pointer=url
+  expect((await get()).status).toBe(401)
+  expect((await get(unverified)).status).toBe(401)
+  expect((await get(outsider)).status).toBe(404)
+  expect((await get(peer,'https://chater-media.henrymeraldcompany.workers.dev/media/'+objectKey)).status).toBe(404)
+  expect((await get(peer,url.replace('/alice/','/cathy/'))).status).toBe(404)
+  expect(media.get).not.toHaveBeenCalled()
+  const result=await get(peer);expect(result.status).toBe(200);expect(result.headers.get('cache-control')).toBe('private, no-store');expect(new Uint8Array(await result.arrayBuffer())).toEqual(bytes)
+  expect((await get(owner,url,'HEAD')).status).toBe(200)
+  allowedPeer=false;expect((await get(peer)).status).toBe(404)
+  allowedPeer=true;recordExpiry=Date.now()-1;expect((await get(peer)).status).toBe(404)
+  recordExpiry=expires;objectExpiry=Date.now()-1;expect((await get(peer)).status).toBe(404)
+  objectExpiry=expires;pointer='';expect((await get(peer)).status).toBe(404)
+ }finally{vi.unstubAllGlobals()}
+})
+
+it('also expires private Moment files without touching other user objects',async()=>{
+ const now=Date.now(),expired='users/alice/private-moments/moment1/old.jpg'
+ const media={list:vi.fn(async()=>({objects:[{key:expired,uploaded:new Date(now-86400000),customMetadata:{expiresAt:String(now-1)}},{key:'users/alice/private-moments/moment2/new.jpg',uploaded:new Date(),customMetadata:{expiresAt:String(now+10000)}},{key:'users/alice/profile/avatar.jpg',uploaded:new Date(now-90000000)}],truncated:false})),delete:vi.fn(async()=>undefined)}
+ let work:Promise<unknown>|undefined
+ await mediaWorker.scheduled({}, {MEDIA:media},{waitUntil:(promise:Promise<unknown>)=>{work=promise}})
+ await work
+ expect(media.delete).toHaveBeenCalledWith([expired])
+})

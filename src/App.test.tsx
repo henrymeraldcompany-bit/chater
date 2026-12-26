@@ -163,6 +163,32 @@ describe('Moments Data Saver',()=>{
     }finally{unmount();await Promise.resolve();plays.mockRestore();pauses.mockRestore();loads.mockRestore();vi.useRealTimers()}
   })
 
+  it('never previews private media by URL and authenticates only after explicit Data Saver request',async()=>{
+    const base='https://chater-media.henrymeraldcompany.workers.dev/moment-media/'
+    const item={...other.moments[0],mediaUrl:base+other.uid+'/'+other.moments[0].id+'/12345678-1234-1234-1234-123456789abc.jpg'}
+    const group={...other,previewURL:item.mediaUrl,moments:[item]}
+    const fetchMock=vi.fn(async()=>new Response('picture',{headers:{'content-type':'image/jpeg'}}))
+    const revoke=vi.fn()
+    vi.stubGlobal('fetch',fetchMock)
+    vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:private-qa');static revokeObjectURL=revoke})
+    const rail=render(<MomentsScreen groups={[own,group]} userId="my-user" photoURL="" displayName="Me" onAdd={vi.fn()} onView={vi.fn()} seenIds={[]} mutedCount={0} showingMuted={false} onShowMuted={vi.fn()}/>)
+    expect(rail.container.querySelector('img[src*="moment-media/"],video[src*="moment-media/"]')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+    rail.unmount()
+    const onSeen=vi.fn()
+    const viewer=render(<MomentViewer groups={[own,group]} initialGroupIndex={1} viewerUid="my-user" viewerUser={{uid:'my-user',getIdToken:vi.fn(async()=> 'TEST_TOKEN')}} onClose={vi.fn()} onSeen={onSeen} onToggleMute={vi.fn(async()=>{})} mutedOwners={[]} dataSaver/>)
+    try{
+      expect(fetchMock).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Load photo'}))
+      const img=await screen.findByAltText(item.caption)
+      expect(img).toHaveAttribute('src','blob:private-qa')
+      expect(fetchMock).toHaveBeenCalledWith(item.mediaUrl,expect.objectContaining({headers:{Authorization:'Bearer TEST_TOKEN'},cache:'no-store',redirect:'error'}))
+      expect(onSeen).not.toHaveBeenCalled()
+      fireEvent.load(img)
+      await waitFor(()=>expect(onSeen).toHaveBeenCalledWith(item.id))
+    }finally{viewer.unmount();expect(revoke).toHaveBeenCalledWith('blob:private-qa');vi.unstubAllGlobals()}
+  })
+
   it('does not carry standard-mode or previous-account media permission into Data Saver',()=>{
     const props={groups:[own,other],initialGroupIndex:1,viewerUid:'my-user',onClose:vi.fn(),onSeen:vi.fn(),onToggleMute:vi.fn(async()=>{}),mutedOwners:[]}
     const {container,rerender}=render(<MomentViewer {...props}/>)
