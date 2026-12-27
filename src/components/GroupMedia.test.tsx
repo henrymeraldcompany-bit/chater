@@ -23,6 +23,19 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[]})
+ it('renders full-screen group chat outside the animated tab and keeps the composer within the app boundary',async()=>{
+  const view=render(<main><div className="tab-slide tab-slide-forward"><GroupsScreen uid="alice"/></div><div id="chater-group-overlay-root"/><nav aria-label="Navigation"/></main>)
+  const host=view.container.querySelector('#chater-group-overlay-root')!
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  const thread=screen.getByRole('dialog',{name:'Group Test group'})
+  expect(host).toContainElement(thread)
+  expect(thread.closest('.tab-slide')).toBeNull()
+  expect(thread).toContainElement(screen.getByRole('textbox',{name:'Group message'}))
+  expect(thread).toContainElement(screen.getByRole('log',{name:'Group messages'}))
+  fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
+  expect(host).toBeEmptyDOMElement()
+  expect(await screen.findByRole('button',{name:'Open group Test group'})).toBeInTheDocument()
+ })
  it('only offers an actual group photo upload to a group admin',async()=>{
   const view=render(<GroupsScreen uid="bob"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))

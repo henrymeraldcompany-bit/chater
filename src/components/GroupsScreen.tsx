@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom'
 import ChatDateSearch from './ChatDateSearch'
 import {buildVisibleGroupExport,downloadChatText} from '../lib/chatExport'
 import {getAuth} from 'firebase/auth'
@@ -141,7 +142,12 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   window.addEventListener('chater:android-back',back)
   return()=>window.removeEventListener('chater:android-back',back)
  },[selected,creating,group])
- if(group)return <GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} reminders={reminders} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
+ if(group){const thread=<GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} reminders={reminders} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
+  // Tab animations create a transformed containing block. Keep the full-screen
+  // conversation outside it, but inside the app's account-switch inert boundary.
+  const overlay=document.getElementById('chater-group-overlay-root')
+  return overlay?createPortal(thread,overlay):thread
+ }
  return <section className="chater-groups" aria-label="Your groups">
   <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><div className="group-row-actions">{onOpenInvite&&<button type="button" className="secondary-button" onClick={onOpenInvite}><QrCode size={18}/>Open invite</button>}<button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></div></header>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}

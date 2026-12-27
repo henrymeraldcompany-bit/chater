@@ -8,7 +8,7 @@ import {loadInbox,saveInbox,organization,mergeOrganization,INBOX_PRESENTED_EVENT
 import ChatListsPanel from './ChatListsPanel'
 import QuickChatLists,{type ListTarget} from './QuickChatLists'
 import type {GroupSummary} from '../lib/groupNotifications'
-import {useChatLists} from '../lib/chatLists'
+import {useChatLists,type ListState} from '../lib/chatLists'
 import {createInboxProfileCache,emptyInboxProfile} from '../lib/inboxProfiles'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 
@@ -18,6 +18,10 @@ type ConversationListProps = {
   filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
   customListId?: string|null
   onCustomListChange?: (id:string|null)=>void
+  sharedLists?:ListState
+  onSharedListRetry?:()=>void
+  listManagerOpen?:boolean
+  onListManagerOpenChange?:(open:boolean)=>void
   memberGroups?:GroupSummary[]
   groupsReady?:boolean
   onOpenGroup?:(id:string)=>void
@@ -61,10 +65,11 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, memberGroups=[],groupsReady=false,onOpenGroup,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, sharedLists,onSharedListRetry,listManagerOpen,onListManagerOpenChange, memberGroups=[],groupsReady=false,onOpenGroup,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const [listRetry,setListRetry]=useState(0)
   const [listTarget,setListTarget]=useState<ListTarget|null>(null)
-  const chatLists=useChatLists(firestoreDb,onCustomListChange?userId||'':'',listRetry)
+  const localLists=useChatLists(firestoreDb,onCustomListChange&&!sharedLists?userId||'':'',listRetry)
+  const chatLists=sharedLists??localLists
   const activeList=chatLists.ready?chatLists.lists.find(list=>list.key===customListId):undefined
   useEffect(()=>{
     if(customListId&&chatLists.ready&&!activeList)onCustomListChange?.(null)
@@ -288,8 +293,8 @@ export default function ConversationList({ userId, search, filter='All', customL
 
   return <section className="conversation-list-section" aria-label="Your conversations">
     <h1 className="a11y-heading">Chats</h1>
-    {onCustomListChange&&firestoreDb&&<ChatListsPanel key={userId} db={firestoreDb} uid={userId} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} selected={customListId} onSelect={onCustomListChange} peers={inboxItems.map(item=>({uid:item.user.uid,name:item.user.displayName,username:item.user.username,archived:!!prefs[item.user.uid]?.archived}))} groups={memberGroups} groupsReady={groupsReady} onRetry={()=>setListRetry(i=>i+1)}/>}
-    {listTarget&&verifiedTarget&&firestoreDb&&<QuickChatLists key={userId+':'+listTarget.kind+':'+listTarget.id} db={firestoreDb} uid={userId} target={listTarget} available={true} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} onRetry={()=>setListRetry(i=>i+1)} onClose={()=>setListTarget(null)}/>}
+    {onCustomListChange&&firestoreDb&&<ChatListsPanel key={userId} db={firestoreDb} uid={userId} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} selected={customListId} onSelect={onCustomListChange} peers={inboxItems.map(item=>({uid:item.user.uid,name:item.user.displayName,username:item.user.username,archived:!!prefs[item.user.uid]?.archived}))} groups={memberGroups} groupsReady={groupsReady} hideStrip={!!sharedLists} managerOpen={listManagerOpen} onManagerOpenChange={onListManagerOpenChange} onRetry={onSharedListRetry??(()=>setListRetry(i=>i+1))}/>}
+    {listTarget&&verifiedTarget&&firestoreDb&&<QuickChatLists key={userId+':'+listTarget.kind+':'+listTarget.id} db={firestoreDb} uid={userId} target={listTarget} available={true} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} onRetry={onSharedListRetry??(()=>setListRetry(i=>i+1))} onClose={()=>setListTarget(null)}/>}
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
     {customListId&&chatLists.ready&&!organizationReady&&!organizationNotice&&<p role="status" className="conversation-list-notice">Syncing chat organization…</p>}
     {organizationNotice&&<p className="conversation-list-notice" role="status">{organizationNotice}</p>}

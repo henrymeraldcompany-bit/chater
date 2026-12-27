@@ -46,11 +46,12 @@ export async function deleteChatLists(db:Firestore,uid:string){
  const rows=await getDocsFromServer(query(collection(db,'users',uid,'chatLists'),limit(CHAT_LIST_LIMIT)))
  await Promise.all(rows.docs.map(row=>deleteDoc(doc(db,'users',uid,'chatLists',row.id))))
 }
-type ListState={key:string;lists:ChatList[];ready:boolean;notice:string}
+export type ListState={key:string;lists:ChatList[];ready:boolean;notice:string}
 export function useChatLists(db:Firestore|null,uid:string,retry:number){
  const key=JSON.stringify([uid,retry])
  const [state,setState]=useState<ListState>({key:'',lists:[],ready:false,notice:''})
  useEffect(()=>{
+  setState({key,lists:[],ready:false,notice:''})
   if(!db||!uid)return
   let active=true
   const stop=onSnapshot(query(collection(db,'users',uid,'chatLists'),limit(CHAT_LIST_LIMIT)),{includeMetadataChanges:true},snap=>{

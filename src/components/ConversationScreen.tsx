@@ -694,7 +694,8 @@ export default function ConversationScreen({
     catch(error){setMessageNotice(error instanceof Error?error.message:'Could not change the pinned message.')}
     finally{setPinBusy(false)}
   }
-  const peerAvailability=usePeerAvailability(target.uid,!isBlocked&&messages.some(message=>!message.pending))
+  const canCheckAvailability=!isBlocked&&messagesConfirmed&&messages.some(message=>!message.pending)
+  const peerAvailability=usePeerAvailability(target.uid,canCheckAvailability,currentUserId)
   const peerAvailabilityLabel=formatAvailability(peerAvailability)
   const activeWallpaperImage = pendingChatWallpaper?.dataUrl||chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
   const conversationThreadStyle = activeWallpaperImage
@@ -707,7 +708,7 @@ export default function ConversationScreen({
       <span className="profile-avatar conversation-entry-avatar" aria-label={target.displayName + ' profile picture'}>
         {target.photoURL ? <img src={resolveChaterMedia(target.photoURL)} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
       </span>
-      <div><strong>{target.displayName}</strong><span className={!peerTyping&&peerAvailability?.online?'peer-online-status':undefined}>{peerTyping&&!isBlocked?'typing…':peerAvailabilityLabel||'@'+target.username}</span></div>
+      <div className="conversation-contact-identity"><strong>{target.displayName}</strong><span className={'contact-availability'+(!peerTyping&&peerAvailability?.online?' peer-online-status':'')} aria-label="Contact online and last seen">{peerTyping&&!isBlocked?'typing…':peerAvailabilityLabel||(!isBlocked&&hasThread?'last seen unavailable':'@'+target.username)}</span></div>
       {onCall&&!isBlocked&&messages.some(m=>!m.pending)&&<span className="conversation-call-buttons"><button type="button" className="icon-button" aria-label="Voice call" onClick={()=>onCall('voice')}><Phone size={19}/></button><button type="button" className="icon-button" aria-label="Video call" onClick={()=>onCall('video')}><Video size={21}/></button></span>}
       <div className="conversation-menu-anchor" ref={menuRef}>
         <button

@@ -1503,3 +1503,39 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   covered by regression tests. This is opt-in per-date browsing/search,
   not whole-history indexing, global search, or a jump that loads every
   intervening message.
+
+### R81 — top chat filters and WhatsApp-style presence line
+
+- Henry requested My lists on the existing upper row, not a second row.
+  Standard filters, synced private named lists and My lists now share a
+  single horizontally scrollable top chat-filter row; selecting Groups
+  does not remove the private list controls. The manager remains below
+  the row only when opened. The app uses one bounded private-list
+  subscription for the entire Chats tab, retaining current membership,
+  archives, keys/revisions, list editing, and quick assignment. Closing
+  or switching account invalidates the editor; no preference migration,
+  shared data changes or new rules.
+- Henry also requested online and last seen in the WhatsApp-style contact
+  header. The status line beneath the contact display name is explicitly
+  styled for mobile; typing has priority, then confirmed online or last
+  seen time, and an established chat with no permitted/current status
+  says last seen unavailable rather than inventing a timestamp. Existing
+  default sharing/privacy, block rules, current-account verification
+  and limited contact-only listener are retained. Cache/pending and
+  old viewer/peer snapshots are rejected; no exposure for strangers
+  or blocked contacts. Actual peer availability requires them to use
+  Chater with sharing enabled, not their WhatsApp status.
+- Integration tests assert one top row including existing named lists,
+  group filter switching, controls and safe editor cancellation, one
+  bound subscription, cache withholding, and contact presence rendering;
+  hook tests cover viewer switch, block, cache/pending, permission loss
+  and late callbacks. No new Firebase security rules.
+- Screen recording regression: the full-screen group chat was nested in
+  the animated tab panel, whose retained transform and will-change made
+  fixed positioning relative to the tab rather than the viewport. The
+  main header/navigation could cover parts of chat and the composer.
+  Portal the group conversation to a stable sibling inside the app's
+  account-switch boundary; keep the scrollable messages and composer
+  separate, and ignore tab-swipe gestures originating in the group.
+  Regression covers open/close, overlay placement and accessible
+  message log/composer. No message or membership data changes.

@@ -5,9 +5,12 @@ import {CHAT_LIST_LIMIT,CHAT_LIST_NAME_LIMIT,CHAT_LIST_PEER_LIMIT,CHAT_LIST_SLOT
 
 export type ListGroup={id:string;name:string}
 export type ListPeer={uid:string;name:string;username:string;archived:boolean}
-type Props={db:Firestore;uid:string;lists:ChatList[];ready:boolean;notice:string;selected:string|null;onSelect:(id:string|null)=>void;peers:ListPeer[];groups?:ListGroup[];groupsReady?:boolean;onRetry:()=>void}
-export default function ChatListsPanel({db,uid,lists,ready,notice,selected,onSelect,peers,groups=[],groupsReady=false,onRetry}:Props){
- const [managing,setManaging]=useState(false)
+type Props={db:Firestore;uid:string;lists:ChatList[];ready:boolean;notice:string;selected:string|null;onSelect:(id:string|null)=>void;peers:ListPeer[];groups?:ListGroup[];groupsReady?:boolean;onRetry:()=>void;managerOpen?:boolean;onManagerOpenChange?:(open:boolean)=>void;hideStrip?:boolean}
+export default function ChatListsPanel({db,uid,lists,ready,notice,selected,onSelect,peers,groups=[],groupsReady=false,onRetry,managerOpen,onManagerOpenChange,hideStrip=false}:Props){
+ const [localManaging,setLocalManaging]=useState(false)
+ const managing=managerOpen??localManaging
+ const setManaging=onManagerOpenChange??setLocalManaging
+ const managingRef=useRef(managing);managingRef.current=managing
  const [editing,setEditing]=useState<ChatList|null|undefined>(undefined)
  const [name,setName]=useState('')
  const [members,setMembers]=useState<string[]>([])
@@ -19,7 +22,8 @@ export default function ChatListsPanel({db,uid,lists,ready,notice,selected,onSel
  const generation=useRef(0)
  const mounted=useRef(false)
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++}},[uid])
- const active=(stamp:number)=>mounted.current&&generation.current===stamp
+ useEffect(()=>{if(!managing){generation.current++;setEditing(undefined);setConfirmDelete(null);setError('');setBusy(false)}},[managing])
+ const active=(stamp:number)=>mounted.current&&managingRef.current&&generation.current===stamp
  const begin=(list:ChatList|null)=>{setEditing(list);setName(list?.name??'');setMembers(list?.peerUids??[]);setGroupIds(list?.groupIds??[]);setSearch('');setError('');setConfirmDelete(null)}
  const close=()=>{generation.current++;setEditing(undefined);setManaging(false);setConfirmDelete(null);setError('');setBusy(false)}
  const filtered=peers.filter(p=>(p.name+' '+p.username).toLowerCase().includes(search.trim().toLowerCase()))
@@ -53,10 +57,10 @@ export default function ChatListsPanel({db,uid,lists,ready,notice,selected,onSel
   finally{if(active(stamp))setBusy(false)}
  }
  return <div className="chat-lists">
-  <div className="chat-list-strip" role="group" aria-label="My chat lists">
+  {!hideStrip&&<div className="chat-list-strip" role="group" aria-label="My chat lists">
    {ready&&lists.map(list=><button type="button" key={list.key} className={selected===list.key?'filter-chip selected':'filter-chip'} aria-pressed={selected===list.key} onClick={()=>onSelect(selected===list.key?null:list.key)}>{list.name}</button>)}
    <button type="button" className="filter-chip chat-list-manage" aria-expanded={managing} disabled={busy} onClick={()=>managing?close():setManaging(true)}><ListPlus size={16}/> My lists</button>
-  </div>
+  </div>}
   {selected&&!ready&&<p role="status" className="conversation-list-notice">{notice||'Syncing this list…'}</p>}
   {managing&&<section className="chat-list-manager" aria-label="Manage chat lists">
    <header><h2>My private lists</h2><button type="button" className="icon-button" aria-label="Close chat list manager" disabled={busy} onClick={close}><X size={19}/></button></header>

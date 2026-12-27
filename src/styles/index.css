@@ -2530,3 +2530,17 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .date-search-result small{display:flex;align-items:center;gap:4px}
 .date-search-trigger{flex-shrink:0;font-size:12px}
 .group-date-search-trigger{align-self:flex-start;margin:4px 0}
+/* Standard and account-private filters share a single, swipeable line. */
+.unified-chat-filters{align-items:center;flex-wrap:nowrap;min-width:0;max-width:100%;scrollbar-width:none}
+.unified-chat-filters .filter-chip{flex:0 0 auto;min-height:36px;max-width:min(240px,75vw);overflow:hidden;text-overflow:ellipsis}
+.unified-chat-filters .chat-list-manage{flex-shrink:0}
+.conversation-entry-toolbar>.conversation-contact-identity{display:flex;flex-direction:column;min-width:0;gap:2px}
+.conversation-contact-identity .contact-availability{display:block;font-size:12px;line-height:1.15;white-space:normal;overflow-wrap:normal}
+@media(max-width:420px){.conversation-contact-identity .contact-availability{font-size:11px}}
+
+/* Group chats are viewport overlays, not children of the animated tab panel. */
+.group-thread{min-height:0;height:100%;height:100dvh;max-height:100dvh;overflow:hidden}
+.group-thread > .conversation-thread{min-height:0;flex:1 1 0;overflow-y:auto}
+.group-thread > .live-conversation-composer{flex:0 0 auto;min-height:0}
+.group-thread > .group-date-search-trigger{flex-shrink:0}
+.group-thread > .group-settings{min-height:0}

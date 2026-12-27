@@ -83,13 +83,14 @@ export function useForegroundAvailability(uid:string|null,enabled:boolean){
   return()=>{stopped=true;cleanup?.();release?.()}
  },[uid,enabled])
 }
-export function usePeerAvailability(peerId:string,enabled:boolean){
- const [signals,setSignals]=useState<AvailabilitySignal[]>([])
+export function usePeerAvailability(peerId:string,enabled:boolean,viewerUid:string){
+ const key=JSON.stringify([viewerUid,peerId,enabled])
+ const [state,setState]=useState<{key:string;signals:AvailabilitySignal[]}>({key:'',signals:[]})
  const [now,setNow]=useState(Date.now())
  useEffect(()=>{
-  setSignals([]);setNow(Date.now())
+  setState({key,signals:[]});setNow(Date.now())
   const db=firestoreDb
-  if(!enabled||!db||!peerId)return
+  if(!enabled||!db||!peerId||!viewerUid)return
   let active=true
   const q=query(collection(db,'users',peerId,'availability'),orderBy('lastSeenAt','desc'),limit(12))
   let stop:(()=>void)|undefined,retry:ReturnType<typeof setTimeout>|undefined,needsRetry=false
@@ -99,12 +100,12 @@ export function usePeerAvailability(peerId:string,enabled:boolean){
    stop=onSnapshot(q,{includeMetadataChanges:true},snapshot=>{
     if(!active)return
     // Cache-only information cannot prove someone is online after a refresh.
-    if(snapshot.metadata?.fromCache){setSignals([]);return}
-    setSignals(snapshot.docs.filter(item=>!item.metadata?.hasPendingWrites).map(item=>{const data=item.data();return {online:data.online===true,lastSeenAt:data.lastSeenAt}}))
+    if(snapshot.metadata?.fromCache!==false||snapshot.metadata?.hasPendingWrites===true){setState({key,signals:[]});return}
+    setState({key,signals:snapshot.docs.filter(item=>!item.metadata?.hasPendingWrites).map(item=>{const data=item.data();return {online:data.online===true,lastSeenAt:data.lastSeenAt}})})
     setNow(Date.now())
    },()=>{
     if(!active)return
-    setSignals([]);needsRetry=true
+    setState({key,signals:[]});needsRetry=true
     // Privacy changes can close the listener. Recheck only while the current
     // chat is open; never poll all contacts or show denied information.
     if(retry===undefined)retry=setTimeout(()=>{retry=undefined;if(document.visibilityState==='visible')subscribe()},HEARTBEAT_MS)
@@ -115,6 +116,6 @@ export function usePeerAvailability(peerId:string,enabled:boolean){
   const visible=()=>{if(document.visibilityState==='visible'&&needsRetry){if(retry!==undefined)clearTimeout(retry);retry=undefined;subscribe()}}
   document.addEventListener('visibilitychange',visible)
   return()=>{active=false;stop?.();clearInterval(timer);if(retry!==undefined)clearTimeout(retry);document.removeEventListener('visibilitychange',visible)}
- },[peerId,enabled])
- return enabled?availabilityStatus(signals,now):null
+ },[peerId,enabled,viewerUid,key])
+ return enabled&&state.key===key?availabilityStatus(state.signals,now):null
 }

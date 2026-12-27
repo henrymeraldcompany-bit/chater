@@ -708,7 +708,7 @@ describe('Chater direct-message rules', () => {
       const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
       const key=JSON.stringify(ref)
       if(key.includes('"availability"')){availability=callback;callback({docs:[],metadata:{fromCache:false}})}
-      else if(key.includes('"messages"'))callback({docs:[{id:'hello',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'Hello from peer',createdAt:now-1000})}]})
+      else if(key.includes('"messages"'))callback({metadata:{fromCache:false,hasPendingWrites:false},docs:[{id:'hello',data:()=>({senderId:'other-user',recipientId:'signed-in-user',text:'Hello from peer',createdAt:now-1000})}]})
       else callback({data:()=>({}),docs:[]})
       return vi.fn()
     }) as never)
@@ -722,6 +722,7 @@ describe('Chater direct-message rules', () => {
     expect(screen.getByText(/last seen today at/i)).toBeInTheDocument()
     act(()=>availability(signal(true,now,true)))
     expect(screen.queryByText('online',{exact:true})).not.toBeInTheDocument()
+    expect(screen.getByText('last seen unavailable')).toBeInTheDocument()
     act(()=>availability(signal(true,now)))
     view.rerender(<ConversationScreen {...props} isBlocked/>)
     expect(screen.queryByText('online',{exact:true})).not.toBeInTheDocument()
@@ -1358,6 +1359,44 @@ describe('Chater application shell', () => {
     expect(screen.getByLabelText('Chater from GOZIE')).toBeInTheDocument()
     expect(screen.getByText('GOZIE')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Chater logo' })).toHaveAttribute('src', expect.stringContaining('icons/chater.svg'))
+  })
+
+  it('uses one top filter row for built-in choices, synced custom lists and My lists across Groups',async()=>{
+    const user={uid:'list-user',emailVerified:true,displayName:'List User',photoURL:null}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    const meta={fromCache:false,hasPendingWrites:false}
+    let rowsCallback:(s:unknown)=>void=()=>{}
+    let subscriptions=0
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if(key.includes('chatLists')){subscriptions++;rowsCallback=next;next({metadata:meta,docs:[{id:'0',data:()=>({key:'list-1',revision:1,name:'School',peerUids:['peer'],groupIds:[]})}]})}
+      else next({metadata:meta,docs:[],empty:true,exists:()=>false,data:()=>undefined})
+      return vi.fn()
+    }) as never)
+    openApp()
+    const row=await screen.findByRole('group',{name:'Chat filters'})
+    await within(row).findByRole('button',{name:'School'})
+    for(const label of ['All','Unread','Favorites','Groups','Archived','My lists'])expect(within(row).getByRole('button',{name:label})).toBeInTheDocument()
+    expect(screen.getAllByRole('button',{name:'My lists'})).toHaveLength(1)
+    expect(screen.queryByRole('group',{name:'My chat lists'})).not.toBeInTheDocument()
+    expect(subscriptions).toBe(1)
+    fireEvent.click(within(row).getByRole('button',{name:'School'}))
+    expect(within(row).getByRole('button',{name:'School'})).toHaveAttribute('aria-pressed','true')
+    fireEvent.click(within(row).getByRole('button',{name:'Groups'}))
+    expect(within(row).getByRole('button',{name:'School'})).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button',{name:'My lists'}))
+    expect(await screen.findByRole('region',{name:'Manage chat lists'})).toBeInTheDocument()
+    expect(within(row).getByRole('button',{name:'My lists'})).toHaveAttribute('aria-expanded','true')
+    fireEvent.click(screen.getByRole('button',{name:'Edit School'}))
+    fireEvent.change(screen.getByLabelText('List name'),{target:{value:'Unsaved'}})
+    fireEvent.click(within(row).getByRole('button',{name:'My lists'}))
+    expect(screen.queryByRole('region',{name:'Manage chat lists'})).not.toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button',{name:'My lists'}))
+    expect(screen.queryByDisplayValue('Unsaved')).not.toBeInTheDocument()
+    expect(subscriptions).toBe(1)
+    act(()=>rowsCallback({metadata:{fromCache:true,hasPendingWrites:false},docs:[]}))
+    expect(within(row).queryByRole('button',{name:'School'})).not.toBeInTheDocument()
+    expect(within(row).getByRole('button',{name:'My lists'})).toBeInTheDocument()
   })
 
   it('restores a verified SDK account after 150 ms even when profile synchronization is indefinitely slow',async()=>{
