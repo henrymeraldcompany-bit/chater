@@ -1,3 +1,5 @@
+import ChatJumpLatest from './ChatJumpLatest'
+import {isThreadNearLatest,scrollThreadToLatest,NewBelowTracker} from '../lib/threadScroll'
 import ChatAttachmentGallery from './ChatAttachmentGallery'
 import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import ChatDateSearch from './ChatDateSearch'
@@ -11,7 +13,7 @@ import PinnedMessageBanner from './PinnedMessageBanner'
 import {isStoredWallpaper,resolveChaterMedia} from '../lib/media'
 import {usePeerAvailability,formatAvailability} from '../lib/availability'
 import {prepareWallpaper,readPendingWallpaper,storePendingWallpaper,fileFromWallpaperData,type PendingWallpaper} from '../lib/wallpaperUpload'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowUpRight, Phone, Video, Check, CheckCheck, Clock, Plus, Mic, ChevronLeft, ChevronRight, Download,
   Flag, FolderOpen, ImagePlus, MoreVertical, Palette, Search, ShieldBan, Copy, Reply, Pencil, Pin, Star, Paperclip,
@@ -161,7 +163,9 @@ export default function ConversationScreen({
   const [reactionDetails,setReactionDetails] = useState<string|null>(null)
   const [messageInfo,setMessageInfo] = useState<string|null>(null)
   const [highlighted,setHighlighted] = useState('')
-  const [newMessages,setNewMessages] = useState(false)
+  const [newMessageCount,setNewMessageCount] = useState(0)
+  const newBelow=useRef(new NewBelowTracker())
+  const clearNewMessages=useCallback(()=>setNewMessageCount(newBelow.current.clear()),[])
   const [atLatest,setAtLatest] = useState(true)
   const scrollThread=useRef<HTMLDivElement|null>(null)
   const previousLastId=useRef('')
@@ -207,7 +211,7 @@ export default function ConversationScreen({
   const muted=directMutes?.isMuted(target.uid)??legacyDirectMute(currentUserId,target.uid)
   const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
   const messageEndRef = useRef<HTMLDivElement | null>(null)
-  const goToEnd=()=>{messageEndRef.current?.scrollIntoView?.({behavior:'smooth',block:'end'});setNewMessages(false);nearEnd.current=true;setAtLatest(true)}
+  const goToEnd=()=>{nearEnd.current=scrollThreadToLatest(scrollThread.current);setAtLatest(nearEnd.current);if(nearEnd.current)clearNewMessages()}
   const jumpToMessage=(id:string)=>{
     if(hiddenIds.includes(id)||!messages.some(m=>m.id===id&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore))){
       setMessageNotice('That message is no longer visible in your chat.');return
@@ -326,7 +330,7 @@ export default function ConversationScreen({
 
   useEffect(() => {
     setHistory(emptyDirectHistory);previousLastId.current='';previousMessageIds.current=new Set();prependAnchor.current=null
-    nearEnd.current=true;setAtLatest(true);setNewMessages(false);lastReadRef.current=0
+    nearEnd.current=true;setAtLatest(true);setNewMessageCount(newBelow.current.reset());lastReadRef.current=0
     if(!firestoreDb){
       setHistory({...emptyDirectHistory,busy:false,fatal:true,error:'Chater cannot connect to its message database right now.'})
       return
@@ -356,11 +360,12 @@ export default function ConversationScreen({
     prependAnchor.current=null
     const row=Array.from(thread.querySelectorAll<HTMLElement>('[data-message-id]')).find(el=>el.dataset.messageId===anchor.id)
     if(row)thread.scrollTop+=row.getBoundingClientRect().top-thread.getBoundingClientRect().top-anchor.offset
-    nearEnd.current=thread.scrollHeight-thread.scrollTop-thread.clientHeight<100
+    nearEnd.current=isThreadNearLatest(thread)
     setAtLatest(nearEnd.current)
   },[messages])
 
   useEffect(() => {
+    setNewMessageCount(newBelow.current.update(messages,messagesConfirmed&&!history.fatal,!nearEnd.current,currentUserId,hiddenIds,clearBefore))
     const previousIds=previousMessageIds.current
     previousMessageIds.current=new Set(messages.map(m=>m.id))
     const last=messages.at(-1)
@@ -372,9 +377,9 @@ export default function ConversationScreen({
     if(!first&&previousIds.has(last.id))return
     if(first||nearEnd.current||last.senderId===currentUserId){
       messageEndRef.current?.scrollIntoView?.({behavior:first?'instant':'smooth',block:'end'})
-      setNewMessages(false)
-    }else setNewMessages(true)
-  }, [messages,currentUserId])
+      clearNewMessages()
+    }
+  }, [messages,currentUserId,messagesConfirmed,history.fatal,hiddenIds,clearBefore,clearNewMessages])
 
   useEffect(()=>{
     if(!messagesConfirmed)return
@@ -809,7 +814,7 @@ export default function ConversationScreen({
 
     {unloadedPin&&<div className="history-pin-placeholder"><Pin size={18}/><span>Pinned message may be in older history.</span><button className="text-button" type="button" disabled={!history.canLoadOlder} onClick={loadOlder}>Load older</button></div>}
     {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={sharedPin.pin.pinnedBy===currentUserId?'you':target.displayName} onJump={()=>jumpToMessage(pinnedMessage.id)} onUnpin={()=>void changePin(null)} busy={pinBusy}/>}
-    <div ref={scrollThread} className="conversation-thread" role="log" aria-label="Messages" aria-live="polite" style={conversationThreadStyle} onScroll={event=>{const el=event.currentTarget;nearEnd.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;setAtLatest(nearEnd.current);if(nearEnd.current)setNewMessages(false)}}>
+    <div ref={scrollThread} className="conversation-thread" role="log" aria-label="Messages" aria-live="polite" style={conversationThreadStyle} onScroll={event=>{const el=event.currentTarget;nearEnd.current=isThreadNearLatest(el);setAtLatest(nearEnd.current);if(nearEnd.current)clearNewMessages()}}>
       {messagesBusy && <p className="conversation-thread-notice" role="status">Loading messages…</p>}
       {history.error&&<div className="history-status" role="status">{history.error}{(history.fatal||!history.canLoadOlder)&&<button className="text-button" type="button" onClick={()=>setHistoryRetry(n=>n+1)}>Retry history</button>}</div>}
       {history.mayHaveOlder&&!history.fatal&&<div className="history-status">{(searchOpen||starredOnly)&&<span>Showing loaded messages only. Load older messages to expand results.</span>}{olderControl}</div>}
@@ -847,7 +852,7 @@ export default function ConversationScreen({
       })}
       <div ref={messageEndRef}/>
     </div>
-    {newMessages&&<button className="chat-jump-latest" type="button" onClick={goToEnd}>New messages ↓</button>}
+    <ChatJumpLatest away={!atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!history.fatal} newMessageCount={newMessageCount} onClick={goToEnd}/>
     {dateSearchOpen&&firestoreDb&&!isBlocked&&messagesConfirmed&&!history.fatal&&<ChatDateSearch key={currentUserId+':'+conversationId} db={firestoreDb} scope="conversations" id={conversationId} uid={currentUserId} allowed={!isBlocked&&messagesConfirmed&&!history.fatal} hiddenIds={hiddenIds} hiddenKey={localMessageKey} clearBefore={clearBefore} clearKey={'chater:chat-cleared-at:'+conversationId} senderName={()=>target.displayName} onClose={()=>setDateSearchOpen(false)}/>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={event=>{if(event.target===event.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message reactions"><div className="groups-heading"><h3>Reactions</h3><button className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(item=>item.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([uid,emoji])=><div className="chat-reaction-detail" key={uid}><span>{uid===currentUserId?'You':target.displayName}</span><span>{emoji}</span>{uid===currentUserId&&!isBlocked&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(item=>item.id===reactionDetails);if(msg)void reactTo(msg,emoji);setReactionDetails(null)}}>Remove</button>}</div>)}</section></div>}
     {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg||msg.deletedAt)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}

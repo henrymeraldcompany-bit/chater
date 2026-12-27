@@ -238,7 +238,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 217 | Test encryption and security. | Partial | Access-control rules tested; audited E2EE pending |
 | 218 | Test weak-network conditions. | Open | Not yet verified as implemented. |
 | 219 | Test large groups. | Open | Not yet verified as implemented. |
-| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; physical-network QA remains |
+| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; R88 scroll-to-bottom in direct/group history; physical-network QA remains |
 | 221 | Fix accessibility issues. | Partial | Historical foundation; verify and finish. |
 | 222 | Complete production security audit. | Open | Not yet verified as implemented. |
 | | **PHASE 16 — PRODUCTION RELEASE** | | |

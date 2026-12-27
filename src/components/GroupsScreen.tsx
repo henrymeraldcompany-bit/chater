@@ -1,3 +1,5 @@
+import ChatJumpLatest from './ChatJumpLatest'
+import {isThreadNearLatest,scrollThreadToLatest,NewBelowTracker} from '../lib/threadScroll'
 import ChatAttachmentGallery from './ChatAttachmentGallery'
 import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import {createPortal} from 'react-dom'
@@ -26,7 +28,7 @@ import {GroupReportDialog,GroupReports} from './GroupReports'
 import {GroupInviteLinks} from './GroupInviteLinks'
 import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {useCallback, Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, ListChecks, ListPlus, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, Download, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
@@ -185,7 +187,9 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const [presence,setPresence]=useState<Record<string,GroupPresence>>({})
  const [messageInfo,setMessageInfo]=useState<string|null>(null)
  const [atLatest,setAtLatest]=useState(true)
- const [newMessages,setNewMessages]=useState(false)
+ const [newMessageCount,setNewMessageCount]=useState(0)
+ const newBelow=useRef(new NewBelowTracker())
+ const clearNewMessages=useCallback(()=>setNewMessageCount(newBelow.current.clear()),[])
  const [visible,setVisible]=useState(document.visibilityState==='visible')
  const [now,setNow]=useState(Date.now())
  const latestRef=useRef(true)
@@ -195,7 +199,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const typingTimer=useRef<number|null>(null)
  const typingActive=useRef(false)
  const endRef=useRef<HTMLDivElement|null>(null)
- const goToEnd=()=>{endRef.current?.scrollIntoView?.({block:'end'});latestRef.current=true;setAtLatest(true);setNewMessages(false)}
+ const goToEnd=()=>{latestRef.current=scrollThreadToLatest(threadRef.current);setAtLatest(latestRef.current);if(latestRef.current)clearNewMessages()}
  const signalTyping=(value:string)=>{
   if(!db)return
   const ref=doc(db,'groups',group.id,'presence',uid)
@@ -359,7 +363,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const olderControl=<button type="button" className="secondary-button history-older-button" disabled={!history.canLoadOlder&&!history.loadingOlder} onClick={history.loadingOlder?cancelOlder:loadOlder} aria-label={history.loadingOlder?'Cancel loading older messages':undefined}>{history.loadingOlder?'Loading… tap to cancel':history.canLoadOlder?'Load older messages':'Connect to load older messages'}</button>
  useEffect(()=>{
   if(!db)return
-  latestHistory.current=emptyGroupHistory;setHistory(emptyGroupHistory);prependAnchor.current=null;previousIds.current=new Set();lastId.current='';latestRef.current=true;setAtLatest(true);setNewMessages(false)
+  latestHistory.current=emptyGroupHistory;setHistory(emptyGroupHistory);prependAnchor.current=null;previousIds.current=new Set();lastId.current='';latestRef.current=true;setAtLatest(true);setNewMessageCount(newBelow.current.reset())
   const session=createGroupHistorySession(db,group.id,uid,(next,prepend)=>{
    if(prepend){
     const thread=threadRef.current
@@ -384,18 +388,18 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   prependAnchor.current=null
   const row=Array.from(thread.querySelectorAll<HTMLElement>('[data-message-id]')).find(el=>el.dataset.messageId===anchor.id)
   if(row)thread.scrollTop+=row.getBoundingClientRect().top-thread.getBoundingClientRect().top-anchor.offset
-  latestRef.current=thread.scrollHeight-thread.scrollTop-thread.clientHeight<100
+  latestRef.current=isThreadNearLatest(thread)
   setAtLatest(latestRef.current)
  },[messages])
  useEffect(()=>{
+  setNewMessageCount(newBelow.current.update(messages,history.confirmed&&!history.fatal,!latestRef.current,uid,hidden))
   const prior=previousIds.current;previousIds.current=new Set(messages.map(m=>m.id))
   const last=messages.at(-1)
   if(!last||last.id===lastId.current)return
   const first=!lastId.current;lastId.current=last.id
   if(!first&&prior.has(last.id))return
-  if(first||latestRef.current||last.senderId===uid){endRef.current?.scrollIntoView?.({block:'end'});setNewMessages(false)}
-  else setNewMessages(true)
- },[messages,uid])
+  if(first||latestRef.current||last.senderId===uid){endRef.current?.scrollIntoView?.({block:'end'});clearNewMessages()}
+ },[messages,uid,history.confirmed,history.fatal,hidden,clearNewMessages])
  useEffect(()=>{
   if(!history.confirmed)return
   const current=(id:string)=>messages.find(m=>m.id===id)
@@ -592,7 +596,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     <button type="button" className="secondary-button group-announcement-entry" onClick={()=>setAnnouncementsOpen(true)}><Megaphone size={18}/>Announcements</button><label className="search-box group-search"><input aria-label="Search group messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search messages"/></label><button type="button" className="secondary-button group-date-search-trigger" disabled={!authorized||!history.confirmed||!db} onClick={()=>setDateSearchOpen(true)}>Find messages by date</button>
     {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={memberName(sharedPin.pin.pinnedBy)} onJump={()=>jump(pinnedMessage.id)} onUnpin={isAdmin?()=>void changePin(null):undefined} busy={pinBusy}/>}
     {unloadedPin&&<div className="history-pin-placeholder"><Pin size={18}/><span>Pinned message may be in older history.</span><button className="text-button" type="button" disabled={!history.canLoadOlder} onClick={loadOlder}>Load older</button></div>}
-    <div ref={threadRef} className="conversation-thread" role="log" aria-label="Group messages" onScroll={e=>{const el=e.currentTarget;latestRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;setAtLatest(latestRef.current);if(latestRef.current)setNewMessages(false)}}>{history.busy&&<p className="conversation-thread-notice" role="status">Loading group history…</p>}{history.error&&<div className="history-status" role="status">{history.error}{!history.canLoadOlder&&!history.loadingOlder&&<button type="button" className="text-button" disabled={busy} onClick={()=>setHistoryRetry(n=>n+1)}>Retry history</button>}</div>}{history.mayHaveOlder&&<div className="history-status">{search.trim()&&<span>Search covers loaded messages only. Load older messages to expand results.</span>}{olderControl}</div>}{!history.busy&&!history.confirmed&&!messages.length&&<p role="status" className="conversation-thread-notice">Waiting for group history to sync…</p>}{history.confirmed&&!history.mayHaveOlder&&messages.every(message=>message.deletedAt||hidden.includes(message.id))&&<div className="conversation-start-note"><strong>No messages yet</strong><p>Start the group conversation.</p></div>}{search.trim()&&!messages.some(message=>!hidden.includes(message.id)&&!message.deletedAt&&(message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(search.toLowerCase()))&&<p className="conversation-thread-notice" role="status">{history.mayHaveOlder?'No matches in loaded messages.':'No matching messages found.'}</p>}{messages.filter(message=>!message.deletedAt&&!hidden.includes(message.id)&&(!search.trim()||((message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(search.toLowerCase())))).map((message,index,visible)=>{
+    <div ref={threadRef} className="conversation-thread" role="log" aria-label="Group messages" onScroll={e=>{const el=e.currentTarget;latestRef.current=isThreadNearLatest(el);setAtLatest(latestRef.current);if(latestRef.current)clearNewMessages()}}>{history.busy&&<p className="conversation-thread-notice" role="status">Loading group history…</p>}{history.error&&<div className="history-status" role="status">{history.error}{!history.canLoadOlder&&!history.loadingOlder&&<button type="button" className="text-button" disabled={busy} onClick={()=>setHistoryRetry(n=>n+1)}>Retry history</button>}</div>}{history.mayHaveOlder&&<div className="history-status">{search.trim()&&<span>Search covers loaded messages only. Load older messages to expand results.</span>}{olderControl}</div>}{!history.busy&&!history.confirmed&&!messages.length&&<p role="status" className="conversation-thread-notice">Waiting for group history to sync…</p>}{history.confirmed&&!history.mayHaveOlder&&messages.every(message=>message.deletedAt||hidden.includes(message.id))&&<div className="conversation-start-note"><strong>No messages yet</strong><p>Start the group conversation.</p></div>}{search.trim()&&!messages.some(message=>!hidden.includes(message.id)&&!message.deletedAt&&(message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(search.toLowerCase()))&&<p className="conversation-thread-notice" role="status">{history.mayHaveOlder?'No matches in loaded messages.':'No matching messages found.'}</p>}{messages.filter(message=>!message.deletedAt&&!hidden.includes(message.id)&&(!search.trim()||((message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(search.toLowerCase())))).map((message,index,visible)=>{
       const sender=message.senderId===uid,day=chatDayLabel(message.createdAt),source=messages.find(m=>m.id===message.replyToId&&!m.deletedAt&&!hidden.includes(m.id))
       const counts=Object.values(message.reactions||{}).filter(emoji=>REACTION_EMOJIS.includes(emoji)).reduce<Record<string,number>>((acc,emoji)=>{acc[emoji]=(acc[emoji]||0)+1;return acc},{})
       const hasReactions=Object.keys(counts).length>0,receipt=groupReceipt(message,presence,readReceiptsEnabled)
@@ -603,7 +607,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     })}<div ref={endRef}/></div>
     {gallery&&<ChatAttachmentGallery key={gallery.id} items={authorized&&history.confirmed?galleryItems(messages.filter(m=>!hidden.includes(m.id))):[]} selection={gallery} scope="group" id={group.id} onClose={()=>setGallery(null)} hasOlder={history.mayHaveOlder} onLoadOlder={loadOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {mediaOpen&&<ChatMediaBrowser messages={messages.filter(m=>!hidden.includes(m.id))} scope="group" id={group.id} memberName={memberName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jump(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
-    {newMessages&&<button className="chat-jump-latest" type="button" onClick={goToEnd}>New messages ↓</button>}
+    <ChatJumpLatest away={!atLatest&&!search.trim()&&!dateSearchOpen&&!settings&&!mediaOpen&&!gallery&&!history.fatal} newMessageCount={newMessageCount} onClick={goToEnd}/>
     {replyTo&&<div className="chat-composer-context"><span>Replying to {memberName(replyTo.senderId)}<small>{replyTo.text||replyTo.attachment?.name}</small></span><button type="button" aria-label="Cancel group reply" disabled={busy||!!attachmentQueue[0]?.attachment} onClick={()=>setReplyTo(null)}><X size={18}/></button></div>}
     {dateSearchOpen&&db&&authorized&&history.confirmed&&<ChatDateSearch key={uid+':'+group.id} db={db} scope="groups" id={group.id} uid={uid} allowed={authorized&&history.confirmed} hiddenIds={hidden} hiddenKey={hiddenKey} senderName={id=>memberName(id)} onClose={()=>setDateSearchOpen(false)}/>}
     {messageInfo&&(()=>{const msg=messages.find(m=>m.id===messageInfo);return msg&&!msg.deletedAt?<div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet media-browser" role="dialog" aria-label="Group message info"><div className="groups-heading"><h3>Message info</h3><button type="button" className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>Sent: {timeLabel(msg.createdAt)||'Pending'}</p>{msg.recipientIds?.length?msg.recipientIds.map(id=>{const status=groupRecipientStatus(msg,id,presence,readReceiptsEnabled);return <div className="chat-reaction-detail" key={id}><span>{memberName(id)}{!group.memberIds.includes(id)?' (former member)':''}</span><small>{status==='read'?'Read':status==='delivered'?'Delivered':'Not confirmed'}</small></div>}):<p>No recipient confirmations available for this message.</p>}</section></div>:null})()}

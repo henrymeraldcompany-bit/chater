@@ -1673,3 +1673,21 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   pending overlay, account switch/run-to-run Saved messages identity,
   Android Back and explicitly loaded real conversation/group flows.
   Actual slower-network handset performance remains a physical test.
+
+### R88 — scroll to bottom in conversations
+- Henry requested a button for people who scroll far back into a chat.
+  A 46px circular touch target with double down chevrons now
+  appears in both direct and group message logs whenever the user is
+  more than approximately 100px from the latest loaded messages, even
+  if no new message has arrived. It is anchored just above the composer
+  and follows its available height instead of covering growing input
+  or attachment/reply controls. The WhatsApp-style overlapping top-left numeric badge uses Chater’s current accent color; 99+ for larger counts.
+- An explicit tap scrolls only the current message log to its measured
+  bottom, then hides if the actual position is near the latest. Manual
+  scrolling back down also hides it. Search, starred/date-filtered
+  views, media overlays and fatal history do not present a misleading
+  shortcut. The button has a screen-reader label and keyboard focus
+  outline. Existing history paging/read-presentation rules remain.
+- Regressions simulate long direct/group message scroll positions
+  without relying on an incoming message, verify exact end position,
+  manual-return hiding and private scroller isolation. Confirmed new inbound rows beyond the last observed server timestamp/ID cursor increment the badge while away, including multi-message snapshots; older prepends, cache-only snapshots, duplicate IDs, pending/outgoing and hidden/retracted messages are excluded. Returning near the bottom clears the count.

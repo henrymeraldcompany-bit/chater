@@ -304,6 +304,54 @@ describe('Chater contact discovery', () => {
 })
 
 describe('Chater direct-message rules', () => {
+  it('shows Scroll to bottom in a private chat when browsing history even without a new message',async()=>{
+    render(<ConversationScreen currentUserId="scroll-owner" target={{uid:'scroll-peer',username:'scroll_peer',displayName:'Scroll Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    const log=await screen.findByRole('log',{name:'Messages'})
+    Object.defineProperties(log,{scrollHeight:{configurable:true,value:2200},clientHeight:{configurable:true,value:400}})
+    log.scrollTop=1800;fireEvent.scroll(log)
+    expect(screen.queryByRole('button',{name:'Scroll to bottom'})).not.toBeInTheDocument()
+    log.scrollTop=300;fireEvent.scroll(log)
+    const jump=screen.getByRole('button',{name:'Scroll to bottom'})
+    expect(jump).toBeInTheDocument()
+    expect(jump).not.toHaveAttribute('aria-description')
+    fireEvent.click(jump)
+    expect(log.scrollTop).toBe(1800)
+    expect(screen.queryByRole('button',{name:'Scroll to bottom'})).not.toBeInTheDocument()
+    log.scrollTop=500;fireEvent.scroll(log)
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).toBeInTheDocument()
+    log.scrollTop=1790;fireEvent.scroll(log)
+    expect(screen.queryByRole('button',{name:'Scroll to bottom'})).not.toBeInTheDocument()
+  })
+
+  it('shows an exact private-chat badge for multiple newly delivered messages below the viewport',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const stamp=Date.now()
+    const row=(id:string,ms:number)=>({id,metadata:meta,data:()=>({senderId:'scroll-peer',recipientId:'scroll-owner',text:id,createdAt:ms})})
+    const first=row('Original message',stamp-3000),one=row('New one',stamp-2000),two=row('New two',stamp-1000)
+    let notify:(s:unknown)=>void=()=>undefined
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if(key.includes('messages')){notify=next as (s:unknown)=>void;notify({metadata:meta,docs:[first]});return vi.fn()}
+      next({metadata:meta,docs:[],exists:()=>false,data:()=>undefined});return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId="scroll-owner" target={{uid:'scroll-peer',username:'scroll_peer',displayName:'Scroll Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await screen.findByText('Original message')
+    const log=screen.getByRole('log',{name:'Messages'})
+    Object.defineProperties(log,{scrollHeight:{configurable:true,value:2400},clientHeight:{configurable:true,value:400}})
+    log.scrollTop=200;fireEvent.scroll(log)
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).not.toHaveAttribute('aria-description')
+    await act(async()=>notify({metadata:meta,docs:[two,one,first]}))
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).toHaveTextContent('2')
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).toHaveAttribute('aria-description','2 new messages below')
+    await act(async()=>notify({metadata:meta,docs:[two,one,first]}))
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).toHaveTextContent('2')
+    fireEvent.click(screen.getByRole('button',{name:'Scroll to bottom'}))
+    expect(log.scrollTop).toBe(2000)
+    expect(screen.queryByRole('button',{name:'Scroll to bottom'})).not.toBeInTheDocument()
+    log.scrollTop=100;fireEvent.scroll(log)
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).not.toHaveAttribute('aria-description')
+  })
+
   it('creates the same private conversation ID for either participant order', () => {
     expect(createConversationId('alice_uid', 'bob_uid')).toBe(createConversationId('bob_uid', 'alice_uid'))
     expect(createConversationId('alice_uid', 'bob_uid')).not.toBe(createConversationId('alice_uid', 'charlie_uid'))
@@ -1114,6 +1162,38 @@ describe('Chater direct-message rules', () => {
 })
 
 describe('Chater Groups', () => {
+  it('shows the same Scroll to bottom in a group chat and moves only the message log to the end',async()=>{
+    const group={name:'Scroll Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
+    const meta={fromCache:false,hasPendingWrites:false}
+    let notify:(s:unknown)=>void=()=>undefined
+    const stamp=Date.now()
+    const incoming=(id:string,ms:number)=>({id,metadata:meta,data:()=>({senderId:'peer',text:id,createdAt:ms})})
+    const first=incoming('Earlier group message',stamp-3000)
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/scroll-grp'){next({metadata:meta,exists:()=>true,data:()=>group});return vi.fn()}
+      if(key.includes('messages')){notify=next as (s:unknown)=>void;notify({metadata:meta,docs:[first]});return vi.fn()}
+      const docs=key.includes('groupInvites')||key.includes('presence')?[]:[{id:'scroll-grp',data:()=>group}]
+      next({metadata:meta,docs});return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="owner"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Scroll Study'}))
+    const log=await screen.findByRole('log',{name:'Group messages'})
+    await screen.findByText('Earlier group message')
+    Object.defineProperties(log,{scrollHeight:{configurable:true,value:2800},clientHeight:{configurable:true,value:600}})
+    log.scrollTop=2200;fireEvent.scroll(log)
+    expect(screen.queryByRole('button',{name:'Scroll to bottom'})).not.toBeInTheDocument()
+    log.scrollTop=400;fireEvent.scroll(log)
+    const jump=screen.getByRole('button',{name:'Scroll to bottom'})
+    expect(jump).not.toHaveAttribute('aria-description')
+    await act(async()=>notify({metadata:meta,docs:[incoming('Group new 2',stamp-1000),incoming('Group new 1',stamp-2000),first]}))
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).toHaveTextContent('2')
+    expect(screen.getByRole('button',{name:'Scroll to bottom'})).toHaveAttribute('aria-description','2 new messages below')
+    fireEvent.click(jump)
+    expect(log.scrollTop).toBe(2200)
+    expect(screen.queryByRole('button',{name:'Scroll to bottom'})).not.toBeInTheDocument()
+  })
+
   it('exports only loaded group text after a fresh exact membership check, and cancels on access loss',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
     const group={name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
