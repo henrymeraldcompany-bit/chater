@@ -2247,6 +2247,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .forward-selected{color:var(--accent);flex:none}
 .forward-message-sheet>.forward-send{display:flex;align-items:center;justify-content:center;gap:10px;background:var(--accent);color:var(--accent-contrast,#081015);border-radius:12px;font-weight:700;text-align:center}
 .forward-message-sheet>.forward-send:disabled{opacity:.55;cursor:not-allowed}
+.forward-stop{min-height:42px;border:1px solid var(--border);border-radius:12px;background:var(--panel);color:var(--text-strong);font-weight:600;cursor:pointer;flex:none}
+.forward-progress{font-size:.8rem;color:var(--muted);text-align:center;flex:none}
 
 /* Secure, device-local account switcher. */
 .account-switcher{display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}

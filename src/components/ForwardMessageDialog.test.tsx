@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import {createAttachmentForward} from '../lib/attachmentForward'
@@ -78,6 +78,52 @@ describe('Message forwarding',()=>{
     expect(signal.aborted).toBe(true)
     finish()
     expect(sent).not.toHaveBeenCalled()
+  })
+  it('estimates both data legs and stops before sending, then allows explicit retry',async()=>{
+    const source={scope:'direct' as const,id:'alice__bob',messageId:'m',senderId:'bob',text:'Caption',attachment:{ticketId:'old-file',name:'large.pdf',mime:'application/pdf',size:10*1024*1024}}
+    const send=vi.fn().mockImplementationOnce((signal:AbortSignal,progress:(status:string)=>void)=>new Promise<void>((_resolve,reject)=>{
+      progress('Downloading private file…')
+      signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true})
+    })).mockResolvedValueOnce(undefined)
+    const sent=vi.fn()
+    vi.mocked(createAttachmentForward).mockReturnValue({send,hasPrepared:()=>false})
+    render(<ForwardMessageDialog uid="alice" text="Caption" attachmentSource={source} onClose={vi.fn()} onSent={sent}/>)
+    expect(screen.getByText(/About 20.0 MB of data/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    expect(screen.getByRole('status')).toHaveTextContent('Downloading private file')
+    fireEvent.click(screen.getByRole('button',{name:'Stop transfer'}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stopped before sending')
+    expect(send.mock.calls[0][0].aborted).toBe(true)
+    expect(sent).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    await waitFor(()=>expect(sent).toHaveBeenCalledTimes(1))
+    expect(createAttachmentForward).toHaveBeenCalledTimes(1)
+  })
+  it('does not promise cancellation during an ambiguous send or its same-picker retry',async()=>{
+    let fail:()=>void=()=>{},finish:()=>void=()=>{},advance:()=>void=()=>{}
+    const send=vi.fn().mockImplementationOnce((_signal:AbortSignal,progress:(status:string)=>void)=>new Promise<void>((_resolve,reject)=>{
+      advance=()=>progress('Sending…');fail=()=>reject(new Error('Network interrupted'))
+      progress('Uploading private copy… 90%')
+    })).mockImplementationOnce(()=>new Promise<void>(resolve=>{finish=resolve}))
+    vi.mocked(createAttachmentForward).mockReturnValue({send,hasPrepared:()=>true})
+    const source={scope:'direct' as const,id:'alice__bob',messageId:'m',senderId:'bob',text:'',attachment:{ticketId:'old-file',name:'photo.jpg',mime:'image/jpeg',size:120}}
+    const sent=vi.fn()
+    render(<ForwardMessageDialog uid="alice" text="" attachmentSource={source} onClose={vi.fn()} onSent={sent}/>)
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    expect(screen.getByRole('button',{name:'Stop transfer'})).toBeEnabled()
+    act(advance)
+    expect(screen.queryByRole('button',{name:'Stop transfer'})).not.toBeInTheDocument()
+    await act(async()=>fail())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Retry the same destination')
+    expect(screen.getByText(/already uploaded/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    expect(screen.getByRole('status')).toHaveTextContent('Checking delivery')
+    expect(screen.queryByRole('button',{name:'Stop transfer'})).not.toBeInTheDocument()
+    await act(async()=>finish())
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(createAttachmentForward).toHaveBeenCalledTimes(1)
   })
   it('never forwards merely by opening or dismissing the picker',async()=>{
     const close=vi.fn()

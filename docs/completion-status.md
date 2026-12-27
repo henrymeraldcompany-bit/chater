@@ -1811,3 +1811,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Local UI and isolated rule tests only; no production contacts receive
   test files. Actual cross-device forwarding and performance on mobile
   networks remain handset QA.
+
+### R94 — interruptible attachment forwarding
+- The existing picker estimates the combined download and upload size before
+  a new private copy is sent. It displays transfer status and a Stop transfer
+  action while the file is being checked/downloaded/uploaded. No mandatory
+  confirmation is added. A fresh send is not committed if cancelled during
+  these phases; already copied files use the existing retry/retention policy.
+- Once message commit begins, Stop is unavailable, including a same-picker
+  retry after an ambiguous acknowledgement. This avoids implying a committed
+  copy can be undone. A prepared copy is reused only for its bound destination;
+  the picker explains that retry does not transfer the file again.
+- Synthetic tests check identical bytes and captions for an already optimized
+  JPEG and a 9 MiB nonpersonal text file, cancellation before commit, and a
+  lost acknowledgement resulting in exactly one destination send. These are
+  mock transport tests, not measured handset carrier performance. No real
+  account content or pending upload is modified.

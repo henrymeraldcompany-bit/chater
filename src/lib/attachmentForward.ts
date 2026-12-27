@@ -88,6 +88,7 @@ export function createAttachmentForward(db:Firestore,uid:string,source:Attachmen
    await verifyDestination(signal)
    assertNotCancelled(signal)
    onProgress?.('Sending…')
+   assertNotCancelled(signal)
    if(destination.kind==='direct')await sendDirectMessage(db,destination.id,uid,targetPeer!,source.text,undefined,prepared,signal,true)
    else await sendGroupMessage(db,destination.id,uid,source.text,undefined,prepared,signal,expectedMembers,true)
   }finally{inFlight=false}

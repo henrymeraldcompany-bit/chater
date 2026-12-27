@@ -5,7 +5,7 @@ import {sendDirectMessage} from './directMessageSend'
 import {sendGroupMessage} from './groupMessageSend'
 import {getDocFromServer,type Firestore} from 'firebase/firestore'
 vi.mock('firebase/firestore',()=>({doc:(_db:unknown,...path:string[])=>path.join('/'),getDocFromServer:vi.fn()}))
-vi.mock('./attachments',()=>({ATTACHMENT_LIMIT:10485760,supportedAttachmentName:(name:string)=>name.endsWith('.txt'),fetchPrivateAttachment:vi.fn(),uploadPrivateAttachment:vi.fn()}))
+vi.mock('./attachments',()=>({ATTACHMENT_LIMIT:10485760,supportedAttachmentName:(name:string)=>/\.(txt|jpg)$/.test(name),fetchPrivateAttachment:vi.fn(),uploadPrivateAttachment:vi.fn()}))
 vi.mock('./directMessageSend',()=>({sendDirectMessage:vi.fn()}))
 vi.mock('./groupMessageSend',()=>({sendGroupMessage:vi.fn()}))
 const db={} as Firestore
@@ -16,6 +16,12 @@ const sourcePath='conversations/alice__bob/messages/original'
 const direct={kind:'direct' as const,id:'alice__cathy',peerId:'cathy',name:'Cathy',detail:'Direct chat',recent:1}
 const group={kind:'group' as const,id:'group-one',name:'Study group',detail:'Group',recent:1}
 const state={source:undefined as Record<string,unknown>|undefined,existing:undefined as Record<string,unknown>|undefined,members:['alice','cathy'],adminOnly:false}
+const readBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{
+ const reader=new FileReader()
+ reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer))
+ reader.onerror=()=>reject(reader.error)
+ reader.readAsArrayBuffer(blob)
+})
 const snapshot=(data:Record<string,unknown>|undefined,cache=false)=>({exists:()=>!!data,data:()=>data,metadata:{fromCache:cache,hasPendingWrites:false}})
 describe('Private attachment forwarding',()=>{
  beforeEach(()=>{
@@ -59,6 +65,68 @@ describe('Private attachment forwarding',()=>{
   await session.send(signal)
   expect(sendDirectMessage).toHaveBeenCalledTimes(1)
   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+ })
+ it('preserves a previously optimized synthetic JPEG byte for byte and keeps the caption',async()=>{
+  // Tiny synthetic JPEG already encoded at reduced quality; no camera original.
+  const bytes=Uint8Array.from(atob('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCYAs0mAA//2Q=='),c=>c.charCodeAt(0))
+  const photo={ticketId:'source-jpeg',name:'optimized.jpg',mime:'image/jpeg',size:bytes.length}
+  const photoCopy={...photo,ticketId:'dest-jpeg'}
+  const input={...source,text:'Optimized photo',attachment:photo}
+  state.source={senderId:'bob',text:input.text,attachment:photo}
+  vi.mocked(fetchPrivateAttachment).mockResolvedValue(new Blob([bytes],{type:photo.mime}))
+  vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async file=>{
+   const actual=await readBytes(file)
+   expect(actual.length).toBe(bytes.length)
+   expect(actual.every((byte,i)=>byte===bytes[i])).toBe(true)
+   expect(file.type).toBe(photo.mime)
+   return photoCopy
+  })
+  const signal=new AbortController().signal
+  await createAttachmentForward(db,'alice',input,direct).send(signal)
+  expect(sendDirectMessage).toHaveBeenCalledWith(db,direct.id,'alice','cathy',input.text,undefined,photoCopy,signal,true)
+ })
+ it('preserves a large synthetic document and confirms only one committed row after a lost acknowledgement',async()=>{
+  const bytes=new Uint8Array(9*1024*1024)
+  for(let i=0;i<bytes.length;i++)bytes[i]=65+i%26
+  const file={ticketId:'source-large',name:'synthetic.txt',mime:'text/plain',size:bytes.length}
+  const fileCopy={...file,ticketId:'dest-large'}
+  const input={...source,text:'Large document',attachment:file}
+  state.source={senderId:'bob',text:input.text,attachment:file}
+  vi.mocked(fetchPrivateAttachment).mockResolvedValue(new Blob([bytes],{type:file.mime}))
+  vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async (upload,_uid,_scope,_peer,_id,_signal,progress)=>{
+   progress?.(20)
+   const actual=await readBytes(upload)
+   expect(actual.length).toBe(bytes.length)
+   expect(actual.every((byte,i)=>byte===bytes[i])).toBe(true)
+   progress?.(90);progress?.(100)
+   return fileCopy
+  })
+  vi.mocked(sendDirectMessage).mockImplementationOnce(async()=>{
+   state.existing={senderId:'alice',recipientId:'cathy',forwarded:true,attachment:fileCopy,text:input.text}
+   throw Error('Lost acknowledgement')
+  })
+  const session=createAttachmentForward(db,'alice',input,direct),progress=vi.fn()
+  await expect(session.send(new AbortController().signal,progress)).rejects.toThrow('Lost acknowledgement')
+  await session.send(new AbortController().signal,progress)
+  expect(sendDirectMessage).toHaveBeenCalledTimes(1)
+  expect(fetchPrivateAttachment).toHaveBeenCalledTimes(1)
+  expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+  expect(progress).toHaveBeenCalledWith('Uploading private copy… 90%')
+  expect(state.existing?.text).toBe(input.text)
+ })
+ it('never commits after stopping during the copy upload',async()=>{
+  const controller=new AbortController()
+  vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async (_file,_uid,_scope,_peer,_id,_signal,progress)=>{
+   progress?.(50);controller.abort();return copy
+  })
+  const session=createAttachmentForward(db,'alice',source,direct)
+  await expect(session.send(controller.signal)).rejects.toMatchObject({name:'AbortError'})
+  expect(session.hasPrepared()).toBe(true)
+  expect(sendDirectMessage).not.toHaveBeenCalled()
+  const retry=new AbortController().signal
+  await session.send(retry)
+  expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+  expect(sendDirectMessage).toHaveBeenCalledTimes(1)
  })
  it('rejects retracted, changed, cached or incomplete sources before uploading',async()=>{
   const signal=new AbortController().signal
