@@ -21,7 +21,7 @@ import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/medi
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
-import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
+import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import MomentReport from './components/MomentReport'
 import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
@@ -277,6 +277,8 @@ export default function App() {
   const [accountPanel, setAccountPanel] = useState<'closed' | 'choices' | 'signout' | 'delete'>('closed')
   const [accountPassword, setAccountPassword] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
+  const [closureUser,setClosureUser]=useState<User|null>(null)
+  const [closureNotice,setClosureNotice]=useState('')
   const [accountSwitching,setAccountSwitching]=useState(false)
   const accountSwitchingRef=useRef(false)
   const handleAccountSwitch=async(operation:()=>Promise<void>)=>{
@@ -382,7 +384,7 @@ export default function App() {
   const consumeGroupRequest=useCallback(()=>setGroupRequest(null),[])
   useEffect(()=>{consumeGroupRequest()},[authUser?.uid,consumeGroupRequest])
   const observedUser=useRef<User|null>(null)
-  observedUser.current=authUser
+  observedUser.current=authUser??closureUser
   const scheduledCallUid=authUser?.uid||null
   useEffect(()=>{
     try{
@@ -636,6 +638,7 @@ export default function App() {
   // synchronization is independent and never keeps Chats behind a network wait.
   const openVerifiedSession=(user:User,epoch:number)=>{
     if(!user.emailVerified||epoch!==authEpoch.current)return
+    if(closureUser?.uid===user.uid){setClosureUser(user);setAuthReady(true);return}
     const uid=user.uid
     const current=()=>authEpoch.current===epoch&&observedUser.current?.uid===uid&&!accountSwitchingRef.current
     const appearanceVersion=appearanceSaveVersion.current,profileVersion=profileEditVersion.current
@@ -656,8 +659,18 @@ export default function App() {
     if(!db)return
     // No duplicate reload(user) for a verified session. The SDK handles token
     // restoration/refresh; the backend continues to enforce every permission.
-    void getDoc(doc(db,'users',uid)).then(snapshot=>{
+    void getDoc(doc(db,'users',uid)).then(async snapshot=>{
       if(!current())return
+      // Only a missing profile needs the additional server recovery check.
+      // Never repair a deliberately removed profile from a stale local cache.
+      if(!snapshot.exists()){
+        const closure=await getDocFromServer(doc(db,'accountClosures',uid))
+        if(!current())return
+        if(closure.exists()){
+          setClosureUser(user);setAuthUser(null);setDialog(null);setAccountPassword('')
+          return
+        }
+      }
       const stored=(snapshot.data()||{}) as Record<string,unknown>
       if(appearanceSaveVersion.current===appearanceVersion){
         applyAppearancePreferences(uid,stored)
@@ -707,7 +720,7 @@ export default function App() {
       if(!user){
         if(observedUser.current)clearInboxProfileCache(observedUser.current.uid)
         void deactivateCallPush(observedUser.current).catch(()=>undefined)
-        observedUser.current=null;appearanceBaseline.current=null
+        observedUser.current=null;appearanceBaseline.current=null;setClosureUser(null);setClosureNotice('')
         setAuthReady(true);setProfileSyncPending(false);setPreferencesReady(true);setAuthUser(null)
         setScheduledCalls([]);setSavedMessagesOpen(false)
         setTheme(readSavedTheme());setWallpaper(readSavedWallpaper());setWallpaperImageUrl(readSavedWallpaperImage());setBubbleStyle(readSavedBubbleStyle())
@@ -1444,12 +1457,44 @@ export default function App() {
       throw error
     }
   }
+  const finishAccountClosure=async(user:User)=>{
+    if(!firebaseAuth||observedUser.current?.uid!==user.uid){setClosureNotice('Account changed. Sign in to the account you are closing.');return}
+    await deactivateCallPush(user).catch(()=>undefined)
+    if(observedUser.current?.uid!==user.uid){setClosureNotice('Account changed. Sign in to the account you are closing.');return}
+    try { await deleteUser(user) }
+    catch { setClosureNotice('Your profile records were removed. Your sign-in account still exists. Enter your current password to finish closing it.');return }
+    try {
+      await accountSlotStore(firebaseAuth)?.forget(user.uid).catch(()=>undefined)
+      clearInboxProfileCache(user.uid);clearAccountPendingWallpapers(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
+      window.localStorage.removeItem(`chater:inbox:${user.uid}`)
+      window.localStorage.removeItem(`chater:profile:username:${user.uid}`)
+      window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${user.uid}`)
+    } catch { /* Account deletion remains complete even if local cleanup is unavailable. */ }
+    setClosureUser(null);setClosureNotice('');setAccountPassword('')
+    setAuthUser(null)
+    const savedAccent = readSavedAccent()
+    setAccent(savedAccent)
+    setCustomHex(savedAccent)
+    setProfilePhotoUrl('')
+    setProfileUsername('')
+    setProfileDetails(emptyProfileDetails)
+    setPhotoNotice('')
+    setActiveTab('Chats')
+  }
   const handleAccountDeletion = async (password: string) => {
     profileEditVersion.current++
     if (!authUser || !firebaseAuth || !authUser.email) throw new Error('Sign in with an email account before deleting it.')
     if (!firestoreDb) throw new Error('Chater cannot connect to the account database. Try again when connected.')
     const credential = EmailAuthProvider.credential(authUser.email, password)
     await reauthenticateWithCredential(authUser, credential)
+    // A completed profile cleanup is an explicit, durable recovery stage.
+    const existingClosure=await getDocFromServer(doc(firestoreDb,'accountClosures',authUser.uid))
+    if(observedUser.current?.uid!==authUser.uid)throw new Error('Account changed. Reopen Account settings to continue.')
+    if(existingClosure.exists()){
+      setClosureUser(authUser);setAuthUser(null);setAccountPassword('');setDialog(null)
+      await finishAccountClosure(authUser)
+      return
+    }
     // Require a fresh server membership check before deleting any data.
     const ownGroups = await getDocsFromServer(firestoreQuery(collection(firestoreDb, 'groups'), where('memberIds','array-contains',authUser.uid)))
     if(ownGroups.docs.some(item=>item.data().ownerId===authUser.uid && item.data().memberIds.length>1)){
@@ -1524,39 +1569,26 @@ export default function App() {
     // closure must not erase the other participant's messages or transcript.
     // Server rules disallow physical deletion by either member; normal
     // sender-authorized retraction remains a separate message action.
-    const usernameRef = profileUsername ? doc(db, 'usernames', profileUsername) : null
     const profileRef = doc(db, 'users', authUser.uid)
+    // The marker and removal must commit together. It contains no profile
+    // details and prevents a stale client from recreating a closed profile.
+    await deleteDoc(doc(db,'users',authUser.uid,'settings','availability'))
     await runTransaction(db, async transaction => {
+      const closureRef=doc(db,'accountClosures',authUser.uid)
+      const closure=await transaction.get(closureRef)
+      const profile=await transaction.get(profileRef)
+      const storedUsername=profile.data()?.username
+      const usernameRef=typeof storedUsername==='string'&&/^[a-z0-9_]{3,20}$/.test(storedUsername)?doc(db,'usernames',storedUsername):null
       if (usernameRef) {
         const usernameSnapshot = await transaction.get(usernameRef)
         if (usernameSnapshot.exists() && usernameSnapshot.data()?.uid === authUser.uid) transaction.delete(usernameRef)
       }
+      if(!closure.exists())transaction.set(closureRef,{profileRemovedAt:serverTimestamp()})
       transaction.delete(profileRef)
     })
-    await deleteDoc(doc(db,'users',authUser.uid,'settings','availability'))
-    // Revoke this device while the authenticated account can still authorize it.
-    await deactivateCallPush(authUser).catch(()=>undefined)
-    try {
-      await deleteUser(authUser)
-    } catch {
-      throw new Error('Your profile records were removed, but Firebase could not finish deleting the sign-in account. Sign in again and contact support to complete deletion.')
-    }
-    try {
-      await accountSlotStore(firebaseAuth)?.forget(authUser.uid).catch(()=>undefined)
-      clearInboxProfileCache(authUser.uid);clearAccountPendingWallpapers(authUser.uid);void clearGroupReminders(authUser.uid).catch(()=>undefined)
-      window.localStorage.removeItem(`chater:inbox:${authUser.uid}`)
-      window.localStorage.removeItem(`chater:profile:username:${authUser.uid}`)
-      window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${authUser.uid}`)
-    } catch { /* Account deletion remains complete even if local cleanup is unavailable. */ }
-    setAuthUser(null)
-    const savedAccent = readSavedAccent()
-    setAccent(savedAccent)
-    setCustomHex(savedAccent)
-    setProfilePhotoUrl('')
-    setProfileUsername('')
-    setProfileDetails(emptyProfileDetails)
-    setPhotoNotice('')
-    setActiveTab('Chats')
+    authEpoch.current++
+    setClosureUser(authUser);setAuthUser(null);setAccountPassword('');setDialog(null)
+    await finishAccountClosure(authUser)
   }
   const handleProfilePhotoUpload = async (file: File) => {
     if (!authUser) { setPhotoNotice('Create an account first to save your profile picture.'); return }
@@ -1696,6 +1728,16 @@ export default function App() {
     <section aria-live="polite" role="status">{networkOnline?<MessageCircle size={34} aria-hidden="true"/>:<WifiOff size={34} aria-hidden="true"/>}<h1>{!networkOnline?'You’re offline':startupFailed?'Connection interrupted':'Connecting to your account'}</h1><p>{!networkOnline?'Your device reports no network. Chater will try restoring your account when connectivity returns. You do not need to sign out.':startupFailed?'An account connection could not be confirmed. Check your internet connection and retry. You do not need to sign out.':'Your chats will appear as soon as your account is restored. You do not need to sign out.'}</p><button type="button" className="primary-button" onClick={()=>{setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)}}>Retry connection</button></section>
     <p className="startup-footer">from <strong>GOZIE</strong></p>
   </main>
+  if(closureUser) return <main className="startup-connection-screen" aria-label="Finish account deletion">
+    <header><BrandLogo className="brand-logo"/><strong>Chater</strong></header>
+    <section><ShieldCheck size={34} aria-hidden="true"/><h1>Finish deleting your account</h1><p>Your profile has been removed. The sign-in account still needs to be deleted. Enter your current password to finish. Shared chat records are retained.</p>
+      <form className="registration-form closure-recovery-form" onSubmit={async event=>{event.preventDefault();if(accountBusy||!closureUser.email)return;setAccountBusy(true);setClosureNotice('');try{await reauthenticateWithCredential(closureUser,EmailAuthProvider.credential(closureUser.email,accountPassword));await finishAccountClosure(closureUser)}catch{setClosureNotice('Could not confirm your password or connection. Please try again.')}finally{setAccountBusy(false);setAccountPassword('')}}}>
+        <label htmlFor="closure-password">Current password<input id="closure-password" type="password" autoComplete="current-password" required value={accountPassword} disabled={accountBusy} onChange={event=>setAccountPassword(event.target.value)}/></label>
+        <button className="primary-button" disabled={accountBusy||!accountPassword} type="submit">{accountBusy?'Finishing…':'Finish deletion'}</button>
+        <button className="secondary-button" disabled={accountBusy} type="button" onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);try{await signOut(firebaseAuth);setClosureUser(null);setAuthUser(null);setAccountPassword('');setClosureNotice('')}catch{setClosureNotice('Unable to sign out. Try again when connected.')}finally{setAccountBusy(false)}}}>Sign out and finish later</button>
+      </form>{closureNotice&&<p role="alert">{closureNotice}</p>}
+    </section><p className="startup-footer">from <strong>GOZIE</strong></p>
+  </main>
   const openTab = (tab: Tab) => {
     if(accountBusy)return
     const currentIndex = tabs.findIndex(item => item.label === activeTab)
@@ -1811,7 +1853,7 @@ export default function App() {
     <button className="primary-button" type="submit" disabled={securityBusy||!authUser}>{securityBusy?'Updating password…':'Change password'}</button>
   </form>
   {securityNotice&&<p className={securityNoticeType==='success'?'dialog-notice security-success':'dialog-notice'} role="status">{securityNotice}</p>}
-</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" disabled={accountBusy} onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{authEpoch.current++;void deactivateCallPush(authUser).catch(()=>undefined);if(authUser)clearInboxProfileCache(authUser.uid);if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, private account data and owned media, then delete your sign-in account. Other participants retain shared message records; files you uploaded may no longer be available. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
+</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" disabled={accountBusy} onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{authEpoch.current++;void deactivateCallPush(authUser).catch(()=>undefined);if(authUser)clearInboxProfileCache(authUser.uid);if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, private account data and owned media, then delete your sign-in account. A minimal account-closure record prevents old app versions from restoring the profile. Other participants retain shared message records; files you uploaded may no longer be available. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
       e.preventDefault()
       setRegistrationNotice('')
       const validUsername=/^[a-z0-9_]{3,20}$/.test(registrationUsername)

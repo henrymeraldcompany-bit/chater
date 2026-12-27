@@ -2580,3 +2580,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .deferred-section-back{position:absolute;top:calc(12px + env(safe-area-inset-top));left:12px}
 @keyframes deferred-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.deferred-section-spinner{animation:none}}
+.closure-recovery-form{width:min(100%,320px);text-align:left;display:grid;gap:12px}
+.closure-recovery-form button{width:100%}

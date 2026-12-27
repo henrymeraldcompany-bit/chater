@@ -1713,3 +1713,23 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   across R2, Firestore and Auth, complete server-assisted multi-device
   revocation, retention compliance or a full production security audit.
   Destructive scenarios are tested only in an isolated emulator/mock.
+
+### R90 — interrupted account-closure recovery
+- The final Firestore transaction removes the profile and its verified current
+  username reservation and records one private server-time closure marker.
+  The marker is bound to the account and requires a recently authenticated,
+  verified user. Clients cannot list, alter, or delete it. It prevents stale
+  profile and username writes from restoring an already removed profile.
+- If Firebase Auth deletion fails following that transaction, the closing
+  account sees a dedicated password-confirmed finish screen instead of a
+  non-actionable support message. Subsequent sign-in checks a missing profile
+  for the marker before legacy metadata repair. Retry deletes the sign-in
+  account without redoing media or shared-chat cleanup; sign out and resume
+  later is available. Normal existing profiles require no extra startup read.
+- Tests simulate an interrupted Auth deletion, a later session and denied
+  shared physical deletion, closure-marker access and stale profile recreation.
+  The marker is a minimal UID-keyed record, not a guarantee of full cross-service
+  retention or revocation. A pre-R90 already-running client can still partly
+  clear its own private data before a shared-delete denial; safeguarding that
+  older path requires a worker-side compatible preflight protocol. No live
+  destructive account operation is performed.

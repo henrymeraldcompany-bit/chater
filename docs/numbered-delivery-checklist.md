@@ -47,7 +47,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 38 | Make usernames editable. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 39 | Implement profile names and profile pictures. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 40 | Add profile descriptions and personal details. | Reported built | Historical implementation; confirm in final acceptance testing. |
-| 41 | Implement account deletion. | Partial | R89 fresh group preflight; shared history retained and physical participant deletion prohibited; missing-profile sends denied, current-device push revocation before Auth deletion. Trusted atomic closure, broader retention and multi-device revocation pending |
+| 41 | Implement account deletion. | Partial | R90 private atomic profile-removal marker and resumable password-confirmed Auth deletion; R89 fresh group preflight, shared history retained and missing-profile sends denied. Trusted cross-service closure, stale-client preflight, broader retention and multi-device revocation pending |
 | 42 | Implement account security settings. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 43 | Add session and linked-device management. | Superseded | Later product decision superseded original requirement. |
 | | **PHASE 4 — USER DISCOVERY AND CONTACTS** | | |

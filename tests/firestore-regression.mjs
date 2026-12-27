@@ -913,7 +913,7 @@ try {
  console.log('Account availability regression: participant queries, privacy, blocking, clock freshness, multiple sessions and owner cleanup passed.');
  // Account closure preserves both participants' committed shared history.
  // Neither participant (nor an unverified/foreign account) gets physical deletes.
- const former=env.authenticatedContext('former',{email_verified:true}).firestore();
+ const former=env.authenticatedContext('former',{email_verified:true,auth_time:Math.floor(Date.now()/1000)}).firestore();
  const continuing=env.authenticatedContext('continuing',{email_verified:true}).firestore();
  const accountThread=db=>doc(db,'conversations','continuing__former');
  const accountMessage=(db,key)=>doc(db,'conversations','continuing__former','messages',key);
@@ -934,7 +934,32 @@ try {
   await assertFails(deleteDoc(accountMessage(db,'owned')));
   await assertFails(deleteDoc(accountMessage(db,'reply')));
  }
- await assertSucceeds(deleteDoc(doc(former,'users','former')));
+ // Reproduce R88's ordering in a disposable fixture: private settings can
+ // disappear before its later shared-delete loop fails against R89+ rules.
+ const formerPrivacy=doc(former,'users','former','settings','privacy');
+ await assertSucceeds(setDoc(formerPrivacy,{readReceipts:false,updatedAt:serverTimestamp()}));
+ await assertSucceeds(deleteDoc(formerPrivacy));
+ await assertFails(deleteDoc(accountMessage(former,'reply')));
+ if((await getDoc(formerPrivacy)).exists()||!(await getDoc(doc(former,'users','former'))).exists())throw Error('Unexpected stale-client closure state');
+ if((await getDoc(accountMessage(continuing,'reply'))).data()?.text!=='Peer reply')throw Error('Stale client removed shared history');
+ const closure=db=>doc(db,'accountClosures','former');
+ const closureData=()=>({profileRemovedAt:serverTimestamp()});
+ await assertFails(setDoc(closure(continuing),closureData()));
+ await assertFails(setDoc(closure(former),closureData())); // profile still exists
+ const staleFormer=env.authenticatedContext('former',{email_verified:true,auth_time:Math.floor(Date.now()/1000)-901}).firestore();
+ await assertFails(runTransaction(staleFormer,async tx=>{tx.set(closure(staleFormer),closureData());tx.delete(doc(staleFormer,'users','former'));}));
+ await assertSucceeds(runTransaction(former,async tx=>{
+  tx.set(closure(former),closureData());tx.delete(doc(former,'users','former'));
+ }));
+ await assertSucceeds(getDoc(closure(former)));
+ await assertFails(getDoc(closure(continuing)));
+ await assertFails(getDocs(collection(former,'accountClosures')));
+ await assertFails(deleteDoc(closure(former)));
+ await assertFails(setDoc(doc(former,'users','former'),{uid:'former',displayName:'Accidental resurrection'}));
+ await assertFails(setDoc(doc(former,'usernames','former'),{uid:'former',username:'former',createdAt:serverTimestamp()}));
+ // R88 clients attempting physical deletion fail while shared records survive.
+ await assertFails(deleteDoc(accountMessage(former,'owned')));
+ await assertFails(deleteDoc(accountThread(former)));
  const retainedMessage=await assertSucceeds(getDoc(accountMessage(continuing,'reply')));
  const retainedOriginal=await assertSucceeds(getDoc(accountMessage(continuing,'owned')));
  if(retainedMessage.data()?.text!=='Peer reply'||retainedOriginal.data()?.text!=='Original message')throw Error('Account closure erased shared history');

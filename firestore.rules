@@ -65,6 +65,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['uid', 'username', 'createdAt'])
         && request.resource.data.uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/accountClosures/$(request.auth.uid))
         && request.resource.data.username == username
         && username.matches('^[a-z0-9_]{3,20}$');
       allow update: if false;
@@ -149,12 +150,28 @@ service cloud.firestore {
       }
     }
 
+    // Private, minimal proof that profile cleanup committed. A closing
+    // account can finish Firebase Auth deletion without repeating cleanup.
+    match /accountClosures/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow create: if verified() && request.auth.uid == userId
+        && request.auth.token.auth_time is int
+        && request.auth.token.auth_time * 1000 <= request.time.toMillis()
+        && request.auth.token.auth_time * 1000 >= request.time.toMillis() - 900000
+        && request.resource.data.keys().hasOnly(['profileRemovedAt'])
+        && request.resource.data.keys().hasAll(['profileRemovedAt'])
+        && request.resource.data.profileRemovedAt == request.time
+        && !existsAfter(/databases/$(database)/documents/users/$(userId));
+      allow list, update, delete: if false;
+    }
+
     match /users/{userId} {
       // Signed-in members can read profiles. Only the matching account owner
       // can create, update, or delete this user's profile document.
       allow read: if signedIn();
       allow create, update: if signedIn()
         && request.auth.uid == userId
+        && !exists(/databases/$(database)/documents/accountClosures/$(userId))
         && request.resource.data.uid == request.auth.uid;
       allow delete: if signedIn() && request.auth.uid == userId;
 

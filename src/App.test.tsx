@@ -2422,6 +2422,43 @@ describe('Chater application shell', () => {
     expect(screen.getByRole('heading', { name: 'Your name' })).toBeInTheDocument()
   })
 
+  it('resumes only the sign-in deletion after a committed profile removal and interrupted Auth deletion', async () => {
+    const user={uid:'closing-user',email:'closing@example.test',emailVerified:true,displayName:'Closing User',photoURL:null,getIdToken:vi.fn(async()=> 'test-token')}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({uid:user.uid})} as never)
+    vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
+    vi.mocked(getDocsFromServer).mockResolvedValue({docs:[]} as never)
+    vi.mocked(deleteUser).mockRejectedValueOnce(new Error('network interrupted')).mockResolvedValueOnce(undefined)
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true})}))
+    openApp()
+    fireEvent.click(screen.getAllByRole('button',{name:'You'})[0]);await screen.findByRole('heading',{name:'Closing User'})
+    fireEvent.click(screen.getByRole('button',{name:'Chat settings'}));fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Account'}));fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Delete account'}))
+    fireEvent.change(screen.getByLabelText('Current password'),{target:{value:'current-password'}});fireEvent.click(screen.getByRole('button',{name:'Permanently delete'}))
+    await screen.findByRole('heading',{name:'Finish deleting your account'})
+    await screen.findByText(/Your sign-in account still exists/)
+    const cleanupCount=vi.mocked(fetch).mock.calls.filter(([url])=>String(url).includes('/delete-media')).length
+    expect(cleanupCount).toBe(1)
+    expect(screen.queryByRole('heading',{name:'Closing User'})).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Current password'),{target:{value:'current-password'}});fireEvent.click(screen.getByRole('button',{name:'Finish deletion'}))
+    await waitFor(()=>expect(deleteUser).toHaveBeenCalledTimes(2))
+    await waitFor(()=>expect(screen.queryByRole('heading',{name:'Finish deleting your account'})).not.toBeInTheDocument())
+    expect(vi.mocked(fetch).mock.calls.filter(([url])=>String(url).includes('/delete-media'))).toHaveLength(1)
+    expect(reauthenticateWithCredential).toHaveBeenCalledTimes(2)
+  })
+
+  it('detects a completed profile-removal marker on a new session before attempting profile repair',async()=>{
+    const user={uid:'closing-user',email:'closing@example.test',emailVerified:true,displayName:'Closing User',photoURL:null}
+    localStorage.setItem('chater:profile:username:closing-user','oldusername')
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
+    vi.mocked(getDocFromServer).mockImplementation(async ref=>JSON.stringify(ref).includes('accountClosures')?{exists:()=>true,data:()=>({profileRemovedAt:'SERVER_TIMESTAMP'})} as never:{exists:()=>false,data:()=>undefined} as never)
+    openApp();await screen.findByRole('heading',{name:'Finish deleting your account'})
+    expect(deleteUser).not.toHaveBeenCalled()
+    expect(runTransaction).not.toHaveBeenCalled()
+    expect(vi.mocked(setDoc).mock.calls.some(([ref])=>JSON.stringify(ref).endsWith('"users","closing-user"]}'))).toBe(false)
+    vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
+  })
+
   it('normalizes an old Auth avatar and stored profile to the verified R2 copy on account restoration',async()=>{
     const oldUrl='https://res.cloudinary.com/amzak6nf/image/upload/v123/chater/profiles/migrated-user/avatar.png'
     const newUrl='https://chater-media.henrymeraldcompany.workers.dev/media/users/migrated-user/profile/legacy-avatar.png'
