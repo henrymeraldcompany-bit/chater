@@ -4,7 +4,7 @@ import type {ChatAttachment} from './chat'
 import {voiceName} from './mediaPresentation'
 import {assertNotCancelled} from './attachmentQueue'
 
-export async function sendDirectMessage(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId?:string,attachment?:ChatAttachment,signal?:AbortSignal){
+export async function sendDirectMessage(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId?:string,attachment?:ChatAttachment,signal?:AbortSignal,forwarded=false){
  const conversationRef=doc(db,'conversations',conversationId)
  // A confirmed upload has its own unique ticket. The message reference is
  // deterministic for its lifetime, so an ambiguous commit can be retried
@@ -31,7 +31,7 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
   const latest={lastMessageText:summary,lastMessageId:messageRef.id,lastMessageSenderId:senderId,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}
   if(thread.exists())tx.update(conversationRef,latest)
   else tx.set(conversationRef,{participants,createdAt:serverTimestamp(),...latest})
-  tx.set(messageRef,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),...(attachment?{attachment}:{}),createdAt:serverTimestamp()})
+  tx.set(messageRef,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),...(attachment?{attachment}:{}),...(forwarded?{forwarded:true}:{}),createdAt:serverTimestamp()})
  })
  notifyMessageForAccount(senderId,'direct',conversationId,messageRef.id)
 }

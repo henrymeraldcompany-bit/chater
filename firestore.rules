@@ -1066,7 +1066,8 @@ service cloud.firestore {
             (request.resource.data.recipientIds is list
              && request.resource.data.recipientIds.size() == groupData().memberIds.size() - 1
              && request.resource.data.recipientIds.toSet() == groupData().memberIds.toSet().difference([request.auth.uid].toSet())))
-          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !request.resource.data.keys().hasAny(['replyToId','attachment'])))
+          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !request.resource.data.keys().hasAny(['replyToId'])
+            && (!('attachment' in request.resource.data) || messageId == 'att_' + request.resource.data.attachment.ticketId)))
           && request.resource.data.keys().hasAll(['senderId','text','createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() <= 4000
@@ -1307,7 +1308,8 @@ service cloud.firestore {
 
         allow create: if verified()
           && request.resource.data.keys().hasOnly(['senderId', 'recipientId', 'text', 'createdAt', 'replyToId', 'momentReplyId', 'attachment', 'forwarded'])
-          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !request.resource.data.keys().hasAny(['replyToId','momentReplyId','attachment'])))
+          && (!('forwarded' in request.resource.data) || (request.resource.data.forwarded == true && !request.resource.data.keys().hasAny(['replyToId','momentReplyId'])
+            && (!('attachment' in request.resource.data) || messageId == 'att_' + request.resource.data.attachment.ticketId)))
           && request.resource.data.keys().hasAll(['senderId', 'recipientId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.recipientId is string

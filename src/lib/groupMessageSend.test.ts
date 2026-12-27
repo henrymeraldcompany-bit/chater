@@ -40,3 +40,8 @@ it('forbids a conflicting ticket and cancellation during a read',async()=>{
  await expect(sendGroupMessage(db,'g','alice','',undefined,file,controller.signal,['alice','bob'])).rejects.toMatchObject({name:'AbortError'})
  expect(f.set).not.toHaveBeenCalled()
 })
+it('marks a forwarded copy while retaining actual current recipients',async()=>{
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing)
+ await sendGroupMessage(db,'g','alice','caption',undefined,file,signal(),['alice','bob'],true)
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id:'att_group-ticket'}),{senderId:'alice',text:'caption',recipientIds:['bob'],attachment:file,forwarded:true,createdAt:'SERVER_TIME'})
+})

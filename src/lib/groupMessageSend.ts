@@ -4,7 +4,7 @@ import {assertNotCancelled} from './attachmentQueue'
 import type {ChatAttachment} from './chat'
 import {voiceName} from './mediaPresentation'
 
-export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,text:string,replyToId?:string,attachment?:ChatAttachment,signal?:AbortSignal,expectedMembers?:readonly string[]){
+export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,text:string,replyToId?:string,attachment?:ChatAttachment,signal?:AbortSignal,expectedMembers?:readonly string[],forwarded=false){
  const groupRef=doc(db,'groups',groupId)
  const ref=attachment?doc(db,'groups',groupId,'messages','att_'+attachment.ticketId):doc(collection(db,'groups',groupId,'messages'))
  const recipientCount=await runTransaction(db,async tx=>{
@@ -26,7 +26,7 @@ export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,te
   if(expectedMembers&&(ids.length!==expectedMembers.length||!expectedMembers.every(id=>ids.includes(id))))throw Error('Group membership changed. Review the group and send remaining files again.')
   if(signal)assertNotCancelled(signal)
   const summary=text||(attachment?(voiceName.test(attachment.name)&&attachment.mime.startsWith('audio/')?'Voice message':'Attachment: '+attachment.name):'')
-  tx.set(ref,{senderId:uid,text,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp(),...(attachment?{attachment}:{}),...(replyToId?{replyToId}:{})})
+  tx.set(ref,{senderId:uid,text,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp(),...(attachment?{attachment}:{}),...(replyToId?{replyToId}:{}),...(forwarded?{forwarded:true}:{})})
   tx.update(groupRef,{lastMessageText:summary.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,updatedAt:serverTimestamp()})
   return ids.length-1
  })

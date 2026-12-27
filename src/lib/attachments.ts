@@ -45,8 +45,8 @@ export async function uploadPrivateAttachment(file:File,uid:string,scope:'notes'
  })
  return result
 }
-export async function fetchPrivateAttachment(scope:'notes'|'direct'|'group',id:string,message?:string,signal?:AbortSignal):Promise<Blob>{
- const token=await tokenFor()
+export async function fetchPrivateAttachment(scope:'notes'|'direct'|'group',id:string,message?:string,signal?:AbortSignal,expectedUid?:string):Promise<Blob>{
+ const token=await tokenFor(expectedUid)
  const params=new URLSearchParams({scope,id,...(message?{message}:{})})
  const response=await fetch(API+'/attachment-download?'+params,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal})
  if(!response.ok)throw new Error('The attachment is unavailable or you do not have access.')

@@ -335,7 +335,7 @@ try {
  await assertFails(makeTicket('queued-too-fast'));
  await new Promise(resolve=>setTimeout(resolve,3300));
  await assertSucceeds(makeTicket('queued-b'));
- const qaSend=(key,caption)=>runTransaction(qa,async tx=>{
+ const qaSend=(key,caption,forwarded=false)=>runTransaction(qa,async tx=>{
   const ref=doc(qa,'conversations',qaConversation,'messages','att_'+key);
   const snap=await tx.get(qaThread);
   if(snap.exists()){
@@ -347,10 +347,18 @@ try {
    }
    tx.update(qaThread,summary(qaSender,caption||'Attachment: qa.txt','att_'+key));
   }else tx.set(qaThread,{participants:[qaSender,qaPeer],createdAt:serverTimestamp(),...summary(qaSender,caption||'Attachment: qa.txt','att_'+key)});
-  tx.set(ref,{senderId:qaSender,recipientId:qaPeer,text:caption,attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},createdAt:serverTimestamp()});
+  tx.set(ref,{senderId:qaSender,recipientId:qaPeer,text:caption,attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},...(forwarded?{forwarded:true}:{}),createdAt:serverTimestamp()});
  });
  await assertSucceeds(qaSend('queued-a','Batch caption'));
- await assertSucceeds(qaSend('queued-b',''));
+ const qaForward=(key,meta,extra={})=>writeBatch(qa).set(doc(qa,'conversations',qaConversation,'messages',key),{senderId:qaSender,recipientId:qaPeer,text:'',attachment:meta,forwarded:true,createdAt:serverTimestamp(),...extra}).update(qaThread,summary(qaSender,'Attachment: qa.txt',key)).commit();
+ const qaMeta={ticketId:'queued-b',name:'qa.txt',mime:'text/plain',size:4};
+ await assertFails(qaForward('wrong-id',qaMeta));
+ await assertFails(qaForward('att_queued-b',qaMeta,{replyToId:'att_queued-a'}));
+ await assertFails(qaForward('att_file-token',{...qaMeta,ticketId:'file-token'})); // other owner's source ticket
+ await assertFails(qaForward('att_queued-b',qaMeta,{forwarded:false}));
+ await assertSucceeds(qaSend('queued-b','',true));
+ if((await getDoc(doc(qaOther,'conversations',qaConversation,'messages','att_queued-b'))).data().forwarded!==true)throw Error('Forwarded file marker not visible to recipient');
+ await assertFails(qaForward('second-id',qaMeta));
  const lastBefore=(await getDoc(qaThread)).data();
  await assertSucceeds(qaSend('queued-a','Batch caption'));
  const lastAfter=(await getDoc(qaThread)).data();
@@ -765,12 +773,15 @@ try {
  const sendMedia=(db,key,meta,extra={})=>writeBatch(db).set(mediaMsg(db,key),{senderId:'cathy',text:'',recipientIds:[],attachment:meta,createdAt:serverTimestamp(),...extra}).update(mediaGroup(db),{lastMessageText:'Attachment: qa.txt',lastMessageAt:serverTimestamp(),lastMessageId:key,updatedAt:serverTimestamp()}).commit();
  await assertFails(sendMedia(cathy,'forged-file',{...mediaMeta,ticketId:'missing'}));
  await assertFails(sendMedia(cathy,'forwarded-file',mediaMeta,{forwarded:true}));
- await assertSucceeds(sendMedia(cathy,'group-file-message',mediaMeta));
- await assertFails(getDoc(mediaMsg(alice,'group-file-message')));
- await assertSucceeds(getDoc(mediaMsg(cathy,'group-file-message')));
- const change=writeBatch(cathy).update(mediaMsg(cathy,'group-file-message'),{text:'',deletedAt:serverTimestamp(),deletedBy:'cathy',reactions:{},attachment:deleteField()}).update(mediaGroup(cathy),{lastMessageText:'Message deleted',updatedAt:serverTimestamp()});
+ await assertFails(sendMedia(cathy,'att_file-token',{...mediaMeta,ticketId:'file-token'},{forwarded:true}));
+ await assertFails(sendMedia(cathy,'att_group-file',mediaMeta,{forwarded:'true'}));
+ await assertSucceeds(sendMedia(cathy,'att_group-file',mediaMeta,{forwarded:true}));
+ if((await getDoc(mediaMsg(cathy,'att_group-file'))).data().forwarded!==true)throw Error('Group forward marker missing');
+ await assertFails(getDoc(mediaMsg(alice,'att_group-file')));
+ await assertSucceeds(getDoc(mediaMsg(cathy,'att_group-file')));
+ const change=writeBatch(cathy).update(mediaMsg(cathy,'att_group-file'),{text:'',deletedAt:serverTimestamp(),deletedBy:'cathy',reactions:{},attachment:deleteField()}).update(mediaGroup(cathy),{lastMessageText:'Message deleted',updatedAt:serverTimestamp()});
  await assertSucceeds(change.commit());
- if((await getDoc(mediaMsg(cathy,'group-file-message'))).data().attachment)throw Error('Private attachment remained on tombstone');
+ if((await getDoc(mediaMsg(cathy,'att_group-file'))).data().attachment)throw Error('Private attachment remained on tombstone');
  console.log('Group attachment regression: scoped tickets, nonmember denial, immutable metadata and retraction passed.');
  const qOwner='qa-group-owner',qSender='qa-group-sender',qJoin='qa-group-new',qGroup='qa-attachment-group';
  const qdb=env.authenticatedContext(qSender,{email_verified:true}).firestore();

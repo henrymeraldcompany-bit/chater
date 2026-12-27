@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ForwardMessageDialog from './ForwardMessageDialog'
+import {createAttachmentForward} from '../lib/attachmentForward'
 import { forwardText, listForwardDestinations } from '../lib/forwarding'
+vi.mock('../lib/attachmentForward',()=>({createAttachmentForward:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/forwarding',()=>({forwardText:vi.fn(),listForwardDestinations:vi.fn()}))
 const direct={kind:'direct' as const,id:'alice__bob',peerId:'bob',name:'Bob Tester',detail:'@bob',recent:2}
@@ -32,6 +34,50 @@ describe('Message forwarding',()=>{
     await screen.findByRole('alert')
     expect(sent).not.toHaveBeenCalled()
     expect(screen.getByRole('button',{name:'Forward to Bob Tester'})).toBeEnabled()
+  })
+  it('shows the file and caption and creates a bound transfer only on explicit Forward',async()=>{
+    const send=vi.fn(async()=>undefined),sent=vi.fn()
+    vi.mocked(createAttachmentForward).mockReturnValue({send,hasPrepared:()=>false})
+    const source={scope:'direct' as const,id:'alice__bob',messageId:'original',senderId:'bob',text:'My caption',attachment:{ticketId:'old-file',name:'photo.jpg',mime:'image/jpeg',size:100}}
+    render(<ForwardMessageDialog uid="alice" text="My caption" attachmentSource={source} onClose={vi.fn()} onSent={sent}/>)
+    expect(screen.getByText('photo.jpg')).toBeInTheDocument()
+    expect(createAttachmentForward).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    expect(createAttachmentForward).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    await waitFor(()=>expect(sent).toHaveBeenCalledWith('QA Group'))
+    expect(createAttachmentForward).toHaveBeenCalledWith({},'alice',source,group)
+    expect(send).toHaveBeenCalledWith(expect.any(AbortSignal),expect.any(Function))
+    expect(forwardText).not.toHaveBeenCalled()
+  })
+  it('reuses the prepared transfer on retry and cannot change its destination',async()=>{
+    const send=vi.fn().mockRejectedValueOnce(new Error('Network interrupted')).mockResolvedValueOnce(undefined),sent=vi.fn()
+    vi.mocked(createAttachmentForward).mockReturnValue({send,hasPrepared:()=>true})
+    const source={scope:'group' as const,id:'source-group',messageId:'m',senderId:'bob',text:'',attachment:{ticketId:'old-file',name:'note.txt',mime:'text/plain',size:12}}
+    render(<ForwardMessageDialog uid="alice" text="" attachmentSource={source} onClose={vi.fn()} onSent={sent}/>)
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Retry the same destination')
+    expect(screen.getByRole('button',{name:/Bob Tester/})).toBeDisabled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    await waitFor(()=>expect(sent).toHaveBeenCalledWith('QA Group'))
+    expect(createAttachmentForward).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+  it('aborts a forwarding transfer if the original view disappears',async()=>{
+    let finish:()=>void=()=>{}
+    const send=vi.fn((signal:AbortSignal)=>new Promise<void>(resolve=>{expect(signal.aborted).toBe(false);finish=resolve})),sent=vi.fn()
+    vi.mocked(createAttachmentForward).mockReturnValue({send,hasPrepared:()=>false})
+    const source={scope:'group' as const,id:'source-group',messageId:'m',senderId:'bob',text:'',attachment:{ticketId:'old-file',name:'note.txt',mime:'text/plain',size:12}}
+    const view=render(<ForwardMessageDialog uid="alice" text="" attachmentSource={source} onClose={vi.fn()} onSent={sent}/>)
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    fireEvent.click(screen.getByRole('button',{name:'Forward to QA Group'}))
+    await waitFor(()=>expect(send).toHaveBeenCalled())
+    const signal=send.mock.calls[0][0] as AbortSignal
+    view.unmount()
+    expect(signal.aborted).toBe(true)
+    finish()
+    expect(sent).not.toHaveBeenCalled()
   })
   it('never forwards merely by opening or dismissing the picker',async()=>{
     const close=vi.fn()

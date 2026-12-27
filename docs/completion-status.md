@@ -1778,3 +1778,36 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - The numbered checklist now reflects automatic eligible photo
   optimization (R82) and Cloudflare R2 storage authorization (R28 onward);
   historical media and broader retention audits remain separate.
+
+### R93 — forward individual private attachments
+- Direct and group chat message actions now offer Forward for confirmed
+  private attachments, including images, audio, video and documents.
+  The picker shows filename, size and original caption and explicitly
+  explains the private copy and data transfer. Nothing is transferred just
+  by opening the picker or selecting a destination. One destination and
+  one file per operation; multi-message forwarding remains separate.
+- Verify the current authorized source and destination on the server;
+  fetch the private file using the signed-in user's token; require exact
+  size; then create an independent destination-bound R2 upload ticket and
+  send that copy as a new forwarded message from the forwarding account.
+  No original ticket, URL, author ID or source message reference leaks to
+  the destination. Preserve the original bytes, filename and caption;
+  no recompression or external storage service.
+- Check current access again after download and before commit. Group
+  membership must match the originally confirmed destination members,
+  and the existing send transaction enforces current membership/posting
+  permission. Observed source retraction/changed metadata or an account/view
+  change stops a not-yet-committed operation. The source checks and new
+  send are not one cross-conversation transaction; a completed new copy
+  is an independent message, just like a normal new send.
+- A confirmed upload is reused on retry; the deterministic message ID
+  and exact recipient/file/forwarded marker protect against duplication
+  after ambiguous response. Firestore still validates the forwarding
+  account's fresh destination-specific ticket and forbids combining a
+  forwarded message with an original reply/Moment reference. Existing
+  source attachment authorization and upload limits remain unchanged
+  (10 MiB/file); an abandoned upload is subject to the existing retention
+  policy, not an automatic deletion of original media.
+- Local UI and isolated rule tests only; no production contacts receive
+  test files. Actual cross-device forwarding and performance on mobile
+  networks remain handset QA.

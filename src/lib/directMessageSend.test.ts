@@ -34,3 +34,8 @@ it('cancels before writing when account or conversation closes during the server
  await expect(sendDirectMessage(db,'alice__bob','alice','bob','caption',undefined,file,controller.signal)).rejects.toMatchObject({name:'AbortError'})
  expect(f.set).not.toHaveBeenCalled()
 })
+it('marks a forwarded copy with the fresh ticket, without an original message reference',async()=>{
+ f.get.mockResolvedValueOnce(thread).mockResolvedValueOnce(missing)
+ await sendDirectMessage(db,'alice__bob','alice','bob','caption',undefined,file,undefined,true)
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id:'att_ticket-1'}),{senderId:'alice',recipientId:'bob',text:'caption',attachment:file,forwarded:true,createdAt:'SERVER_TIME'})
+})
