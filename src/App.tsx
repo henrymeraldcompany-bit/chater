@@ -1528,11 +1528,11 @@ export default function App() {
   const tabHistoryRef = useRef<Tab[]>(['Chats'])
   const appBackStateRef = useRef({
     qrScannerOpen, qrDisplayOpen, momentViewerIndex, publicProfile,
-    conversationTarget, accountPanel, securityPanel, dialog, activeTab
+    conversationTarget, savedMessagesOpen, accountPanel, securityPanel, dialog, activeTab
   })
   appBackStateRef.current = {
     qrScannerOpen, qrDisplayOpen, momentViewerIndex, publicProfile,
-    conversationTarget, accountPanel, securityPanel, dialog, activeTab
+    conversationTarget, savedMessagesOpen, accountPanel, securityPanel, dialog, activeTab
   }
   useEffect(() => {
     const lastTab = tabHistoryRef.current[tabHistoryRef.current.length - 1]
@@ -1612,6 +1612,8 @@ export default function App() {
         setProfileBlockNotice('')
       } else if (current.conversationTarget) {
         setConversationTarget(null)
+      } else if (current.savedMessagesOpen) {
+        setSavedMessagesOpen(false)
       } else if (current.accountPanel !== 'closed') {
         setAccountPanel(current.accountPanel === 'choices' ? 'closed' : 'choices')
         setAccountNotice('')
@@ -1938,9 +1940,9 @@ export default function App() {
         <button type="button" className="primary-button public-profile-message" onClick={openConversationEntry} disabled={!authUser || publicProfile.uid === authUser.uid}><MessageCircle size={18}/>Message</button>
       </div>
     </section>}
-    {savedMessagesOpen&&authUser&&<SavedMessagesScreen key={authUser.uid} uid={authUser.uid} onClose={()=>setSavedMessagesOpen(false)}/>}
+    {savedMessagesOpen&&authUser&&<SavedMessagesScreen key={'saved:'+authUser.uid} uid={authUser.uid} onClose={()=>setSavedMessagesOpen(false)}/>}
     {conversationTarget && authUser && <ConversationScreen
-      key={authUser.uid + ":" + conversationTarget.uid}
+      key={'conversation:'+authUser.uid + ':' + conversationTarget.uid}
       currentUserId={authUser.uid}
       currentUserPhoto={profilePhotoUrl}
       readReceiptsEnabled={readReceiptsEnabled}
@@ -1956,7 +1958,7 @@ export default function App() {
       onViewContact={()=>void openPublicProfile(conversationTarget, true)}
       onCall={kind=>setCallRequest({target:conversationTarget as ChatUser,kind,requestId:Date.now()})}
     />}
-    {authUser&&<ChaterCalls key={authUser.uid} uid={authUser.uid} selfPhoto={profilePhotoUrl||authUser.photoURL||''} selfName={authUser.displayName||profileUsername||'You'} notifyCall={id=>void notifyIncomingCall(authUser,id)} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
+    {authUser&&<ChaterCalls key={'calls:'+authUser.uid} uid={authUser.uid} selfPhoto={profilePhotoUrl||authUser.photoURL||''} selfName={authUser.displayName||profileUsername||'You'} notifyCall={id=>void notifyIncomingCall(authUser,id)} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
     {qrDisplayOpen && authUser && profileUsername && <section className="chater-qr-overlay" role="dialog" aria-modal="true" aria-label="Your Chater QR code">
       <div className="chater-qr-card">
         <header><strong>My Chater QR code</strong><button type="button" className="icon-button" aria-label="Close QR code" onClick={()=>setQrDisplayOpen(false)}><X size={20}/></button></header>

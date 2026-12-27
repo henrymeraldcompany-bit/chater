@@ -1361,6 +1361,29 @@ describe('Chater application shell', () => {
     expect(screen.getByRole('img', { name: 'Chater logo' })).toHaveAttribute('src', expect.stringContaining('icons/chater.svg'))
   })
 
+  it('keeps exactly one Saved messages screen during rerenders and both forms of Back',async()=>{
+    const user={uid:'saved-owner',emailVerified:true,displayName:'Saved Owner',photoURL:null}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    const meta={fromCache:false,hasPendingWrites:false}
+    let refresh:(s:unknown)=>void=()=>{}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if(key.includes('chatLists'))refresh=next
+      next({docs:[],empty:true,metadata:meta,exists:()=>false,data:()=>({})});return vi.fn()
+    }) as never)
+    openApp()
+    await screen.findByRole('button',{name:'Saved messages · Just for you'})
+    for(let i=0;i<3;i++){
+      fireEvent.click(screen.getByRole('button',{name:'Saved messages · Just for you'}))
+      expect(screen.getAllByRole('dialog',{name:'Saved messages'})).toHaveLength(1)
+      act(()=>refresh({docs:[],empty:true,metadata:meta}))
+      expect(screen.getAllByRole('dialog',{name:'Saved messages'})).toHaveLength(1)
+      if(i%2===0)fireEvent.click(screen.getByRole('button',{name:'Back to chats'}))
+      else fireEvent(window,new PopStateEvent('popstate'))
+      expect(screen.queryByRole('dialog',{name:'Saved messages'})).not.toBeInTheDocument()
+    }
+  })
+
   it('uses one top filter row for built-in choices, synced custom lists and My lists across Groups',async()=>{
     const user={uid:'list-user',emailVerified:true,displayName:'List User',photoURL:null}
     vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})

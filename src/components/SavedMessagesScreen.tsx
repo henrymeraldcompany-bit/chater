@@ -37,10 +37,17 @@ export default function SavedMessagesScreen({uid,onClose}:{uid:string;onClose:()
  },[uid])
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;controller.current?.abort()}},[])
  useEffect(()=>{
-  const back=(event:Event)=>{event.preventDefault();if(confirm&&!deletingRef.current){setConfirm(null);return}onClose()}
+  const back=(event:Event)=>{
+   // The active file viewer consumes Back in capture; never also close its parent.
+   if(event.defaultPrevented)return
+   event.preventDefault()
+   if(gallery){setGallery(null);return}
+   if(confirm&&!deletingRef.current){setConfirm(null);return}
+   onClose()
+  }
   window.addEventListener('chater:android-back',back)
   return()=>window.removeEventListener('chater:android-back',back)
- },[onClose,confirm])
+ },[onClose,confirm,gallery])
  const submit=async(event:FormEvent)=>{
   event.preventDefault()
   if(!firestoreDb||savingRef.current||deletingRef.current||confirm||photo.isPreparing()||(!text.trim()&&!queue.length))return
@@ -94,7 +101,7 @@ export default function SavedMessagesScreen({uid,onClose}:{uid:string;onClose:()
   finally{deletingRef.current=false;if(mounted.current)setDeleting(false)}
  }
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen" role="dialog" aria-modal="true" aria-label="Saved messages">
-  <header className="conversation-entry-toolbar public-profile-toolbar"><button className="icon-button" type="button" aria-label="Back to chats" onClick={onClose}><ArrowLeft size={20}/></button><div><strong>Saved messages</strong><span>Only you can see these notes and files</span></div></header>
+  <header className="conversation-entry-toolbar public-profile-toolbar"><button className="icon-button" type="button" aria-label="Back to chats" onClick={()=>{if(gallery)setGallery(null);else if(confirm&&!deletingRef.current)setConfirm(null);else onClose()}}><ArrowLeft size={20}/></button><div><strong>Saved messages</strong><span>Only you can see these notes and files</span></div></header>
   <div className="conversation-thread" role="log" aria-label="Saved notes">{!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id} onOpenGallery={blob=>setGallery({id:note.id,blob})}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
   {confirm&&<div className="conversation-block-confirm" role="group" aria-label="Confirm saved message deletion"><strong>Delete this saved message?</strong><div className="conversation-block-actions"><button className="secondary-button" disabled={deleting} onClick={()=>setConfirm(null)}>Cancel</button><button className="primary-button" disabled={busy} onClick={()=>void remove()}>Delete</button></div></div>}

@@ -1561,3 +1561,16 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   including date divider when appropriate, with no deleted placeholder.
   Visible text exports also omit retracted rows. Database tombstones and
   existing retraction authorization/retention remain unchanged.
+
+### R83 — Saved messages Back repair
+- Reproduced Henry's exact issue on the live tester: four duplicate Saved
+  messages sections stacked in one app root, even after pressing Back.
+  SavedMessagesScreen and always-mounted ChaterCalls shared the identical
+  account key as React siblings. Give each overlay its own namespaced
+  stable identity to prevent orphaned DOM, retain owner isolation.
+- Both toolbar and system Back close the current Saved messages screen;
+  a nested attachment gallery consumes Back first, without also closing
+  the parent. App history has an explicit Saved messages fallback.
+- Regression: repeated open/close across same-account snapshots plus
+  Android Back must leave exactly one overlay when opened and zero when
+  closed. No changes to saved notes, attachments, calling or rules.

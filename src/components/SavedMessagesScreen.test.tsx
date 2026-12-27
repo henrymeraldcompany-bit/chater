@@ -34,6 +34,13 @@ describe('Saved messages',()=>{
   vi.mocked(uploadPrivateAttachment).mockReset().mockResolvedValue(metadata('test.txt','test-file'))
  })
  afterEach(()=>{cleanup();vi.useRealTimers()})
+ it('honors Back already consumed by a nested viewer and closes only on an unhandled Back',()=>{
+   const close=vi.fn();render(<SavedMessagesScreen uid="tester" onClose={close}/>)
+   const handled=new Event('chater:android-back',{cancelable:true});handled.preventDefault()
+   fireEvent(window,handled);expect(close).not.toHaveBeenCalled()
+   const back=new Event('chater:android-back',{cancelable:true})
+   fireEvent(window,back);expect(back.defaultPrevented).toBe(true);expect(close).toHaveBeenCalledOnce()
+ })
  it('saves a private text note for the signed-in account',async()=>{
    show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Private reminder'}})
    save()
