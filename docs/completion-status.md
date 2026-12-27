@@ -1454,3 +1454,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   existing list regression. Component/integration tests cover exact private
   paths, combined capacity, pending and unavailable choices, Android back
   and concurrent revision conflict. No production preferences changed.
+
+### R79 — private Moment reporting
+
+- A viewer can choose Report from an actual visible Moment (loaded media,
+  or visible caption without loading media in Data Saver). An explicit
+  reason is required; navigation and playback pause while selecting it.
+  Only the exact Moment, reporter/owner identifiers, enumerated reason,
+  server timestamp and initial pending status are stored. No caption,
+  media URL, media bytes, profile or unrelated conversation is copied.
+- A transaction reads the reporter's own deterministic report and creates
+  at most one record per Moment; repeated reporting returns an already
+  submitted message without overwriting. Rules independently enforce
+  verified current audience, live Moment, exact owner, distinct reporter,
+  server time, allowed reason and strict shape; block, expiration, audience
+  revocation and removal fail closed. Only the reporter can read their
+  exact report, never list reports, and no ordinary client can update or
+  delete it. The poster is not notified. A report grants no content access
+  and does not remove a post. Staff review and retention are separate
+  outstanding requirements; the collection is not a moderation dashboard.
+- Data Saver remains explicit: caption-only reports do not load media or
+  mark a view. Isolated tests cover duplicate, denied, cancelled, stale
+  account and server audience checks. No production report submitted.

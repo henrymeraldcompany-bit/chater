@@ -120,7 +120,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 108 | Implement group read receipts where appropriate. | Partial | R13/R60 group recipient acknowledgements, aggregation, privacy and foreground row presentation; background delivery and physical multi-device QA pending |
 | 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
 | 110 | Implement group mentions (@username). | Partial | R31 current-member autocomplete, insertion at caret, exact text highlighting and own-mention emphasis; stable UID targeting and mention push pending. |
-| 111 | Implement message search within groups. | Verified increment | R3/R8 group text search |
+| 111 | Implement message search within groups. | Partial | R3/R8 group text search; R66 loaded-window search with explicit older-page loading; bounded history jump/full-history search pending. |
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
 | 113 | Implement group polls. | Verified increment | R32 member-only single-choice polls, live tally and voter list, changing/withdrawing own vote, creator/admin closure; latest 20 polls. |
 | 114 | Implement group events. | Verified increment | R33 future group events with local time, place, description, member RSVP, attendee lists, creator/admin cancellation, latest 20 events. |
@@ -139,7 +139,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 126 | Implement Moment reactions. | Verified increment | R5 Moment likes |
 | 127 | Implement Moment replies. | Verified increment | R5 private Moment replies |
 | 128 | Add Moment muting. | Verified increment | R5 account-scoped mute |
-| 129 | Add Moment reporting. | Open | Not yet verified as implemented. |
+| 129 | Add Moment reporting. | Verified increment | R79 audience-authorized private metadata-only reports, one per viewer; admin review/retention workflow pending. |
 | | **PHASE 8 — MEDIA AND FILE SHARING** | | |
 | 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54/R55 queued direct and group uploads |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |

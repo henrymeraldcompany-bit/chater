@@ -1,0 +1,44 @@
+import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {Flag} from 'lucide-react'
+import {doc,runTransaction,serverTimestamp} from 'firebase/firestore'
+import {firestoreDb} from '../lib/firebase'
+
+const reasons=[
+ ['spam','Spam or scam'],['harassment','Harassment or bullying'],['hateful','Hateful or abusive content'],
+ ['inappropriate','Inappropriate content'],['other','Other']
+] as const
+type Reason=typeof reasons[number][0]
+type Props={momentId:string;ownerUid:string;viewerUid:string;onClose:()=>void;onReported:(message:string)=>void}
+export default function MomentReport({momentId,ownerUid,viewerUid,onClose,onReported}:Props){
+ const [reason,setReason]=useState<Reason|''>('')
+ const [busy,setBusy]=useState(false)
+ const [notice,setNotice]=useState('')
+ const active=useRef(false),pending=useRef(false)
+ useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
+ const save=async(e:FormEvent)=>{
+  e.preventDefault()
+  if(!firestoreDb||!active.current||pending.current||!reason||!viewerUid||viewerUid===ownerUid)return
+  pending.current=true;setBusy(true);setNotice('')
+  try{
+   const result=await runTransaction(firestoreDb,async tx=>{
+    const ref=doc(firestoreDb!,'moments',momentId,'reports',viewerUid)
+    const existing=await tx.get(ref)
+    if(!active.current)throw Error('Moment changed')
+    if(existing.exists())return 'duplicate'
+    tx.set(ref,{momentId,reporterUid:viewerUid,reportedUid:ownerUid,reason,createdAt:serverTimestamp(),status:'pending'})
+    return 'created'
+   })
+   if(active.current)onReported(result==='duplicate'?'You have already reported this Moment.':'Report submitted privately.')
+  }catch{if(active.current)setNotice('Could not submit the report. This Moment may have expired or access may have changed. Check your connection and try again.')}
+  finally{pending.current=false;if(active.current)setBusy(false)}
+ }
+ return <section className="moment-viewer-sheet moment-report-sheet" role="group" aria-label="Report Moment">
+  <form onSubmit={save}>
+   <h3><Flag size={17}/> Report Moment</h3>
+   <p>Your report is private. The person who posted this Moment is not notified. Only the reason and report identifiers are stored, not a copy of the photo, video, audio or caption. Reporting does not remove the Moment.</p>
+   <label>Reason<select autoFocus aria-label="Moment report reason" value={reason} onChange={e=>setReason(reasons.some(([id])=>id===e.target.value)?e.target.value as Reason:'')} required disabled={busy}><option value="">Choose a reason</option>{reasons.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+   {notice&&<p role="alert">{notice}</p>}
+   <div className="moment-action-row"><button type="button" onClick={onClose}>Cancel</button><button type="submit" disabled={!reason||busy}>{busy?'Submitting…':'Submit report'}</button></div>
+  </form>
+ </section>
+}

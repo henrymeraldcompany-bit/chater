@@ -96,6 +96,32 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
 
+      // A current audience member can submit one metadata-only report.
+      // No ordinary client can list reports, review another user's report,
+      // edit a report or access the referenced content through the report.
+      match /reports/{reporterUid} {
+        function reportMoment() {
+          return get(/databases/$(database)/documents/moments/$(momentId)).data;
+        }
+        function reporter() {
+          return verified() && request.auth.uid == reporterUid;
+        }
+        function validMomentReport() {
+          let d = request.resource.data;
+          let m = reportMoment();
+          return d.keys().hasAll(['momentId','reporterUid','reportedUid','reason','createdAt','status'])
+            && d.keys().hasOnly(['momentId','reporterUid','reportedUid','reason','createdAt','status'])
+            && d.momentId == momentId && d.reporterUid == reporterUid
+            && d.reportedUid == m.uid && m.uid != reporterUid
+            && m.expiresAt > request.time.toMillis() && canViewMoments(m.uid)
+            && d.reason in ['spam','harassment','hateful','inappropriate','other']
+            && d.createdAt == request.time && d.status == 'pending';
+        }
+        allow get: if reporter();
+        allow create: if reporter() && validMomentReport();
+        allow list, update, delete: if false;
+      }
+
       // A viewer contributes one private record per Moment. Only the owner
       // may list viewers; other participants can only see their own activity.
       match /views/{viewerUid} {
