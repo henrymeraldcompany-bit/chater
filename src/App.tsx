@@ -18,7 +18,7 @@ import type { CallKind, CallRequest } from './lib/calls'
 import AccountSwitcher from './components/AccountSwitcher'
 import { accountSlotStore } from './lib/accountSlots'
 import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/mediaDataPreference'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
@@ -26,8 +26,7 @@ import MomentReport from './components/MomentReport'
 import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
-import ConversationScreen from './components/ConversationScreen'
-import GroupsScreen from './components/GroupsScreen'
+import DeferredSection from './components/DeferredSection'
 import {useGroupNotifications} from './lib/groupNotifications'
 import {useDirectNotifications} from './lib/directNotifications'
 import {useMissedCallAlerts} from './lib/missedCallAlerts'
@@ -41,8 +40,13 @@ import {GroupJoinLink} from './components/GroupInviteLinks'
 import {inviteCodeFromHash,inviteCodeFromScannedUrl} from './lib/groupInviteLinks'
 import LocalQRCode from './components/LocalQRCode'
 import {createLocalFrameScanner} from './lib/qrScanner'
-import SavedMessagesScreen from './components/SavedMessagesScreen'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatUser } from './lib/chat'
+
+// Load heavy conversations only after the user selects them. Keep authentication,
+ // conversation list and incoming call handling on the initial dependency path.
+const ConversationScreen=lazy(()=>import('./components/ConversationScreen'))
+const GroupsScreen=lazy(()=>import('./components/GroupsScreen'))
+const SavedMessagesScreen=lazy(()=>import('./components/SavedMessagesScreen'))
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
@@ -1739,7 +1743,7 @@ export default function App() {
         {activeTab==='Chats' && <>
           <div className="filter-row unified-chat-filters" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} aria-pressed={!activeCustomList&&filter===item} className={!activeCustomList&&filter===item?'filter-chip selected':'filter-chip'} onClick={()=>{setListManagerOpen(false);setCustomList(null);setFilter(item)}}>{item}</button>)}{authUser&&<>{sharedLists.ready&&sharedLists.lists.map(list=><button type="button" key={'custom:'+list.key} className={activeCustomList===list.key?'filter-chip selected':'filter-chip'} aria-pressed={activeCustomList===list.key} onClick={()=>{setListManagerOpen(false);chooseCustomList(activeCustomList===list.key?null:list.key)}}>{list.name}</button>)}<button type="button" className="filter-chip chat-list-manage" aria-expanded={listManagerOpen} onClick={()=>{if(filter==='Groups'){setFilter('All');setCustomList(null)}setListManagerOpen(!listManagerOpen)}}><ListPlus size={15}/> My lists</button></>}</div>
           {authUser&&filter==='All'&&!activeCustomList&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
-          {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<ConversationList
+          {filter==='Groups'&&authUser?<DeferredSection key={'groups-filter:'+authUser.uid} label="Groups"><GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
             customListId={activeCustomList}
@@ -1760,7 +1764,7 @@ export default function App() {
           />}
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
-        {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
+        {activeTab==='Groups'&&(authUser?<DeferredSection key={'groups-tab:'+authUser.uid} label="Groups"><GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
@@ -1984,9 +1988,8 @@ export default function App() {
         <button type="button" className="primary-button public-profile-message" onClick={openConversationEntry} disabled={!authUser || publicProfile.uid === authUser.uid}><MessageCircle size={18}/>Message</button>
       </div>
     </section>}
-    {savedMessagesOpen&&authUser&&<SavedMessagesScreen key={'saved:'+authUser.uid} uid={authUser.uid} onClose={()=>setSavedMessagesOpen(false)}/>}
-    {conversationTarget && authUser && <ConversationScreen
-      key={'conversation:'+authUser.uid + ':' + conversationTarget.uid}
+    {savedMessagesOpen&&authUser&&<DeferredSection key={'saved:'+authUser.uid} label="Saved messages" onClose={()=>setSavedMessagesOpen(false)}><SavedMessagesScreen uid={authUser.uid} onClose={()=>setSavedMessagesOpen(false)}/></DeferredSection>}
+    {conversationTarget && authUser && <DeferredSection key={'conversation:'+authUser.uid+':'+conversationTarget.uid} label="Conversation" onClose={()=>setConversationTarget(null)}><ConversationScreen
       currentUserId={authUser.uid}
       currentUserPhoto={profilePhotoUrl}
       readReceiptsEnabled={readReceiptsEnabled}
@@ -2001,7 +2004,7 @@ export default function App() {
       onUnblock={unblockUser}
       onViewContact={()=>void openPublicProfile(conversationTarget, true)}
       onCall={kind=>setCallRequest({target:conversationTarget as ChatUser,kind,requestId:Date.now()})}
-    />}
+    /></DeferredSection>}
     {authUser&&<ChaterCalls key={'calls:'+authUser.uid} uid={authUser.uid} selfPhoto={profilePhotoUrl||authUser.photoURL||''} selfName={authUser.displayName||profileUsername||'You'} notifyCall={id=>void notifyIncomingCall(authUser,id)} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
     {qrDisplayOpen && authUser && profileUsername && <section className="chater-qr-overlay" role="dialog" aria-modal="true" aria-label="Your Chater QR code">
       <div className="chater-qr-card">

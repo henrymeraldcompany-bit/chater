@@ -1651,3 +1651,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   restore data without signing out; verify real messages and calls
   separately. Synthetic deferred-observer and verification regressions
   exercise failure, reconnect, stale callbacks, and readiness.
+
+### R87 — smaller first-load JavaScript
+- Direct conversation, Groups and Saved messages now load on navigation
+  instead of being bundled into startup. Their narrow Suspense/error
+  boundaries leave the existing account shell, navigation, inbox and
+  incoming WebRTC call listener eager and active. Full-screen loading
+  and failed chunks provide Back; errors offer explicit refresh guidance
+  rather than signing out or blanking the whole app. Owner-specific keys
+  and group portals remain unchanged in intent.
+- Reproducible build check (`tools/startup-bundle-report.mjs`, run as part
+  of npm run build) confirms these three chunks are absent from the
+  initial HTML preload path and present in the service-worker precache.
+  Local baseline R86 initial JavaScript: 1,553,034 bytes, 423,223 gzip
+  bytes. R87: 1,335,344 bytes, 360,859 gzip bytes, 14.7% less compressed
+  critical JavaScript. This is a bundle measurement, not a claim that
+  startup time or the entire installed PWA download is 14.7% smaller.
+  All route code is still available for installation precaching; no
+  private data is newly cached.
+- Regression checks cover narrow loading/failure isolation, closing a
+  pending overlay, account switch/run-to-run Saved messages identity,
+  Android Back and explicitly loaded real conversation/group flows.
+  Actual slower-network handset performance remains a physical test.

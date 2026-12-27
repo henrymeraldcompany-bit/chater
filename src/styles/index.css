@@ -2569,3 +2569,14 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .chater-help .theme-settings{margin:0}
 .chater-help .accent-settings-heading svg{color:var(--accent)}
 .chater-help .accent-help{line-height:1.55}
+
+/* Lazy routes own their fallback; the shell and incoming-call overlay remain live. */
+.deferred-section{min-height:180px;display:grid;place-items:center;padding:20px;text-align:center;background:var(--page);color:var(--text)}
+.deferred-section-overlay{position:fixed;inset:0;z-index:9000;padding:calc(64px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));min-height:100dvh}
+.deferred-section-status{display:grid;justify-items:center;gap:12px;max-width:330px;line-height:1.5;color:var(--text-muted)}
+.deferred-section-status strong{color:var(--text-strong);font-size:14px}
+.deferred-section-status p{font-size:13px;margin:0}
+.deferred-section-spinner{color:var(--accent);animation:deferred-spin .85s linear infinite}
+.deferred-section-back{position:absolute;top:calc(12px + env(safe-area-inset-top));left:12px}
+@keyframes deferred-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.deferred-section-spinner{animation:none}}
