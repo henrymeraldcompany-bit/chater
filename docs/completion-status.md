@@ -1733,3 +1733,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   clear its own private data before a shared-delete denial; safeguarding that
   older path requires a worker-side compatible preflight protocol. No live
   destructive account operation is performed.
+
+### R91 — private cross-device direct-chat read status
+- Actual confirmed and visible inbound-message presentation and explicit
+  Mark as read / Mark as unread now synchronize the owner's direct inbox
+  state through the existing private inbox-preferences document. This is
+  independent of recipient-facing read receipts: disabling receipts never
+  disables the owner's private synchronization. Opening a chat, cache-only
+  or pending rows, hidden media, and background surfaces remain insufficient.
+- Owner-only server rules validate the paired read watermark and manual
+  unread flag, prevent backward watermark writes, reject malformed or future
+  values, and preserve unrelated organization fields. Same-device actions
+  serialize; transactions avoid overwriting a newer remote position. A
+  confirmed remote marker at the same or newer position updates the inbox;
+  old remote snapshots cannot erase newer local presentation. Offline local
+  use remains, with explicit manual failure guidance and a real visibility/
+  reconnect-triggered retry for still-visible messages. Pre-existing local
+  markers are not bulk-uploaded; opening/presenting or explicitly marking
+  synchronizes the chosen chat. No new listener, history scan, paid service,
+  or access to the peer's read status is introduced.
+- This provides private direct-chat read/unread state across connected
+  devices, not exact unseen-message counts or group-wide counters. Tests
+  cover owner access, concurrent toggles, duplicate/stale state, pending
+  snapshots, reconnect, and organization flag preservation.

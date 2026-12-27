@@ -1,3 +1,4 @@
+import {doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
 export type Organization = {favorite?:boolean;pinned?:boolean;archived?:boolean}
 export type InboxPreference = Organization & {readAt?:number;forceUnread?:boolean}
 export type InboxPreferences = Record<string,InboxPreference>
@@ -10,9 +11,38 @@ export function organization(value:unknown):Organization {
  }
  return result
 }
+export type InboxReadState={readAt:number;forceUnread:boolean}
+export function inboxReadState(value:unknown):InboxReadState|null {
+ if(!value||typeof value!=='object')return null
+ const {readAt,forceUnread}=value as Partial<InboxReadState>
+ return typeof readAt==='number'&&Number.isFinite(readAt)&&readAt>=0&&typeof forceUnread==='boolean'?{readAt,forceUnread}:null
+}
 export function mergeOrganization(local:InboxPreference|undefined,remote:unknown):InboxPreference {
  const {readAt,forceUnread}=local||{}
- return {readAt,forceUnread,...organization(remote)}
+ const synced=inboxReadState(remote)
+ // A confirmed remote action at the same position can toggle unread; a
+ // lower position never erases newer local presentation evidence.
+ const read=synced&&synced.readAt>=(readAt||0)?synced:{readAt,forceUnread}
+ return {...read,...organization(remote)}
+}
+const pendingReadSync=new Map<string,Promise<unknown>>()
+/** Owner-private state, independent of the other participant's receipts.
+ * Serialize actions from the same browser and use a transaction to protect
+ * a newer position on another device. No history scan or extra listener. */
+export function commitInboxReadState(db:Firestore,uid:string,peerUid:string,state:InboxReadState):Promise<boolean>{
+ const valid=inboxReadState(state)
+ if(!uid||uid===peerUid||!peerUid||uid.includes('/')||peerUid.includes('/')||uid.length>128||peerUid.length>128||!valid)return Promise.resolve(false)
+ const key=JSON.stringify([uid,peerUid]),previous=pendingReadSync.get(key)
+ const next=(previous??Promise.resolve()).catch(()=>undefined).then(()=>runTransaction(db,async tx=>{
+  const ref=doc(db,'users',uid,'inboxPreferences',peerUid)
+  const snap=await tx.get(ref),remote=inboxReadState(snap.exists()?snap.data():null)
+  if(remote&&(remote.readAt>valid.readAt||(remote.readAt===valid.readAt&&remote.forceUnread===valid.forceUnread)))return false
+  tx.set(ref,{...valid,updatedAt:serverTimestamp()},{merge:true})
+  return true
+ }))
+ pendingReadSync.set(key,next)
+ void next.finally(()=>{if(pendingReadSync.get(key)===next)pendingReadSync.delete(key)}).catch(()=>undefined)
+ return next
 }
 export function loadInbox(uid:string|null):InboxPreferences {
  if(!uid)return {}

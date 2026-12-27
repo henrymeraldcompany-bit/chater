@@ -188,6 +188,9 @@ describe('ConversationList saved contacts', () => {
       next({docs:ref.path==='conversations'?[{id:'thread',data:()=>({participants:[user,peer],lastMessageAt:now,lastMessageSenderId:peer,lastMessageText:'Unread fixture'})}]:[],metadata:{fromCache:false,hasPendingWrites:false}})
       return vi.fn()
     }) as never)
+    const set=vi.fn()
+    let remote:Record<string,unknown>={}
+    vi.mocked(runTransaction).mockImplementation(async(_db,callback)=>callback({get:async()=>({exists:()=>Object.keys(remote).length>0,data:()=>remote}),set:(_ref:unknown,value:Record<string,unknown>,opts:unknown)=>{set(_ref,value,opts);remote={...remote,...value}}} as never))
     const open=vi.fn()
     const props={userId:user,search:'',onOpen:open,onStartConversation:vi.fn(),onFindPeople:vi.fn()}
     const view=render(<ConversationList {...props} filter="Unread"/>)
@@ -219,7 +222,8 @@ describe('ConversationList saved contacts', () => {
     fireEvent.click(screen.getByRole('menuitem',{name:'Mark as read'}))
     expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
     expect(loadInbox(user)[peer]).toMatchObject({readAt:now,forceUnread:false})
-    expect(runTransaction).not.toHaveBeenCalled()
+    await waitFor(()=>expect(set).toHaveBeenLastCalledWith({path:'users/signed-in-user/inboxPreferences/peer'},{readAt:now,forceUnread:false,updatedAt:'server-time'},{merge:true}))
+    expect(set.mock.calls.some(([,value])=>value.forceUnread===true)).toBe(true)
   })
   it('uses confirmed organization from another device without changing local read marker',async()=>{
     localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({'peer':{favorite:true,pinned:true,readAt:999,forceUnread:false}}))
@@ -234,6 +238,27 @@ describe('ConversationList saved contacts', () => {
     await screen.findByRole('button',{name:'Open conversation with Peer'})
     expect(JSON.parse(localStorage.getItem('chater:inbox:signed-in-user')||'{}').peer).toEqual({readAt:999,forceUnread:false,favorite:false,archived:true})
     expect(runTransaction).not.toHaveBeenCalled()
+  })
+  it('uses another device’s confirmed read/unread marker, ignoring cached, pending and older updates',async()=>{
+    const uid='reader',peer='peer',now=Date.now(),metadata={fromCache:false,hasPendingWrites:false}
+    let update:(s:unknown)=>void=()=>undefined
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Peer',username:'peer'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(ref.path.endsWith('inboxPreferences')){update=next;next({metadata,docs:[]})}
+      else next({metadata,docs:ref.path==='conversations'?[{id:'thread',data:()=>({participants:[uid,peer],lastMessageAt:now,lastMessageSenderId:peer,lastMessageText:'Unread fixture'})}]:[]})
+      return vi.fn()
+    }) as never)
+    render(<ConversationList userId={uid} search="" filter="All" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    await screen.findByRole('button',{name:'Open conversation with Peer'})
+    const send=(readAt:number,forceUnread:boolean,meta=metadata)=>act(()=>update({metadata:meta,docs:[{id:peer,data:()=>({favorite:true,readAt,forceUnread})}]}))
+    expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    send(now,false,{...metadata,fromCache:true});expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    send(now,false,{...metadata,hasPendingWrites:true});expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    send(now,false);expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
+    send(now-100,true);expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
+    send(now,true);expect(screen.getByLabelText('Unread')).toBeInTheDocument()
+    send(now,false);expect(screen.queryByLabelText('Unread')).not.toBeInTheDocument()
+    expect(loadInbox(uid)[peer]).toMatchObject({favorite:true,readAt:now,forceUnread:false})
   })
   it('migrates legacy flags only if a remote document is still absent',async()=>{
     localStorage.setItem('chater:inbox:signed-in-user',JSON.stringify({peer:{favorite:true,readAt:42}}))

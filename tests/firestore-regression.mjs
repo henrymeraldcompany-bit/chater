@@ -27,6 +27,17 @@ try {
  await assertFails(setDoc(organization(alice,'alice','alice'),{favorite:true,updatedAt:serverTimestamp()}));
  await assertFails(setDoc(organization(alice,'alice','bob'),{readAt:100,updatedAt:serverTimestamp()},{merge:true}));
  await assertFails(setDoc(organization(alice,'alice','bob'),{archived:'yes',updatedAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{readAt:100,forceUnread:false,updatedAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{readAt:100,forceUnread:true,updatedAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{favorite:false,updatedAt:serverTimestamp()},{merge:true}));
+ if((await getDoc(organization(alice,'alice','bob'))).data().forceUnread!==true)throw Error('Organization edit erased read state');
+ await assertFails(setDoc(organization(alice,'alice','bob'),{readAt:99,forceUnread:false,updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(setDoc(organization(alice,'alice','bob'),{readAt:Date.now()+60000,forceUnread:false,updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(setDoc(organization(alice,'alice','bob'),{readAt:101,forceUnread:'false',updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(setDoc(organization(bob,'alice','bob'),{readAt:101,forceUnread:false,updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(getDoc(organization(bob,'alice','bob')));
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{readAt:102.5,forceUnread:false,updatedAt:serverTimestamp()},{merge:true}));
+
  await assertSucceeds(deleteDoc(organization(alice,'alice','bob')));
  console.log('Owner-only cross-device inbox flags: merge, privacy, receipt isolation and cleanup passed.');
  await assertSucceeds(setDoc(organization(alice,'alice','bob'),{favorite:true,pinned:true,updatedAt:serverTimestamp()}));

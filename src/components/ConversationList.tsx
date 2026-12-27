@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, BellOff, MessageCircle, ListPlus, MoreVertical, Pin, Plus, Star, X } from 'lucide-react'
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
-import {loadInbox,saveInbox,organization,mergeOrganization,INBOX_PRESENTED_EVENT,applyInboxPresentation,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
+import {loadInbox,saveInbox,organization,mergeOrganization,commitInboxReadState,INBOX_PRESENTED_EVENT,applyInboxPresentation,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
 import ChatListsPanel from './ChatListsPanel'
 import QuickChatLists,{type ListTarget} from './QuickChatLists'
 import type {GroupSummary} from '../lib/groupNotifications'
@@ -123,7 +123,7 @@ export default function ConversationList({ userId, search, filter='All', customL
       if(!active)return
       if(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites){confirmed=false;setOrganizationReady(false);return}
       confirmed=true
-      const remote=Object.fromEntries(snapshot.docs.map(item=>[item.id,organization(item.data())]))
+      const remote=Object.fromEntries(snapshot.docs.map(item=>[item.id,item.data()]))
       for(const id of Object.keys(remote)){knownRemote.add(id);attempted.add(id)}
       setPrefs(current=>{
         const next={...current}
@@ -149,6 +149,15 @@ export default function ConversationList({ userId, search, filter='All', customL
       })
     }catch{if(owner.current===userId)setOrganizationNotice('Chat option not saved. Check your connection and try again.')}
     finally{if(owner.current===userId){saving.current=false;setOrganizationBusy(false)}}
+  }
+
+  const changeReadState=(item:InboxItem,forceUnread:boolean)=>{
+    const at=Math.max(prefs[item.user.uid]?.readAt||0,timestampToMillis(item.lastMessageAt))
+    const state={readAt:at,forceUnread}
+    updatePreference(item.user.uid,state);setMenuId(null)
+    if(firestoreDb&&userId)void commitInboxReadState(firestoreDb,userId,item.user.uid,state).catch(()=>{
+      if(owner.current===userId)setOrganizationNotice('Read status changed here. It could not sync to your other devices; reconnect and try again.')
+    })
   }
 
   const [conversations, setConversations] = useState<ChatConversation[]>([])
@@ -324,7 +333,7 @@ export default function ConversationList({ userId, search, filter='All', customL
         </span>
         <time>{formatConversationTime(item.lastMessageAt)}{isUnread(item)&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time>
       </button><button type="button" className="inbox-action-button" aria-label={'Chat options for '+item.user.displayName} onClick={()=>setMenuId(menuId===item.user.uid?null:item.user.uid)}><MoreVertical size={18}/></button>
-      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label="Inbox chat options"><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned})}><Pin size={16}/>{prefs[item.user.uid]?.pinned?'Unpin':'Pin chat'}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite})}><Star size={16}/>{prefs[item.user.uid]?.favorite?'Remove from favorites':'Add to favorites'}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{archived:!prefs[item.user.uid]?.archived})}><Archive size={16}/>{prefs[item.user.uid]?.archived?'Unarchive':'Archive chat'}</button><button type="button" role="menuitem" onClick={()=>{updatePreference(item.user.uid,{readAt:timestampToMillis(item.lastMessageAt),forceUnread:!isUnread(item)});setMenuId(null)}}>{isUnread(item)?'Mark as read':'Mark as unread'}</button>{onCustomListChange&&<button type="button" role="menuitem" onClick={()=>{setMenuId(null);setListTarget({kind:'peer',id:item.user.uid,name:item.user.displayName})}}><ListPlus size={16}/>Add to lists</button>}<button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/>Close</button>{!organizationReady&&<small>Connect to sync chat organization.</small>}</div>}
+      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label="Inbox chat options"><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned})}><Pin size={16}/>{prefs[item.user.uid]?.pinned?'Unpin':'Pin chat'}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite})}><Star size={16}/>{prefs[item.user.uid]?.favorite?'Remove from favorites':'Add to favorites'}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{archived:!prefs[item.user.uid]?.archived})}><Archive size={16}/>{prefs[item.user.uid]?.archived?'Unarchive':'Archive chat'}</button><button type="button" role="menuitem" onClick={()=>changeReadState(item,!isUnread(item))}>{isUnread(item)?'Mark as read':'Mark as unread'}</button>{onCustomListChange&&<button type="button" role="menuitem" onClick={()=>{setMenuId(null);setListTarget({kind:'peer',id:item.user.uid,name:item.user.displayName})}}><ListPlus size={16}/>Add to lists</button>}<button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/>Close</button>{!organizationReady&&<small>Connect to sync chat organization.</small>}</div>}
       </div>)}
 
     </div>

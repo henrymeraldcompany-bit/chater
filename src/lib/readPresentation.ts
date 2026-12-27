@@ -54,7 +54,7 @@ export function useReadPresentation(options:PresentationOptions){
   const teardown=()=>{
    if(frame!==null){window.cancelAnimationFrame(frame);frame=null}
    intersection?.disconnect();resize?.disconnect();mutation?.disconnect()
-   window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule)
+   window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);window.removeEventListener('online',schedule)
    window.visualViewport?.removeEventListener('resize',schedule)
    window.visualViewport?.removeEventListener('scroll',schedule)
    document.removeEventListener('visibilitychange',schedule)
@@ -81,7 +81,7 @@ export function useReadPresentation(options:PresentationOptions){
   // Parent call/profile/media overlays can open or close without changing
   // this component's React state. Observe only while a candidate is pending.
   if(typeof MutationObserver!=='undefined'){mutation=new MutationObserver(schedule);mutation.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','aria-hidden','inert']})}
-  window.addEventListener('scroll',schedule,true);window.addEventListener('resize',schedule)
+  window.addEventListener('scroll',schedule,true);window.addEventListener('resize',schedule);window.addEventListener('online',schedule)
   window.visualViewport?.addEventListener('resize',schedule);window.visualViewport?.addEventListener('scroll',schedule)
   document.addEventListener('visibilitychange',schedule)
   schedule()

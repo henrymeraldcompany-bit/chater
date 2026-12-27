@@ -58,6 +58,16 @@ describe('read presentation and monotonic advancement',()=>{
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,60))})
   expect(spy).toHaveBeenCalledTimes(1)
  })
+ it('retries failed synchronization on reconnection only if the row is still visible',async()=>{
+  const spy=vi.fn(async()=>true).mockResolvedValueOnce(false)
+  function Fixture(){const thread=useRef<HTMLDivElement|null>(null);useReadPresentation({thread,scopeKey:'reader',messageId:'row',enabled:true,onPresented:spy});return <div ref={thread}><article data-message-id="row">Fixture</article></div>}
+  const view=render(<Fixture/>),actual=view.container.querySelector('article')!,actualRoot=actual.parentElement!
+  vi.spyOn(actualRoot,'getBoundingClientRect').mockReturnValue(makeRect(0,100,360,400));vi.spyOn(actual,'getBoundingClientRect').mockReturnValue(makeRect(20,200,200,80));hit=actual
+  await waitFor(()=>expect(spy).toHaveBeenCalledTimes(1))
+  hit=overlay;act(()=>window.dispatchEvent(new Event('online')));await act(async()=>{await new Promise(resolve=>setTimeout(resolve,50))});expect(spy).toHaveBeenCalledTimes(1)
+  hit=actual;act(()=>window.dispatchEvent(new Event('online')));await waitFor(()=>expect(spy).toHaveBeenCalledTimes(2))
+  act(()=>window.dispatchEvent(new Event('online')));await act(async()=>{await new Promise(resolve=>setTimeout(resolve,50))});expect(spy).toHaveBeenCalledTimes(2)
+ })
  it('transaction does not lower a newer read watermark or overwrite other presence fields',async()=>{
   const writes=vi.fn(),db={} as never
   vi.mocked(runTransaction).mockImplementation((async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({data:()=>({readAt:200})}),set:writes})) as never)

@@ -32,7 +32,7 @@ import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime } from '../lib/mediaPresentation'
 import {buildVisibleChatExport,downloadChatText,isLocallyVisibleMessage} from '../lib/chatExport'
 import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
-import {markInboxPresented} from '../lib/inboxPreferences'
+import {markInboxPresented,commitInboxReadState} from '../lib/inboxPreferences'
 import {createDirectHistorySession,emptyDirectHistory} from '../lib/directHistorySession'
 
 type ConversationScreenProps = {
@@ -416,9 +416,11 @@ export default function ConversationScreen({
     onPresented:async()=>{
       if(!firestoreDb||!latestInbound)return true
       markInboxPresented({uid:currentUserId,peerUid:target.uid,at:readStamp})
-      if(!readReceiptsEnabled||readStamp<=lastReadRef.current)return true
+      // This is an owner-only sync; it never changes the other person's ticks.
+      const synced=commitInboxReadState(firestoreDb,currentUserId,target.uid,{readAt:readStamp,forceUnread:false}).then(()=>true,()=>false)
+      if(!readReceiptsEnabled||readStamp<=lastReadRef.current)return synced
       lastReadRef.current=readStamp
-      try{await commitReadReceipt(firestoreDb,'conversations',conversationId,currentUserId,latestInbound);return true}
+      try{await commitReadReceipt(firestoreDb,'conversations',conversationId,currentUserId,latestInbound);return synced}
       catch{if(lastReadRef.current===readStamp)lastReadRef.current=0;return false}
     }
   })
