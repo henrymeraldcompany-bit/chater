@@ -1282,3 +1282,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   synthetic tasks, 20/20/2 pages, confirmation/cancellation/failed write/retry,
   creation, reload, reassignment/cancellation, cache and membership loss.
   No real group task created or modified.
+
+### R73 — browser-supported call audio output controls
+
+- Connected voice and video calls have a compact Audio output control.
+  The browser-native output chooser is opened only on explicit click where
+  supported; alternatively, list only already permitted audio-output devices.
+  Apply the chosen sink to the receiving audio/video element using setSinkId,
+  including the empty-ID system-default route. No microphone/camera restart,
+  signaling, new permission request for capture, persisted device identifiers,
+  or Firebase rule change. The local preview remains muted.
+- Report a selected route only when the media element's sinkId agrees;
+  rejected/cancelled selection preserves the last confirmed choice. Refresh
+  can identify an unavailable listed device and provide an explicit default
+  fallback, without automatically broadcasting private audio to a speaker.
+  Unsupported browsers show device audio controls guidance, not a pretend
+  speaker toggle. Temporary reconnect retains the current remote element;
+  a late picker result after call/account end cannot act on a new call.
+- Based on the W3C Audio Output Devices API
+  (https://www.w3.org/TR/audio-output/); permissions, transient user
+  activation and hardware routing remain under browser/OS control. This is
+  not proof of Android/iOS earpiece, Bluetooth or hardware speaker switching.
+- Actual isolated mobile Chromium rendered the control at 393×852, verified
+  the real browser accepts the explicit default sink, and used synthetic
+  device APIs to verify the permitted-device list, exact video sink,
+  permission refusal, default reset, unsupported fallback and late chooser
+  after call replacement. Component and connected-call tests covered both
+  audio and video recipients, no capture restart, and no live peer activity.

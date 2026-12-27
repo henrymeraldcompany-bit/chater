@@ -2472,3 +2472,12 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .history-pin-placeholder span{flex:1}
 
 .call-history-row .call-hide-button{color:var(--text-muted)}
+
+.chater-audio-output{flex:none;min-width:0;max-width:420px;width:100%;align-self:center;text-align:center}
+.chater-audio-output-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px}
+.chater-audio-output-panel{border:1px solid var(--border);background:var(--panel);border-radius:14px;margin:0 0 4px;padding:10px;max-height:min(30vh,230px);overflow:auto;display:grid;gap:8px;text-align:left}
+.chater-audio-output-panel p{font-size:12px;line-height:1.4;overflow-wrap:anywhere;margin:0;color:var(--text-muted)}
+.chater-audio-output-panel strong{color:var(--text-strong)}
+.chater-audio-output-buttons,.chater-audio-output-devices{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chater-audio-output-panel .secondary-button{font-size:12px;white-space:normal;min-height:36px;overflow-wrap:anywhere;max-width:100%}
+.chater-audio-output-panel [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}

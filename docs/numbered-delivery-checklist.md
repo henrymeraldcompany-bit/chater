@@ -162,7 +162,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 147 | Implement group video calls. | Open | Not yet verified as implemented. |
 | 148 | Add microphone controls. | Partial | R18 mute/unmute track controls; device QA pending |
 | 149 | Add camera controls. | Partial | R18 video camera enable/disable and local preview; device QA pending |
-| 150 | Add speaker and audio-device controls. | Open | Not yet verified as implemented. |
+| 150 | Add speaker and audio-device controls. | Partial | R73 actual browser-permitted remote audio output selection on connected voice/video calls, explicit picker or permitted device list, system default, errors and OS fallback; physical handset speaker/earpiece routing still requires device QA. |
 | 151 | Add call invitations. | Partial | R23 foreground ring and opt-in background call notification; handset delivery QA pending |
 | 152 | Add call history. | Partial | R19 private history and truthful connection confirmation; R50 paginated chronological incoming/outgoing history; R52 owner-only cross-device clear history; R71 individual terminal-entry removal across devices without changing peer records; physical-device QA pending. |
 | 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; R71 checks exact hidden-entry preference before alert; closed-app missed push and real handset QA pending. |

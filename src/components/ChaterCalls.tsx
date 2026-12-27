@@ -1,4 +1,5 @@
 import {resolveChaterMedia} from '../lib/media'
+import CallAudioOutput from './CallAudioOutput'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {SwitchCamera,RefreshCw,Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
@@ -293,6 +294,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    <h2>{session.name}</h2><p role="status">{status}</p>{cameraNotice&&session.phase!=='ended'&&<p className="chater-camera-notice" role="alert">{cameraNotice}</p>}
    {session.phase==='connected'&&<button className="text-button" type="button" onClick={()=>void remoteMedia.current?.play().catch(()=>patch({notice:'Audio playback was blocked by this browser.'}))}>Enable audio playback</button>}
   </div>
+  {session.phase!=='incoming'&&session.phase!=='ended'&&<CallAudioOutput mediaRef={remoteMedia} enabled={session.phase==='connected'}/>}
   <div className="chater-call-actions">
    {session.phase==='incoming'?<><button className="call-end" type="button" aria-label="Decline call" onClick={()=>finish('Call declined.','declined')}><PhoneOff size={26}/><span>Decline</span></button><button className="call-accept" type="button" aria-label="Accept call" onClick={()=>void accept()}><Phone size={26}/><span>Accept</span></button></>:session.phase==='ended'?<button type="button" aria-label="Close call" onClick={close}><X size={26}/><span>Close</span></button>:<>{local.current&&<button type="button" aria-label={muted?'Unmute microphone':'Mute microphone'} onClick={()=>{local.current?.getAudioTracks().forEach(t=>t.enabled=muted);setMuted(!muted)}}>{muted?<MicOff size={24}/>:<Mic size={24}/>}<span>{muted?'Unmute':'Mute'}</span></button>}{session.kind==='video'&&local.current&&<><button type="button" disabled={cameraBusy||session.phase!=='connected'} aria-label={cameraOff?'Turn camera on':'Turn camera off'} onClick={()=>void changeCamera('toggle')}>{cameraOff?<VideoOff size={24}/>:<Video size={24}/>}<span>{cameraOff?'Camera on':'Camera off'}</span></button><button type="button" aria-label="Switch camera" disabled={cameraBusy||cameraOff||session.phase!=='connected'} onClick={()=>void changeCamera('switch')}>{cameraBusy?<RefreshCw size={22}/>:<SwitchCamera size={24}/>}<span>{cameraBusy?'Switching…':'Flip camera'}</span></button></>}<button className="call-end" type="button" aria-label="End call" onClick={()=>finish('Call ended.',session.incoming&&session.phase==='preparing'?'declined':'ended')}><PhoneOff size={26}/><span>End</span></button></>}
   </div>
