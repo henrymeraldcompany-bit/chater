@@ -3,6 +3,7 @@ import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import ChaterCallHistory from './components/ChaterCallHistory'
+import {deleteChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
 import {useForegroundAvailability} from './lib/availability'
 import {prepareWallpaper,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
@@ -238,6 +239,7 @@ export default function App() {
   const dismissInviteLink=()=>{const url=new URL(window.location.href);if(inviteCodeFromHash(url.hash)){url.hash='';window.history.replaceState(window.history.state,'',url.href)}setInviteLinkCode('')}
   const [slideDirection, setSlideDirection] = useState<'forward' | 'backward'>('forward')
   const [filter, setFilter] = useState<Filter>('All')
+  const [customList,setCustomList]=useState<{uid:string;id:string}|null>(null)
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<'new-chat' | 'search' | 'settings' | 'register' | 'login' | 'recover' | 'moment' | 'call' | 'schedule' | 'notifications' | 'moment-audience' | null>(null)
   const [moments, setMoments] = useState<MomentEntry[]>([])
@@ -329,6 +331,7 @@ export default function App() {
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  const activeCustomList=customList?.uid===authUser?.uid?customList?.id??null:null
   const [activeGroupId,setActiveGroupId]=useState('')
   const [groupRequest,setGroupRequest]=useState<{uid:string;id:string}|null>(null)
   const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId)
@@ -1435,6 +1438,7 @@ export default function App() {
     await deleteDoc(doc(db,'users',authUser.uid,'settings','momentAudience'))
     await deleteDoc(doc(db,'users',authUser.uid,'settings','callHistory'))
     await deleteHiddenCallPreferences(db,authUser.uid)
+    await deleteChatLists(db,authUser.uid)
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
     const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([
@@ -1679,11 +1683,13 @@ export default function App() {
       </div>}
       <div key={activeTab} className={`content-wrap tab-slide tab-slide-${slideDirection}`}>
         {activeTab==='Chats' && <>
-          <div className="filter-row" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} className={filter===item?'filter-chip selected':'filter-chip'} onClick={()=>setFilter(item)}>{item}</button>)}</div>
-          {authUser&&filter==='All'&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
+          <div className="filter-row" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} aria-pressed={!activeCustomList&&filter===item} className={!activeCustomList&&filter===item?'filter-chip selected':'filter-chip'} onClick={()=>{setCustomList(null);setFilter(item)}}>{item}</button>)}</div>
+          {authUser&&filter==='All'&&!activeCustomList&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
           {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
+            customListId={activeCustomList}
+            onCustomListChange={authUser?id=>{setFilter('All');setCustomList(id?{uid:authUser.uid,id}:null)}:undefined}
             directMutes={directAlerts}
             userId={authUser?.uid || null}
             search={query}
@@ -1694,7 +1700,7 @@ export default function App() {
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
         {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
-        {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setFilter('All');openTab('Chats')}}/>}
+        {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
     </section>

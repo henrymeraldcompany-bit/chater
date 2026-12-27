@@ -1376,3 +1376,32 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Existing rules are unchanged; isolated exact group/event read authorization
   tests confirm current verified membership, cancellation and removal denial.
   No real event or reminder was created, altered or notified in production.
+
+### R76 — private named inbox lists (direct chats)
+
+- Chats → My lists: create, rename, choose existing personal chats or saved
+  contacts, filter by name/search, remove a selection, and delete a list
+  after explicit confirmation. Up to ten lists and 30 unique peers per list.
+  Users can classify the same chat in multiple lists without changing pins,
+  favorites, read markers, messages or archive state. Archived chats remain
+  exclusively in Archived even if selected in a custom list.
+- Account-private owner-only Firebase collection: exactly ten deterministic
+  slots, one bounded listener (limit 10), no lookups of arbitrary stored
+  peer identities and no access granted to other chats by list membership.
+  Strict shape, length, unique identifier validation, server timestamp and
+  immutable instance key with monotonic version. Conflict-safe transactions
+  reject stale edits/deletion, reused slots and closed/account-switched
+  panels before mutation; cached/pending/denied sync does not expose
+  unconfirmed list names or chats. Unknown selections are retained for
+  deliberate removal. Account deletion removes only these private slots.
+- [WhatsApp lists benchmark](https://faq.whatsapp.com/1102928584767164/?cms_platform=android):
+  Chater retains its own colors, compact mobile row, keyboard-accessible
+  controls and direct-chat/contacts separation. Group custom-list membership
+  and quick per-chat assignment are not included in R76.
+- Isolated 390px Chromium fixture verified create/select/query/archived
+  exclusion, pending-cache withholding, retry, rename, reload, account
+  separation, stale edit conflict, confirmed deletion and no shared writes.
+  Firestore emulator tested actual owner-only verified rules, limits,
+  malformed and duplicate IDs, version/key checks, unrelated access denial
+  and account deletion isolation, plus full existing rules regression.
+  No real chats/list preferences were modified in production.

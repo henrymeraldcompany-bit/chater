@@ -2487,3 +2487,25 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .chater-screen-label.local{bottom:5px;left:5px}
 .chater-call-main .chater-sharing-indicator{font-size:12px;color:var(--accent);font-weight:600}
 @media(max-width:480px){.chater-call-actions.screen-share-capable button{width:clamp(50px,16vw,68px);height:clamp(50px,16vw,68px);font-size:10px}}
+
+/* Private, account-synced custom chat lists. */
+.chat-lists{margin:0 0 10px;min-width:0}
+.chat-list-strip{display:flex;align-items:center;gap:8px;overflow-x:auto;scrollbar-width:thin;padding:2px 0 8px}
+.chat-list-strip .filter-chip{flex:none;min-height:36px;max-width:min(240px,80vw);overflow:hidden;text-overflow:ellipsis}
+.chat-list-manage{display:inline-flex;align-items:center;gap:5px}
+.chat-list-manager{display:grid;gap:10px;padding:14px;margin:0 0 8px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--text-strong)}
+.chat-list-manager header,.chat-list-form-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.chat-list-manager h2{font-size:16px;margin:0}
+.chat-list-manager p,.chat-list-manager small{font-size:12px;color:var(--muted);margin:0}
+.chat-list-manager form{display:grid;gap:10px}
+.chat-list-field{display:grid;gap:5px;font-size:13px;font-weight:600}
+.chat-list-field input{width:100%;min-width:0;color:var(--text-strong);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:10px;font:inherit}
+.chat-list-entry{display:grid;grid-template-columns:minmax(0,1fr) auto 36px 36px;align-items:center;gap:5px;padding:7px 0;border-bottom:1px solid var(--line)}
+.chat-list-entry strong{overflow-wrap:anywhere;font-size:14px}
+.chat-list-entry .icon-button{min-width:36px;min-height:40px}
+.chat-list-confirm{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+.chat-list-picker{max-height:min(36vh,320px);overflow:auto;display:grid;gap:2px}
+.chat-list-picker label{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.chat-list-picker input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.chat-list-picker small{display:block}
+.chat-list-form-actions button{flex:1}

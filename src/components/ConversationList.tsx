@@ -5,6 +5,8 @@ import { Archive, BellOff, MessageCircle, MoreVertical, Pin, Plus, Star, X } fro
 import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { firestoreDb } from '../lib/firebase'
 import {loadInbox,saveInbox,organization,mergeOrganization,INBOX_PRESENTED_EVENT,applyInboxPresentation,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
+import ChatListsPanel from './ChatListsPanel'
+import {useChatLists} from '../lib/chatLists'
 import {createInboxProfileCache,emptyInboxProfile} from '../lib/inboxProfiles'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
 
@@ -12,6 +14,8 @@ type ConversationListProps = {
   userId: string | null
   search: string
   filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
+  customListId?: string|null
+  onCustomListChange?: (id:string|null)=>void
   directMutes?: DirectNotificationControls
   onOpen: (user: ChatUser) => void
   onStartConversation: () => void
@@ -52,7 +56,13 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+  const [listRetry,setListRetry]=useState(0)
+  const chatLists=useChatLists(firestoreDb,onCustomListChange?userId||'':'',listRetry)
+  const activeList=chatLists.ready?chatLists.lists.find(list=>list.key===customListId):undefined
+  useEffect(()=>{
+    if(customListId&&chatLists.ready&&!activeList)onCustomListChange?.(null)
+  },[customListId,chatLists.ready,activeList,onCustomListChange])
   const [prefs,setPrefs]=useState<InboxPreferences>(()=>loadInbox(userId))
   const [menuId,setMenuId]=useState<string|null>(null)
   const [organizationReady,setOrganizationReady]=useState(false)
@@ -243,13 +253,14 @@ export default function ConversationList({ userId, search, filter='All', directM
     const term = search.trim().replace(/^@/, '').toLowerCase()
     return inboxItems.filter(item=>{
       const preference=prefs[item.user.uid]||{}
+      if(customListId&&(!organizationReady||!activeList||!activeList.peerUids.includes(item.user.uid)))return false
       if(filter==='Archived'?!preference.archived:preference.archived)return false
       if(filter==='Favorites'&&!preference.favorite)return false
       if(filter==='Unread'&&!preference.forceUnread&&!(item.lastMessageSenderId!==userId && timestampToMillis(item.lastMessageAt)>(preference.readAt||0)))return false
       if(filter==='Groups')return false
       return !term||item.user.displayName.toLowerCase().includes(term)||item.user.username.toLowerCase().includes(term)||item.lastMessageText.toLowerCase().includes(term)
     })
-  }, [inboxItems, search, prefs, filter,userId])
+  }, [inboxItems, search, prefs, filter,userId,customListId,activeList,organizationReady])
 
   if (!userId) {
     return <section className="conversation-list-section" aria-label="Your conversations">
@@ -267,7 +278,9 @@ export default function ConversationList({ userId, search, filter='All', directM
 
   return <section className="conversation-list-section" aria-label="Your conversations">
     <h1 className="a11y-heading">Chats</h1>
+    {onCustomListChange&&firestoreDb&&<ChatListsPanel key={userId} db={firestoreDb} uid={userId} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} selected={customListId} onSelect={onCustomListChange} peers={inboxItems.map(item=>({uid:item.user.uid,name:item.user.displayName,username:item.user.username,archived:!!prefs[item.user.uid]?.archived}))} onRetry={()=>setListRetry(i=>i+1)}/>}
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
+    {customListId&&chatLists.ready&&!organizationReady&&!organizationNotice&&<p role="status" className="conversation-list-notice">Syncing chat organization…</p>}
     {organizationNotice&&<p className="conversation-list-notice" role="status">{organizationNotice}</p>}
     {(busy || contactsBusy) && inboxItems.length === 0 && <p className="conversation-list-loading" role="status">Loading your conversations and contacts…</p>}
     {!busy && !contactsBusy && !notice && inboxItems.length === 0 && <div className="empty-state chat-empty conversation-list-empty">
@@ -278,7 +291,7 @@ export default function ConversationList({ userId, search, filter='All', directM
       <button className="primary-button" onClick={onStartConversation}><Plus size={17}/> Start a conversation</button>
       <button className="text-button" onClick={onFindPeople}>Find people by username</button>
     </div>}
-    {!busy && !contactsBusy && inboxItems.length > 0 && filteredItems.length === 0 && <p className="conversation-list-loading">No chats match this selection.</p>}
+    {!busy && !contactsBusy && inboxItems.length > 0 && filteredItems.length === 0 && (!customListId||chatLists.ready&&organizationReady) && <p className="conversation-list-loading">No chats match this selection.</p>}
     <div className="conversation-list">
       {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"

@@ -351,6 +351,62 @@ service cloud.firestore {
           && (!('archived' in request.resource.data) || request.resource.data.archived is bool);
       }
 
+      // Exactly ten private named chat-list slots; no shared chat access.
+      match /chatLists/{slot} {
+        function validPeer(peer) {
+          return peer is string && peer.matches('^[A-Za-z0-9_-]{1,128}$') && peer != userId;
+        }
+        function validPeers(peers) {
+          return peers is list && peers.size() <= 30 && peers.toSet().size() == peers.size()
+          && (peers.size() <= 0 || validPeer(peers[0]))
+          && (peers.size() <= 1 || validPeer(peers[1]))
+          && (peers.size() <= 2 || validPeer(peers[2]))
+          && (peers.size() <= 3 || validPeer(peers[3]))
+          && (peers.size() <= 4 || validPeer(peers[4]))
+          && (peers.size() <= 5 || validPeer(peers[5]))
+          && (peers.size() <= 6 || validPeer(peers[6]))
+          && (peers.size() <= 7 || validPeer(peers[7]))
+          && (peers.size() <= 8 || validPeer(peers[8]))
+          && (peers.size() <= 9 || validPeer(peers[9]))
+          && (peers.size() <= 10 || validPeer(peers[10]))
+          && (peers.size() <= 11 || validPeer(peers[11]))
+          && (peers.size() <= 12 || validPeer(peers[12]))
+          && (peers.size() <= 13 || validPeer(peers[13]))
+          && (peers.size() <= 14 || validPeer(peers[14]))
+          && (peers.size() <= 15 || validPeer(peers[15]))
+          && (peers.size() <= 16 || validPeer(peers[16]))
+          && (peers.size() <= 17 || validPeer(peers[17]))
+          && (peers.size() <= 18 || validPeer(peers[18]))
+          && (peers.size() <= 19 || validPeer(peers[19]))
+          && (peers.size() <= 20 || validPeer(peers[20]))
+          && (peers.size() <= 21 || validPeer(peers[21]))
+          && (peers.size() <= 22 || validPeer(peers[22]))
+          && (peers.size() <= 23 || validPeer(peers[23]))
+          && (peers.size() <= 24 || validPeer(peers[24]))
+          && (peers.size() <= 25 || validPeer(peers[25]))
+          && (peers.size() <= 26 || validPeer(peers[26]))
+          && (peers.size() <= 27 || validPeer(peers[27]))
+          && (peers.size() <= 28 || validPeer(peers[28]))
+          && (peers.size() <= 29 || validPeer(peers[29]));
+        }
+        function validList() {
+          let d = request.resource.data;
+          return slot.matches('^[0-9]$')
+            && d.keys().hasOnly(['name','peerUids','key','revision','updatedAt'])
+            && d.keys().hasAll(['name','peerUids','key','revision','updatedAt'])
+            && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+            && d.key is string && d.key.matches('^[A-Za-z0-9_-]{1,80}$')
+            && d.revision is int && d.revision > 0 && d.revision <= 9007199254740991
+            && d.updatedAt == request.time && validPeers(d.peerUids);
+        }
+        allow get, delete: if verified() && request.auth.uid == userId;
+        allow list: if verified() && request.auth.uid == userId && request.query.limit != null && request.query.limit <= 10;
+        allow create: if verified() && request.auth.uid == userId && validList() && request.resource.data.revision == 1;
+        allow update: if verified() && request.auth.uid == userId && validList()
+          && request.resource.data.key == resource.data.key
+          && request.resource.data.revision == resource.data.revision + 1;
+      }
+
       // Per-account, per-conversation wallpaper and theme preferences.
       // Only the owner can read or change their own chat appearance settings.
       match /chatPreferences/{conversationId} {

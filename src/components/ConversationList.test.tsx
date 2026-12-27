@@ -13,6 +13,7 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(),
   query: vi.fn((reference: unknown) => reference),
   where: vi.fn(() => ({})),
+  limit: vi.fn(() => ({})),
   runTransaction:vi.fn(),serverTimestamp:()=> 'server-time'
 }))
 
@@ -26,6 +27,37 @@ describe('ConversationList saved contacts', () => {
     cleanup()
   })
 
+  it('filters only existing direct chats on confirmed custom list, keeping archived and search policy',async()=>{
+    const uid='alice',rows=['bob','cara','dan']
+    vi.mocked(getDoc).mockImplementation(async(ref:unknown)=>{
+      const id=(ref as {path:string}).path.split('/').pop()!
+      return {exists:()=>true,data:()=>({displayName:id.toUpperCase(),username:id})} as never
+    })
+    let updateLists:(s:unknown)=>void=()=>undefined
+    const metadata={fromCache:false,hasPendingWrites:false}
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(ref.path.endsWith('chatLists')){updateLists=next;next({metadata,docs:[{id:'0',data:()=>({key:'key1',revision:1,name:'School',peerUids:['bob','cara','unknown']})}]})}
+      else if(ref.path.endsWith('inboxPreferences'))next({metadata,docs:[{id:'cara',data:()=>({archived:true})}]})
+      else if(ref.path==='conversations')next({metadata,docs:rows.map(peer=>({id:peer,data:()=>({participants:[uid,peer],lastMessageSenderId:peer,lastMessageText:'hello',lastMessageAt:1})}))})
+      else next({metadata,docs:[]})
+      return vi.fn()
+    }) as never)
+    const onCustomListChange=vi.fn()
+    const props={userId:uid,search:'',customListId:'key1',onCustomListChange,onOpen:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn()}
+    const view=render(<ConversationList {...props}/>)
+    await screen.findByRole('button',{name:'Open conversation with BOB'})
+    expect(screen.queryByRole('button',{name:'Open conversation with CARA'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'Open conversation with DAN'})).not.toBeInTheDocument()
+    expect(getDoc).toHaveBeenCalledTimes(3)
+    view.rerender(<ConversationList {...props} search="dan"/>)
+    expect(screen.queryByRole('button',{name:'Open conversation with BOB'})).not.toBeInTheDocument()
+    view.rerender(<ConversationList {...props}/>)
+    act(()=>updateLists({metadata:{fromCache:true,hasPendingWrites:false},docs:[]}))
+    expect(screen.queryByRole('button',{name:'Open conversation with BOB'})).not.toBeInTheDocument()
+    expect(onCustomListChange).not.toHaveBeenCalled()
+    act(()=>updateLists({metadata,docs:[]}))
+    expect(onCustomListChange).toHaveBeenCalledWith(null)
+  })
   it('shows saved contacts in Chats and opens a direct conversation when tapped', async () => {
     const contactProfile = {
       uid: 'ada-user',
