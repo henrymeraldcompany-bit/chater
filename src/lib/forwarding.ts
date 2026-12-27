@@ -1,3 +1,4 @@
+import {notifyMessageForAccount} from './callPush'
 import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, where, type Firestore } from 'firebase/firestore'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis } from './chat'
 
@@ -45,14 +46,17 @@ export async function forwardText(db:Firestore,uid:string,destination:ForwardDes
       tx.set(message,{senderId:uid,recipientId:peer,text,forwarded:true,createdAt:serverTimestamp()})
       tx.update(thread,{lastMessageText:summary,lastMessageSenderId:uid,lastMessageId:message.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
     })
+    notifyMessageForAccount(uid,'direct',destination.id,message.id)
   }else{
     const group=doc(db,'groups',destination.id)
     const message=doc(collection(group,'messages'))
-    await runTransaction(db,async tx=>{
+    const recipientCount=await runTransaction(db,async tx=>{
       const snapshot=await tx.get(group), members=snapshot.data()?.memberIds
       if(!Array.isArray(members)||!members.includes(uid))throw Error('This group is unavailable.')
       tx.set(message,{senderId:uid,text,forwarded:true,recipientIds:members.filter(id=>id!==uid),createdAt:serverTimestamp()})
       tx.update(group,{lastMessageText:summary,lastMessageId:message.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+      return members.length-1
     })
+    if(recipientCount>0)notifyMessageForAccount(uid,'group',destination.id,message.id,recipientCount)
   }
 }

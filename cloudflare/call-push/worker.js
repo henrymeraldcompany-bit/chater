@@ -97,7 +97,7 @@ async function verifySignature(parts, jwk, claims) {
 
 
 const encoder=new TextEncoder();
-const MAX_BODY=8192, DEVICE_TTL=90*24*60*60*1000, RING_MS=90000;
+const MAX_BODY=32768, MESSAGE_FRESH_MS=120000, MESSAGE_TTL=900, GROUP_BATCH=4, DEVICE_TTL=90*24*60*60*1000, RING_MS=90000;
 const ALLOWED_PUSH_HOSTS=new Set(["fcm.googleapis.com","android.googleapis.com","updates.push.services.mozilla.com","web.push.apple.com"]);
 const safeId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,160}$/.test(value);
 const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
@@ -158,24 +158,41 @@ async function readCall(token,id){
  if(!response.ok)return null;const fields=(await response.json()).fields||{};
  return {callerId:fields.callerId?.stringValue,calleeId:fields.calleeId?.stringValue,kind:fields.kind?.stringValue,state:fields.state?.stringValue,createdAt:Date.parse(fields.createdAt?.timestampValue||"")}
 }
+async function readMessage(token,scope,id,messageId){
+ const collection=scope==="group"?"groups":"conversations";
+ const base="https://firestore.googleapis.com/v1/projects/"+FIREBASE_PROJECT_ID+"/databases/(default)/documents/"+collection+"/"+encodeURIComponent(id);
+ const get=async url=>{const response=await fetch(url,{headers:{authorization:"Bearer "+token},cache:"no-store"});return response.ok?(await response.json()).fields||{}:null};
+ const m=await get(base+"/messages/"+encodeURIComponent(messageId));
+ if(!m)return null;
+ const fields={senderId:m.senderId?.stringValue,recipientId:m.recipientId?.stringValue,createdAt:Date.parse(m.createdAt?.timestampValue||""),deleted:!!m.deletedAt};
+ if(scope==="group"){
+  const group=await get(base);
+  if(!group)return null;
+  fields.recipients=(m.recipientIds?.arrayValue?.values||[]).map(v=>v.stringValue);
+  fields.members=(group.memberIds?.arrayValue?.values||[]).map(v=>v.stringValue);
+ }
+ return fields
+}
+const validIdList=list=>Array.isArray(list)&&list.length<=256&&list.every(safeId)&&new Set(list).size===list.length;
+const parseList=encoded=>{try{const value=JSON.parse(encoded);return validIdList(value)?value:null}catch{return null}};
 async function sendPush(device,jwk,payload,ttl){
  const endpoint=pushEndpoint(device.endpoint);
  if(!endpoint)return 410
  const body=await encryptPayload(device,payload);
  const authorization=await vapidAuthorization(endpoint,jwk);
- const response=await fetch(endpoint,{method:"POST",headers:{authorization,"content-encoding":"aes128gcm","content-type":"application/octet-stream","TTL":String(ttl),"Urgency":"high","Topic":payload.callId.slice(0,32)},body,redirect:"error"});
+ const response=await fetch(endpoint,{method:"POST",headers:{authorization,"content-encoding":"aes128gcm","content-type":"application/octet-stream","TTL":String(ttl),"Urgency":"high","Topic":(payload.callId||payload.messageKey).slice(0,32)},body,redirect:"error"});
  return response.status
 }
-export function createHandler(deps={verify:verifyFirebaseToken,readCall,sendPush,now:()=>Date.now()}){
+export function createHandler(deps={verify:verifyFirebaseToken,readCall,readMessage,sendPush,now:()=>Date.now()}){
  return async function handle(request,env){
   const url=new URL(request.url),origin=request.headers.get("origin");
   if(origin&&origin!==ALLOWED_ORIGIN)return json({error:"Origin not allowed."},403);
   if(request.method==="OPTIONS")return json({ok:true});
   if(request.method==="GET"&&(url.pathname==="/health"||url.pathname==="/public-key")){
    if(!env.VAPID_JWK||!env.PUSH_DB)return json({ok:false,error:"Call notifications not configured."},503);
-   try{const jwk=JSON.parse(env.VAPID_JWK);return json(url.pathname==="/public-key"?{publicKey:publicKey(jwk)}:{ok:true,service:"chater-call-push"})}catch{return json({ok:false},503)}
+   try{const jwk=JSON.parse(env.VAPID_JWK);return json(url.pathname==="/public-key"?{publicKey:publicKey(jwk)}:{ok:true,service:"chater-call-push",messagePush:true})}catch{return json({ok:false},503)}
   }
-  if(request.method!=="POST"||!["/register","/unregister","/notify"].includes(url.pathname))return json({error:"Not found."},404);
+  if(request.method!=="POST"||!["/register","/unregister","/notify","/message-prefs","/notify-message"].includes(url.pathname))return json({error:"Not found."},404);
   if(!env.PUSH_DB||!env.VAPID_JWK)return json({error:"Call notifications not configured."},503);
   const authorization=request.headers.get("authorization")||"";
   if(!authorization.startsWith("Bearer ")||authorization.length>12000)return json({error:"Sign in first."},401);
@@ -184,6 +201,51 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,sendPush
   let body;try{body=await readJson(request)}catch{return json({error:"Invalid request."},400)}
   const db=env.PUSH_DB,now=deps.now(),uid=claims.sub;
   try{
+   if(url.pathname==="/message-prefs"){
+    if(!validIdList(body.mutedDirect)||!validIdList(body.mutedGroups)||!validIdList(body.blocked)||!Number.isSafeInteger(body.version)||Math.abs(Math.floor(body.version/1000)-now)>300000)return json({error:"Invalid notification preferences."},400);
+    const write=await db.prepare("INSERT INTO message_prefs(uid,muted_direct,muted_groups,blocked,updated_at,version) VALUES(?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET muted_direct=excluded.muted_direct,muted_groups=excluded.muted_groups,blocked=excluded.blocked,updated_at=excluded.updated_at,version=excluded.version WHERE excluded.version>=message_prefs.version").bind(uid,JSON.stringify(body.mutedDirect),JSON.stringify(body.mutedGroups),JSON.stringify(body.blocked),now,body.version).run();
+    return json({ok:true,stale:!write.meta?.changes})
+   }
+   if(url.pathname==="/notify-message"){
+    const {scope,id,messageId,batch=0}=body;
+    if(!["direct","group"].includes(scope)||!safeId(id)||!safeId(messageId)||!Number.isSafeInteger(batch)||batch<0||batch>63||(scope==="direct"&&batch!==0))return json({error:"Invalid message."},400)
+    const minute=Math.floor(now/60000);
+    await db.prepare("DELETE FROM message_rate WHERE bucket<?").bind(minute-2).run();
+    const rate=await db.prepare("INSERT INTO message_rate(uid,bucket,attempts) VALUES(?,?,1) ON CONFLICT(uid,bucket) DO UPDATE SET attempts=message_rate.attempts+1 WHERE message_rate.attempts<90").bind(uid,minute).run();
+    if(!rate.meta?.changes)return json({error:"Notification rate limited."},429);
+    const m=await (deps.readMessage||readMessage)(token,scope,id,messageId);
+    if(!m||m.senderId!==uid||m.deleted||!Number.isFinite(m.createdAt)||m.createdAt>now+5000||now-m.createdAt>MESSAGE_FRESH_MS)return json({error:"A fresh, committed message is required."},403);
+    let recipients=[];
+    if(scope==="direct"){
+     if(!safeId(m.recipientId)||m.recipientId===uid||id!==[uid,m.recipientId].sort().join("__"))return json({error:"Invalid message participants."},403);
+     recipients=[m.recipientId]
+    }else{
+     if(!validIdList(m.recipients)||!validIdList(m.members)||!m.members.includes(uid)||m.recipients.includes(uid))return json({error:"Group membership is unavailable."},403);
+     const members=new Set(m.members);
+     recipients=m.recipients.slice().sort().slice(batch*GROUP_BATCH,(batch+1)*GROUP_BATCH).filter(x=>members.has(x))
+    }
+    await db.prepare("DELETE FROM sent_messages WHERE expires_at<?").bind(now).run();
+    const jwk=JSON.parse(env.VAPID_JWK);
+    for(const recipient of recipients){
+     const prefs=await db.prepare("SELECT muted_direct,muted_groups,blocked FROM message_prefs WHERE uid=?").bind(recipient).first();
+     const mutedDirect=parseList(prefs?.muted_direct),mutedGroups=parseList(prefs?.muted_groups),blocked=parseList(prefs?.blocked);
+     // Fail closed when the recipient has not opted in and synchronized privacy.
+     if(!mutedDirect||!mutedGroups||!blocked||blocked.includes(uid)||(scope==="direct"?mutedDirect.includes(uid):mutedGroups.includes(id)))continue;
+     const messageKey=await digest([scope,id,messageId,recipient].join(":"));
+     const devices=(await db.prepare("SELECT device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at FROM devices WHERE uid=? AND expires_at>? AND message_enabled=1 ORDER BY updated_at DESC LIMIT 8").bind(recipient,now).all()).results||[];
+     if(!devices.length)continue;
+     const inserted=await db.prepare("INSERT OR IGNORE INTO sent_messages(message_key,expires_at) VALUES(?,?)").bind(messageKey,now+MESSAGE_TTL*1000).run();
+     if(!inserted.meta?.changes)continue;
+     const payload={type:"incoming-message",scope,id,sender:uid,recipient,messageKey,expiresAt:now+MESSAGE_TTL*1000};
+     await Promise.all(devices.map(async device=>{
+      try{const status=await deps.sendPush(device,jwk,payload,MESSAGE_TTL);
+       if(status===404||status===410)await db.prepare("DELETE FROM devices WHERE endpoint_hash=? AND uid=? AND updated_at=?").bind(device.endpoint_hash,device.uid,device.updated_at).run()
+      }catch{/* Notification is best-effort; chat delivery is independent. */}
+     }));
+    }
+    // Do not reveal subscriptions, blocks, mutes, or recipient response to sender.
+    return json({ok:true})
+   }
    if(url.pathname==="/register"||url.pathname==="/unregister"){
     if(!validKey(body.deviceKey,32)||!Number.isSafeInteger(body.sequence)||body.sequence<=0)return json({error:"Invalid device registration."},400);
     const deviceHash=await digest(body.deviceKey),sequence=body.sequence;
@@ -194,6 +256,8 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,sendPush
      const result=await db.batch([versionWrite,db.prepare("DELETE FROM devices WHERE device_hash=? AND EXISTS (SELECT 1 FROM device_versions WHERE device_hash=? AND sequence=?)").bind(deviceHash,deviceHash,sequence)]);
      return json({ok:true,stale:!result[0].meta?.changes})
     }
+    const callEnabled=body.callEnabled===undefined?true:body.callEnabled,messageEnabled=body.messageEnabled===undefined?false:body.messageEnabled;
+    if(typeof callEnabled!=="boolean"||typeof messageEnabled!=="boolean"||(!callEnabled&&!messageEnabled))return json({error:"Invalid notification settings."},400);
     const subscription=validateSubscription(body.subscription);
     if(!subscription)return json({error:"Unsupported or invalid push subscription."},400)
     try{await crypto.subtle.importKey("raw",decodeBase64Url(subscription.p256dh),{name:"ECDH",namedCurve:"P-256"},false,[])}catch{return json({error:"Invalid push key."},400)}
@@ -201,8 +265,8 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,sendPush
     const endpointHash=await digest(subscription.endpoint);
     const existing=await db.prepare("SELECT device_hash FROM devices WHERE endpoint_hash=?").bind(endpointHash).first();
     if(existing&&existing.device_hash!==deviceHash)return json({error:"This browser subscription belongs to another installation. Reset it and enable notifications again."},409)
-    const writes=await db.batch([versionWrite,db.prepare("INSERT INTO devices(device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM device_versions WHERE device_hash=? AND sequence=?) ON CONFLICT(device_hash) DO UPDATE SET endpoint_hash=excluded.endpoint_hash,uid=excluded.uid,endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth_secret=excluded.auth_secret,updated_at=excluded.updated_at,expires_at=excluded.expires_at")
-     .bind(deviceHash,endpointHash,uid,subscription.endpoint,subscription.p256dh,subscription.auth,now,now+DEVICE_TTL,deviceHash,sequence)]);
+    const writes=await db.batch([versionWrite,db.prepare("INSERT INTO devices(device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at,expires_at,call_enabled,message_enabled) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM device_versions WHERE device_hash=? AND sequence=?) ON CONFLICT(device_hash) DO UPDATE SET endpoint_hash=excluded.endpoint_hash,uid=excluded.uid,endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth_secret=excluded.auth_secret,updated_at=excluded.updated_at,expires_at=excluded.expires_at,call_enabled=excluded.call_enabled,message_enabled=excluded.message_enabled")
+     .bind(deviceHash,endpointHash,uid,subscription.endpoint,subscription.p256dh,subscription.auth,now,now+DEVICE_TTL,callEnabled?1:0,messageEnabled?1:0,deviceHash,sequence)]);
     if(!writes[0].meta?.changes)return json({ok:true,stale:true})
     await db.prepare("DELETE FROM devices WHERE uid=? AND device_hash NOT IN (SELECT device_hash FROM devices WHERE uid=? ORDER BY updated_at DESC LIMIT 8)").bind(uid,uid).run();
     return json({ok:true})
@@ -216,7 +280,7 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,sendPush
    await db.prepare("DELETE FROM sent_calls WHERE expires_at<?").bind(now).run();
    const inserted=await db.prepare("INSERT OR IGNORE INTO sent_calls(call_id,expires_at) VALUES(?,?)").bind(callId,now+RING_MS).run();
    if(!inserted.meta?.changes)return json({ok:true,duplicate:true,accepted:0})
-   const devices=(await db.prepare("SELECT device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at FROM devices WHERE uid=? AND expires_at>? ORDER BY updated_at DESC LIMIT 8").bind(call.calleeId,now).all()).results||[];
+   const devices=(await db.prepare("SELECT device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at FROM devices WHERE uid=? AND expires_at>? AND call_enabled=1 ORDER BY updated_at DESC LIMIT 8").bind(call.calleeId,now).all()).results||[];
    const payload={type:"incoming-call",callId,recipient:call.calleeId,kind:call.kind,expiresAt:call.createdAt+RING_MS};
    const ttl=Math.max(1,Math.min(60,Math.floor((payload.expiresAt-now)/1000)));
    const jwk=JSON.parse(env.VAPID_JWK);

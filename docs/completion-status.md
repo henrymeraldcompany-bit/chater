@@ -1574,3 +1574,40 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Regression: repeated open/close across same-account snapshots plus
   Android Back must leave exactly one overlay when opened and zero when
   closed. No changes to saved notes, attachments, calling or rules.
+
+### R84 — real background message push and improved incoming-call alerts
+- Opt in through Settings → Notifications → Enable message notifications.
+  Calls and messages share the existing authenticated Web Push installation,
+  but maintain independent switches. Existing call-only registrations remain
+  call-only until the message opt-in; the last purpose off unsubscribes.
+  Closed-app notifications need supported browser/OS permission (iPhone:
+  installed Home Screen web app). No paid product or billing activated.
+- Every confirmed direct/group send, media attachment, text forward and
+  Moment reply invokes the exact committed message reference after the
+  Firestore commit without delaying chat delivery. The Worker verifies
+  Firebase ID token, fresh message, sender, actual recipient(s), current
+  group membership and no retraction; arbitrary recipient/content input is
+  never trusted. Group fan-out sorted immutable recipient list in batches
+  of four, up to eight registered installations per recipient, at most 64
+  batches, three concurrent client requests. D1 dedupe per message/recipient
+  and 90 notification requests/account/minute protect the free tier.
+- Recipient-only mute/block preferences sync from existing confirmed
+  Firestore account preferences to the notification service, plus active
+  local service-worker marker. Fail closed for missing/invalid prefs.
+  Device registration uses independent call/message flags, strictly bound
+  current owner and sequence. Generic encrypted notifications contain no
+  message body, profile name or attachment, and no recipient delivery/device
+  count is returned to message senders. Visible-app alerts remain separate.
+  Background receipt never marks an account online.
+- Calls request persistent notification, OS sound and vibration where allowed;
+  the web app cannot force the native continuous ringtone or OS delivery.
+  Sign-out/account switch/opt-out clear displayed Chater cards; stale
+  call cards open neutrally rather than stale incoming-call mode.
+- Additive D1 migration on existing chater-call-push preserves legacy call
+  subscriptions and VAPID secret. Synthetic SQLite migration, Worker
+  encrypted payload/decryption, participant authorization, duplicate,
+  blocked/muted/membership and service-worker lifecycle checks; browser
+  permission and physical receiving handset sound/vibration still require
+  a real-device test. Push is best-effort; offline sender closure, browser
+  policy, provider outage, rate limits or weak network may delay/prevent
+  an alert without affecting actual chat delivery.

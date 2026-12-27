@@ -33,7 +33,17 @@ assert(verify('sha256',Buffer.from(header+'.'+claims),{key:createPublicKey({key:
 const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../cloudflare/call-push/schema.sql',import.meta.url),'utf8'));
 const db={prepare(sql){let params=[];return {bind(...values){params=values;return this},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...params).changes)}}},async first(){return sqlite.prepare(sql).get(...params)||null},async all(){return {results:sqlite.prepare(sql).all(...params)}}}},async batch(statements){sqlite.exec('BEGIN');try{const result=[];for(const s of statements)result.push(await s.run());sqlite.exec('COMMIT');return result}catch(error){sqlite.exec('ROLLBACK');throw error}}};
 const delivered=[],calls=new Map([['qa-call',{callerId:'alice',calleeId:'bob',kind:'video',state:'ringing',createdAt:now-1000}],['expired',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ringing',createdAt:now-100000}],['second',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ringing',createdAt:now-1000}],['ended',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ended',createdAt:now-1000}]]);
-const handler=createHandler({now:()=>now,verify:async token=>{if(!['alice','bob','cathy'].includes(token))throw Error('invalid');return {sub:token}},readCall:async(_token,id)=>calls.get(id),sendPush:async(device,key,message,ttl)=>{delivered.push({uid:device.uid,message,ttl});return 201}});
+const directMessage={senderId:'alice',recipientId:'bob',createdAt:now-1000};
+const messageRows=new Map([
+ ['direct:alice__bob:one',directMessage],
+ ['direct:alice__bob:muted',directMessage],
+ ['direct:alice__bob:blocked',directMessage],
+ ['direct:alice__bob:later',directMessage],
+ ['direct:alice__bob:expired',{...directMessage,createdAt:now-130000}],
+ ['direct:alice__bob:deleted',{...directMessage,deleted:true}],
+ ['group:group1:g1',{senderId:'alice',recipients:['bob','cathy','removed'],members:['alice','bob','cathy'],createdAt:now-1000}]
+]);
+const handler=createHandler({now:()=>now,verify:async token=>{if(!['alice','bob','cathy','removed'].includes(token))throw Error('invalid');return {sub:token}},readCall:async(_token,id)=>calls.get(id),readMessage:async(_token,scope,id,messageId)=>messageRows.get(scope+':'+id+':'+messageId),sendPush:async(device,key,message,ttl)=>{delivered.push({uid:device.uid,message,ttl});return 201}});
 const env={PUSH_DB:db,VAPID_JWK:JSON.stringify(jwk)};
 const deviceKey=b64(crypto.getRandomValues(new Uint8Array(32)));
 const call=async(path,token,body,origin='https://henrymeraldcompany-bit.github.io')=>{
@@ -60,6 +70,38 @@ assert.equal((await call('/unregister','cathy',{deviceKey,sequence:4})).status,2
 assert.equal(sqlite.prepare('SELECT count(*) n FROM devices').get().n,0);
 assert.equal((await call('/register','bob',{deviceKey,sequence:2,subscription})).body.stale,true);
 assert.equal(sqlite.prepare('SELECT count(*) n FROM devices').get().n,0);
+// Explicit independent purpose flags, current account privacy, exact committed message auth.
+const version=now*1000;
+const prefs=async(uid,mutedDirect=[],mutedGroups=[],blocked=[],n=1)=>call('/message-prefs',uid,{mutedDirect,mutedGroups,blocked,version:version+n});
+const notify=(token,messageId,scope='direct',id='alice__bob',batch=0)=>call('/notify-message',token,{scope,id,messageId,batch,recipient:'cathy',text:'never trust caller content'});
+assert.equal((await call('/register','bob',{deviceKey,sequence:5,subscription,callEnabled:false,messageEnabled:true})).status,200);
+const beforeMessages=delivered.length;
+assert.equal((await notify('alice','one')).status,200);assert.equal(delivered.length,beforeMessages); // no confirmed prefs yet
+assert.equal((await prefs('bob')).status,200);
+assert.equal((await notify('cathy','one')).status,403);
+assert.equal((await notify('alice','expired')).status,403);
+assert.equal((await notify('alice','deleted')).status,403);
+assert.equal((await notify('alice','missing')).status,403);
+assert.deepEqual((await notify('alice','one')).body,{ok:true});
+assert.equal(delivered.length,beforeMessages+1);
+assert.equal(delivered.at(-1).message.type,'incoming-message');
+assert.equal(delivered.at(-1).message.recipient,'bob');
+assert.equal(delivered.at(-1).message.sender,'alice');
+assert.equal(delivered.at(-1).message.text,undefined);
+assert.equal(delivered.at(-1).message.messageKey.length,43);
+await notify('alice','one');assert.equal(delivered.length,beforeMessages+1);
+await prefs('bob',['alice'],[],[],2);await notify('alice','muted');assert.equal(delivered.length,beforeMessages+1);
+assert.equal((await prefs('bob',[],[],[],1)).body.stale,true);
+await prefs('bob',[],[],['alice'],3);await notify('alice','blocked');assert.equal(delivered.length,beforeMessages+1);
+await prefs('bob',[],[],[],4);await notify('alice','later');assert.equal(delivered.length,beforeMessages+2);
+const otherSubscription={...subscription,endpoint:subscription.endpoint+'-second'};
+assert.equal((await call('/register','cathy',{deviceKey:b64(crypto.getRandomValues(new Uint8Array(32))),sequence:1,subscription:otherSubscription,callEnabled:true,messageEnabled:true})).status,200);
+await prefs('cathy',[],['group1'],[],5);
+await notify('alice','g1','group','group1');assert.equal(delivered.length,beforeMessages+3);
+assert.equal(delivered.at(-1).message.scope,'group');assert.equal(delivered.at(-1).message.recipient,'bob');
+await notify('alice','g1','group','group1');assert.equal(delivered.length,beforeMessages+3);
+assert.equal((await notify('alice','g1','group','group1',64)).status,400);
+assert.equal((await call('/register','bob',{deviceKey,sequence:6,subscription,callEnabled:false,messageEnabled:false})).status,400);
 sqlite.close();
 // Service worker test exercises the visible notification, expiry, inactive
 // account filtering, and click-to-open without sending a real contact a call.
@@ -75,7 +117,21 @@ state={uid:'bob',enabled:'true'};await fire('push',{data:{json:()=>payload}});as
 state={uid:'alice',enabled:true};await fire('push',{data:{json:()=>payload}});assert.equal(shown.length,1);
 state={uid:'bob',enabled:false};await fire('push',{data:{json:()=>payload}});assert.equal(shown.length,1);
 state={uid:'bob',enabled:true};await fire('push',{data:{json:()=>({...payload,expiresAt:1})}});assert.equal(shown.length,1);
-await fire('notificationclick',{notification:{tag:'chater-call-qa-call',close:()=>{}}});assert(opened[0].includes('/chater/?incoming=1'));
+await fire('notificationclick',{notification:{tag:'chater-call-qa-call',data:{recipient:'bob',expiresAt:now+90000},close:()=>{}}});assert(opened[0].includes('/chater/?incoming=1'));
+state={uid:'alice',enabled:true};await fire('notificationclick',{notification:{tag:'chater-call-qa-call',data:{recipient:'bob',expiresAt:now+90000},close:()=>{}}});assert(!opened[1].includes('incoming'));
+state={uid:'bob',enabled:true};await fire('notificationclick',{notification:{tag:'chater-call-qa-call',data:{recipient:'bob',expiresAt:1},close:()=>{}}});assert(!opened[2].includes('incoming'));
 sw.clients.matchAll=async()=>[{url:'https://henrymeraldcompany-bit.github.io/chater/',focus:async()=>{focused++}}];
 await fire('notificationclick',{notification:{tag:'chater-call-qa-call',close:()=>{}}});assert.equal(focused,1);
-console.log('Call push Worker tests passed: independent Web Push decryption/VAPID signature, approved endpoints, verified caller/recipient isolation, stale/duplicate/revoked device registration, service-worker alert/click.');
+const mp={type:'incoming-message',scope:'direct',sender:'alice',recipient:'bob',id:'alice__bob',messageKey:'A'.repeat(43),expiresAt:Date.now()+10000};
+sw.clients.matchAll=async()=>[];
+state={uid:'bob',enabled:false,messageEnabled:true,messageReady:true,messagePrefs:{mutedDirect:[],mutedGroups:[],blocked:[]}};
+await fire('push',{data:{json:()=>mp}});
+assert.equal(shown.length,2);assert.equal(shown.at(-1).title,'New Chater message');
+assert(!JSON.stringify(shown.at(-1)).includes('alice__bob'));
+state.messagePrefs.mutedDirect=['alice'];await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
+state.messagePrefs.mutedDirect=[];state.messagePrefs.blocked=['alice'];await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
+state.messagePrefs.blocked=[];state.messageReady=false;await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
+state.messageReady=true;state.uid='cathy';await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
+state.uid='bob';sw.clients.matchAll=async()=>[{url:sw.registration.scope,visibilityState:'visible'}];await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
+sw.clients.matchAll=async()=>[];await fire('notificationclick',{notification:{tag:'chater-message-'+mp.messageKey,data:{recipient:'bob',expiresAt:1},close:()=>{}}});assert(!opened.at(-1).includes('incoming'));
+console.log('Call and message push Worker tests passed: independent Web Push decryption/VAPID signature, approved endpoints, verified caller/recipient isolation, stale/duplicate/revoked device registration, service-worker alert/click.');

@@ -1,3 +1,4 @@
+import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
 import type {ChatAttachment} from './chat'
 import {voiceName} from './mediaPresentation'
@@ -32,4 +33,5 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
   else tx.set(conversationRef,{participants,createdAt:serverTimestamp(),...latest})
   tx.set(messageRef,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),...(attachment?{attachment}:{}),createdAt:serverTimestamp()})
  })
+ notifyMessageForAccount(senderId,'direct',conversationId,messageRef.id)
 }

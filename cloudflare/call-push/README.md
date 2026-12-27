@@ -6,3 +6,19 @@ No Firebase admin key or paid service is necessary. POST /notify verifies the Fi
 Client uses a separate local per-account opt-in and service-worker owner marker; no direct push is displayed for another saved/inactive account. A notification contains a generic call alert (no caller name or message previews). Clicking opens/focuses Chater; actual ringing and answering remain the existing authenticated Firestore/WebRTC workflow.
 Test: `node tests/call-push-worker.mjs` (Node 22.13+), plus frontend tests. Production health and public key can be checked without credentials; POST endpoints must reject unauthenticated requests. Real handset acceptance: enable notifications on the recipient device (iPhone must open Home Screen PWA, iOS/iPadOS 16.4+), close Chater, call with separately authorized test accounts, verify OS alert and tap to open while ringing. Test voice/video, inactive account, sign-out, denied permission, expiry, and disabled notifications. Never send test calls to unrelated contacts.
 D1/Worker stay on existing Cloudflare account plan; no paid subscription activated. Provider delivery, OS restrictions, data connectivity and browser permissions determine real background notification latency.
+
+## Message notifications (R84)
+Apply `migrate-message-push.sql` once to the existing PUSH_DB, after inspecting
+`PRAGMA table_info(devices)`. New installations use `schema.sql`. Keep the existing
+VAPID_JWK secret and PUSH_DB binding. Legacy register bodies retain call-only access.
+Message opt-in and privacy preferences are independent of call opt-in.
+`/message-prefs` only updates the verified token owner's bounded mute/block lists;
+`/notify-message` verifies the exact committed Firestore message and recipients.
+Message responses never expose device count, mute/block status, or message text.
+Group fan-out uses four-recipient batches and at most eight devices per recipient,
+bounded by 90 requests per sender per minute and 120s submission freshness.
+The push content is encrypted, generic, expires after 15 minutes, and does not
+alter foreground presence. OS permission and real-device verification remain
+necessary; no native repeating ringtone is promised.
+See [Cloudflare limits](https://developers.cloudflare.com/workers/platform/limits/)
+and [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).

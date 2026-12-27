@@ -119,6 +119,6 @@ export function useDirectNotifications(uid:string,activePeer:string){
  const visibleAlert=alert?.uid===uid&&ready&&blockReady&&!pendingPeer&&alert.value.peer!==activePeer&&!blocked.includes(alert.value.peer)&&!directMuted(uid,alert.value.peer,values)?alert.value:null
  useEffect(()=>{if(!alert)return;const t=window.setTimeout(()=>setAlert(old=>old===alert?null:old),10000);return()=>clearTimeout(t)},[alert])
  useEffect(()=>{if(alert&&!visibleAlert)setAlert(null)},[alert,visibleAlert])
- return {ready,blockReady,blocked,recentPeers:peerFeed.uid===uid&&peerFeed.ready?peerFeed.ids:[],peerFeedReady:peerFeed.uid===uid&&peerFeed.ready,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
+ return {ready,blockReady,blocked,mutedIds:[...new Set([...Object.keys(values),...(peerFeed.uid===uid&&peerFeed.ready?peerFeed.ids:[])])].filter(peer=>directMuted(uid,peer,values)),recentPeers:peerFeed.uid===uid&&peerFeed.ready?peerFeed.ids:[],peerFeedReady:peerFeed.uid===uid&&peerFeed.ready,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
 }
 export type DirectNotificationControls=Pick<ReturnType<typeof useDirectNotifications>,'ready'|'pendingPeer'|'isMuted'|'changeMute'>

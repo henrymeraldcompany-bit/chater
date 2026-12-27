@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {webcrypto} from 'node:crypto'
 import type {User} from 'firebase/auth'
-import {enableCallPush,disableCallPush,deactivateCallPush,reconcileCallPush,getCallPushEnabled,getCallPushStatus,notifyIncomingCall} from './callPush'
+import {enableCallPush,disableCallPush,deactivateCallPush,reconcileCallPush,getCallPushEnabled,getCallPushStatus,notifyIncomingCall,enableMessagePush,disableMessagePush,getMessagePushStatus,syncMessagePushPreferences,notifyCommittedMessage} from './callPush'
 const user=(uid:string)=>({uid,emailVerified:true,getIdToken:vi.fn(async()=>uid+'-token')}) as unknown as User
 const sub={endpoint:'https://fcm.googleapis.com/fcm/send/synthetic',options:{applicationServerKey:null},toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/synthetic',keys:{p256dh:'public-test',auth:'auth-test'}}),unsubscribe:vi.fn(async()=>true)}
 const state=new Map<string,Response>()
@@ -137,6 +137,46 @@ describe('call notification subscription',()=>{
   expect(url).toMatch(/\/notify$/)
   expect(JSON.parse(options!.body as string)).toEqual({callId:'valid-call-id'})
   expect(options!.headers).toMatchObject({authorization:'Bearer alice-token'})
+ })
+ it('enables message push separately and waits for confirmed privacy synchronization',async()=>{
+  const alice=user('message-alice')
+  await enableMessagePush(alice)
+  const registrationRequest=network.mock.calls.find(([url])=>url.endsWith('/register'))!
+  expect(JSON.parse(registrationRequest[1]!.body as string)).toMatchObject({callEnabled:false,messageEnabled:true})
+  expect(await getCallPushStatus(alice.uid)).toBe('off')
+  expect(await getMessagePushStatus(alice.uid)).toBe('repair')
+  await syncMessagePushPreferences(alice,{mutedDirect:['peer'],mutedGroups:['group'],blocked:['blocked']})
+  expect(await getMessagePushStatus(alice.uid)).toBe('on')
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({uid:alice.uid,enabled:false,messageEnabled:true,messageReady:true,messagePrefs:{mutedDirect:['peer'],mutedGroups:['group'],blocked:['blocked']}})
+  const preferenceRequest=network.mock.calls.find(([url])=>url.endsWith('/message-prefs'))!
+  expect(JSON.parse(preferenceRequest[1]!.body as string)).toMatchObject({mutedDirect:['peer'],mutedGroups:['group'],blocked:['blocked'],version:expect.any(Number)})
+  await enableCallPush(alice)
+  expect(await getCallPushStatus(alice.uid)).toBe('on')
+  expect(await getMessagePushStatus(alice.uid)).toBe('on')
+  await disableCallPush(alice)
+  expect(await getCallPushStatus(alice.uid)).toBe('off')
+  expect(await getMessagePushStatus(alice.uid)).toBe('on')
+  expect(sub.unsubscribe).not.toHaveBeenCalled()
+  await disableMessagePush(alice)
+  expect(await getMessagePushStatus(alice.uid)).toBe('off');expect(sub.unsubscribe).toHaveBeenCalled()
+ })
+ it('does not activate message push if privacy synchronization fails; switching clears both purposes',async()=>{
+  const alice=user('prefs-fail')
+  await enableMessagePush(alice)
+  network.mockRejectedValueOnce(Error('offline'))
+  await syncMessagePushPreferences(alice,{mutedDirect:[],mutedGroups:[],blocked:[]})
+  expect(await getMessagePushStatus(alice.uid)).toBe('repair')
+  await deactivateCallPush(alice)
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({uid:null,enabled:false,messageEnabled:false})
+ })
+ it('sends committed message IDs only, with bounded group batches',async()=>{
+  const alice=user('alice')
+  await notifyCommittedMessage(alice,'direct','alice__bob','message-id')
+  await notifyCommittedMessage(alice,'group','group-id','group-msg',9)
+  const requests=network.mock.calls.filter(([url])=>url.endsWith('/notify-message'))
+  expect(requests).toHaveLength(4)
+  expect(JSON.parse(requests[0][1]!.body as string)).toEqual({scope:'direct',id:'alice__bob',messageId:'message-id',batch:0})
+  expect(requests.slice(1).map(([,opt])=>JSON.parse(opt!.body as string).batch).sort()).toEqual([0,1,2])
  })
  it('turning notifications off clears local opt-in and unsubscribes the browser',async()=>{
   const account=user('alice')
