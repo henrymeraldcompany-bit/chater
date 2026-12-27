@@ -200,7 +200,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 182 | Add low-data mode. | Partial | R15 shared direct/group/saved media; R43 zero-original-request Moments rail and explicit per-item loading with truthful views; calls and physical-network QA pending |
 | 183 | Add scheduled messages. | Open | Not yet verified as implemented. |
 | 184 | Add group task lists. | Verified increment | R72 current-member-only task board, explicit single-member assignment, reassignment, assignee completion, creator/admin cancellation, 20-row cursor paging; isolated rules and mobile browser verified. |
-| 185 | Add group reminders. | Open | Not yet verified as implemented. |
+| 185 | Add group reminders. | Partial | R75 private personal event reminders with 15/5/1-minute lead, exact current membership/event validation, on-device bounded storage and cross-tab dedup. Visible app only; closed-app and cross-device reminders pending. |
 | 186 | Add advanced chat organization. | Open | Not yet verified as implemented. |
 | 187 | Add multiple language support. | Open | Not yet verified as implemented. |
 | 188 | Add accessibility improvements. | Partial | Baseline accessible controls, no comprehensive audit |

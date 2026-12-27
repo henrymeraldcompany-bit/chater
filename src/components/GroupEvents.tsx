@@ -1,12 +1,14 @@
 import {useEffect,useState,type FormEvent} from 'react'
-import {CalendarDays,MapPin,Plus,X} from 'lucide-react'
+import {CalendarDays,MapPin,Plus,X,Bell} from 'lucide-react'
 import {addDoc,collection,deleteField,doc,FieldPath,limit,onSnapshot,orderBy,query,serverTimestamp,updateDoc,where,startAfter,type QueryDocumentSnapshot,type DocumentData} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
+import type {ReminderController} from '../lib/groupEventReminders'
+import {prepareReminder} from '../lib/groupReminderStore'
 import {EVENT_RSVPS,eventAttendees,prepareGroupEvent,readGroupEvent,type EventRsvp,type GroupEvent} from '../lib/groupEvents'
 const labels={going:'Going',maybe:'Maybe',declined:"Can't go"}
 type EventView='upcoming'|'past'|'cancelled'
-type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void}
-export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose}:Props){
+type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void;reminders?:ReminderController}
+export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose,reminders}:Props){
  const db=firestoreDb
  const [events,setEvents]=useState<GroupEvent[]>([])
  const [ready,setReady]=useState(false)
@@ -18,6 +20,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  const [location,setLocation]=useState('')
  const [date,setDate]=useState('')
  const [busy,setBusy]=useState(false)
+ const [reminderBusy,setReminderBusy]=useState('')
  const [confirmCancel,setConfirmCancel]=useState('')
  const [showAttendees,setShowAttendees]=useState('')
  const [now,setNow]=useState(Date.now())
@@ -72,6 +75,16 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   if(!db||event.cancelled||(!isAdmin&&event.createdBy!==uid)||event.startAt<=Date.now())return
   void run(async()=>{await updateDoc(doc(db,'groups',groupId,'events',event.id),{cancelled:true,cancelledAt:serverTimestamp()});setConfirmCancel('')},'Event cancelled.')
  }
+ const changeReminder=async(event:GroupEvent)=>{
+  if(!reminders?.ready||reminderBusy||!ready||!memberIds.includes(uid))return
+  setReminderBusy(event.id);setNotice('')
+  try{
+   const existing=reminders.rows.find(r=>r.groupId===groupId&&r.eventId===event.id)
+   if(existing){await reminders.remove(existing);setNotice('Reminder removed from this device.')}
+   else if(!event.cancelled&&event.startAt>Date.now()){await reminders.add(groupId,event.id,event.startAt);setNotice('Reminder saved for this device while Chater is open.')}
+  }catch(error){setNotice(error instanceof Error?error.message:'Could not save this reminder.')}
+  finally{setReminderBusy('')}
+ }
  const sorted=events.filter(event=>view==='upcoming'?!event.cancelled&&event.startAt>now:view==='past'?event.startAt<=cutoff:event.cancelled)
  const nextPage=()=>{
   if(!ready||!last||!hasMore)return
@@ -83,7 +96,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  }
  return <section className="group-polls group-events" role="region" aria-label="Group events">
   <div className="groups-heading"><div><p className="eyebrow">MAKE PLANS</p><h2><CalendarDays size={22}/>Group events</h2></div><button type="button" className="icon-button" aria-label="Close group events" onClick={onClose}><X size={22}/></button></div>
-  <p className="group-poll-help">Plan a meetup or activity. Attendance responses are visible to group members. Times appear in your device's time zone.</p>
+  <p className="group-poll-help">Plan a meetup or activity. Attendance responses are visible to group members. Times appear in your device's time zone.</p>{reminders&&<p className="group-poll-help">Personal reminders are private to your account on this browser and appear only while Chater is visible and online; not during calls or dialogs.</p>}
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
   {loading?<p>Loading group events…</p>:!ready&&<p role="status">Waiting for a confirmed connection. Event changes are disabled.</p>}
   <div className="group-row-actions" aria-label="Event lists">
@@ -100,6 +113,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   {ready&&!sorted.length&&!creating&&<div className="empty-state"><CalendarDays size={36}/><h3>{view==='upcoming'?'No upcoming events':view==='past'?'No past events':'No cancelled events'}</h3><p>{view==='upcoming'?'Make your next group plan here.':'Older events appear here when available.'}</p></div>}
   <div className="group-poll-list">{sorted.map(event=>{
    const past=view==='past'||event.startAt<=Math.max(now,cutoff),closed=view!=='upcoming'||event.cancelled||past,mine=event.rsvps[uid]
+   const existingReminder=reminders?.rows.find(r=>r.groupId===groupId&&r.eventId===event.id),planned=prepareReminder(groupId,event.id,event.startAt,now)
    const formatted=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(event.startAt))
    return <article className="group-poll-card" key={event.id}>
     <div className="group-poll-title"><h3>{event.title}</h3><span>{event.cancelled?'Cancelled':past?'Past':'Upcoming'}</span></div>
@@ -109,6 +123,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
     <small>Organized by {memberName(event.createdBy)}</small>
     <div className="group-event-rsvps">{EVENT_RSVPS.map(choice=><button key={choice} type="button" className="secondary-button" aria-pressed={mine===choice} disabled={!ready||busy||closed} onClick={()=>respond(event,choice)}>{labels[choice]} <strong>{eventAttendees(event,memberIds,choice).length}</strong></button>)}</div>
     <div className="group-row-actions">
+    {reminders&&(existingReminder||(!closed&&planned))&&<button type="button" className="text-button" disabled={!ready||!reminders.ready||!!reminderBusy} onClick={()=>void changeReminder(event)}><Bell size={15}/>{existingReminder?'Remove reminder':'Remind me '+Math.round((planned!.startAt-planned!.remindAt)/60000)+' min before'}</button>}
     {!closed&&mine&&<button type="button" className="text-button" disabled={!ready||busy} onClick={()=>respond(event,null)}>Remove response</button>}
     <button type="button" className="text-button" onClick={()=>setShowAttendees(showAttendees===event.id?'':event.id)}>{showAttendees===event.id?'Hide attendance':'View attendance'}</button>
     {!closed&&(isAdmin||event.createdBy===uid)&&<button type="button" className="text-button" disabled={!ready||busy} onClick={()=>setConfirmCancel(event.id)}>Cancel event</button>}

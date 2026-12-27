@@ -27,6 +27,8 @@ import {useGroupNotifications} from './lib/groupNotifications'
 import {useDirectNotifications} from './lib/directNotifications'
 import {useMissedCallAlerts} from './lib/missedCallAlerts'
 import {useMomentNotifications} from './lib/momentNotifications'
+import {useGroupEventReminders} from './lib/groupEventReminders'
+import {clearGroupReminders} from './lib/groupReminderStore'
 import MomentNotificationSettings from './components/MomentNotificationSettings'
 import MomentAlertToast from './components/MomentAlertToast'
 import MissedCallToast from './components/MissedCallToast'
@@ -334,6 +336,7 @@ export default function App() {
   const [callRecentEpoch,setCallRecentEpoch]=useState(0)
   const missedAlerts=useMissedCallAlerts(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',directAlerts.blockReady,[...new Set([...blockedUserIds,...directAlerts.blocked])])
   const momentAlerts=useMomentNotifications({uid:authUser?.emailVerified&&!accountSwitching?authUser.uid:'',peers:directAlerts.recentPeers,peersReady:directAlerts.peerFeedReady,blocked:[...new Set([...blockedUserIds,...directAlerts.blocked])],blockedReady:directAlerts.blockReady,muted:mutedMoments,mutedReady:!!authUser&&momentMuteReady===authUser.uid,momentsOpen:activeTab==='Moments',seen:seenMomentIds})
+  const eventReminders=useGroupEventReminders(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',!missedAlerts.alert&&!directAlerts.alert&&!groupAlerts.alert&&!momentAlerts.alert&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen)
   const consumeGroupRequest=useCallback(()=>setGroupRequest(null),[])
   useEffect(()=>{consumeGroupRequest()},[authUser?.uid,consumeGroupRequest])
   const observedUser=useRef<User|null>(null)
@@ -1483,7 +1486,7 @@ export default function App() {
       throw new Error('Your profile records were removed, but Firebase could not finish deleting the sign-in account. Sign in again and contact support to complete deletion.')
     }
     try {
-      clearInboxProfileCache(authUser.uid);clearAccountPendingWallpapers(authUser.uid)
+      clearInboxProfileCache(authUser.uid);clearAccountPendingWallpapers(authUser.uid);void clearGroupReminders(authUser.uid).catch(()=>undefined)
       window.localStorage.removeItem(`chater:inbox:${authUser.uid}`)
       window.localStorage.removeItem(`chater:profile:username:${authUser.uid}`)
       window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${authUser.uid}`)
@@ -1678,7 +1681,7 @@ export default function App() {
         {activeTab==='Chats' && <>
           <div className="filter-row" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} className={filter===item?'filter-chip selected':'filter-chip'} onClick={()=>setFilter(item)}>{item}</button>)}</div>
           {authUser&&filter==='All'&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
-          {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<ConversationList
+          {filter==='Groups'&&authUser?<GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
             directMutes={directAlerts}
@@ -1690,7 +1693,7 @@ export default function App() {
           />}
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
-        {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
+        {activeTab==='Groups'&&(authUser?<GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
@@ -1968,6 +1971,7 @@ export default function App() {
     {!missedAlerts.alert&&directAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New message</strong><small>{directAlerts.alert.user.displayName}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=directAlerts.alert;if(target){openTab('Chats');setConversationTarget(target.user);directAlerts.dismiss()}}}>Open chat</button>}<button type="button" className="icon-button" aria-label="Dismiss message alert" onClick={directAlerts.dismiss}><X size={18}/></button></aside>}
     {!missedAlerts.alert&&!directAlerts.alert&&groupAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New group message</strong><small>{groupAlerts.alert.name}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=groupAlerts.alert;if(target){setGroupRequest({uid:authUser.uid,id:target.id});openTab('Groups');groupAlerts.dismiss()}}}>Open group</button>}<button type="button" className="icon-button" aria-label="Dismiss group alert" onClick={groupAlerts.dismiss}><X size={18}/></button></aside>}
     {!missedAlerts.alert&&!directAlerts.alert&&!groupAlerts.alert&&momentAlerts.alert&&authUser&&<MomentAlertToast onDismiss={momentAlerts.dismiss} onOpen={!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId?()=>{openTab('Moments');momentAlerts.dismiss()}:undefined}/>}
+    {eventReminders.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>Group event reminder</strong><small>An event you selected starts soon.</small></div>{!conversationTarget&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{openTab('Groups');eventReminders.dismiss()}}>Open Groups</button>}<button type="button" className="icon-button" aria-label="Dismiss event reminder" onClick={eventReminders.dismiss}><X size={18}/></button></aside>}
   </main>{accountSwitching&&<div className="account-switching-overlay" role="status" aria-live="polite"><span>Switching account…</span></div>}</MediaDataSaverContext.Provider>
 }
 

@@ -68,6 +68,19 @@ describe('group event board',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Cancelled'}))
   expect(query).toHaveBeenLastCalledWith(expect.anything(),['orderBy','cancelledAt','desc'],['limit',20])
  })
+ it('offers personal reminder selection and explicit removal without modifying the group event',async()=>{
+  const startAt=Date.now()+3600000,add=vi.fn(async()=>undefined),remove=vi.fn(async()=>undefined)
+  f.events=event({},false,startAt)
+  const reminders={ready:true,rows:[],add,remove}
+  const {rerender}=render(<GroupEvents {...props} reminders={reminders}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Remind me 15 min before'}))
+  await waitFor(()=>expect(add).toHaveBeenCalledWith('g','e',startAt))
+  const row={groupId:'g',eventId:'e',startAt,remindAt:startAt-900000}
+  rerender(<GroupEvents {...props} reminders={{...reminders,rows:[row]}}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Remove reminder'}))
+  await waitFor(()=>expect(remove).toHaveBeenCalledWith(row))
+  expect(f.update).not.toHaveBeenCalled()
+ })
  it('admin-only mode still allows members to RSVP but not create',()=>{
   f.events=event()
   render(<GroupEvents {...props} adminOnly/>)

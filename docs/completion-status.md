@@ -1344,3 +1344,35 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   browser (offer/answer both zero); no claim of end-to-end transport or actual
   display picker/handset success. No real display, microphone, peer or call
   was accessed. Physical two-device acceptance remains.
+
+### R75 — personal on-device group event reminders
+
+- Group events → Remind me (15, 5, or 1 minute before, longest attainable
+  lead) and Remove reminder; Groups → My event reminders provides private
+  review and removal even if the original group/event is unavailable.
+  Explicit save only; no group RSVP, chat, external calendar or alert sent
+  to another person. No broadcast or paid backend. This browser only,
+  separated by current verified account, not synced across devices.
+- Store at most 20 reminders per account in a single IndexedDB record,
+  validated and deduplicated, storing only group/event identifiers and
+  timestamps. Cross-tab atomic compare-and-remove claims a due reminder
+  once, even with simultaneous tabs; explicit removal wins if done before
+  claim. Expired records are pruned; account deletion cleans local records
+  best-effort. No persisted event title, location, content or credentials.
+- Exactly confirmed server group and event reads at explicit save and due
+  alert; current verified membership, existence, non-cancellation and exact
+  start time must match. Cached/pending/denied/offline reads fail closed.
+  No Firestore writes for reminders, no polling remote data before due.
+  One due candidate per 30-second check with a 60-second per-event retry
+  cooldown. Generic foreground-only toast before event start; pause while
+  hidden, in calls/dialogs or higher-priority alerts. No closed-app push
+  or guarantee if Chater is not visible/online before the event starts.
+- Actual isolated Chromium at mobile frame width verified real IndexedDB:
+  persisted after reload, account separation, content-free record shape,
+  two concurrent frames resulted in exactly one alert, two exact reads
+  at save, no pre-due reads in second frame, 21 attempted additions capped
+  at 20. Unit tests cover cancellation, stale cache, denied reads, concurrent
+  claim loss, account switch, lead-time and shape bounds, explicit UI removal.
+  Existing rules are unchanged; isolated exact group/event read authorization
+  tests confirm current verified membership, cancellation and removal denial.
+  No real event or reminder was created, altered or notified in production.

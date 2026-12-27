@@ -13,6 +13,8 @@ import GroupAvatar,{GroupAvatarDisplay} from './GroupAvatar'
 import {useGroupAvatar} from '../lib/useGroupAvatar'
 import {changeGroupAvatar,isGroupAvatarKey} from '../lib/groupAvatar'
 import GroupEvents from './GroupEvents'
+import type {ReminderController} from '../lib/groupEventReminders'
+import {reminderKey,type GroupReminder} from '../lib/groupReminderStore'
 import GroupTasks from './GroupTasks'
 import GroupAnnouncements from './GroupAnnouncements'
 import {GroupReportDialog,GroupReports} from './GroupReports'
@@ -46,9 +48,9 @@ function timeLabel(value:unknown) {
  return millis?new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(new Date(millis)):''
 }
 type MuteProps={mutedIds:string[];ready:boolean;pendingId:string;changeMute:(id:string,mute:boolean)=>Promise<void>}
-type GroupsScreenProps={uid:string;readReceiptsEnabled?:boolean;onOpenInvite?:()=>void;groupMutes?:MuteProps;onActiveGroup?:(id:string)=>void;requestedGroup?:string;onRequestConsumed?:()=>void}
+type GroupsScreenProps={uid:string;readReceiptsEnabled?:boolean;onOpenInvite?:()=>void;groupMutes?:MuteProps;onActiveGroup?:(id:string)=>void;requestedGroup?:string;onRequestConsumed?:()=>void;reminders?:ReminderController}
 export default function GroupsScreen(props:GroupsScreenProps){return <GroupsScreenForOwner key={props.uid} {...props}/>}
-function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMutes,onActiveGroup,requestedGroup,onRequestConsumed}:GroupsScreenProps) {
+function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMutes,onActiveGroup,requestedGroup,onRequestConsumed,reminders}:GroupsScreenProps) {
  const [groups,setGroups]=useState<Group[]>([])
  const [invites,setInvites]=useState<Invite[]>([])
  const [selected,setSelected]=useState('')
@@ -58,6 +60,13 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
  const [notice,setNotice]=useState('')
  const [busy,setBusy]=useState(false)
  const [search,setSearch]=useState('')
+ const [reminderListOpen,setReminderListOpen]=useState(false)
+ const [reminderRemoving,setReminderRemoving]=useState('')
+ const removePersonalReminder=async(row:GroupReminder)=>{
+  if(!reminders||reminderRemoving)return
+  setReminderRemoving(reminderKey(row));setNotice('')
+  try{await reminders.remove(row);setNotice('Reminder removed from this device.')}catch{setNotice('Could not remove the reminder. Try again.')}finally{setReminderRemoving('')}
+ }
  const db=firestoreDb
  // This instance is keyed by the authenticated UID. No directory entries
  // are persisted or shared across accounts, groups, or Groups screen mounts.
@@ -124,11 +133,12 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   window.addEventListener('chater:android-back',back)
   return()=>window.removeEventListener('chater:android-back',back)
  },[selected,creating,group])
- if(group)return <GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
+ if(group)return <GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} reminders={reminders} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
  return <section className="chater-groups" aria-label="Your groups">
   <header className="groups-heading"><div><p className="eyebrow">YOUR PEOPLE, TOGETHER</p><h1>Groups</h1></div><div className="group-row-actions">{onOpenInvite&&<button type="button" className="secondary-button" onClick={onOpenInvite}><QrCode size={18}/>Open invite</button>}<button type="button" className="primary-button" onClick={()=>setCreating(true)}><Plus size={18}/>Create group</button></div></header>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
-  {creating&&<form className="group-editor" onSubmit={create}><div className="groups-heading"><h2>New group</h2><button type="button" className="icon-button" aria-label="Cancel group" onClick={()=>setCreating(false)}><X size={18}/></button></div>
+  {reminders&&<section className="group-editor" aria-label="Personal event reminders"><button type="button" className="secondary-button" aria-expanded={reminderListOpen} onClick={()=>setReminderListOpen(v=>!v)}><Bell size={17}/>My event reminders{reminders.ready?' ('+reminders.rows.length+')':''}</button>{reminderListOpen&&<><p className="accent-help">Only on this device while Chater is visible and online. Reminders pause during calls and dialogs. No closed-app notification.</p>{!reminders.ready?<p role="status">Reminder storage is unavailable or loading.</p>:!reminders.rows.length?<p>No personal reminders. Open a group event to add one.</p>:reminders.rows.map(row=><article className="group-member" key={reminderKey(row)}><div><strong>{groups.find(g=>g.id===row.groupId)?.name||'Group event'}</strong><small>{new Date(row.startAt).toLocaleString()} · {Math.round((row.startAt-row.remindAt)/60000)} min before</small></div><button type="button" className="text-button" disabled={!!reminderRemoving} onClick={()=>void removePersonalReminder(row)}>Remove reminder</button></article>)}</>}</section>}
+  {creating&&<form className="group-editor"  onSubmit={create}><div className="groups-heading"><h2>New group</h2><button type="button" className="icon-button" aria-label="Cancel group" onClick={()=>setCreating(false)}><X size={18}/></button></div>
    <label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required autoFocus placeholder="Give your group a name"/></label>
    <label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500} placeholder="What's this group about?"/></label>
    <button type="submit" className="primary-button" disabled={busy||!name.trim()}>{busy?'Creating…':'Create group'}</button>
@@ -139,7 +149,7 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
  </section>
 }
-function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readReceiptsEnabled,groupMutes}:{uid:string;group:Group;profileDirectory:GroupProfileDirectory;onClose:()=>void;onHistoryFailure:(error:string)=>void;readReceiptsEnabled:boolean;groupMutes?:MuteProps}){
+function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readReceiptsEnabled,groupMutes,reminders}:{uid:string;group:Group;profileDirectory:GroupProfileDirectory;onClose:()=>void;onHistoryFailure:(error:string)=>void;readReceiptsEnabled:boolean;groupMutes?:MuteProps;reminders?:ReminderController}){
  const db=firestoreDb
  const avatarUrl=useGroupAvatar(uid,group.id,group.avatarKey)
  const [history,setHistory]=useState(emptyGroupHistory)
@@ -545,7 +555,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen group-thread" role="dialog" aria-modal="true" aria-label={'Group '+group.name}>
   <header className="public-profile-toolbar conversation-entry-toolbar"><button type="button" className="icon-button" aria-label="Back to groups" onClick={onClose}><ArrowLeft size={20}/></button><GroupAvatarDisplay url={avatarUrl} size={20}/><div><strong>{group.name}</strong><span>{typers.length?typers.slice(0,2).map(memberName).join(', ')+(typers.length>2?' and others':'')+' typing…':group.memberIds.length+' members'}</span></div><button type="button" className="icon-button" aria-label="Group polls" onClick={()=>{setPollsOpen(open=>!open);setEventsOpen(false);setTasksOpen(false);setAnnouncementsOpen(false);setReportsOpen(false);setSettings(false);setMediaOpen(false)}}><BarChart3 size={20}/></button><button type="button" className="icon-button" aria-label="Group settings" onClick={()=>{setPollsOpen(false);setEventsOpen(false);setTasksOpen(false);setAnnouncementsOpen(false);setReportsOpen(false);setSettings(open=>!open)}}><Settings size={20}/></button></header>
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
-  {reportsOpen?<GroupReports key={group.id+uid} groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} memberName={memberName} loadedIds={messages.filter(m=>!hidden.includes(m.id)).map(m=>m.id)} onClose={()=>setReportsOpen(false)} onJump={id=>{setReportsOpen(false);jump(id)}}/>:announcementsOpen?<GroupAnnouncements key={group.id+uid} groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} memberName={memberName} onClose={()=>setAnnouncementsOpen(false)}/>:tasksOpen?<GroupTasks key={group.id+uid} groupId={group.id} uid={uid} memberIds={authorizedMembers} adminIds={group.adminIds} adminOnly={group.adminOnly} confirmed={authorized&&history.confirmed} choices={members.map(m=>({id:m.id,label:m.name+(m.username?" (@"+m.username+")":"")}))} memberName={memberName} onClose={()=>setTasksOpen(false)}/>:eventsOpen?<GroupEvents groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} onClose={()=>setEventsOpen(false)}/>:pollsOpen?<GroupPolls groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} onClose={()=>setPollsOpen(false)}/>:settings?<div className="group-settings">
+  {reportsOpen?<GroupReports key={group.id+uid} groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} memberName={memberName} loadedIds={messages.filter(m=>!hidden.includes(m.id)).map(m=>m.id)} onClose={()=>setReportsOpen(false)} onJump={id=>{setReportsOpen(false);jump(id)}}/>:announcementsOpen?<GroupAnnouncements key={group.id+uid} groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} memberName={memberName} onClose={()=>setAnnouncementsOpen(false)}/>:tasksOpen?<GroupTasks key={group.id+uid} groupId={group.id} uid={uid} memberIds={authorizedMembers} adminIds={group.adminIds} adminOnly={group.adminOnly} confirmed={authorized&&history.confirmed} choices={members.map(m=>({id:m.id,label:m.name+(m.username?" (@"+m.username+")":"")}))} memberName={memberName} onClose={()=>setTasksOpen(false)}/>:eventsOpen?<GroupEvents groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} reminders={reminders} onClose={()=>setEventsOpen(false)}/>:pollsOpen?<GroupPolls groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberName={memberName} onClose={()=>setPollsOpen(false)}/>:settings?<div className="group-settings">
    {groupMutes&&<div className="group-mute-setting"><button type="button" className="secondary-button group-media-entry" disabled={!groupMutes.ready||!!groupMutes.pendingId} onClick={()=>{setNotice('');void groupMutes.changeMute(group.id,!groupMutes.mutedIds.includes(group.id)).catch(e=>setNotice(e instanceof Error?e.message:'Could not change group alerts.'))}}>{groupMutes.mutedIds.includes(group.id)?<Bell size={20}/>:<BellOff size={20}/>} {groupMutes.mutedIds.includes(group.id)?'Unmute group alerts':'Mute group alerts'}</button><p className="accent-help">Mute new-message alerts while Chater is open. Your choice follows this Chater account.</p></div>}
    {isAdmin&&<section className="group-editor group-avatar-settings"><GroupAvatarDisplay url={avatarUrl} size={32}/><label className="secondary-button">Change group photo<input type="file" accept="image/*" aria-label="Choose group photo" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value='';if(file)void setGroupPhoto(file)}}/></label>{group.avatarKey&&<button type="button" className="text-button" disabled={busy} onClick={()=>void setGroupPhoto(null)}>Remove group photo</button>}</section>}
    {isAdmin?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>Group name<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label><label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500}/></label><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)}/>Only admins can send messages</label><button type="submit" className="primary-button" disabled={busy||!name.trim()}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
