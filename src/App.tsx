@@ -1,4 +1,5 @@
 import ChaterHelp,{OfflineNotice} from './components/ChaterHelp'
+import {useOnlineStatus} from './lib/networkStatus'
 import CallFavorites from './components/CallFavorites'
 import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
@@ -22,7 +23,7 @@ import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth,
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import MomentReport from './components/MomentReport'
-import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
+import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
 import ConversationScreen from './components/ConversationScreen'
@@ -232,7 +233,19 @@ export default function App() {
   const [startupDelay,setStartupDelay]=useState(false)
   const [startupFailed,setStartupFailed]=useState(false)
   const [startupAttempt,setStartupAttempt]=useState(0)
-  const showSplash=!minimumSplashDone||(!authReady&&!startupDelay&&!startupFailed)
+  const networkOnline=useOnlineStatus()
+  const priorNetworkOnline=useRef(networkOnline)
+  const showSplash=!minimumSplashDone||(!authReady&&networkOnline&&!startupDelay&&!startupFailed)
+  useEffect(()=>{
+    const reconnected=!priorNetworkOnline.current&&networkOnline
+    priorNetworkOnline.current=networkOnline
+    // Re-arm the observer only after a real offline → online transition,
+    // and only while initialization is pending. Do not sign out or use a
+    // cached profile as evidence of authentication.
+    if(reconnected&&!authReady){
+      setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)
+    }
+  },[authReady,networkOnline])
   const authEpoch=useRef(0)
   const profileEditVersion=useRef(0)
   const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
@@ -702,7 +715,23 @@ export default function App() {
       // Only unverified SDK users require an additional verification lookup.
       // Never open an unverified session merely because this lookup fails.
       if(!user.emailVerified){
-        try{await reload(user)}catch{if(alive&&epoch===authEpoch.current){setAuthUser(null);setAuthReady(true);setLoginNotice('Could not verify this account. Check your connection and sign in again.')}return}
+        try{await reload(user)}catch(error){
+          if(alive&&epoch===authEpoch.current){
+            const code=(error as {code?:string})?.code
+            setAuthUser(null)
+            // An explicit revoked/disabled/nonexistent credential requires
+            // fresh sign-in; a network or unknown failure does not.
+            if(['auth/user-disabled','auth/user-token-expired','auth/invalid-user-token','auth/user-not-found'].includes(code||'')){
+              setAuthReady(true);setLoginNotice('This sign-in is no longer valid. Please sign in again.')
+              await signOut(firebaseAuth).catch(()=>undefined)
+            }else{
+              // Keep private UI locked until Firebase confirms verification.
+              // Retry/reconnect re-arms the observer without signing out.
+              setAuthReady(false);startupError()
+            }
+          }
+          return
+        }
         if(!alive||epoch!==authEpoch.current)return
         if(!user.emailVerified){setAuthUser(null);setAuthReady(true);await signOut(firebaseAuth).catch(()=>undefined);return}
       }
@@ -1658,7 +1687,7 @@ export default function App() {
   if (showSplash) return <SplashScreen />
   if (!authReady) return <main className="startup-connection-screen" aria-label="Chater account connection">
     <header><BrandLogo className="brand-logo"/><strong>Chater</strong></header>
-    <section aria-live="polite" role="status"><MessageCircle size={34}/><h1>{startupFailed?'Connection interrupted':'Connecting to your account'}</h1><p>{startupFailed?'Check your internet connection and try again.':'Your chats will appear as soon as your account is restored. You do not need to sign out.'}</p><button type="button" className="primary-button" onClick={()=>{setStartupFailed(false);setStartupAttempt(n=>n+1)}}>Retry connection</button></section>
+    <section aria-live="polite" role="status">{networkOnline?<MessageCircle size={34} aria-hidden="true"/>:<WifiOff size={34} aria-hidden="true"/>}<h1>{!networkOnline?'You’re offline':startupFailed?'Connection interrupted':'Connecting to your account'}</h1><p>{!networkOnline?'Your device reports no network. Chater will try restoring your account when connectivity returns. You do not need to sign out.':startupFailed?'An account connection could not be confirmed. Check your internet connection and retry. You do not need to sign out.':'Your chats will appear as soon as your account is restored. You do not need to sign out.'}</p><button type="button" className="primary-button" onClick={()=>{setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)}}>Retry connection</button></section>
     <p className="startup-footer">from <strong>GOZIE</strong></p>
   </main>
   const openTab = (tab: Tab) => {

@@ -1629,3 +1629,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   are newly cached. The existing app shell remains offline-capable.
 - Actual Android/iOS install, upgrade, offline data and notification
   delivery still require device QA.
+
+### R86 — offline account startup and reconnect
+- The early startup screen now consumes the same browser network-status
+  signal as Help and the inbox. After the short branded splash, an
+  unresolved offline startup says offline, retains Retry connection and
+  explains that signing out is unnecessary. An online reading is not
+  treated as proof that Firebase is reachable.
+- When device connectivity returns while account initialization remains
+  pending, re-arm the Firebase auth observer once per offline→online
+  transition. Ignore stale callbacks from the previous attempt. Do not
+  restart a successfully restored session or open it based on a timer,
+  local cache, or network event.
+- A transient verification reload failure on an unverified SDK account
+  leaves private UI locked on the recoverable connection screen, instead
+  of presenting a false generic signed-out state. Only successful SDK
+  confirmation unlocks it; explicitly invalid/disabled credentials
+  require fresh sign-in. No new private data is cached.
+- Physical acceptance remains: cold-start previously signed-in installed
+  Android while in airplane mode, record shell vs account recovery,
+  restore data without signing out; verify real messages and calls
+  separately. Synthetic deferred-observer and verification regressions
+  exercise failure, reconnect, stale callbacks, and readiness.

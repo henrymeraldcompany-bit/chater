@@ -1,15 +1,7 @@
-import {useEffect,useState,useSyncExternalStore} from 'react'
+import {useState,useSyncExternalStore} from 'react'
 import {Download,Wifi,WifiOff} from 'lucide-react'
+import {useOnlineStatus} from '../lib/networkStatus'
 import {getInstallState,installInstructions,requestInstall,subscribeInstallState} from '../lib/pwaInstall'
-function useOnlineStatus(){
- const [online,setOnline]=useState(()=>navigator.onLine!==false)
- useEffect(()=>{
-  const refresh=()=>setOnline(navigator.onLine!==false)
-  window.addEventListener('online',refresh);window.addEventListener('offline',refresh);refresh()
-  return()=>{window.removeEventListener('online',refresh);window.removeEventListener('offline',refresh)}
- },[])
- return online
-}
 export function OfflineNotice(){
  const online=useOnlineStatus()
  if(online)return null

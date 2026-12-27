@@ -1345,6 +1345,41 @@ describe('Chater application shell', () => {
     await waitFor(()=>expect(screen.getByRole('heading',{name:/Chats/})).toBeInTheDocument())
     expect(screen.queryByRole('heading',{name:'Connecting to your account'})).not.toBeInTheDocument()
   })
+  it('shows offline before auth readiness, re-arms once on reconnect, and ignores the stale observer',async()=>{
+    vi.useFakeTimers()
+    const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(false)
+    const observers:Array<(u:unknown)=>void>=[]
+    const unsub=vi.fn()
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{
+      if(typeof cb==='function')observers.push(cb as (u:unknown)=>void)
+      return unsub
+    })
+    try{
+      render(<App/>)
+      await act(async()=>vi.advanceTimersByTime(150))
+      expect(screen.getByRole('heading',{name:'You’re offline'})).toBeInTheDocument()
+      expect(screen.getByRole('button',{name:'Retry connection'})).toBeInTheDocument()
+      expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
+      expect(onAuthStateChanged).toHaveBeenCalledTimes(1)
+      online.mockReturnValue(true)
+      await act(async()=>window.dispatchEvent(new Event('online')))
+      expect(screen.getByRole('heading',{name:'Connecting to your account'})).toBeInTheDocument()
+      expect(onAuthStateChanged).toHaveBeenCalledTimes(2)
+      expect(unsub).toHaveBeenCalledTimes(1)
+      await act(async()=>window.dispatchEvent(new Event('online')))
+      expect(onAuthStateChanged).toHaveBeenCalledTimes(2)
+      await act(async()=>observers[0]({uid:'stale',emailVerified:true,photoURL:null,displayName:'Stale account'}))
+      expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
+      vi.useRealTimers()
+      await act(async()=>observers[1]({uid:'recovered',emailVerified:true,photoURL:null,displayName:'Recovered account'}))
+      expect(await screen.findByRole('button',{name:'Saved messages · Just for you'})).toBeInTheDocument()
+      online.mockReturnValue(false);await act(async()=>window.dispatchEvent(new Event('offline')))
+      online.mockReturnValue(true);await act(async()=>window.dispatchEvent(new Event('online')))
+      expect(onAuthStateChanged).toHaveBeenCalledTimes(2)
+      expect(signOut).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+    }finally{online.mockRestore()}
+  })
   it('shows a recoverable connection screen when the SDK observer reports a startup error',async()=>{
     vi.useFakeTimers()
     vi.mocked(onAuthStateChanged).mockImplementation((_auth,_cb,error)=>{if(typeof error==='function')error(new Error('network unavailable') as never);return vi.fn()})
@@ -1442,9 +1477,24 @@ describe('Chater application shell', () => {
     vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
     vi.mocked(reload).mockRejectedValue({code:'auth/network-request-failed'})
     openApp()
-    await screen.findByText('Conversations start here.')
+    await screen.findByRole('heading',{name:'Connection interrupted'})
     expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
     expect(reload).toHaveBeenCalledWith(user)
+    expect(signOut).not.toHaveBeenCalled()
+    // Only a later successful Firebase verification can unlock the account.
+    vi.mocked(reload).mockImplementation(async()=>{user.emailVerified=true})
+    fireEvent.click(screen.getByRole('button',{name:'Retry connection'}))
+    expect(await screen.findByRole('button',{name:'Saved messages · Just for you'})).toBeInTheDocument()
+  })
+
+  it('keeps explicitly invalid verification credentials signed out instead of restoring private data',async()=>{
+    const user={uid:'invalid-user',emailVerified:false,displayName:'Invalid',photoURL:null}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(reload).mockRejectedValue({code:'auth/user-disabled'})
+    openApp()
+    await screen.findByText('Conversations start here.')
+    expect(signOut).toHaveBeenCalled()
+    expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
   })
 
   it('does not let a delayed old profile response appear after sign-out',async()=>{
