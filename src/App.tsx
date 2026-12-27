@@ -3,6 +3,7 @@ import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import ChaterCallHistory from './components/ChaterCallHistory'
+import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
 import {useForegroundAvailability} from './lib/availability'
 import {prepareWallpaper,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
 import CallNotificationSettings from './components/CallNotificationSettings'
@@ -1430,6 +1431,7 @@ export default function App() {
     await Promise.all(ownedMoments.map(moment => deleteDoc(doc(db, 'moments', moment.id))))
     await deleteDoc(doc(db,'users',authUser.uid,'settings','momentAudience'))
     await deleteDoc(doc(db,'users',authUser.uid,'settings','callHistory'))
+    await deleteHiddenCallPreferences(db,authUser.uid)
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
     const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot, conversationsSnapshot] = await Promise.all([

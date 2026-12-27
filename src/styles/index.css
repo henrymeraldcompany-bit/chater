@@ -2470,3 +2470,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .history-older-button{width:fit-content;max-width:100%;min-height:36px;padding:7px 14px;font-size:12px}
 .history-pin-placeholder{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--border);font-size:12px;color:var(--text-muted)}
 .history-pin-placeholder span{flex:1}
+
+.call-history-row .call-hide-button{color:var(--text-muted)}

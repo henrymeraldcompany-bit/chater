@@ -21,8 +21,8 @@ const timeout=(call:ReturnType<typeof ring>)=>({...call,state:'ended',endReason:
 const snap=(row?:Record<string,unknown>,metadata=meta)=>({id:row?.id,exists:()=>!!row,data:()=>row,metadata})
 const emit=(rows:Record<string,unknown>[],metadata=meta,uid='alice')=>act(()=>f.listeners.get('calls:'+uid)?.({docs:rows.map(r=>snap(r,metadata)),metadata}))
 const pref=(cutoff?:number,uid='alice',metadata=meta)=>act(()=>f.listeners.get('pref:'+uid)?.(snap(cutoff===undefined?undefined:{clearedThrough:Timestamp.fromMillis(cutoff)},metadata)))
-const exact=(row:Record<string,unknown>,cutoff?:number)=>{
- f.get.mockImplementation(async(p:unknown[])=>p.includes('calls')?snap(row):p.includes('callHistory')?snap(cutoff===undefined?undefined:{clearedThrough:Timestamp.fromMillis(cutoff)}):snap())
+const exact=(row:Record<string,unknown>,cutoff?:number,hidden=false)=>{
+ f.get.mockImplementation(async(p:unknown[])=>p.includes('calls')?snap(row):p.includes('callHistory')?snap(cutoff===undefined?undefined:{clearedThrough:Timestamp.fromMillis(cutoff)}):p.includes('hiddenCalls')&&hidden?snap({hiddenAt:Timestamp.now()}):snap())
 }
 describe('missed calls',()=>{
  beforeEach(()=>{localStorage.clear();setMissedCallAlerts('alice',true);f.claim.mockResolvedValue(true)})
@@ -52,7 +52,7 @@ describe('missed calls',()=>{
   expect(f.get).not.toHaveBeenCalled()
   emit([ended])
   await waitFor(()=>expect(result.current.alert?.id).toBe('ring'))
-  expect(f.get).toHaveBeenCalledTimes(3);expect(f.claim).toHaveBeenCalledWith('alice','ring');expect(f.dismiss).toHaveBeenCalledWith('ring')
+  expect(f.get).toHaveBeenCalledTimes(4);expect(f.claim).toHaveBeenCalledWith('alice','ring');expect(f.dismiss).toHaveBeenCalledWith('ring')
   act(()=>result.current.dismiss());emit([ended]);expect(f.claim).toHaveBeenCalledTimes(1)
  })
  it('skips cache replay, declined, answered elsewhere, early hang-up and unrelated outgoing records',async()=>{
@@ -70,7 +70,7 @@ describe('missed calls',()=>{
   const {result,rerender}=renderHook(({uid,blocks})=>useMissedCallAlerts(uid,true,blocks),{initialProps:{uid:'alice',blocks:[] as string[]}})
   const incoming=ring(),ended=timeout(incoming)
   pref();emit([incoming]);exact(ended,incoming.createdAt.toMillis());emit([ended])
-  await waitFor(()=>expect(f.get).toHaveBeenCalledTimes(3));expect(f.claim).not.toHaveBeenCalled()
+  await waitFor(()=>expect(f.get).toHaveBeenCalledTimes(4));expect(f.claim).not.toHaveBeenCalled()
   // Access-loss during an exact read must not publish a stale owner alert.
   pref();const two=ring('two'),twoEnded=timeout(two);emit([two])
   let resolve:(s:unknown)=>void=()=>undefined
@@ -79,6 +79,11 @@ describe('missed calls',()=>{
   await act(async()=>resolve(snap(twoEnded)));expect(result.current.alert).toBeNull()
   rerender({uid:'bob',blocks:[]});expect(result.current.alert).toBeNull()
   expect(f.claim).not.toHaveBeenCalled()
+ })
+ it('does not alert when the exact call was privately hidden on another device',async()=>{
+  const {result}=renderHook(()=>useMissedCallAlerts('alice',true,[]))
+  pref();const incoming=ring(),ended=timeout(incoming);emit([incoming]);exact(ended,undefined,true);emit([ended])
+  await waitFor(()=>expect(f.get).toHaveBeenCalledTimes(4));expect(f.claim).not.toHaveBeenCalled();expect(result.current.alert).toBeNull()
  })
  it('does not alert in hidden tab or after opt-out and rejects a duplicate device claim',async()=>{
   const {result}=renderHook(()=>useMissedCallAlerts('alice',true,[]));pref()

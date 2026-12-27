@@ -60,15 +60,16 @@ export function useMissedCallAlerts(uid:string,blockedReady:boolean,blocked:stri
    const rev=revision
    const still=()=>active&&rev===revision&&rowsConfirmed&&allowed(o.callerId,o.created)&&rows.get(call.id)?.endReason==='timeout'&&observed.get(call.id)===o
    try{
-    const [exact,pref,access]=await Promise.all([
+    const [exact,pref,access,hidden]=await Promise.all([
      getDocFromServer(doc(db,'calls',call.id)),
      getDocFromServer(doc(db,'users',uid,'settings','callHistory')),
      // A permission-only read checks both participants are still unblocked;
      // do not use or display presence data and do not read private blocks.
-     getDocFromServer(doc(db,'conversations',call.conversationId,'presence',uid))
+     getDocFromServer(doc(db,'conversations',call.conversationId,'presence',uid)),
+     getDocFromServer(doc(db,'users',uid,'hiddenCalls',call.id))
     ])
     const cutoffNow=cutoffFrom(pref),data=exact.exists()?readCall(exact.id,exact.data()):null
-    if(!still()||!confirmed(exact)||!confirmed(access)||cutoffNow===undefined||cutoffNow!==null&&o.created<=cutoffNow||!data||data.callerId!==o.callerId||timestampToMillis(data.createdAt)!==o.created||!confirmedMissedCall(data,uid))return
+    if(!still()||!confirmed(exact)||!confirmed(access)||!confirmed(hidden)||hidden.exists()||cutoffNow===undefined||cutoffNow!==null&&o.created<=cutoffNow||!data||data.callerId!==o.callerId||timestampToMillis(data.createdAt)!==o.created||!confirmedMissedCall(data,uid))return
     // Remove the obsolete incoming OS card, never show a new OS alert.
     void dismissCallPush(call.id)
     if(!await claimMissedCall(uid,call.id)||!still()||!confirmedMissedCall(data,uid))return

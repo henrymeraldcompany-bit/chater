@@ -1,11 +1,12 @@
 import {resolveChaterMedia} from '../lib/media'
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {ArrowDownLeft,ArrowUpRight,Phone,Video,UserRound} from 'lucide-react'
+import {ArrowDownLeft,ArrowUpRight,Phone,Video,UserRound,Trash2} from 'lucide-react'
 import {collection,doc,documentId,getDoc,limit,onSnapshot,orderBy,query,runTransaction,serverTimestamp,startAfter,where,Timestamp,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
 import {timestampToMillis,type ChatUser} from '../lib/chat'
 import {callHistoryStatus,readCall,type CallKind,type CallSignal} from '../lib/calls'
 
+import {hideCallHistoryEntry,removableCall,useHiddenCallPage} from '../lib/hiddenCallHistory'
 import {CALL_HISTORY_PAGE_SIZE as PAGE,mergeCallHistoryPage} from '../lib/callHistoryPaging'
 type HistoryDoc=QueryDocumentSnapshot<DocumentData>
 type HistoryStream={docs:HistoryDoc[];confirmed:boolean}
@@ -92,10 +93,10 @@ function PersonalCallHistory(props:HistoryProps){
    </section>}
    {writeNotice&&<p className="accent-help" role="status">{writeNotice}</p>}
   </div>
-  {clearing||awaitingCutoff!==null?<p className="accent-help" role="status">Updating your call history…</p>:<CallHistoryPage key={cutoffKey} {...props} cutoff={cutoff??null}/>}
+  {clearing||awaitingCutoff!==null?<p className="accent-help" role="status">Updating your call history…</p>:<CallHistoryPage key={cutoffKey} {...props} cutoff={cutoff??null} preferencesConfirmed={preference.confirmed}/>}
  </>
 }
-function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff}:HistoryProps&{cutoff:Timestamp|null}){
+function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff,preferencesConfirmed}:HistoryProps&{cutoff:Timestamp|null;preferencesConfirmed:boolean}){
  const [streams,setStreams]=useState<[HistoryStream|null,HistoryStream|null]>([null,null])
  const [cursors,setCursors]=useState<(CallCursor|null)[]>([null])
  const cursor=cursors[cursors.length-1]
@@ -105,6 +106,13 @@ function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff}:HistoryProps&{c
  const [onlyUnanswered,setOnlyUnanswered]=useState(false)
  const [reload,setReload]=useState(0)
  const [now,setNow]=useState(Date.now())
+ const [hideTarget,setHideTarget]=useState<string|null>(null)
+ const [pendingHide,setPendingHide]=useState<string|null>(null)
+ const [hideReceipt,setHideReceipt]=useState<string|null>(null)
+ const [hideNotice,setHideNotice]=useState('')
+ const busyHide=useRef(false)
+ const mounted=useRef(true)
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
  useEffect(()=>{
   if(!firestoreDb){setNotice('Call history is unavailable.');return}
   const db=firestoreDb
@@ -130,9 +138,27 @@ function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff}:HistoryProps&{c
  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),15000);return()=>clearInterval(t)},[])
  const page=useMemo(()=>mergeCallHistoryPage(streams.map(s=>s?.docs??[])),[streams])
  const entries=useMemo(()=>page.rows.map(item=>readCall(item.id,item.data())).filter((c):c is CallSignal=>!!c&&(c.callerId===uid||c.calleeId===uid)),[page,uid])
- const confirmed=streams.every(s=>s?.confirmed)
- const jump=(next:(CallCursor|null)[])=>{setStreams([null,null]);setNotice('');setCursors(next)}
- const ids=useMemo(()=>[...new Set(entries.map(c=>c.callerId===uid?c.calleeId:c.callerId))],[entries,uid])
+ const confirmed=streams.every(s=>s?.confirmed)&&preferencesConfirmed
+ const hidden=useHiddenCallPage(firestoreDb,uid,entries.map(c=>c.id),reload)
+ const rowsReady=hidden.ready&&preferencesConfirmed
+ const shown=useMemo(()=>rowsReady?entries.filter(c=>!hidden.ids.has(c.id)):[],[entries,hidden.ids,rowsReady])
+ const jump=(next:(CallCursor|null)[])=>{setStreams([null,null]);setNotice('');setHideTarget(null);setHideNotice('');setCursors(next)}
+ useEffect(()=>{
+  if(hideReceipt&&hidden.ready&&confirmed&&(hidden.ids.has(hideReceipt)||!entries.some(c=>c.id===hideReceipt))){
+   setHideReceipt(null);setHideTarget(null);setHideNotice('Call removed from your history on all devices.')
+  }
+ },[hideReceipt,hidden,confirmed,entries])
+ async function removeCall(){
+  const db=firestoreDb,target=shown.find(c=>c.id===hideTarget)
+  if(!db||!target||!removableCall(target,uid)||!confirmed||!hidden.ready||busyHide.current||hideReceipt)return
+  busyHide.current=true;setPendingHide(target.id);setHideNotice('')
+  try{
+   await hideCallHistoryEntry(db,uid,target.id)
+   if(mounted.current){setHideReceipt(target.id);setHideTarget(null);setHideNotice('Waiting for the confirmed history update…')}
+  }catch{if(mounted.current)setHideNotice('Could not remove the call. Reconnect and try again.')}
+  finally{busyHide.current=false;if(mounted.current)setPendingHide(null)}
+ }
+ const ids=useMemo(()=>[...new Set(shown.map(c=>c.callerId===uid?c.calleeId:c.callerId))],[shown,uid])
  useEffect(()=>{
   const db=firestoreDb
   if(!db)return
@@ -144,13 +170,17 @@ function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff}:HistoryProps&{c
   })).then(rows=>{if(alive)setProfiles(previous=>({...previous,...Object.fromEntries(rows)}))})
   return()=>{alive=false}
  },[ids,profiles])
- const visible=entries.filter(c=>!onlyUnanswered||(c.calleeId===uid&&['Not answered','Declined'].includes(callHistoryStatus(c,uid,now))))
+ const visible=shown.filter(c=>!onlyUnanswered||(c.calleeId===uid&&['Not answered','Declined'].includes(callHistoryStatus(c,uid,now))))
+ if(hidden.error)return <div className="recent-calls-empty"><p role="alert">Could not verify removed calls. Your history is hidden until it syncs.</p><button type="button" className="secondary-button" onClick={()=>{setReload(n=>n+1);setHideReceipt(null);setHideTarget(null)}}>Retry</button></div>
  if(notice)return <div className="recent-calls-empty"><p role="alert">{notice}</p><button type="button" className="secondary-button" onClick={()=>{setStreams([null,null]);setNotice('');setReload(n=>n+1)}}>Retry</button>{pageNumber>1&&<button type="button" className="text-button" onClick={()=>jump([null])}>Back to recent calls</button>}</div>
  if(streams.some(s=>s===null))return <div className="recent-calls-empty"><p className="accent-help" role="status">{pageNumber===1?'Loading recent calls…':'Loading older calls…'}</p>{pageNumber>1&&<button type="button" className="text-button" onClick={()=>jump([null])}>Back to recent calls</button>}</div>
+ if(!rowsReady)return <div className="recent-calls-empty"><p className="accent-help" role="status">Verifying your private call history…</p><button type="button" className="secondary-button" onClick={()=>{setReload(n=>n+1);setHideTarget(null);setHideReceipt(null);setHideNotice('')}}>Retry</button></div>
  if(!page.rows.length&&pageNumber===1&&confirmed)return <div className="recent-calls-empty"><div className="recent-calls-icon"><Phone size={26}/></div><strong>No recent calls</strong><p>Voice and video calls with Chater contacts will appear here.</p><button type="button" className="secondary-button" onClick={onStartCall}>Make a call</button></div>
  return <div className="call-history">
   <div className="call-history-filters" role="group" aria-label="Filter call history"><button type="button" aria-pressed={!onlyUnanswered} onClick={()=>setOnlyUnanswered(false)}>All</button><button type="button" aria-pressed={onlyUnanswered} onClick={()=>setOnlyUnanswered(true)}>Unanswered incoming</button></div>
-  {!visible.length?<p className="accent-help">{onlyUnanswered?'No unanswered incoming calls on this page.':'No calls on this page.'}</p>:visible.map(c=>{
+  {hideNotice&&<p className="accent-help" role="status">{hideNotice}</p>}
+  {hideTarget&&<section className="call-clear-confirm" aria-label="Confirm removing call"><strong>Remove this call from your history?</strong><p className="accent-help">It will be hidden on all your devices. Other participants' history and the shared call record stay unchanged.</p><div className="call-history-filters"><button type="button" disabled={!!pendingHide} onClick={()=>{setHideTarget(null);setHideNotice('')}}>Cancel</button><button type="button" disabled={!confirmed||!hidden.ready||!!pendingHide||!shown.some(c=>c.id===hideTarget&&removableCall(c,uid))} onClick={()=>void removeCall()}>{pendingHide?'Removing…':'Remove for me'}</button></div></section>}
+  {!visible.length?<p className="accent-help">{onlyUnanswered?'No unanswered incoming calls on this page.':'No visible calls on this page.'}</p>:visible.map(c=>{
    const incoming=c.calleeId===uid;const id=incoming?c.callerId:c.calleeId;const profile=profiles[id]
    const name=profile?.displayName||'Chater member';const Direction=incoming?ArrowDownLeft:ArrowUpRight;const Kind=c.kind==='video'?Video:Phone
    const label=callHistoryStatus(c,uid,now);const stamp=timestampToMillis(c.createdAt)
@@ -158,12 +188,13 @@ function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff}:HistoryProps&{c
     <span className="profile-avatar">{profile?.photoURL?<img src={resolveChaterMedia(profile.photoURL)} alt=""/>:<UserRound size={20}/>}</span>
     <span className="call-history-copy"><strong>{name}</strong><small><Direction size={15} aria-hidden="true"/>{incoming?'Incoming':'Outgoing'} · {c.kind==='video'?'Video':'Voice'} · {label}</small><small>{stamp?new Date(stamp).toLocaleString(): 'Time pending'}</small></span>
     <button type="button" className="icon-button" aria-label={`Return ${c.kind} call to ${name}`} title={`Call ${name}`} disabled={!profile||blocked.includes(id)||label==='Ringing'} onClick={()=>{if(profile&&!blocked.includes(id))onCall(profile,c.kind)}}><Kind size={20}/></button>
+    {removableCall(c,uid)&&<button type="button" className="icon-button call-hide-button" aria-label={`Remove ${incoming?'incoming':'outgoing'} ${c.kind} call with ${name} from history`} title="Remove from history" disabled={!confirmed||!hidden.ready||!!pendingHide||!!hideReceipt||!!hideTarget} onClick={()=>{setHideTarget(c.id);setHideNotice('')}}><Trash2 size={18}/></button>}
    </div>
   })}
   <nav className="call-history-filters" aria-label="Call history pages">
-   {pageNumber>1&&<button type="button" onClick={()=>jump(cursors.slice(0,-1))}>Newer calls</button>}
-   {pageNumber>1&&<button type="button" onClick={()=>jump([null])}>Back to recent calls</button>}
-   {page.hasOlder&&<button type="button" disabled={!confirmed||!page.cursor} onClick={()=>{if(confirmed&&page.cursor)jump([...cursors,{id:page.cursor.id,createdAt:page.cursor.data().createdAt}])}}>Older calls</button>}
+   {pageNumber>1&&<button type="button" disabled={!!pendingHide||!!hideReceipt} onClick={()=>jump(cursors.slice(0,-1))}>Newer calls</button>}
+   {pageNumber>1&&<button type="button" disabled={!!pendingHide||!!hideReceipt} onClick={()=>jump([null])}>Back to recent calls</button>}
+   {page.hasOlder&&<button type="button" disabled={!confirmed||!page.cursor||!!pendingHide||!!hideReceipt} onClick={()=>{if(confirmed&&page.cursor)jump([...cursors,{id:page.cursor.id,createdAt:page.cursor.data().createdAt}])}}>Older calls</button>}
    </nav>
    <p className="accent-help" role="status">Page {pageNumber} · Up to {PAGE} calls{confirmed?'':' · Waiting for server confirmation'}. Connection is confirmed only when both devices reported it.</p>
  </div>

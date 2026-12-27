@@ -155,6 +155,23 @@ service cloud.firestore {
           && request.resource.data.clearedThrough == request.time;
       }
 
+      // Private per-entry call history markers (no shared call mutation).
+      match /hiddenCalls/{callId} {
+        function terminalParty() {
+          let c = get(/databases/$(database)/documents/calls/$(callId)).data;
+          return (c.callerId == userId || c.calleeId == userId)
+            && c.state in ['ended','declined'];
+        }
+        allow get, delete: if verified() && request.auth.uid == userId;
+        allow list: if verified() && request.auth.uid == userId
+          && request.query.limit != null && request.query.limit <= 40;
+        allow create: if verified() && request.auth.uid == userId
+          && callId.matches('^[A-Za-z0-9_-]{1,160}$')
+          && request.resource.data.keys().hasOnly(['hiddenAt'])
+          && request.resource.data.hiddenAt == request.time && terminalParty();
+        allow update: if false;
+      }
+
       match /settings/uploadRate {
         allow read: if verified() && request.auth.uid == userId;
         allow create: if verified() && request.auth.uid == userId

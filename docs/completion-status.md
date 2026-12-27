@@ -1234,3 +1234,28 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   downloads. Isolated rules emulator confirmed current-member exact parent
   reads, outsider and removed-member denial, and existing group paging and
   retraction behavior. No production group export or real messages tested.
+
+### R71 — individual private call history removal
+
+- Recent calls has an explicit remove action for terminal ended/declined
+  entries, with confirmation, cancellation and retry on failure. Active
+  ringing/accepted calls, scheduled calls, Favorites and other participants'
+  call histories are unchanged; no shared call record is erased or rewritten.
+- One private, immutable server-timestamp marker at users/{uid}/hiddenCalls/{callId}
+  is created only by the verified participant of the exact terminal call.
+  Transaction refuses an active, unrelated or vanished call and is idempotent.
+  Rules allow only owner reads/deletion, with list queries bounded to 40.
+  Account deletion removes only that owner's markers in 40-row server pages.
+- Each 40-row history page uses at most two live marker queries of 20 IDs;
+  no full-history marker scan, no paging gaps from hidden entries (cursor
+  remains the original shared page boundary), and no hidden profile lookups.
+  Wait for confirmed server markers; cached/pending/denied marker snapshots
+  do not expose hidden rows. New missed-call foreground alerts also confirm
+  the exact private marker is absent before showing an alert.
+- Actual isolated mobile Chromium: 84 synthetic calls, 40 to 39 after one
+  removal, no shared history requery or other party mutation, cancellation
+  and failed write no change, cursor paging, reload and other participant
+  unaffected. Firestore emulator verified owner/terminal/server time checks,
+  unsupported active calls, unauthorized access, bounded queries, cleanup
+  and exact shared record preservation; full existing regression passed.
+  No real tester history modified. Physical handset QA remains.
