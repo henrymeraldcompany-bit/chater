@@ -44,7 +44,7 @@ it('creates an actual JPEG-typed smaller File, closes bitmap and leaves original
  expect(decode).toHaveBeenCalledWith(original,{imageOrientation:'from-image'})
  expect(output.size).toBe(350000);expect(output.type).toBe('image/jpeg');expect(output.name).toBe(original.name)
  expect(output.lastModified).toBe(123);expect(original.size).toBe(2*1024*1024);expect(source.close).toHaveBeenCalledTimes(1)
- expect(draw).toHaveBeenCalledWith(source,0,0,1600,1200)
+ expect(draw).toHaveBeenCalledWith(source,0,0,2048,1536)
 })
 it('does not accept the encoder fallback MIME or a larger result',async()=>{
  const source={width:4000,height:3000,close:vi.fn()};vi.stubGlobal('createImageBitmap',vi.fn(async()=>source))
@@ -67,4 +67,16 @@ it('aborts a late image decode and releases the eventual bitmap',async()=>{
  control.abort();await check
  resolve(source);await Promise.resolve();await Promise.resolve()
  expect(source.close).toHaveBeenCalledTimes(1)
+})
+
+it('uses high quality and accepts a useful larger-than-target result without aggressive shrink',async()=>{
+ const source={width:4000,height:3000,close:vi.fn()};vi.stubGlobal('createImageBitmap',vi.fn(async()=>source))
+ const draw=vi.fn();vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
+ const qualities:number[]=[]
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation((callback,_type,q)=>{qualities.push(q!);callback(new Blob([new Uint8Array(1_300_000)],{type:'image/jpeg'}))})
+ const output=await makeSmallerPhoto(jpegFile(),new AbortController().signal)
+ expect(output.size).toBe(1_300_000)
+ expect(qualities).toEqual([.92,.88,.84])
+ expect(draw).toHaveBeenCalledTimes(1)
+ expect(draw).toHaveBeenCalledWith(source,0,0,2048,1536)
 })

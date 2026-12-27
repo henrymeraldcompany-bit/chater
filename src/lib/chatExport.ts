@@ -3,7 +3,7 @@ import type {GroupHistoryMessage} from './directHistorySession'
 
 /** Device-local visibility, independent of temporary search and starred filters. */
 export function isLocallyVisibleMessage(message:ChatMessage,hidden:ReadonlySet<string>,clearBefore:number):boolean{
-  return !hidden.has(message.id)&&(!clearBefore||timestampToMillis(message.createdAt)>clearBefore)
+  return !message.deletedAt&&!hidden.has(message.id)&&(!clearBefore||timestampToMillis(message.createdAt)>clearBefore)
 }
 
 function singleLine(value:string):string{
@@ -33,7 +33,7 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
   const rows=confirmed.map(message=>{
     const time=new Date(timestampToMillis(message.createdAt)).toISOString()
     const sender=message.senderId===currentUserId?'You':name
-    const body=message.deletedAt?'[Deleted message]':[
+    const body=[
       message.text,
       message.attachment?'[Attachment: '+safeAttachmentName(message.attachment.name)+']':''
     ].filter(Boolean).join(' ')
@@ -60,14 +60,14 @@ export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,g
   const activeMembers=new Set(memberIds)
   const confirmed=messages.filter(m=>{
     const stamp=timestampToMillis(m.createdAt)
-    return !hidden.has(m.id)&&!m.pending&&!!m.senderId&&stamp>0&&Number.isFinite(new Date(stamp).getTime())&&!!(m.text||m.attachment||m.deletedAt)
+    return !m.deletedAt&&!hidden.has(m.id)&&!m.pending&&!!m.senderId&&stamp>0&&Number.isFinite(new Date(stamp).getTime())&&!!(m.text||m.attachment||m.deletedAt)
   })
   if(!confirmed.length)return {status:'empty'}
   const name=singleLine(groupName)||'Group'
   const rows=confirmed.map(m=>{
     const time=new Date(timestampToMillis(m.createdAt)).toISOString()
     const sender=m.senderId===owner?'You':activeMembers.has(m.senderId)?singleLine(memberNames.get(m.senderId)||'')||'Chater member':'Former or unknown member'
-    const body=m.deletedAt?'[Deleted message]':[m.text,m.attachment?'[Attachment omitted]':''].filter(Boolean).join(' ')
+    const body=[m.text,m.attachment?'[Attachment omitted]':''].filter(Boolean).join(' ')
     return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
   })
   // A generic filename keeps private group names out of download listings.

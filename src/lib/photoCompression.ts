@@ -4,9 +4,9 @@ import {ATTACHMENT_LIMIT} from './attachments'
 export const PHOTO_TARGET_BYTES=1024*1024
 const MIN_BYTES=256*1024
 const MAX_PIXELS=40_000_000
-const MAX_EDGE=1600
+const MAX_EDGE=2048
 
-// Only still, ordinary JPEG photos are offered. Never silently transform
+// Only still, ordinary JPEG photos are optimized. Never silently transform
 // PNG/WebP/GIF, video, audio, documents, or an already-uploaded ticket.
 export function canMakeSmallerPhoto(item:QueuedAttachment){
  const file=item.originalFile||item.file
@@ -105,16 +105,28 @@ export async function makeSmallerPhoto(file:File,signal:AbortSignal):Promise<Fil
   const ctx=canvas.getContext('2d')
   if(!ctx)throw Error('Photo resizing is unavailable in this browser.')
   const scale=Math.min(1,MAX_EDGE/Math.max(source.width,source.height))
-  for(const shrink of [1,.8,.64,.5]){
+  // Prefer high-quality full-detail output. A 1 MiB target is soft:
+  // bigger output is acceptable to avoid visibly damaging detailed photos.
+  // Do not progressively shrink below 80% or encode at low quality.
+  let best:Blob|undefined
+  for(const shrink of [1,.85]){
    assertNotCancelled(signal)
    canvas.width=Math.max(1,Math.round(source.width*scale*shrink));canvas.height=Math.max(1,Math.round(source.height*scale*shrink))
+   ctx.imageSmoothingEnabled=true
+   ctx.imageSmoothingQuality='high'
    ctx.drawImage(source.image,0,0,canvas.width,canvas.height)
-   for(const quality of [.84,.72,.60]){
+   for(const quality of [.92,.88,.84]){
     const blob=await encodeJpeg(canvas,quality,signal)
     assertNotCancelled(signal)
     if(blob.type!=='image/jpeg')throw Error('This browser cannot encode JPEG. Original retained.')
-    if(blob.size>0&&blob.size<=PHOTO_TARGET_BYTES&&blob.size<=file.size*.9)return new File([blob],file.name,{type:'image/jpeg',lastModified:file.lastModified})
+    if(blob.size>0&&blob.size<=file.size*.9){
+     best??=blob
+     if(blob.size<=PHOTO_TARGET_BYTES)return new File([blob],file.name,{type:'image/jpeg',lastModified:file.lastModified})
+    }
    }
+   // If the first high-quality resolution already has a useful reduction,
+   // keep that detail rather than downscaling again merely to hit the target.
+   if(best)return new File([best],file.name,{type:'image/jpeg',lastModified:file.lastModified})
   }
   throw Error('Could not make a meaningfully smaller photo. Original retained.')
  }finally{source.release();if(canvas){canvas.width=0;canvas.height=0}}

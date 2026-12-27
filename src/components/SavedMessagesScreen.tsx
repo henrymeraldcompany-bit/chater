@@ -1,3 +1,5 @@
+import ChatAttachmentGallery from './ChatAttachmentGallery'
+import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, Paperclip, ArrowUpRight, Trash2 } from 'lucide-react'
 import { collection, doc, deleteDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore'
@@ -13,6 +15,7 @@ type Note={id:string;text:string;attachment?:ChatAttachment}
 export default function SavedMessagesScreen({uid,onClose}:{uid:string;onClose:()=>void}){
  const [notes,setNotes]=useState<Note[]>([])
  const [text,setText]=useState('')
+ const [gallery,setGallery]=useState<GallerySelection|null>(null)
  const [queue,setQueue]=useState<QueuedAttachment[]>([])
  const [progress,setProgress]=useState<number|null>(null)
  const [stage,setStage]=useState('')
@@ -92,9 +95,10 @@ export default function SavedMessagesScreen({uid,onClose}:{uid:string;onClose:()
  }
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen" role="dialog" aria-modal="true" aria-label="Saved messages">
   <header className="conversation-entry-toolbar public-profile-toolbar"><button className="icon-button" type="button" aria-label="Back to chats" onClick={onClose}><ArrowLeft size={20}/></button><div><strong>Saved messages</strong><span>Only you can see these notes and files</span></div></header>
-  <div className="conversation-thread" role="log" aria-label="Saved notes">{!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
+  <div className="conversation-thread" role="log" aria-label="Saved notes">{!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id} onOpenGallery={blob=>setGallery({id:note.id,blob})}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
   {confirm&&<div className="conversation-block-confirm" role="group" aria-label="Confirm saved message deletion"><strong>Delete this saved message?</strong><div className="conversation-block-actions"><button className="secondary-button" disabled={deleting} onClick={()=>setConfirm(null)}>Cancel</button><button className="primary-button" disabled={busy} onClick={()=>void remove()}>Delete</button></div></div>}
+  {gallery&&<ChatAttachmentGallery key={gallery.id} items={galleryItems(notes)} selection={gallery} scope="notes" id={uid} onClose={()=>setGallery(null)}/>}
   <AttachmentQueuePanel mode="save" photo={photo} items={queue} busy={saving} progress={progress} stage={stage} onStop={()=>controller.current?.abort()} onRemove={(entry,index)=>{
    if(busy||confirm||photo.isPreparing())return
    if(index===0&&entry.attachment){setText('');setNotice('Removed from queue. Any file already saved remains in Saved messages.')}

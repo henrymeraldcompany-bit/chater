@@ -1,3 +1,5 @@
+import ChatAttachmentGallery from './ChatAttachmentGallery'
+import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {ArrowUpRight,File,Image,Link2,Music2,Search,X} from 'lucide-react'
 import {fileSizeLabel} from '../lib/attachments'
@@ -11,6 +13,7 @@ export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,o
  const [search,setSearch]=useState('')
  const [limit,setLimit]=useState(PAGE)
  const [opened,setOpened]=useState<string>('')
+ const [gallery,setGallery]=useState<GallerySelection|null>(null)
  const closeButton=useRef<HTMLButtonElement>(null)
  const closeRef=useRef(onClose)
  useEffect(()=>{closeRef.current=onClose},[onClose])
@@ -35,10 +38,11 @@ export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,o
       {item.link?<a href={item.link} target="_blank" rel="noopener noreferrer">{item.label}</a>:<button type="button" className="shared-media-file" onClick={()=>setOpened(previous=>previous===item.key?'':item.key)} aria-expanded={opened===item.key}>{item.label}</button>}
       <small>{memberName(item.message.senderId)}{item.attachment?' · '+fileSizeLabel(item.attachment.size):''}</small>
      </div><button type="button" className="icon-button" aria-label={'Go to message: '+item.label} onClick={()=>onJump(item.message.id)}><ArrowUpRight size={19}/></button></article>
-     {opened===item.key&&item.attachment&&<PrivateAttachment key={item.key} attachment={item.attachment} scope={scope} id={id} message={item.message.id}/>}
+     {opened===item.key&&item.attachment&&<PrivateAttachment key={item.key} attachment={item.attachment} scope={scope} id={id} message={item.message.id} onOpenGallery={blob=>setGallery({id:item.message.id,blob})}/>}
     </div>
    })}
    {matching.length>limit&&<button type="button" className="secondary-button" onClick={()=>setLimit(v=>v+PAGE)}>Show more ({matching.length-limit} remaining)</button>}
   </div>
+  {gallery&&<ChatAttachmentGallery key={gallery.id} items={galleryItems(messages)} selection={gallery} scope={scope} id={id} onClose={()=>setGallery(null)} hasOlder={historyPartial} onLoadOlder={onLoadOlder} loadingOlder={loadingOlder} canLoadOlder={canLoadOlder}/>}
  </section></div>
 }

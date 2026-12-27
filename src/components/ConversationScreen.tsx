@@ -1,3 +1,5 @@
+import ChatAttachmentGallery from './ChatAttachmentGallery'
+import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import ChatDateSearch from './ChatDateSearch'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import AttachmentQueuePanel from './AttachmentQueuePanel'
@@ -133,6 +135,7 @@ export default function ConversationScreen({
   const attachmentMounted=useRef(true)
   const [uploadProgress,setUploadProgress]=useState<number|null>(null)
   const [mediaOpen,setMediaOpen]=useState(false)
+  const [gallery,setGallery]=useState<GallerySelection|null>(null)
   const attachmentInputRef=useRef<HTMLInputElement|null>(null)
   const uploadAbortRef=useRef<AbortController|null>(null)
   useEffect(()=>{attachmentMounted.current=true;return()=>{attachmentMounted.current=false;uploadAbortRef.current?.abort()}},[])
@@ -400,11 +403,11 @@ export default function ConversationScreen({
     return()=>{stop();if(peerTypingTimer.current!==null)window.clearTimeout(peerTypingTimer.current)}
   },[conversationId,target.uid,isBlocked,hasThread])
 
-  const latestInbound=messages.filter(message=>message.recipientId===currentUserId&&message.senderId===target.uid&&!message.pending&&!hiddenIds.includes(message.id)&&timestampToMillis(message.createdAt)>Math.max(0,clearBefore)).at(-1)
+  const latestInbound=messages.filter(message=>message.recipientId===currentUserId&&message.senderId===target.uid&&!message.pending&&!message.deletedAt&&!hiddenIds.includes(message.id)&&timestampToMillis(message.createdAt)>Math.max(0,clearBefore)).at(-1)
   const readStamp=timestampToMillis(latestInbound?.createdAt)
   useReadPresentation({
     thread:scrollThread,scopeKey:currentUserId+':'+conversationId+':'+readReceiptsEnabled,messageId:latestInbound?.id||'',
-    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
+    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
     onPresented:async()=>{
       if(!firestoreDb||!latestInbound)return true
       markInboxPresented({uid:currentUserId,peerUid:target.uid,at:readStamp})
@@ -676,7 +679,7 @@ export default function ConversationScreen({
   }
 
   const hiddenMessageSet=new Set(hiddenIds)
-  const locallyVisibleMessages=messages.filter(message=>isLocallyVisibleMessage(message,hiddenMessageSet,clearBefore))
+  const locallyVisibleMessages=messages.filter(message=>!message.deletedAt&&isLocallyVisibleMessage(message,hiddenMessageSet,clearBefore))
   const visibleMessages=starredOnly?locallyVisibleMessages.filter(message=>starredIds.includes(message.id)):locallyVisibleMessages
   const filteredMessages = searchOpen && messageSearch.trim()
     ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
@@ -695,6 +698,10 @@ export default function ConversationScreen({
     finally{setPinBusy(false)}
   }
   const canCheckAvailability=!isBlocked&&messagesConfirmed&&messages.some(message=>!message.pending)
+  useEffect(()=>{
+    if(actionMessage&&messages.some(m=>m.id===actionMessage.id&&m.deletedAt))setActionMessage(null)
+    if(messageInfo&&messages.some(m=>m.id===messageInfo&&m.deletedAt))setMessageInfo(null)
+  },[messages,actionMessage,messageInfo])
   const peerAvailability=usePeerAvailability(target.uid,canCheckAvailability,currentUserId)
   const peerAvailabilityLabel=formatAvailability(peerAvailability)
   const activeWallpaperImage = pendingChatWallpaper?.dataUrl||chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
@@ -832,8 +839,8 @@ export default function ConversationScreen({
             return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!available} onClick={()=>jumpToMessage(message.replyToId!)}><strong>{available?(source.senderId===currentUserId?'You':target.displayName):'Original message unavailable'}</strong>{available&&<span>{source.text||source.attachment?.name||'Message'}</span>}</button>
           })()}
           {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
-          {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id} senderPhoto={sent?currentUserPhoto:target.photoURL} sent={sent}/>}
-          <div className="chat-bubble-body">{(!!message.text||!!message.deletedAt)&&<p>{message.deletedAt ? <em>This message was deleted</em> : message.text}</p>}
+          {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id} senderPhoto={sent?currentUserPhoto:target.photoURL} sent={sent} onOpenGallery={messagesConfirmed&&!isBlocked&&!message.pending?blob=>setGallery({id:message.id,blob}):undefined}/>}
+          <div className="chat-bubble-body">{!!message.text&&<p>{message.text}</p>}
           <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" data-receipt={receipt} aria-label={receipt==='pending'?'Sending':receipt==='sent'?'Sent':receipt==='delivered'?'Delivered':'Read'}>{receipt==='pending'?<Clock size={14}/>:receipt==='sent'?<Check size={16}/>:<CheckCheck size={17}/>}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={event=>openActions(message,event.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
           {hasReactions&&<button type="button" className="chat-reactions" aria-label="Message reactions" onClick={()=>setReactionDetails(message.id)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}
         </article></Fragment>
@@ -843,9 +850,10 @@ export default function ConversationScreen({
     {newMessages&&<button className="chat-jump-latest" type="button" onClick={goToEnd}>New messages ↓</button>}
     {dateSearchOpen&&firestoreDb&&!isBlocked&&messagesConfirmed&&!history.fatal&&<ChatDateSearch key={currentUserId+':'+conversationId} db={firestoreDb} scope="conversations" id={conversationId} uid={currentUserId} allowed={!isBlocked&&messagesConfirmed&&!history.fatal} hiddenIds={hiddenIds} hiddenKey={localMessageKey} clearBefore={clearBefore} clearKey={'chater:chat-cleared-at:'+conversationId} senderName={()=>target.displayName} onClose={()=>setDateSearchOpen(false)}/>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={event=>{if(event.target===event.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message reactions"><div className="groups-heading"><h3>Reactions</h3><button className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(item=>item.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([uid,emoji])=><div className="chat-reaction-detail" key={uid}><span>{uid===currentUserId?'You':target.displayName}</span><span>{emoji}</span>{uid===currentUserId&&!isBlocked&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(item=>item.id===reactionDetails);if(msg)void reactTo(msg,emoji);setReactionDetails(null)}}>Remove</button>}</div>)}</section></div>}
-    {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.deletedAt?'Message deleted':msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
+    {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg||msg.deletedAt)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
 
 
+    {gallery&&<ChatAttachmentGallery key={gallery.id} items={messagesConfirmed&&!isBlocked?galleryItems(locallyVisibleMessages):[]} selection={gallery} scope="direct" id={conversationId} onClose={()=>setGallery(null)} hasOlder={history.mayHaveOlder} onLoadOlder={loadOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
     {forwardMessage&&<ForwardMessageDialog uid={currentUserId} text={forwardMessage.text} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}

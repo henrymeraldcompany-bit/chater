@@ -1539,3 +1539,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   separate, and ignore tab-swipe gestures originating in the group.
   Regression covers open/close, overlay placement and accessible
   message log/composer. No message or membership data changes.
+
+### R82 — automatic crisp photo optimization, gallery, and invisible deletion
+- Henry asked for automatic compression rather than selecting Smaller photo.
+  Eligible ordinary still JPEGs are optimized locally and sequentially at
+  high quality (92/88/84%, up to 2048px long edge, soft 1 MiB target).
+  Retain a larger high-quality result if it is meaningfully smaller; do not
+  aggressively shrink or re-encode still photos when no safe benefit exists.
+  Small photos, motion/multi-image JPEGs, documents, PNG/WebP/GIF, audio and
+  video retain original bytes. The selected original is not modified. The
+  send queue reports the actual upload size; no required compression choice.
+  An optional stop cancels remaining processing and keeps those originals.
+- Full-screen attachment viewer browses confirmed, nondeleted, visible
+  attachments across the loaded direct/group conversation or saved notes.
+  Swipe left/right, previous/next buttons, keyboard arrows, and explicit
+  Load older at the boundary; one authenticated item at a time, no
+  neighboring downloads, revoke URLs/abort on navigation, close on deletion
+  or access loss. Video/audio controls remain available; nonmedia documents
+  show a safe file card and download action instead of executing attachments.
+- Delete for everyone now removes the visible direct/group message bubble,
+  including date divider when appropriate, with no deleted placeholder.
+  Visible text exports also omit retracted rows. Database tombstones and
+  existing retraction authorization/retention remain unchanged.

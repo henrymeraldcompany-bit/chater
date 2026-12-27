@@ -36,6 +36,14 @@ describe('Group media composer',()=>{
   expect(host).toBeEmptyDOMElement()
   expect(await screen.findByRole('button',{name:'Open group Test group'})).toBeInTheDocument()
  })
+ it('omits retracted group message bubbles and displays only surviving messages',async()=>{
+  f.messages=[{id:'gone',data:()=>({senderId:'bob',text:'',deletedAt:Date.now()-200,createdAt:Date.now()-5000})},{id:'visible',data:()=>({senderId:'alice',text:'Still here',createdAt:Date.now()-1000})}]
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  expect(screen.getByText('Still here')).toBeInTheDocument()
+  expect(screen.queryByText('This message was deleted')).not.toBeInTheDocument()
+  expect(document.querySelector('[data-message-id="gone"]')).toBeNull()
+ })
  it('only offers an actual group photo upload to a group admin',async()=>{
   const view=render(<GroupsScreen uid="bob"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))

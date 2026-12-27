@@ -460,7 +460,7 @@ describe('Chater direct-message rules', () => {
       expect(screen.getByRole('button',{name:'Go to pinned message'})).toBeInTheDocument()
       expect(screen.queryByText('Original message not loaded')).not.toBeInTheDocument()
       act(()=>streams[3].next(set(page(59,0).map(d=>d.id===rowId(20)?item(20,{text:'',deletedAt:stamp}):d))))
-      expect(screen.getByText('This message was deleted')).toBeInTheDocument()
+      expect(screen.queryByText('This message was deleted')).not.toBeInTheDocument();expect(thread.querySelector('[data-message-id="'+rowId(20)+'"]')).toBeNull()
       expect(screen.queryByRole('button',{name:'Go to pinned message'})).not.toBeInTheDocument()
       expect(screen.queryByText('Older link https://example.test/old')).not.toBeInTheDocument()
       act(()=>streams[3].next(set(page(59,0).filter(d=>d.id!==rowId(20)))))

@@ -16,44 +16,36 @@ function Fixture({enabled=true,onSend=()=>undefined,uploaded=false}:{enabled?:bo
  const photo=useAttachmentPhotoPreparation(items,setItems,enabled)
  return <><AttachmentQueuePanel items={items} photo={photo} busy={false} progress={null} stage="" onStop={()=>{}} onRemove={entry=>setItems(old=>old.filter(i=>i.id!==entry.id))}/><button type="button" disabled={!!photo.busyId} onClick={()=>{if(!photo.isPreparing())onSend(items)}}>Send fixture</button></>
 }
-it('keeps Original by default, converts only by explicit action, shows actual size, and restores exact File',async()=>{
+it('automatically converts one JPEG, shows actual size, never prompts, and retries the same optimized file',async()=>{
  const sent=vi.fn()
  vi.mocked(makeSmallerPhoto).mockResolvedValueOnce(smaller)
  render(<Fixture onSend={sent}/>)
- expect(screen.getByText('Original JPEG')).toBeInTheDocument()
- expect(screen.getByText(/2.0 MB total/)).toBeInTheDocument()
- expect(makeSmallerPhoto).not.toHaveBeenCalled()
- expect(screen.queryByRole('button',{name:'Smaller photo doc.txt'})).not.toBeInTheDocument()
- fireEvent.click(screen.getByRole('button',{name:'Smaller photo phone.jpg'}))
- expect(await screen.findByText(/Smaller JPEG · originally 2.0 MB/)).toBeInTheDocument()
+ expect(await screen.findByText(/Optimized JPEG · originally 2.0 MB/)).toBeInTheDocument()
  expect(screen.getByText(/512.0 KB total/)).toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:/Smaller photo|Use original/})).not.toBeInTheDocument()
  expect(sent).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button',{name:'Send fixture'}))
- expect(sent.mock.calls[0][0][0].file).toBe(smaller)
  const queued=sent.mock.calls[0][0] as QueuedAttachment[]
+ expect(queued[0].file).toBe(smaller)
+ expect(queued[1].file).toBe(document)
  const transfer=vi.fn().mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce({ticketId:'small',name:'phone.jpg',mime:'image/jpeg',size:smaller.size})
  const ops={upload:transfer,ready:vi.fn(),commit:vi.fn(async()=>undefined),sent:vi.fn()}
  await expect(sendAttachmentQueue(queued.slice(0,1),new AbortController().signal,ops)).rejects.toThrow('offline')
  await sendAttachmentQueue(queued.slice(0,1),new AbortController().signal,ops)
  expect(transfer.mock.calls).toEqual([[smaller],[smaller]])
  expect(makeSmallerPhoto).toHaveBeenCalledTimes(1)
- fireEvent.click(screen.getByRole('button',{name:'Use original phone.jpg'}))
- expect(screen.getByText(/2.0 MB total/)).toBeInTheDocument()
- fireEvent.click(screen.getByRole('button',{name:'Send fixture'}))
- expect(sent.mock.calls[1][0][0].file).toBe(original)
 })
 it('locks send during conversion, cancels and ignores late result after permission loss',async()=>{
  let complete!:(file:File)=>void
  vi.mocked(makeSmallerPhoto).mockImplementationOnce(()=>new Promise(r=>{complete=r}))
  const send=vi.fn()
  const {rerender}=render(<Fixture onSend={send}/>)
- fireEvent.click(screen.getByRole('button',{name:'Smaller photo phone.jpg'}))
  expect(screen.getByRole('button',{name:'Send fixture'})).toBeDisabled()
- fireEvent.click(screen.getByRole('button',{name:'Cancel resizing'}))
+ fireEvent.click(screen.getByRole('button',{name:'Stop optimization'}))
  rerender(<Fixture onSend={send} enabled={false}/>)
  await act(async()=>complete(smaller))
  expect(await screen.findByText(/2.0 MB total/)).toBeInTheDocument()
- expect(screen.queryByText(/Smaller JPEG · originally/)).not.toBeInTheDocument()
+ expect(screen.queryByText(/Optimized JPEG · originally/)).not.toBeInTheDocument()
  expect(send).not.toHaveBeenCalled()
 })
 it('does not offer a quality change for an uploaded retained ticket; retry uses existing ticket',async()=>{
@@ -72,8 +64,7 @@ it('does not offer a quality change for an uploaded retained ticket; retry uses 
 it('keeps the original after local conversion failure',async()=>{
  vi.mocked(makeSmallerPhoto).mockRejectedValueOnce(Error('Cannot decode photo. Original retained.'))
  render(<Fixture/>)
- fireEvent.click(screen.getByRole('button',{name:'Smaller photo phone.jpg'}))
- await screen.findByText('Cannot decode photo. Original retained.')
+ await screen.findByText('Kept original quality where safe compression was not possible.')
  expect(screen.getByText(/2.0 MB total/)).toBeInTheDocument()
  await waitFor(()=>expect(screen.getByRole('button',{name:'Send fixture'})).toBeEnabled())
 })
