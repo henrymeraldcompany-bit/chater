@@ -1189,9 +1189,9 @@ service cloud.firestore {
             : resource.data.participants[0]
         );
 
-      // Account deletion may remove a member's conversations and their messages.
-      allow delete: if signedIn()
-        && request.auth.uid in resource.data.participants;
+      // Shared histories cannot be physically deleted by either participant.
+      // Account closure is not permission to erase the other member’s copy.
+      allow delete: if false;
 
       // Both established unblocked participants can manage the same pin.
       match /pins/{pinId} {
@@ -1274,6 +1274,8 @@ service cloud.firestore {
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.recipientId is string
           && request.resource.data.recipientId != request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && exists(/databases/$(database)/documents/users/$(request.resource.data.recipientId))
           && request.resource.data.text is string
           && request.resource.data.text.size() <= 4000
           && (('attachment' in request.resource.data &&
@@ -1331,8 +1333,8 @@ service cloud.firestore {
             && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍','❤️','😂','😮','😢','🙏','🔥','😍','🥰','😊','🤣','😁','👏','🙌','💯','🎉','💙','💚','💜','💔','😅','🤔','😎','😴','😡','😭','😬','🤯','😱','🤗','😇','🤩','🤝','👀','✅','❌','⭐','✨','💪','👎','🫶','🥳','😋','🤭','🫡','💀','🙈','😤']);
         }
         allow update: if ownEdit() || ownRetraction() || ownReaction();
-        allow delete: if signedIn()
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+        // Sender-authorized tombstone updates remain available.
+        allow delete: if false;
       }
     }
   }

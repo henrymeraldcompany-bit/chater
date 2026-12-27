@@ -1691,3 +1691,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Regressions simulate long direct/group message scroll positions
   without relying on an incoming message, verify exact end position,
   manual-return hiding and private scroller isolation. Confirmed new inbound rows beyond the last observed server timestamp/ID cursor increment the badge while away, including multi-message snapshots; older prepends, cache-only snapshots, duplicate IDs, pending/outgoing and hidden/retracted messages are excluded. Returning near the bottom clears the count.
+
+### R89 — shared history protection during account closure
+- Closing an account still requires its current password and now reads
+  current group membership from the server before any media cleanup.
+  Owners of groups with other participants must transfer ownership first.
+  The account-action dialog cannot be dismissed while the operation is
+  running through the normal close, backdrop, tab or Android Back actions.
+- No account deletion enumerates or physically deletes shared direct
+  conversation or message documents. Other participants retain their
+  shared message records (owned media may be removed by the existing
+  account cleanup). Both client behavior and Firestore deny shared
+  physical deletions; regular sender-authorized retraction is unchanged.
+- New direct sends require both profiles to exist; an absent account
+  cannot receive new messages in an old shared thread. Shared records
+  remain participant-only. The current device attempts notification
+  revocation before auth deletion, and saved-session cleanup follows
+  successful deletion rather than removing the saved slot on a failed
+  preflight. Existing user-owned media and account settings cleanup stays.
+- This is a scoped safety improvement, not a claim of atomic deletion
+  across R2, Firestore and Auth, complete server-assisted multi-device
+  revocation, retention compliance or a full production security audit.
+  Destructive scenarios are tested only in an isolated emulator/mock.

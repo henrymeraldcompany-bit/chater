@@ -3,7 +3,7 @@ import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { addDoc, getDoc, getDocFromServer, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
+import { addDoc, deleteDoc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
 import App, { MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import ConversationList from './components/ConversationList'
@@ -2398,9 +2398,20 @@ describe('Chater application shell', () => {
     expect(screen.getByRole('heading', { name: 'Delete your account?' })).toBeInTheDocument()
     expect(screen.getByText(/This action is permanent/)).toBeInTheDocument()
     expect(deleteUser).not.toHaveBeenCalled()
+    expect(screen.getByText(/Other participants retain shared message records/)).toBeInTheDocument()
+    // First attempt: group ownership is not transferable by account deletion.
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[{data:()=>({ownerId:user.uid,memberIds:[user.uid,'other-member']})}]} as never)
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'password123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Permanently delete' }))
+    await waitFor(()=>expect(screen.getByText(/Transfer ownership of any groups/)).toBeInTheDocument())
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/delete-media'),expect.anything())
+    expect(deleteUser).not.toHaveBeenCalled()
+    // Retry after server-confirmed transfer; no shared history deletion.
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[]} as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Permanently delete' }))
     await waitFor(() => expect(deleteUser).toHaveBeenCalledWith(user))
+    expect(getDocsFromServer).toHaveBeenCalled()
+    expect(vi.mocked(deleteDoc).mock.calls.some(([ref])=>JSON.stringify(ref).includes('"conversations"'))).toBe(false)
     expect(reauthenticateWithCredential).toHaveBeenCalled()
     expect(getDocs).toHaveBeenCalled()
     expect(query).toHaveBeenCalled()

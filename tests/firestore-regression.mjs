@@ -911,5 +911,36 @@ try {
  await assertSucceeds(deleteDoc(blockAvailability));
  await assertSucceeds(deleteDoc(avail(alice,'alice','qa-phone')));
  console.log('Account availability regression: participant queries, privacy, blocking, clock freshness, multiple sessions and owner cleanup passed.');
+ // Account closure preserves both participants' committed shared history.
+ // Neither participant (nor an unverified/foreign account) gets physical deletes.
+ const former=env.authenticatedContext('former',{email_verified:true}).firestore();
+ const continuing=env.authenticatedContext('continuing',{email_verified:true}).firestore();
+ const accountThread=db=>doc(db,'conversations','continuing__former');
+ const accountMessage=(db,key)=>doc(db,'conversations','continuing__former','messages',key);
+ await env.withSecurityRulesDisabled(async ctx=>{
+  for(const uid of ['former','continuing'])await setDoc(doc(ctx.firestore(),'users',uid),{uid,displayName:uid});
+ });
+ const accountSend=(db,sender,recipient,key,text)=>runTransaction(db,async tx=>{
+  const snap=await tx.get(accountThread(db));
+  const preview=summary(sender,text,key);
+  if(snap.exists())tx.update(accountThread(db),preview);
+  else tx.set(accountThread(db),{participants:['continuing','former'],createdAt:serverTimestamp(),...preview});
+  tx.set(accountMessage(db,key),{senderId:sender,recipientId:recipient,text,createdAt:serverTimestamp()});
+ });
+ await assertSucceeds(accountSend(former,'former','continuing','owned','Original message'));
+ await assertSucceeds(accountSend(continuing,'continuing','former','reply','Peer reply'));
+ for(const db of [former,continuing,cathy,unverified]){
+  await assertFails(deleteDoc(accountThread(db)));
+  await assertFails(deleteDoc(accountMessage(db,'owned')));
+  await assertFails(deleteDoc(accountMessage(db,'reply')));
+ }
+ await assertSucceeds(deleteDoc(doc(former,'users','former')));
+ const retainedMessage=await assertSucceeds(getDoc(accountMessage(continuing,'reply')));
+ const retainedOriginal=await assertSucceeds(getDoc(accountMessage(continuing,'owned')));
+ if(retainedMessage.data()?.text!=='Peer reply'||retainedOriginal.data()?.text!=='Original message')throw Error('Account closure erased shared history');
+ await assertFails(accountSend(continuing,'continuing','former','no-peer','Should not send'));
+ await assertFails(accountSend(former,'former','continuing','no-sender','Should not send'));
+ await assertFails(getDoc(accountMessage(cathy,'reply')));
+ console.log('Account closure: no physical participant deletion, retained shared records, blocked new sends to or from missing profiles.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }
