@@ -1259,3 +1259,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   unsupported active calls, unauthorized access, bounded queries, cleanup
   and exact shared record preservation; full existing regression passed.
   No real tester history modified. Physical handset QA remains.
+
+### R72 — private group task lists
+
+- Group settings → Group tasks: create a bounded-title/description task,
+  explicitly assign to yourself or a named current member. Only the assigned
+  current member can confirm completion. The creator or a group admin can
+  reassign an open task or confirm cancellation; terminal tasks are immutable.
+  Admin-only groups restrict creation to admins but allow the assignee to
+  complete an assigned task. No external task or notification is generated.
+- Firestore groups/{groupId}/tasks/{taskId} is limited to verified current
+  members, at most 20 rows per list query, immutable creator/server timestamp
+  and content, exact current assignee and actor/server closure timestamp.
+  Removed/unverified/outsider clients denied. No shared chat or call mutation.
+- Newest-first live cursor pages, no full-history scan, cached/pending/denied
+  snapshots hide task details, membership loss hides the panel contents.
+  Existing member-directory bounds are reused. The message read receipt
+  presentation gate is disabled while the task board is open.
+- Isolated rules emulator tested spoofed actors, invalid assignment, admin-only
+  creation, outsider/removal, terminal status, bounds and 20+8 unique rows;
+  full Firestore regression passed. Isolated mobile Chromium tested 42
+  synthetic tasks, 20/20/2 pages, confirmation/cancellation/failed write/retry,
+  creation, reload, reassignment/cancellation, cache and membership loss.
+  No real group task created or modified.
