@@ -2481,3 +2481,9 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .chater-audio-output-buttons,.chater-audio-output-devices{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .chater-audio-output-panel .secondary-button{font-size:12px;white-space:normal;min-height:36px;overflow-wrap:anywhere;max-width:100%}
 .chater-audio-output-panel [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+
+.chater-screen-label{position:absolute;z-index:2;max-width:calc(100% - 12px);padding:4px 7px;font-size:11px;line-height:1.2;color:#fff;background:#000b;border-radius:6px;pointer-events:none}
+.chater-screen-label.remote{top:8px;left:8px}
+.chater-screen-label.local{bottom:5px;left:5px}
+.chater-call-main .chater-sharing-indicator{font-size:12px;color:var(--accent);font-weight:600}
+@media(max-width:480px){.chater-call-actions.screen-share-capable button{width:clamp(50px,16vw,68px);height:clamp(50px,16vw,68px);font-size:10px}}

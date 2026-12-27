@@ -1,7 +1,7 @@
 import {resolveChaterMedia} from '../lib/media'
 import CallAudioOutput from './CallAudioOutput'
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {SwitchCamera,RefreshCw,Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
+import {SwitchCamera,RefreshCw,MonitorUp,MonitorOff,Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
 import {timestampToMillis} from '../lib/chat'
 import {firestoreDb} from '../lib/firebase'
@@ -9,8 +9,9 @@ import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCa
 
 import {dismissCallPush} from '../lib/callPush'
 import {wantsMissedCallAlerts} from '../lib/missedCallAlerts'
-import {CAMERA_CHANNEL,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState,type CameraSelection} from '../lib/callCamera'
+import {CAMERA_CHANNEL,SCREEN_ON,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState,type CameraSelection} from '../lib/callCamera'
 
+const trackEnded=(track:MediaStreamTrack)=>track.readyState==='ended'
 type Phase='incoming'|'preparing'|'ringing'|'connecting'|'connected'|'ended'
 type Session={id:string|null;peerId:string;name:string;photo:string;kind:CallKind;phase:Phase;incoming?:CallSignal;notice?:string}
 export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',selfName='You',notifyCall}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[];selfPhoto?:string;selfName?:string;notifyCall?:(id:string)=>void}){
@@ -22,6 +23,8 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const remote=useRef<MediaStream|null>(null)
  const cameraSender=useRef<RTCRtpSender|null>(null)
  const cameraTrack=useRef<MediaStreamTrack|null>(null)
+ const shareTrack=useRef<MediaStreamTrack|null>(null)
+ const screenActive=useRef(false)
  const cameraChoice=useRef<CameraSelection>({facing:'user'})
  const cameraState=useRef(true)
  const cameraOperation=useRef(false)
@@ -40,6 +43,9 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const [cameraBusy,setCameraBusy]=useState(false)
  const [cameraFacing,setCameraFacing]=useState<CameraSelection['facing']>('user')
  const [cameraNotice,setCameraNotice]=useState('')
+ const [sharing,setSharing]=useState(false)
+ const [sharePending,setSharePending]=useState(false)
+ const [remoteSharing,setRemoteSharing]=useState(false)
  const [remoteCameraOff,setRemoteCameraOff]=useState<boolean|null>(null)
  const [remoteVideoReady,setRemoteVideoReady]=useState(false)
  const [mediaVersion,setMediaVersion]=useState(0)
@@ -51,15 +57,15 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const update=useCallback((value:Session|null)=>{active.current=value;setSession(value)},[])
  const patch=useCallback((data:Partial<Session>)=>{if(active.current)update({...active.current,...data})},[update])
  const changeCameraState=useCallback((off:boolean)=>{
-  cameraState.current=off;setCameraOff(off);publishCameraState(cameraChannel.current,off)
+  cameraState.current=off;setCameraOff(off);publishCameraState(cameraChannel.current,off,screenActive.current)
  },[])
  const installCameraChannel=useCallback((channel:RTCDataChannel,epoch:number)=>{
   if(channel.label!==CAMERA_CHANNEL||epoch!==generation.current||cameraChannel.current){channel.close();return}
   cameraChannel.current=channel
-  channel.onopen=()=>{if(epoch===generation.current)publishCameraState(channel,cameraState.current)}
-  channel.onmessage=event=>{if(epoch!==generation.current)return;const value=decodeCameraState(event.data);if(value!==null)setRemoteCameraOff(value)}
-  channel.onclose=()=>{if(epoch===generation.current&&cameraChannel.current===channel){cameraChannel.current=null;setRemoteCameraOff(null)}}
-  if(channel.readyState==='open')publishCameraState(channel,cameraState.current)
+  channel.onopen=()=>{if(epoch===generation.current)publishCameraState(channel,cameraState.current,screenActive.current)}
+  channel.onmessage=event=>{if(epoch!==generation.current)return;const value=decodeCameraState(event.data);if(value!==null){setRemoteCameraOff(value);setRemoteSharing(false)}else if(event.data===SCREEN_ON){setRemoteCameraOff(false);setRemoteSharing(true)}}
+  channel.onclose=()=>{if(epoch===generation.current&&cameraChannel.current===channel){cameraChannel.current=null;setRemoteCameraOff(null);setRemoteSharing(false)}}
+  if(channel.readyState==='open')publishCameraState(channel,cameraState.current,screenActive.current)
  },[])
  const watchRemoteVideo=useCallback((track:MediaStreamTrack,epoch:number)=>{
   unwatchVideo.current?.()
@@ -78,6 +84,8 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   unwatchVideo.current?.();unwatchVideo.current=null
   if(peer.current){peer.current.ontrack=null;peer.current.ondatachannel=null;peer.current.onconnectionstatechange=null;peer.current.close();peer.current=null}
   if(cameraTrack.current)cameraTrack.current.onended=null
+  if(shareTrack.current){shareTrack.current.onended=null;shareTrack.current.enabled=false;shareTrack.current.stop();local.current?.removeTrack(shareTrack.current);shareTrack.current=null}
+  screenActive.current=false
   cameraSender.current=null;cameraTrack.current=null;cameraOperation.current=false;cameraState.current=true
   local.current?.getTracks().forEach(track=>track.stop());local.current=null;remote.current=null;remoteAnswerApplied.current=false;connectionConfirmed.current=false;accepting.current=false
  },[clearTimer])
@@ -141,7 +149,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==='undefined')throw Error('Voice and video calls are not supported in this browser.')
   const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:kind==='video'?{facingMode:'user',width:{ideal:640},height:{ideal:480}}:false})
   if(epoch!==generation.current){stream.getTracks().forEach(t=>t.stop());throw Error('Call cancelled.')}
-  local.current=stream;setMuted(false);setCameraBusy(false);setCameraNotice('');setRemoteCameraOff(null);setRemoteVideoReady(false)
+  local.current=stream;setMuted(false);setCameraBusy(false);setCameraNotice('');setRemoteCameraOff(null);setRemoteVideoReady(false);setSharing(false);setSharePending(false);setRemoteSharing(false)
   const initialCamera=stream.getVideoTracks()[0]
   if(kind==='video'&&!initialCamera)throw Error('No video camera is available.')
   cameraTrack.current=initialCamera??null
@@ -236,7 +244,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  // no new microphone permission or SDP renegotiation is needed.
  const changeCamera=async(action:'toggle'|'switch')=>{
   const sender=cameraSender.current,stream=local.current
-  if(!sender||!stream||cameraOperation.current||active.current?.phase!=='connected')return
+  if(!sender||!stream||cameraOperation.current||screenActive.current||active.current?.phase!=='connected')return
   const epoch=generation.current
   const stillCurrent=()=>generation.current===epoch&&local.current===stream&&cameraSender.current===sender
   const previous=cameraChoice.current
@@ -271,6 +279,61 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   }catch{if(stillCurrent())setCameraNotice('Your camera is off. The video connection could not be changed; try again.')}
   finally{if(stillCurrent()){cameraOperation.current=false;setCameraBusy(false)}}
  }
+ // Stop capture immediately, including during reconnect. No camera is
+ // reopened automatically; the user may explicitly turn it on afterwards.
+ const stopSharing=async()=>{
+  const track=shareTrack.current,sender=cameraSender.current,stream=local.current
+  if(!track||!sender||!stream||!screenActive.current)return
+  const epoch=generation.current
+  const current=()=>epoch===generation.current&&local.current===stream&&cameraSender.current===sender
+  screenActive.current=false;shareTrack.current=null;track.onended=null;track.enabled=false;track.stop();stream.removeTrack(track)
+  cameraOperation.current=true;setCameraBusy(true);setSharing(false);changeCameraState(true);setMediaVersion(v=>v+1)
+  setCameraNotice('Screen sharing stopped. Your camera is off.')
+  try{await sender.replaceTrack(null)}catch{if(current())setCameraNotice('Screen capture stopped. The video connection could not be cleared; your camera remains off.')}
+  finally{if(current()){cameraOperation.current=false;setCameraBusy(false)}}
+ }
+ const startSharing=async()=>{
+  const sender=cameraSender.current,stream=local.current
+  const devices=navigator.mediaDevices
+  if(!sender||!stream||!devices?.getDisplayMedia||cameraOperation.current||screenActive.current||active.current?.kind!=='video'||active.current.phase!=='connected')return
+  const epoch=generation.current
+  const current=()=>epoch===generation.current&&local.current===stream&&cameraSender.current===sender
+  cameraOperation.current=true;setCameraBusy(true);setSharePending(true);setCameraNotice('')
+  let captured:MediaStreamTrack|null=null
+  let replaced=false
+  let captureEnded=false
+  try{
+   // This must run directly from the user's button click. The browser
+   // chooses the surface; never request system audio or persist its identity.
+   const display=await devices.getDisplayMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:15,max:24}},audio:false})
+   captured=display.getVideoTracks()[0]??null
+   display.getTracks().filter(t=>t!==captured).forEach(t=>t.stop())
+   if(!captured)throw Error('No screen video was available.')
+   if(!current()||active.current?.phase!=='connected'){captured.stop();if(current())setCameraNotice('Screen sharing did not start while the call was reconnecting.');return}
+   const track=captured
+   // Do not transmit any frames before replacement and lifecycle checks.
+   track.enabled=false;shareTrack.current=track
+   track.onended=()=>{captureEnded=true;if(current()&&shareTrack.current===track&&screenActive.current)void stopSharing()}
+   if(trackEnded(track))throw Error('Screen sharing ended before it started.')
+   await sender.replaceTrack(track);replaced=true
+   if(!current()){track.stop();return}
+   const camera=cameraTrack.current
+   if(camera){camera.onended=null;camera.enabled=false;stream.removeTrack(camera);camera.stop();cameraTrack.current=null}
+   if(captureEnded||trackEnded(track)||active.current?.phase!=='connected'){
+    track.onended=null;track.stop();shareTrack.current=null;changeCameraState(true);setMediaVersion(v=>v+1)
+    await sender.replaceTrack(null)
+    if(current())setCameraNotice('Screen sharing did not start. Your camera is off.')
+    return
+   }
+   stream.addTrack(track);screenActive.current=true;track.enabled=true;setSharing(true);changeCameraState(false);setMediaVersion(v=>v+1)
+  }catch(error){
+   if(captured){captured.onended=null;captured.enabled=false;captured.stop();if(shareTrack.current===captured)shareTrack.current=null}
+   if(current()){
+    if(replaced){screenActive.current=false;setSharing(false);changeCameraState(true);setMediaVersion(v=>v+1);setCameraNotice('Screen capture stopped. Your camera is off.')}
+    else setCameraNotice(error instanceof Error&&['NotAllowedError','AbortError'].includes(error.name)?'Screen sharing was cancelled or denied.':'Could not share this screen. Your camera setting is unchanged.')
+   }
+  }finally{if(current()){cameraOperation.current=false;setCameraBusy(false);setSharePending(false)}}
+ }
  useEffect(()=>{if(session&&blocked.includes(session.peerId)&&session.phase!=='ended')finish('This account is blocked.','ended')},[blocked,session,finish])
  useEffect(()=>{if(!session)return;const back=(event:Event)=>{event.preventDefault();if(active.current?.phase==='ended')close();else finish('Call ended.',active.current?.incoming&&['incoming','preparing'].includes(active.current.phase)?'declined':'ended')};window.addEventListener('chater:android-back',back,true);return()=>window.removeEventListener('chater:android-back',back,true)},[session,close,finish])
  useEffect(()=>{if(session?.phase!=='connected')return;const interval=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(interval)},[session?.phase])
@@ -290,13 +353,13 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const duration=connectedAt?Math.max(0,Math.floor((now-connectedAt)/1000)):0
  const status=session.notice||({incoming:'Incoming '+session.kind+' call',preparing:'Preparing call…',ringing:'Calling…',connecting:'Connecting…',connected:Math.floor(duration/60)+':'+String(duration%60).padStart(2,'0'),ended:'Call ended.'}[session.phase])
  return <section className="chater-call-overlay" role="dialog" aria-modal="true" aria-label={session.kind+' call'}>
-  <div className="chater-call-main">{session.kind==='video'&&session.phase!=='incoming'&&session.phase!=='ended'?<div className="chater-call-video"><video className={remoteCameraOff===true||!remoteVideoReady?'chater-call-remote hidden-picture':'chater-call-remote'} ref={el=>{remoteMedia.current=el}} autoPlay playsInline/>{(remoteCameraOff===true||!remoteVideoReady)&&<div className="chater-call-remote-placeholder" aria-label={remoteCameraOff===true?'Remote camera off':'Waiting for remote video'}><span className="chater-call-avatar">{session.photo?<img src={resolveChaterMedia(session.photo)} alt=""/>:session.name.slice(0,1)}</span><small>{remoteCameraOff===true?'Camera off':'Waiting for video'}</small></div>}<div className="chater-call-self-tile"><video className={cameraFacing==='user'?'mirror':''} ref={localVideo} autoPlay playsInline muted style={{visibility:cameraOff?'hidden':'visible'}}/>{cameraOff&&<div className="chater-call-self-placeholder" aria-label="Your camera is off">{selfPhoto?<img src={resolveChaterMedia(selfPhoto)} alt=""/>:selfName.slice(0,1)}<VideoOff size={14}/></div>}</div></div>:<><span className="chater-call-avatar">{session.photo?<img src={resolveChaterMedia(session.photo)} alt=""/>:session.name.slice(0,1)}</span>{session.kind==='voice'&&<audio ref={el=>{remoteMedia.current=el}} autoPlay/>}</>}
-   <h2>{session.name}</h2><p role="status">{status}</p>{cameraNotice&&session.phase!=='ended'&&<p className="chater-camera-notice" role="alert">{cameraNotice}</p>}
+  <div className="chater-call-main">{session.kind==='video'&&session.phase!=='incoming'&&session.phase!=='ended'?<div className="chater-call-video"><video className={remoteCameraOff===true||!remoteVideoReady?'chater-call-remote hidden-picture':'chater-call-remote'} ref={el=>{remoteMedia.current=el}} autoPlay playsInline/>{(remoteCameraOff===true||!remoteVideoReady)&&<div className="chater-call-remote-placeholder" aria-label={remoteCameraOff===true?'Remote camera off':'Waiting for remote video'}><span className="chater-call-avatar">{session.photo?<img src={resolveChaterMedia(session.photo)} alt=""/>:session.name.slice(0,1)}</span><small>{remoteCameraOff===true?'Camera off':'Waiting for video'}</small></div>}{remoteSharing&&remoteVideoReady&&remoteCameraOff!==true&&<span className="chater-screen-label remote" role="status">Sharing screen</span>}<div className="chater-call-self-tile"><video className={!sharing&&cameraFacing==='user'?'mirror':''} ref={localVideo} autoPlay playsInline muted style={{visibility:cameraOff?'hidden':'visible'}}/>{sharing&&<span className="chater-screen-label local">Your screen</span>}{cameraOff&&<div className="chater-call-self-placeholder" aria-label="Your camera is off">{selfPhoto?<img src={resolveChaterMedia(selfPhoto)} alt=""/>:selfName.slice(0,1)}<VideoOff size={14}/></div>}</div></div>:<><span className="chater-call-avatar">{session.photo?<img src={resolveChaterMedia(session.photo)} alt=""/>:session.name.slice(0,1)}</span>{session.kind==='voice'&&<audio ref={el=>{remoteMedia.current=el}} autoPlay/>}</>}
+   <h2>{session.name}</h2><p role="status">{status}</p>{sharing&&session.phase!=='ended'&&<p className="chater-sharing-indicator" role="status">You are sharing your screen</p>}{cameraNotice&&session.phase!=='ended'&&<p className="chater-camera-notice" role="alert">{cameraNotice}</p>}
    {session.phase==='connected'&&<button className="text-button" type="button" onClick={()=>void remoteMedia.current?.play().catch(()=>patch({notice:'Audio playback was blocked by this browser.'}))}>Enable audio playback</button>}
   </div>
   {session.phase!=='incoming'&&session.phase!=='ended'&&<CallAudioOutput mediaRef={remoteMedia} enabled={session.phase==='connected'}/>}
-  <div className="chater-call-actions">
-   {session.phase==='incoming'?<><button className="call-end" type="button" aria-label="Decline call" onClick={()=>finish('Call declined.','declined')}><PhoneOff size={26}/><span>Decline</span></button><button className="call-accept" type="button" aria-label="Accept call" onClick={()=>void accept()}><Phone size={26}/><span>Accept</span></button></>:session.phase==='ended'?<button type="button" aria-label="Close call" onClick={close}><X size={26}/><span>Close</span></button>:<>{local.current&&<button type="button" aria-label={muted?'Unmute microphone':'Mute microphone'} onClick={()=>{local.current?.getAudioTracks().forEach(t=>t.enabled=muted);setMuted(!muted)}}>{muted?<MicOff size={24}/>:<Mic size={24}/>}<span>{muted?'Unmute':'Mute'}</span></button>}{session.kind==='video'&&local.current&&<><button type="button" disabled={cameraBusy||session.phase!=='connected'} aria-label={cameraOff?'Turn camera on':'Turn camera off'} onClick={()=>void changeCamera('toggle')}>{cameraOff?<VideoOff size={24}/>:<Video size={24}/>}<span>{cameraOff?'Camera on':'Camera off'}</span></button><button type="button" aria-label="Switch camera" disabled={cameraBusy||cameraOff||session.phase!=='connected'} onClick={()=>void changeCamera('switch')}>{cameraBusy?<RefreshCw size={22}/>:<SwitchCamera size={24}/>}<span>{cameraBusy?'Switching…':'Flip camera'}</span></button></>}<button className="call-end" type="button" aria-label="End call" onClick={()=>finish('Call ended.',session.incoming&&session.phase==='preparing'?'declined':'ended')}><PhoneOff size={26}/><span>End</span></button></>}
+  <div className={'chater-call-actions'+(session.kind==='video'&&typeof navigator.mediaDevices?.getDisplayMedia==='function'?' screen-share-capable':'')}>
+   {session.phase==='incoming'?<><button className="call-end" type="button" aria-label="Decline call" onClick={()=>finish('Call declined.','declined')}><PhoneOff size={26}/><span>Decline</span></button><button className="call-accept" type="button" aria-label="Accept call" onClick={()=>void accept()}><Phone size={26}/><span>Accept</span></button></>:session.phase==='ended'?<button type="button" aria-label="Close call" onClick={close}><X size={26}/><span>Close</span></button>:<>{local.current&&<button type="button" aria-label={muted?'Unmute microphone':'Mute microphone'} onClick={()=>{local.current?.getAudioTracks().forEach(t=>t.enabled=muted);setMuted(!muted)}}>{muted?<MicOff size={24}/>:<Mic size={24}/>}<span>{muted?'Unmute':'Mute'}</span></button>}{session.kind==='video'&&local.current&&<>{!sharing&&<><button type="button" disabled={sharing||cameraBusy||session.phase!=='connected'} aria-label={cameraOff?'Turn camera on':'Turn camera off'} onClick={()=>void changeCamera('toggle')}>{cameraOff?<VideoOff size={24}/>:<Video size={24}/>}<span>{cameraOff?'Camera on':'Camera off'}</span></button><button type="button" aria-label="Switch camera" disabled={sharing||cameraBusy||cameraOff||session.phase!=='connected'} onClick={()=>void changeCamera('switch')}>{cameraBusy?<RefreshCw size={22}/>:<SwitchCamera size={24}/>}<span>{cameraBusy&&!sharePending?'Switching…':'Flip camera'}</span></button></>}{(sharing||typeof navigator.mediaDevices?.getDisplayMedia==='function')&&<button type="button" aria-label={sharing?'Stop screen sharing':'Share screen'} disabled={!sharing&&(cameraBusy||session.phase!=='connected')} onClick={()=>void (sharing?stopSharing():startSharing())}>{sharing?<MonitorOff size={24}/>:<MonitorUp size={24}/>}<span>{sharing?'Stop share':sharePending?'Choose screen…':'Share screen'}</span></button>}</>}<button className="call-end" type="button" aria-label="End call" onClick={()=>finish('Call ended.',session.incoming&&session.phase==='preparing'?'declined':'ended')}><PhoneOff size={26}/><span>End</span></button></>}
   </div>
  </section>
 }

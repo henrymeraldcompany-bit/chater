@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest'
-import {CAMERA_OFF,CAMERA_ON,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState} from './callCamera'
+import {CAMERA_OFF,CAMERA_ON,SCREEN_ON,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState} from './callCamera'
 const fake=(id:string,facing?:string)=>{
  const track={kind:'video',getSettings:()=>({deviceId:id,facingMode:facing}),stop:vi.fn()}
  return {track,stream:{getVideoTracks:()=>[track],getTracks:()=>[track]}}
@@ -27,6 +27,9 @@ describe('camera track selection and peer state',()=>{
   expect(channel.send).toHaveBeenCalledWith(CAMERA_OFF)
   expect(publishCameraState(channel,false)).toBe(true)
   expect(channel.send).toHaveBeenCalledWith(CAMERA_ON)
+  expect(publishCameraState(channel,false,true)).toBe(true)
+  expect(vi.mocked(channel.send).mock.calls.slice(-2)).toEqual([[CAMERA_ON],[SCREEN_ON]])
+  expect(decodeCameraState(SCREEN_ON)).toBeNull()
   expect(publishCameraState(null,true)).toBe(false)
   expect(decodeCameraState('camera:off')).toBe(true)
   expect(decodeCameraState('camera:on')).toBe(false)

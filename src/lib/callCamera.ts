@@ -3,6 +3,7 @@ export type CameraSelection={facing:CameraFacing;deviceId?:string}
 export const CAMERA_CHANNEL='chater-camera-v1'
 export const CAMERA_ON='camera:on'
 export const CAMERA_OFF='camera:off'
+export const SCREEN_ON='screen:on'
 export const oppositeCamera=(facing:CameraFacing):CameraFacing=>facing==='user'?'environment':'user'
 export const cameraSelection=(track:MediaStreamTrack,fallback:CameraFacing):CameraSelection=>{
  const settings=track.getSettings?.()??{}
@@ -11,9 +12,9 @@ export const cameraSelection=(track:MediaStreamTrack,fallback:CameraFacing):Came
 export function decodeCameraState(message:unknown):boolean|null{
  return message===CAMERA_OFF?true:message===CAMERA_ON?false:null
 }
-export function publishCameraState(channel:RTCDataChannel|null,off:boolean){
+export function publishCameraState(channel:RTCDataChannel|null,off:boolean,screen=false){
  if(channel?.readyState!=='open')return false
- try{channel.send(off?CAMERA_OFF:CAMERA_ON);return true}catch{return false}
+ try{channel.send(off?CAMERA_OFF:CAMERA_ON);if(!off&&screen)channel.send(SCREEN_ON);return true}catch{return false}
 }
 const size={width:{ideal:640},height:{ideal:480},frameRate:{ideal:24,max:30}}
 function isDenied(error:unknown){return error instanceof Error&&['NotAllowedError','SecurityError'].includes(error.name)}

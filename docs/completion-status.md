@@ -1309,3 +1309,38 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   permission refusal, default reset, unsupported fallback and late chooser
   after call replacement. Component and connected-call tests covered both
   audio and video recipients, no capture restart, and no live peer activity.
+
+### R74 — opt-in screen sharing for supported video calls
+
+- Share screen appears only for video calls on browsers exposing display
+  capture. The connected caller must explicitly click; the browser requests
+  the surface and permission each time. Video only, no system audio. Extra
+  returned tracks are immediately stopped. The original mic and signaling
+  remain unchanged. A new display track is disabled until the existing video
+  sender accepts it and the call/track are confirmed current.
+- The camera is stopped only after a successful track replacement; cancelled
+  picker or rejected replacement leaves the previous camera setting alone.
+  Display preview is not mirrored, camera controls are hidden while sharing,
+  and a clear sharing indicator and Stop share button remain available even
+  during reconnect. Stop or browser-native capture end disables/stops the
+  display immediately, detaches the video sender, and leaves the camera off.
+  Turning the camera on again requires explicit action.
+- Generation checks stop late permission/track replacements after call end,
+  account switch or navigation; pending native capture ending cannot enable
+  or send visual frames. Existing reliable camera channel sends camera:on
+  then screen:on for new peers, maintaining older clients' camera-on
+  compatibility; camera:on/off resets the remote screen label. No new
+  Firebase schema, paid relay, or stored display/device data.
+- W3C Screen Capture (https://www.w3.org/TR/screen-capture/) and WebRTC
+  (https://www.w3.org/TR/webrtc/) inform consent and same-kind track replacement.
+  Mocked sender tests verify exact track, disabled-before-confirmation,
+  permission refusal/replacement failure, camera-off start, native stop
+  while reconnecting, late permission and pending replacement/account
+  switch, pending native stop, and remote source marker compatibility.
+- Actual mobile Chromium rendered the isolated component with real synthetic
+  canvas red camera/green display previews, tested exact mocked sender
+  replacement, channel states and stop without camera reopen. A separate real
+  local two-peer attempt could not gather any ICE candidates in this isolated
+  browser (offer/answer both zero); no claim of end-to-end transport or actual
+  display picker/handset success. No real display, microphone, peer or call
+  was accessed. Physical two-device acceptance remains.

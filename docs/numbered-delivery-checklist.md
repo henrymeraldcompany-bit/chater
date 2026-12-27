@@ -167,7 +167,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 152 | Add call history. | Partial | R19 private history and truthful connection confirmation; R50 paginated chronological incoming/outgoing history; R52 owner-only cross-device clear history; R71 individual terminal-entry removal across devices without changing peer records; physical-device QA pending. |
 | 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; R71 checks exact hidden-entry preference before alert; closed-app missed push and real handset QA pending. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
-| 155 | Add screen sharing where supported. | Open | Not yet verified as implemented. |
+| 155 | Add screen sharing where supported. | Partial | R74 connected video-call explicit browser display capture, selected video-only track replacement, peer source label, stop and camera-off recovery. Synthetic controls/track lifecycle verified; genuine two-device WebRTC and handset support QA pending. |
 | 156 | Improve call reliability on weak networks. | Open | Not yet verified as implemented. |
 | | **PHASE 10 — SECURITY AND PRIVACY** | | |
 | 157 | Design an audited end-to-end encryption system. | Open | Not yet verified as implemented. |
