@@ -1,3 +1,4 @@
+import ChatDateSearch from './ChatDateSearch'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
@@ -181,6 +182,8 @@ export default function ConversationScreen({
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPage, setMenuPage] = useState<MenuPage>('main')
   const [searchOpen, setSearchOpen] = useState(false)
+  const [dateSearchOpen,setDateSearchOpen]=useState(false)
+  useEffect(()=>{if(dateSearchOpen&&(isBlocked||!messagesConfirmed||history.fatal))setDateSearchOpen(false)},[dateSearchOpen,isBlocked,messagesConfirmed,history.fatal])
   const [messageSearch, setMessageSearch] = useState('')
   const [reportOpen, setReportOpen] = useState(false)
   const [reportReason, setReportReason] = useState('spam')
@@ -290,7 +293,7 @@ export default function ConversationScreen({
     const handleAndroidBack = (event: Event) => {
       let handled = true
       if(event.defaultPrevented)return
-      if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
+      if(dateSearchOpen){setDateSearchOpen(false)}else if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
         setMediaOpen(false)
       } else if (confirmRetract) {
         setConfirmRetract(null)
@@ -316,7 +319,7 @@ export default function ConversationScreen({
 
     window.addEventListener('chater:android-back', handleAndroidBack)
     return () => window.removeEventListener('chater:android-back', handleAndroidBack)
-  }, [voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen])
+  }, [voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen,dateSearchOpen])
 
   useEffect(() => {
     setHistory(emptyDirectHistory);previousLastId.current='';previousMessageIds.current=new Set();prependAnchor.current=null
@@ -401,7 +404,7 @@ export default function ConversationScreen({
   const readStamp=timestampToMillis(latestInbound?.createdAt)
   useReadPresentation({
     thread:scrollThread,scopeKey:currentUserId+':'+conversationId+':'+readReceiptsEnabled,messageId:latestInbound?.id||'',
-    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!starredOnly&&!mediaOpen&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
+    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
     onPresented:async()=>{
       if(!firestoreDb||!latestInbound)return true
       markInboxPresented({uid:currentUserId,peerUid:target.uid,at:readStamp})
@@ -760,6 +763,7 @@ export default function ConversationScreen({
       <Search size={18}/>
       <input autoFocus aria-label="Search messages" placeholder="Search in this chat" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
       <span>{messageSearch.trim() ? filteredMessages.length + (history.mayHaveOlder?' found in loaded messages':' found') : ''}</span>
+      <button type="button" disabled={isBlocked||!messagesConfirmed||!firestoreDb} className="date-search-trigger" aria-label="Find messages by date" onClick={()=>setDateSearchOpen(true)}>Date</button>
       <button type="button" aria-label="Close message search" onClick={() => { setSearchOpen(false); setMessageSearch('') }}><X size={18}/></button>
     </div>}
 
@@ -836,6 +840,7 @@ export default function ConversationScreen({
       <div ref={messageEndRef}/>
     </div>
     {newMessages&&<button className="chat-jump-latest" type="button" onClick={goToEnd}>New messages ↓</button>}
+    {dateSearchOpen&&firestoreDb&&!isBlocked&&messagesConfirmed&&!history.fatal&&<ChatDateSearch key={currentUserId+':'+conversationId} db={firestoreDb} scope="conversations" id={conversationId} uid={currentUserId} allowed={!isBlocked&&messagesConfirmed&&!history.fatal} hiddenIds={hiddenIds} hiddenKey={localMessageKey} clearBefore={clearBefore} clearKey={'chater:chat-cleared-at:'+conversationId} senderName={()=>target.displayName} onClose={()=>setDateSearchOpen(false)}/>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={event=>{if(event.target===event.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message reactions"><div className="groups-heading"><h3>Reactions</h3><button className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(item=>item.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([uid,emoji])=><div className="chat-reaction-detail" key={uid}><span>{uid===currentUserId?'You':target.displayName}</span><span>{emoji}</span>{uid===currentUserId&&!isBlocked&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(item=>item.id===reactionDetails);if(msg)void reactTo(msg,emoji);setReactionDetails(null)}}>Remove</button>}</div>)}</section></div>}
     {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.deletedAt?'Message deleted':msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
 

@@ -349,6 +349,36 @@ describe('Chater direct-message rules', () => {
     }finally{upload.mockRestore()}
   },20000)
 
+  it('opens separate read-only date search from direct message search without merging into the thread',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const timestamp=Timestamp.fromDate(new Date(2026,11,24,12)),recent=Timestamp.fromMillis(Date.now()-1000)
+    let dateSubscriptions=0
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,opts:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof opts==='function'?opts:onNext!) as (s:unknown)=>void
+      if(key.includes('messages')&&key.includes('>=')){
+        dateSubscriptions++;next({metadata:meta,docs:[{id:'old',metadata:meta,data:()=>({senderId:'other-user',text:'Historical date fixture',createdAt:timestamp})}]})
+      }else if(key.includes('messages'))next({metadata:meta,docs:[{id:'new',metadata:meta,data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Current chat',createdAt:recent})}]})
+      else next({metadata:meta,docs:[],data:()=>({})})
+      return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>{})} onUnblock={vi.fn(async()=>{})}/>)
+    await screen.findByText('Current chat')
+    fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Search'}))
+    fireEvent.click(screen.getByRole('button',{name:'Find messages by date'}))
+    const panel=screen.getByRole('dialog',{name:'Find messages by date'})
+    expect(dateSubscriptions).toBe(0)
+    fireEvent.change(within(panel).getByLabelText('Message date'),{target:{value:'2026-12-24'}})
+    fireEvent.click(within(panel).getByRole('button',{name:'Search date'}))
+    expect(await within(panel).findByText('Historical date fixture')).toBeInTheDocument()
+    expect(dateSubscriptions).toBe(1)
+    expect(within(screen.getByRole('log')).queryByText('Historical date fixture')).not.toBeInTheDocument()
+    expect(runTransaction).not.toHaveBeenCalled()
+    const back=new Event('chater:android-back',{cancelable:true})
+    act(()=>window.dispatchEvent(back))
+    expect(back.defaultPrevented).toBe(true);expect(screen.queryByRole('dialog',{name:'Find messages by date'})).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox',{name:'Search messages'})).toBeInTheDocument()
+  })
   it('loads direct history in confirmed 60-row ranges, preserves older edits and labels incomplete search/media/export',async()=>{
     const uid='history-owner',peer='history-peer',id=createConversationId(uid,peer)
     const stamp=new Timestamp(1700000000,123456000)
@@ -1127,6 +1157,34 @@ describe('Chater Groups', () => {
       expect(download).toHaveBeenCalledTimes(1)
       expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
     }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
+  })
+  it('opens verified group date search separately and closes it on membership loss',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const group={name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
+    const timestamp=Timestamp.fromDate(new Date(2026,11,24,12))
+    let groupWatch:(s:unknown)=>void=()=>{}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,opts:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof opts==='function'?opts:onNext!) as (s:unknown)=>void
+      if((ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){
+        groupWatch=next;next({metadata:meta,exists:()=>true,data:()=>group})
+      }else if(key.includes('messages')&&key.includes('>='))next({metadata:meta,docs:[{id:'old',metadata:meta,data:()=>({senderId:'owner',text:'Group date fixture',createdAt:timestamp})}]})
+      else if(key.includes('messages'))next({metadata:meta,docs:[{id:'new',metadata:meta,data:()=>({senderId:'peer',text:'Recent group message',createdAt:Timestamp.fromMillis(Date.now()-1000)})}]})
+      else next({metadata:meta,docs:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>group}]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
+    await screen.findByText('Recent group message')
+    fireEvent.click(screen.getByRole('button',{name:'Find messages by date'}))
+    const panel=screen.getByRole('dialog',{name:'Find messages by date'})
+    fireEvent.change(within(panel).getByLabelText('Message date'),{target:{value:'2026-12-24'}})
+    fireEvent.click(within(panel).getByRole('button',{name:'Search date'}))
+    expect(await within(panel).findByText('Group date fixture')).toBeInTheDocument()
+    expect(within(screen.getByRole('log',{name:'Group messages'})).queryByText('Group date fixture')).not.toBeInTheDocument()
+    expect(runTransaction).not.toHaveBeenCalled()
+    act(()=>groupWatch({metadata:meta,exists:()=>true,data:()=>({...group,memberIds:['owner']})}))
+    expect(screen.queryByRole('dialog',{name:'Find messages by date'})).not.toBeInTheDocument()
+    expect(screen.queryByText('Group date fixture')).not.toBeInTheDocument()
   })
   it('allows verified group list assignment but closes on membership loss without updating shared groups',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}

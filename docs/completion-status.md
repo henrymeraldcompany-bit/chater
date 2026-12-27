@@ -1476,3 +1476,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Data Saver remains explicit: caption-only reports do not load media or
   mark a view. Isolated tests cover duplicate, denied, cancelled, stale
   account and server audience checks. No production report submitted.
+
+### R80 — bounded message search by date
+
+- In a direct conversation, Chat options → Search → Date; in a group,
+  Find messages by date beside message search. Select a calendar date
+  in the device timezone and explicitly request it. The separate
+  read-only results list loads at most 60 messages with one live query
+  of the selected chat's messages, constrained to the local start
+  midnight inclusive and next local midnight exclusive. Exact stored
+  Timestamp + document ID pagination supports earlier pages of dense days
+  without fetching intervening days or appending old results. Local text
+  and attachment-name search does not make additional backend queries.
+- Confirmed snapshots only: cached/pending, permission errors, removed
+  membership, account changes and a different date clear the panel or
+  withhold results. Retractions are excluded and their payload discarded;
+  device-hidden and cleared rows remain hidden including subsequent
+  changes from other tabs. No media/file URLs or private attachment
+  downloads, profile fetches, shared writes, message mutations or search
+  result read receipts; the regular chat history is not modified.
+- Rules and indexes unchanged: existing participant membership is enforced
+  by Firestore; the active group thread closes on access loss. Exact
+  date bounds, stored microsecond and equal-timestamp ID cursor, 60+7
+  synthetic rows, denied outsider/unverified reads, live retraction,
+  group removal, search filtering, close/back and scope isolation are
+  covered by regression tests. This is opt-in per-date browsing/search,
+  not whole-history indexing, global search, or a jump that loads every
+  intervening message.

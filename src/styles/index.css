@@ -2517,3 +2517,16 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-report-sheet h3{display:flex;align-items:center;gap:7px}
 .moment-report-sheet label{display:grid;gap:5px;font-size:13px}
 .moment-report-sheet select{max-width:100%;min-height:42px;background:#172024;color:white;border:1px solid #ffffff55;border-radius:8px;padding:7px 10px}
+.date-search-sheet{max-height:85%;overflow-y:auto;display:grid;gap:10px;color:var(--text-strong)}
+.date-search-sheet h3{display:flex;align-items:center;gap:8px;font-size:16px}
+.date-search-sheet p{margin:0;font-size:13px;overflow-wrap:anywhere}
+.date-search-form{display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap}
+.date-search-form label{display:grid;flex:1;gap:4px;font-size:13px;min-width:125px}
+.date-search-form input{color:var(--text-strong);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px;min-height:42px;width:100%}
+.date-search-results{max-height:38vh;overflow:auto;display:grid;gap:7px}
+.date-search-result{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:9px;display:grid;gap:5px}
+.date-search-result>div{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
+.date-search-result time,.date-search-result small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.date-search-result small{display:flex;align-items:center;gap:4px}
+.date-search-trigger{flex-shrink:0;font-size:12px}
+.group-date-search-trigger{align-self:flex-start;margin:4px 0}
