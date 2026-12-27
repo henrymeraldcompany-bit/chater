@@ -27,6 +27,27 @@ describe('ConversationList saved contacts', () => {
     cleanup()
   })
 
+  it('opens the per-chat list panel from a row menu, retaining group and other peer memberships',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    const list={key:'k1',revision:1,name:'School',peerUids:['other'],groupIds:['g1']}
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Bob',username:'bob'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      next({metadata,docs:ref.path.endsWith('chatLists')?[{id:'0',data:()=>list}]:ref.path==='conversations'?[{id:'thread',data:()=>({participants:['alice','bob'],lastMessageSenderId:'bob',lastMessageText:'Hello',lastMessageAt:1})}]:[]})
+      return vi.fn()
+    }) as never)
+    const set=vi.fn()
+    vi.mocked(runTransaction).mockImplementationOnce(async(_db,callback)=>callback({get:async()=>({exists:()=>true,data:()=>list}),set} as never))
+    render(<ConversationList userId="alice" search="" onCustomListChange={vi.fn()} onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Chat options for Bob'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Add to lists'}))
+    expect(screen.getByRole('region',{name:'Assign chat to lists'})).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Add to School'}))
+    await waitFor(()=>expect(set).toHaveBeenCalledWith({path:'users/alice/chatLists/0'},{...list,revision:2,peerUids:['other','bob'],updatedAt:'server-time'}))
+    const back=new Event('chater:android-back',{cancelable:true})
+    act(()=>window.dispatchEvent(back))
+    expect(back.defaultPrevented).toBe(true)
+    expect(screen.queryByRole('region',{name:'Assign chat to lists'})).not.toBeInTheDocument()
+  })
   it('shows selected verified groups without extra reads, hides removed or cached membership and opens by group ID',async()=>{
     const metadata={fromCache:false,hasPendingWrites:false}
     vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{

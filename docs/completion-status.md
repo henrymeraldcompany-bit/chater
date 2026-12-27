@@ -1430,3 +1430,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   verifies typed selection, group-only lists, cache and membership removal,
   account separation, existing direct filters, and requested-group gating.
   Quick per-chat assignment remains a separate improvement.
+
+### R78 — quick private list assignment
+
+- In Chats, open an individual chat row's options → Add to lists. In Groups
+  or a custom list, use the list icon beside a group. The compact assignment
+  panel shows each existing private list, inclusion, and capacity. One
+  explicit Add or Remove changes only that list and that typed chat ID;
+  every other peer/group selection, name, and instance key is retained.
+  Removing a chat does not delete or alter messages, membership, archive,
+  pins or favorites.
+- Reuses the bound private list listener and existing revision/key transaction
+  with no additional security-rule changes. In Groups, the list listener
+  exists only while the panel is open; cached/pending or absent membership
+  closes the panel and removes its control. No arbitrary group lookup or
+  shared writes. Full lists disallow additions but still permit removal.
+  Wait for a confirmed revision after each update; stale across-device
+  changes fail without overwrite, and account/target changes invalidate work
+  before transaction mutation. Older PWA schema protection remains intact.
+- Isolated browser at 390px tested per-row assignment, both typed target
+  kinds, removing and restoring without losing other selections, opening and
+  closing after filter changes, group cache/removal, account isolation and
+  existing list regression. Component/integration tests cover exact private
+  paths, combined capacity, pending and unavailable choices, Android back
+  and concurrent revision conflict. No production preferences changed.

@@ -2509,3 +2509,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .chat-list-picker input{width:18px;height:18px;accent-color:var(--accent);flex:none}
 .chat-list-picker small{display:block}
 .chat-list-form-actions button{flex:1}
+.quick-chat-lists h2{min-width:0;overflow-wrap:anywhere}
+.quick-list-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+.quick-list-row span{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.quick-list-row .secondary-button{min-height:42px;min-width:76px}

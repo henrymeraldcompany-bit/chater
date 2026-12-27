@@ -1072,6 +1072,29 @@ describe('Chater Groups', () => {
       expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
     }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
   })
+  it('allows verified group list assignment but closes on membership loss without updating shared groups',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const list={key:'key1',revision:1,name:'School',peerUids:['bob'],groupIds:[]}
+    let groupList:(s:unknown)=>void=()=>{}
+    const group={id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if(key.includes('array-contains')&&key.includes('groups')){groupList=next;next({metadata:meta,docs:[group]})}
+      else if(key.includes('chatLists'))next({metadata:meta,docs:[{id:'0',data:()=>list}]})
+      else next({metadata:meta,docs:[]})
+      return vi.fn()
+    }) as never)
+    const set=vi.fn()
+    vi.mocked(runTransaction).mockImplementationOnce(async(_db,callback)=>callback({get:async()=>({exists:()=>true,data:()=>list}),set} as never))
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Lists for group Study'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Add to School'}))
+    await waitFor(()=>expect(set).toHaveBeenCalledWith(expect.objectContaining({parts:[expect.anything(),'users','peer','chatLists','0']}),{...list,revision:2,groupIds:['grp'],updatedAt:'SERVER_TIMESTAMP'}))
+    act(()=>groupList({metadata:{...meta,fromCache:true},docs:[group]}))
+    expect(screen.queryByRole('region',{name:'Assign chat to lists'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'Lists for group Study'})).not.toBeInTheDocument()
+    expect(updateDoc).not.toHaveBeenCalled()
+  })
   it('waits for server-confirmed group membership before opening a requested group and rejects removal',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
     let groupList:(s:unknown)=>void=()=>{}

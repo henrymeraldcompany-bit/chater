@@ -15,6 +15,7 @@ import {changeGroupAvatar,isGroupAvatarKey} from '../lib/groupAvatar'
 import GroupEvents from './GroupEvents'
 import type {ReminderController} from '../lib/groupEventReminders'
 import {reminderKey,type GroupReminder} from '../lib/groupReminderStore'
+import {GroupQuickChatLists} from './QuickChatLists'
 import GroupTasks from './GroupTasks'
 import GroupAnnouncements from './GroupAnnouncements'
 import {GroupReportDialog,GroupReports} from './GroupReports'
@@ -22,7 +23,7 @@ import {GroupInviteLinks} from './GroupInviteLinks'
 import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, ListChecks, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, Download, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, ListChecks, ListPlus, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, Download, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import PrivateAttachment from './PrivateAttachment'
@@ -53,6 +54,7 @@ export default function GroupsScreen(props:GroupsScreenProps){return <GroupsScre
 function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMutes,onActiveGroup,requestedGroup,onRequestConsumed,reminders}:GroupsScreenProps) {
  const [groups,setGroups]=useState<Group[]>([])
  const [groupsConfirmed,setGroupsConfirmed]=useState(false)
+ const [quickGroup,setQuickGroup]=useState('')
  const [invites,setInvites]=useState<Invite[]>([])
  const [selected,setSelected]=useState('')
  const [creating,setCreating]=useState(false)
@@ -97,6 +99,8 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   },()=>setNotice('Your invitations could not be loaded.'))
   return()=>{active=false;stopGroups();stopInvites()}
  },[uid,db,profileDirectory])
+ const quickTarget=groupsConfirmed?groups.find(item=>item.id===quickGroup):undefined
+ useEffect(()=>{if(quickGroup&&!quickTarget)setQuickGroup('')},[quickGroup,quickTarget])
  const group=groups.find(item=>item.id===selected&&item.memberIds.includes(uid))
  const lastOpenGroup=useRef('')
  useEffect(()=>{
@@ -148,8 +152,9 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   </form>}
   {invites.length>0&&<div className="group-invitations"><h2>Invitations</h2>{invites.map(invite=><article className="group-invite" key={invite.id}><strong>{invite.name}</strong><small>Join to take part and see the group's chat history.</small><div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>void respond(invite,false)}>Decline</button><button type="button" className="primary-button" disabled={busy} onClick={()=>void respond(invite,true)}>Join group</button></div></article>)}</div>}
   {groups.length>0&&<label className="search-box group-search"><input aria-label="Search groups" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search groups"/></label>}
+  {quickTarget&&db&&<GroupQuickChatLists key={uid+':'+quickTarget.id} uid={uid} db={db} target={{kind:'group',id:quickTarget.id,name:quickTarget.name}} available={true} onClose={()=>setQuickGroup('')}/>}
   {requestedGroup&&!groupsConfirmed&&<p role="status">Verifying group access…</p>}
-  {(requestedGroup&&!groupsConfirmed?[]:groups).filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><button className="conversation-list-item" type="button" key={group.id} onClick={()=>setSelected(group.id)} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}{groupMutes?.mutedIds.includes(group.id)&&<BellOff size={14} aria-label="Muted group"/>}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>)}
+  {(requestedGroup&&!groupsConfirmed?[]:groups).filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><div className="inbox-row" key={group.id}><button className="conversation-list-item" type="button" onClick={()=>{setQuickGroup('');setSelected(group.id)}} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}{groupMutes?.mutedIds.includes(group.id)&&<BellOff size={14} aria-label="Muted group"/>}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>{groupsConfirmed&&<button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>setQuickGroup(group.id)}><ListPlus size={18}/></button>}</div>)}
   {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
  </section>
 }

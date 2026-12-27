@@ -78,7 +78,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 67 | Implement view-once media. | Open | Not yet verified as implemented. |
 | 68 | Implement chat search. | Partial | R65 loaded-window direct text/file search, explicit older history and quoted navigation; global/full-history content search pending |
 | 69 | Implement unread-message counters. | Partial | R4/R63 local direct unread marker advances only on actual confirmed row presentation or explicit mark, independent of peer receipt privacy; exact counts and cross-device sync pending |
-| 70 | Add smart chat folders. | Partial | R4 basic filters; custom folders pending |
+| 70 | Add smart chat folders. | Partial | R4 basic filters; R76–R78 private synced named folders for direct chats, contacts and verified groups with quick assignment; device QA pending. |
 | 71 | Add scheduled messages. | Open | Not yet verified as implemented. |
 | 72 | Add private notes and saved messages. | Verified increment | R6 private notes and attachments, R59 multi-file queue with immutable ticket confirmation; live private upload/download/delete |
 | | **PHASE 6 — COMPLETE GROUP SYSTEM** | | |
@@ -201,7 +201,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 183 | Add scheduled messages. | Open | Not yet verified as implemented. |
 | 184 | Add group task lists. | Verified increment | R72 current-member-only task board, explicit single-member assignment, reassignment, assignee completion, creator/admin cancellation, 20-row cursor paging; isolated rules and mobile browser verified. |
 | 185 | Add group reminders. | Partial | R75 private personal event reminders with 15/5/1-minute lead, exact current membership/event validation, on-device bounded storage and cross-tab dedup. Visible app only; closed-app and cross-device reminders pending. |
-| 186 | Add advanced chat organization. | Partial | R76–R77 private, account-synced named filters for direct chats, contacts and verified current groups, bounded combined selections, mixed-version overwrite protection; quick per-chat assignment remains. |
+| 186 | Add advanced chat organization. | Partial | R76–R78 account-private synced named filters and quick per-chat/group assignment, bounded combined selections, mixed-version overwrite and stale revision protection; physical-device QA pending. |
 | 187 | Add multiple language support. | Open | Not yet verified as implemented. |
 | 188 | Add accessibility improvements. | Partial | Baseline accessible controls, no comprehensive audit |
 | | **PHASE 13 — ADMINISTRATION AND MODERATION** | | |
