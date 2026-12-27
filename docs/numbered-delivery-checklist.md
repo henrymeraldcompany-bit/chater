@@ -183,12 +183,12 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
 | 168 | Conduct independent security review. | Open | Not yet verified as implemented. |
 | | **PHASE 11 — NOTIFICATIONS AND BACKUPS** | | |
-| 169 | Implement push notifications. | Partial | R23/R61 authenticated encrypted call Web Push with exact subscription and owner-marker readiness/repair; real-device verification and other types pending. |
-| 170 | Add message notifications. | Partial | R47 verified fresh foreground direct alerts; closed-app push pending. |
-| 171 | Add group notifications. | Partial | R46 verified incoming group foreground notices with mute; closed-app push pending. |
-| 172 | Add call notifications. | Partial | R23/R61 opt-in real incoming Web Push, expiry, tap-to-open, fail-closed readiness and repair; Android and Home Screen iOS handset acceptance pending. |
+| 169 | Implement push notifications. | Partial | R84 authenticated Web Push for direct and group messages plus incoming call alerts, independent per-device opt-ins; physical handset delivery pending. |
+| 170 | Add message notifications. | Partial | R47 live foreground alerts; R84 closed-app direct message Web Push, authenticated committed-message verification and recipient privacy controls. Physical delivery pending. |
+| 171 | Add group notifications. | Partial | R46 live foreground group alerts; R84 closed-app group message Web Push and mute controls; physical delivery pending. |
+| 172 | Add call notifications. | Partial | R23/R61/R84 authenticated incoming call Web Push, expiry, persistent notification and OS sound/vibration where supported; physical Android/iOS delivery pending. |
 | 173 | Add Moment notifications. | Partial | R69 opt-in foreground alerts for up to 12 recent chat owners; no initial replay, media request, or automatic view. Closed-app Moment push pending. |
-| 174 | Add notification preferences. | Partial | R23/R61 per-device active-account call enable/disable and repair; R46 private account group mute; R47 private direct-chat mute; R68/R69 independent device/account missed-call and Moment foreground opt-ins; other preferences pending. |
+| 174 | Add notification preferences. | Partial | R84 separate message and call opt-ins, private mute/block sync, owner isolation and repair; R68/R69 foreground missed-call and Moment alerts. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |
 | 176 | Implement backup restoration. | Open | Not yet verified as implemented. |
 | 177 | Add chat export. | Partial | R58/R65/R70 confirmed loaded direct and group visible text, UTC dates, partial-window disclosure and fresh group membership; media/full backup export pending |
@@ -215,16 +215,16 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 196 | Add service health monitoring. | Open | Not yet verified as implemented. |
 | 197 | Add privacy-respecting usage analytics. | Open | Not yet verified as implemented. |
 | | **PHASE 14 — PWA AND DEVICE SUPPORT** | | |
-| 198 | Complete installable PWA functionality. | Partial | Historical foundation; verify and finish. |
-| 199 | Add proper application icons. | Partial | Historical foundation; verify and finish. |
-| 200 | Improve offline access. | Open | Not yet verified as implemented. |
+| 198 | Complete installable PWA functionality. | Partial | R85 installable manifest with standard raster/maskable icons, native install prompt and platform fallback; physical device installation pending. |
+| 199 | Add proper application icons. | Verified increment | R85 existing Chater artwork exported to 192/512px standard, 512px maskable and 180px Apple Touch icons. |
+| 200 | Improve offline access. | Partial | Existing cached app shell; R85 offline connection notice and recovery guidance, no false claim of offline message sync. |
 | 201 | Add reliable background synchronization. | Open | Not yet verified as implemented. |
-| 202 | Improve Android notification support. | Open | Not yet verified as implemented. |
+| 202 | Improve Android notification support. | Partial | R84 notification controls and background Web Push; real Android notification delivery and OS sound require device QA. |
 | 203 | Test on different Android devices. | Open | Not yet verified as implemented. |
 | 204 | Optimize for tablets. | Open | Not yet verified as implemented. |
 | 205 | Optimize for desktop browsers. | Open | Not yet verified as implemented. |
-| 206 | Prepare iOS compatibility. | Open | Not yet verified as implemented. |
-| 207 | Test installation and updates. | Open | Not yet verified as implemented. |
+| 206 | Prepare iOS compatibility. | Partial | R85 Apple Touch icon and Safari Home Screen guidance; real iOS compatibility QA pending. |
+| 207 | Test installation and updates. | Partial | R85 native install event lifecycle and existing update notice; full phone and upgrade acceptance pending. |
 | | **PHASE 15 — TESTING AND PERFORMANCE** | | |
 | 208 | Write unit tests. | Verified increment | 72 frontend automated tests in R9 |
 | 209 | Write integration tests. | Verified increment | Isolated Firebase emulator and Worker integration regressions |

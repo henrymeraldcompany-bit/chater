@@ -11,7 +11,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false,
-      includeAssets: ['icons/chater.svg'],
+      includeAssets: ['icons/chater.svg', 'icons/chater-180.png', 'icons/chater-192.png', 'icons/chater-512.png', 'icons/chater-maskable-512.png'],
       manifest: {
         id: './',
         name: 'Chater',
@@ -24,7 +24,10 @@ export default defineConfig({
         background_color: '#0B1014',
         theme_color: '#0B1014',
         icons: [
-          { src: 'icons/chater.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }
+          { src: 'icons/chater-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/chater-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icons/chater-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'icons/chater.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }
         ]
       },
       workbox: {

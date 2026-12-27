@@ -2561,3 +2561,11 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .document-open{background:none;border:0;color:inherit;padding:0;text-align:left;max-width:100%;cursor:pointer}
 .document-open strong,.document-open small{display:block}
 .gallery-open-audio{font-size:10px;padding:0}
+
+/* Informational only; no false delivery or server health claims. */
+.chater-offline-notice{display:flex;gap:8px;align-items:center;padding:10px 16px;color:inherit;background:color-mix(in srgb,var(--accent) 12%,transparent);font-size:12px;line-height:1.45;border-bottom:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.chater-offline-notice svg{flex:none;color:var(--accent)}
+.chater-help{display:grid;gap:12px}
+.chater-help .theme-settings{margin:0}
+.chater-help .accent-settings-heading svg{color:var(--accent)}
+.chater-help .accent-help{line-height:1.55}

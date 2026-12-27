@@ -1611,3 +1611,21 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   a real-device test. Push is best-effort; offline sender closure, browser
   policy, provider outage, rate limits or weak network may delay/prevent
   an alert without affecting actual chat delivery.
+
+### R85 — installation and offline help
+- Chater's existing logo now has 192px and 512px standard PNG icons,
+  a separate padded 512px maskable icon, and a 180px Apple Touch icon.
+  The manifest and page reference those assets, keeping the original brand.
+- Settings → Help replaces the inert Help button. Capture the actual
+  browser installation event early and offer Install app only when it is
+  available; the single-use prompt is invoked only by a user's click.
+  A browser prompt acceptance is not treated as proof of completion.
+  Safari/iPad, Android and desktop receive concise manual instructions
+  if native install is unavailable; actual browser installation is
+  confirmed through standalone mode or an appinstalled event.
+- Show a compact notice when the device reports offline, with connection
+  information and a shortcut to Notifications in Help. A network-online
+  signal is not a server health check, and no private messages or media
+  are newly cached. The existing app shell remains offline-capable.
+- Actual Android/iOS install, upgrade, offline data and notification
+  delivery still require device QA.
