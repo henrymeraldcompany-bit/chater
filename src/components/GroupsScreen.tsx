@@ -52,6 +52,7 @@ type GroupsScreenProps={uid:string;readReceiptsEnabled?:boolean;onOpenInvite?:()
 export default function GroupsScreen(props:GroupsScreenProps){return <GroupsScreenForOwner key={props.uid} {...props}/>}
 function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMutes,onActiveGroup,requestedGroup,onRequestConsumed,reminders}:GroupsScreenProps) {
  const [groups,setGroups]=useState<Group[]>([])
+ const [groupsConfirmed,setGroupsConfirmed]=useState(false)
  const [invites,setInvites]=useState<Invite[]>([])
  const [selected,setSelected]=useState('')
  const [creating,setCreating]=useState(false)
@@ -82,12 +83,14 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
  useEffect(()=>{
   if(!db)return
   let active=true
-  const stopGroups=onSnapshot(query(collection(db,'groups'),where('memberIds','array-contains',uid)),snapshot=>{
+  const stopGroups=onSnapshot(query(collection(db,'groups'),where('memberIds','array-contains',uid)),{includeMetadataChanges:true},snapshot=>{
    if(!active)return
    const next=snapshot.docs.map(item=>readGroup(item.id,item.data())).filter(item=>item.memberIds.includes(uid)).sort((a,b)=>timestampToMillis(b.lastMessageAt)-timestampToMillis(a.lastMessageAt))
-   if(snapshot.metadata?.fromCache===false&&!snapshot.metadata.hasPendingWrites)profileDirectory.retain(new Map(next.map(item=>[item.id,item.memberIds])))
+   const confirmed=snapshot.metadata?.fromCache===false&&!snapshot.metadata.hasPendingWrites
+   setGroupsConfirmed(confirmed)
+   if(confirmed)profileDirectory.retain(new Map(next.map(item=>[item.id,item.memberIds])))
    setGroups(next)
-  },()=>{if(active){profileDirectory.clear();setGroups([]);setSelected('');setNotice('Your groups could not be loaded. Check your connection.')}})
+  },()=>{if(active){profileDirectory.clear();setGroupsConfirmed(false);setGroups([]);setSelected('');setNotice('Your groups could not be loaded. Check your connection.')}})
   const stopInvites=onSnapshot(query(collection(db,'groupInvites'),where('recipientId','==',uid),where('status','==','pending')),snapshot=>{
    if(!active)return
    setInvites(snapshot.docs.map(item=>({id:item.id,...item.data()} as Invite)))
@@ -102,7 +105,7 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   lastOpenGroup.current=''
  },[group,selected])
  useEffect(()=>{onActiveGroup?.(group?.id||'');return()=>onActiveGroup?.('')},[group?.id,onActiveGroup])
- useEffect(()=>{if(requestedGroup&&groups.some(item=>item.id===requestedGroup)){setSelected(requestedGroup);onRequestConsumed?.()}},[requestedGroup,groups,onRequestConsumed])
+ useEffect(()=>{if(requestedGroup&&groupsConfirmed){if(groups.some(item=>item.id===requestedGroup))setSelected(requestedGroup);else setNotice('This group is no longer available.');onRequestConsumed?.()}},[requestedGroup,groups,groupsConfirmed,onRequestConsumed])
  const create=async(event:FormEvent)=>{
   event.preventDefault()
   if(!db||busy||!name.trim())return
@@ -145,7 +148,8 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   </form>}
   {invites.length>0&&<div className="group-invitations"><h2>Invitations</h2>{invites.map(invite=><article className="group-invite" key={invite.id}><strong>{invite.name}</strong><small>Join to take part and see the group's chat history.</small><div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>void respond(invite,false)}>Decline</button><button type="button" className="primary-button" disabled={busy} onClick={()=>void respond(invite,true)}>Join group</button></div></article>)}</div>}
   {groups.length>0&&<label className="search-box group-search"><input aria-label="Search groups" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search groups"/></label>}
-  {groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><button className="conversation-list-item" type="button" key={group.id} onClick={()=>setSelected(group.id)} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}{groupMutes?.mutedIds.includes(group.id)&&<BellOff size={14} aria-label="Muted group"/>}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>)}
+  {requestedGroup&&!groupsConfirmed&&<p role="status">Verifying group access…</p>}
+  {(requestedGroup&&!groupsConfirmed?[]:groups).filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><button className="conversation-list-item" type="button" key={group.id} onClick={()=>setSelected(group.id)} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}{groupMutes?.mutedIds.includes(group.id)&&<BellOff size={14} aria-label="Muted group"/>}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>)}
   {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
  </section>
 }

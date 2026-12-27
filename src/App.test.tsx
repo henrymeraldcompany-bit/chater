@@ -1072,6 +1072,27 @@ describe('Chater Groups', () => {
       expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
     }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
   })
+  it('waits for server-confirmed group membership before opening a requested group and rejects removal',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    let groupList:(s:unknown)=>void=()=>{}
+    const group={id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if(key.includes('array-contains')&&key.includes('groups')){groupList=next;next({metadata:{...meta,fromCache:true},docs:[group]})}
+      else next({metadata:meta,docs:[]})
+      return vi.fn()
+    }) as never)
+    const consume=vi.fn()
+    render(<GroupsScreen uid="peer" requestedGroup="grp" onRequestConsumed={consume}/>)
+    expect(screen.getByText('Verifying group access…')).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'Open group Study'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
+    expect(consume).not.toHaveBeenCalled()
+    act(()=>groupList({metadata:meta,docs:[]}))
+    expect(screen.getByText('This group is no longer available.')).toBeInTheDocument()
+    expect(consume).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
+  })
   it('opens an alerted group and offers private mute settings without changing membership',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
@@ -1156,8 +1177,8 @@ describe('Chater Groups', () => {
     expect(within(info).getByText('Delivered',{exact:true})).toBeInTheDocument()
   })
   it('creates a real group with the signed-in user as owner and sole member', async () => {
-    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
-    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,next:(s:unknown)=>void)=>{next({docs:[]});return vi.fn()}) as never)
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,options:unknown,next?:(s:unknown)=>void)=>{const cb=typeof options==='function'?options:next;cb?.({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}) as never)
+    vi.mocked(onSnapshot).mockImplementationOnce(((_ref: unknown,options:unknown,next?:(s:unknown)=>void)=>{const cb=typeof options==='function'?options:next;cb?.({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}) as never)
     render(<GroupsScreen uid="test-owner"/>)
     fireEvent.click(screen.getByRole('button',{name:'Create group'}))
     fireEvent.change(screen.getByLabelText('Group name'),{target:{value:'Campus study group'}})

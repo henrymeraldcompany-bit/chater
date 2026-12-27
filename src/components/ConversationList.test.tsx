@@ -27,6 +27,25 @@ describe('ConversationList saved contacts', () => {
     cleanup()
   })
 
+  it('shows selected verified groups without extra reads, hides removed or cached membership and opens by group ID',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      next({metadata,docs:ref.path.endsWith('chatLists')?[{id:'0',data:()=>({key:'key1',revision:1,name:'School',peerUids:[],groupIds:['g1','gone']})}]:[]})
+      return vi.fn()
+    }) as never)
+    const props={userId:'alice',search:'',customListId:'key1',onCustomListChange:vi.fn(),onOpen:vi.fn(),onOpenGroup:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn(),groupsReady:true,memberGroups:[{id:'g1',name:'Class',messageId:'m',stamp:1},{id:'other',name:'Other',messageId:'',stamp:0}]}
+    const view=render(<ConversationList {...props}/>)
+    const row=await screen.findByRole('button',{name:'Open group Class'})
+    expect(screen.queryByRole('button',{name:'Open group Other'})).not.toBeInTheDocument()
+    fireEvent.click(row);expect(props.onOpenGroup).toHaveBeenCalledWith('g1')
+    expect(getDoc).not.toHaveBeenCalled()
+    view.rerender(<ConversationList {...props} groupsReady={false}/>)
+    expect(screen.queryByRole('button',{name:'Open group Class'})).not.toBeInTheDocument()
+    expect(screen.getByText('Connect to verify groups in this list.')).toBeInTheDocument()
+    view.rerender(<ConversationList {...props} memberGroups={[]}/>)
+    expect(screen.queryByRole('button',{name:'Open group Class'})).not.toBeInTheDocument()
+    expect(screen.getByText('No chats match this selection.')).toBeInTheDocument()
+  })
   it('filters only existing direct chats on confirmed custom list, keeping archived and search policy',async()=>{
     const uid='alice',rows=['bob','cara','dan']
     vi.mocked(getDoc).mockImplementation(async(ref:unknown)=>{

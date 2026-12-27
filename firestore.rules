@@ -389,20 +389,55 @@ service cloud.firestore {
           && (peers.size() <= 28 || validPeer(peers[28]))
           && (peers.size() <= 29 || validPeer(peers[29]));
         }
+        function validGroups(ids) {
+          return ids is list && ids.size() <= 30 && ids.toSet().size() == ids.size()
+          && (ids.size() <= 0 || (ids[0] is string && ids[0].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 1 || (ids[1] is string && ids[1].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 2 || (ids[2] is string && ids[2].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 3 || (ids[3] is string && ids[3].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 4 || (ids[4] is string && ids[4].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 5 || (ids[5] is string && ids[5].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 6 || (ids[6] is string && ids[6].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 7 || (ids[7] is string && ids[7].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 8 || (ids[8] is string && ids[8].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 9 || (ids[9] is string && ids[9].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 10 || (ids[10] is string && ids[10].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 11 || (ids[11] is string && ids[11].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 12 || (ids[12] is string && ids[12].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 13 || (ids[13] is string && ids[13].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 14 || (ids[14] is string && ids[14].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 15 || (ids[15] is string && ids[15].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 16 || (ids[16] is string && ids[16].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 17 || (ids[17] is string && ids[17].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 18 || (ids[18] is string && ids[18].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 19 || (ids[19] is string && ids[19].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 20 || (ids[20] is string && ids[20].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 21 || (ids[21] is string && ids[21].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 22 || (ids[22] is string && ids[22].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 23 || (ids[23] is string && ids[23].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 24 || (ids[24] is string && ids[24].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 25 || (ids[25] is string && ids[25].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 26 || (ids[26] is string && ids[26].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 27 || (ids[27] is string && ids[27].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 28 || (ids[28] is string && ids[28].matches('^[A-Za-z0-9_-]{1,128}$')))
+          && (ids.size() <= 29 || (ids[29] is string && ids[29].matches('^[A-Za-z0-9_-]{1,128}$')));
+        }
         function validList() {
           let d = request.resource.data;
           return slot.matches('^[0-9]$')
-            && d.keys().hasOnly(['name','peerUids','key','revision','updatedAt'])
+            && d.keys().hasOnly(['name','peerUids','groupIds','key','revision','updatedAt'])
             && d.keys().hasAll(['name','peerUids','key','revision','updatedAt'])
             && d.name is string && d.name.size() > 0 && d.name.size() <= 40
             && d.key is string && d.key.matches('^[A-Za-z0-9_-]{1,80}$')
             && d.revision is int && d.revision > 0 && d.revision <= 9007199254740991
-            && d.updatedAt == request.time && validPeers(d.peerUids);
+            && d.updatedAt == request.time && validPeers(d.peerUids)
+            && (!('groupIds' in d) || (validGroups(d.groupIds) && d.peerUids.size() + d.groupIds.size() <= 30));
         }
         allow get, delete: if verified() && request.auth.uid == userId;
         allow list: if verified() && request.auth.uid == userId && request.query.limit != null && request.query.limit <= 10;
         allow create: if verified() && request.auth.uid == userId && validList() && request.resource.data.revision == 1;
         allow update: if verified() && request.auth.uid == userId && validList()
+          && (!('groupIds' in resource.data) || ('groupIds' in request.resource.data))
           && request.resource.data.key == resource.data.key
           && request.resource.data.revision == resource.data.revision + 1;
       }

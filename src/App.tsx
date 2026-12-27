@@ -1690,6 +1690,9 @@ export default function App() {
             filter={filter}
             customListId={activeCustomList}
             onCustomListChange={authUser?id=>{setFilter('All');setCustomList(id?{uid:authUser.uid,id}:null)}:undefined}
+            memberGroups={groupAlerts.memberGroups}
+            groupsReady={groupAlerts.membershipReady}
+            onOpenGroup={authUser?id=>{if(groupAlerts.membershipReady&&groupAlerts.memberGroups.some(g=>g.id===id)){setGroupRequest({uid:authUser.uid,id});openTab('Groups')}}:undefined}
             directMutes={directAlerts}
             userId={authUser?.uid || null}
             search={query}

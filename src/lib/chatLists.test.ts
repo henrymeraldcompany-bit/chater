@@ -23,10 +23,21 @@ describe('private chat lists',()=>{
  it('creates with a fresh key and updates only the exact observed revision',async()=>{
   let t=txFixture(null)
   await saveChatList(db,'alice','0',null,{name:' School ',peerUids:['bob']},()=>true)
-  expect(t.set).toHaveBeenCalledWith(['users','alice','chatLists','0'],{name:'School',peerUids:['bob'],key:expect.any(String),revision:1,updatedAt:'now'})
+  expect(t.set).toHaveBeenCalledWith(['users','alice','chatLists','0'],{name:'School',peerUids:['bob'],groupIds:[],key:expect.any(String),revision:1,updatedAt:'now'})
   t=txFixture(row)
   await saveChatList(db,'alice','0',row,{name:'Friends',peerUids:['bob','cara']},()=>true)
-  expect(t.set).toHaveBeenCalledWith(['users','alice','chatLists','0'],{name:'Friends',peerUids:['bob','cara'],key:row.key,revision:2,updatedAt:'now'})
+  expect(t.set).toHaveBeenCalledWith(['users','alice','chatLists','0'],{name:'Friends',peerUids:['bob','cara'],groupIds:[],key:row.key,revision:2,updatedAt:'now'})
+ })
+ it('validates combined typed selections and keeps current schema when last group is removed',async()=>{
+  expect(readChatList('0',{...row,groupIds:['g1']},'alice')).toEqual({...row,groupIds:['g1']})
+  expect(readChatList('0',{...row,groupIds:null},'alice')).toBeNull()
+  expect(readChatList('0',{...row,groupIds:['g1','g1']},'alice')).toBeNull()
+  expect(readChatList('0',{...row,groupIds:['bad/id']},'alice')).toBeNull()
+  expect(validChatListDraft({name:'School',peerUids:Array.from({length:30},(_,i)=>'p'+i),groupIds:['g1']},'alice')).toBe(false)
+  const current={...row,groupIds:['g1']}
+  const t=txFixture(current)
+  await saveChatList(db,'alice','0',current,{name:'School',peerUids:['bob'],groupIds:[]},()=>true)
+  expect(t.set).toHaveBeenCalledWith(['users','alice','chatLists','0'],{name:'School',peerUids:['bob'],groupIds:[],key:row.key,revision:2,updatedAt:'now'})
  })
  it('rejects conflicts, reused slots and account changes without writing',async()=>{
   const t=txFixture({...row,revision:2})

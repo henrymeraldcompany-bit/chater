@@ -1405,3 +1405,28 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   malformed and duplicate IDs, version/key checks, unrelated access denial
   and account deletion isolation, plus full existing rules regression.
   No real chats/list preferences were modified in production.
+
+### R77 — include groups in private named inbox lists
+
+- Chats → My lists now combines existing direct chats, saved contacts and
+  current groups in a single list: ten private lists, up to 30 total typed
+  selections per list. Group names come from the existing verified-account
+  group notifications membership query, not arbitrary document fetches.
+  Cached, pending or denied membership data never supplies custom-list
+  group names. Removed group selections can be deliberately cleared without
+  touching the group, members, messages, or shared settings. A group row
+  opens the existing Groups screen, waiting for a server-confirmed membership
+  snapshot before entering the requested thread.
+- Backwards-compatible optional groupIds for R76 documents; updated clients
+  always write the current field, including an empty array. Firestore rules
+  reject any downgrade to the old shape, even if an old installed PWA has
+  fetched the latest revision before editing. Existing R76 peer-only lists
+  remain valid; intentional deletes are still supported. Same-account
+  access, immutable instance key, revision checks and archived direct-chat
+  policy are preserved, and selected identifiers never grant group access.
+- Isolated emulator verifies combined limits, invalid/duplicate IDs, no
+  access to unrelated existing groups, fresh-revision R76 downgrade denial,
+  and intentional removal of the last group. Browser and component coverage
+  verifies typed selection, group-only lists, cache and membership removal,
+  account separation, existing direct filters, and requested-group gating.
+  Quick per-chat assignment remains a separate improvement.

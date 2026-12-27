@@ -6,6 +6,7 @@ import { collection, doc, getDoc, onSnapshot, query as firestoreQuery, where, ru
 import { firestoreDb } from '../lib/firebase'
 import {loadInbox,saveInbox,organization,mergeOrganization,INBOX_PRESENTED_EVENT,applyInboxPresentation,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
 import ChatListsPanel from './ChatListsPanel'
+import type {GroupSummary} from '../lib/groupNotifications'
 import {useChatLists} from '../lib/chatLists'
 import {createInboxProfileCache,emptyInboxProfile} from '../lib/inboxProfiles'
 import { createConversationId, timestampToMillis, type ChatConversation, type ChatUser } from '../lib/chat'
@@ -16,6 +17,9 @@ type ConversationListProps = {
   filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
   customListId?: string|null
   onCustomListChange?: (id:string|null)=>void
+  memberGroups?:GroupSummary[]
+  groupsReady?:boolean
+  onOpenGroup?:(id:string)=>void
   directMutes?: DirectNotificationControls
   onOpen: (user: ChatUser) => void
   onStartConversation: () => void
@@ -56,7 +60,7 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, memberGroups=[],groupsReady=false,onOpenGroup,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const [listRetry,setListRetry]=useState(0)
   const chatLists=useChatLists(firestoreDb,onCustomListChange?userId||'':'',listRetry)
   const activeList=chatLists.ready?chatLists.lists.find(list=>list.key===customListId):undefined
@@ -262,6 +266,8 @@ export default function ConversationList({ userId, search, filter='All', customL
     })
   }, [inboxItems, search, prefs, filter,userId,customListId,activeList,organizationReady])
 
+  const listedGroups=customListId&&activeList&&groupsReady&&onOpenGroup?memberGroups.filter(g=>activeList.groupIds?.includes(g.id)&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
+  const waitingGroups=!!customListId&&!!activeList?.groupIds?.length&&!groupsReady
   if (!userId) {
     return <section className="conversation-list-section" aria-label="Your conversations">
       <h1 className="a11y-heading">Chats</h1>
@@ -278,12 +284,12 @@ export default function ConversationList({ userId, search, filter='All', customL
 
   return <section className="conversation-list-section" aria-label="Your conversations">
     <h1 className="a11y-heading">Chats</h1>
-    {onCustomListChange&&firestoreDb&&<ChatListsPanel key={userId} db={firestoreDb} uid={userId} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} selected={customListId} onSelect={onCustomListChange} peers={inboxItems.map(item=>({uid:item.user.uid,name:item.user.displayName,username:item.user.username,archived:!!prefs[item.user.uid]?.archived}))} onRetry={()=>setListRetry(i=>i+1)}/>}
+    {onCustomListChange&&firestoreDb&&<ChatListsPanel key={userId} db={firestoreDb} uid={userId} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} selected={customListId} onSelect={onCustomListChange} peers={inboxItems.map(item=>({uid:item.user.uid,name:item.user.displayName,username:item.user.username,archived:!!prefs[item.user.uid]?.archived}))} groups={memberGroups} groupsReady={groupsReady} onRetry={()=>setListRetry(i=>i+1)}/>}
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
     {customListId&&chatLists.ready&&!organizationReady&&!organizationNotice&&<p role="status" className="conversation-list-notice">Syncing chat organization…</p>}
     {organizationNotice&&<p className="conversation-list-notice" role="status">{organizationNotice}</p>}
     {(busy || contactsBusy) && inboxItems.length === 0 && <p className="conversation-list-loading" role="status">Loading your conversations and contacts…</p>}
-    {!busy && !contactsBusy && !notice && inboxItems.length === 0 && <div className="empty-state chat-empty conversation-list-empty">
+    {!busy && !contactsBusy && !notice && !customListId && inboxItems.length === 0 && <div className="empty-state chat-empty conversation-list-empty">
       <div className="conversation-empty-icon"><MessageCircle size={34}/></div>
       <p className="eyebrow">YOUR CHATS</p>
       <h2>Your conversations<br/>start here.</h2>
@@ -291,8 +297,10 @@ export default function ConversationList({ userId, search, filter='All', customL
       <button className="primary-button" onClick={onStartConversation}><Plus size={17}/> Start a conversation</button>
       <button className="text-button" onClick={onFindPeople}>Find people by username</button>
     </div>}
-    {!busy && !contactsBusy && inboxItems.length > 0 && filteredItems.length === 0 && (!customListId||chatLists.ready&&organizationReady) && <p className="conversation-list-loading">No chats match this selection.</p>}
+    {!busy && !contactsBusy && (customListId||inboxItems.length > 0) && filteredItems.length === 0 && !listedGroups.length && !waitingGroups && (!customListId||chatLists.ready&&organizationReady) && <p className="conversation-list-loading">No chats match this selection.</p>}
+    {waitingGroups&&<p role="status" className="conversation-list-notice">Connect to verify groups in this list.</p>}
     <div className="conversation-list">
+      {listedGroups.map(group=><button type="button" className="conversation-list-item" key={'group:'+group.id} onClick={()=>onOpenGroup?.(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span>Group chat</span></span><time>{formatConversationTime(group.stamp)}</time></button>)}
       {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"
         className="conversation-list-item"

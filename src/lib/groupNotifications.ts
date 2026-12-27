@@ -16,6 +16,7 @@ export function newGroupAlertCandidates(previous:Map<string,GroupSummary>|null,c
 }
 export function useGroupNotifications(uid:string,activeGroupId:string){
  const db=firestoreDb
+ const [membership,setMembership]=useState<{uid:string;groups:GroupSummary[];ready:boolean}>({uid:'',groups:[],ready:false})
  const [prefs,setPrefs]=useState<Mutes>({uid:'',ids:[],ready:false})
  const [pending,setPending]=useState<{uid:string;id:string}|null>(null)
  const [alert,setAlert]=useState<{uid:string;value:GroupAlert}|null>(null)
@@ -48,6 +49,7 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
  }
  useEffect(()=>{
   if(!db||!uid)return
+  setMembership({uid,groups:[],ready:false})
   let active=true,previous:Map<string,GroupSummary>|null=null
   const eligible=(id:string)=>{
    const c=current.current
@@ -55,11 +57,12 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
   }
   const stop=onSnapshot(query(collection(db,'groups'),where('memberIds','array-contains',uid)),{includeMetadataChanges:true},snap=>{
    if(!active)return
-   if(snap.metadata?.fromCache!==false||snap.metadata?.hasPendingWrites){previous=null;setAlert(null);return}
+   if(snap.metadata?.fromCache!==false||snap.metadata?.hasPendingWrites){previous=null;setAlert(null);setMembership({uid,groups:[],ready:false});return}
    const summaries=snap.docs.flatMap(item=>{
     const d=item.data()
     return d&&Array.isArray(d.memberIds)&&d.memberIds.includes(uid)?[{id:item.id,name:typeof d.name==='string'?d.name:'Group',messageId:typeof d.lastMessageId==='string'?d.lastMessageId:'',stamp:timestampToMillis(d.lastMessageAt)}]:[]
    })
+   setMembership({uid,groups:summaries,ready:true})
    const candidates=newGroupAlertCandidates(previous,summaries);previous=new Map(summaries.map(g=>[g.id,g]))
    setAlert(old=>old?.uid===uid&&!previous?.has(old.value.id)?null:old)
    // At most three candidate reads, most recent first. Coalesced summaries
@@ -74,7 +77,7 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
      }catch{/* Never create an alert based on unverified or inaccessible content. */}
     }
    })()
-  },()=>{previous=null;setAlert(null)})
+  },()=>{if(active){previous=null;setAlert(null);setMembership({uid,groups:[],ready:false})}})
   const visibility=()=>{if(document.visibilityState!=='visible'){previous=null;setAlert(null)}}
   document.addEventListener('visibilitychange',visibility)
   return()=>{active=false;stop();document.removeEventListener('visibilitychange',visibility)}
@@ -82,5 +85,5 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
  const visibleAlert=alert?.uid===uid&&ready&&!pendingId&&alert.value.id!==activeGroupId&&!mutedIds.includes(alert.value.id)?alert.value:null
  useEffect(()=>{if(!alert)return;const timeout=window.setTimeout(()=>setAlert(currentAlert=>currentAlert===alert?null:currentAlert),10000);return()=>clearTimeout(timeout)},[alert])
  useEffect(()=>{if(alert&&!visibleAlert)setAlert(null)},[alert,visibleAlert])
- return {ready,mutedIds,pendingId,changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
+ return {membershipReady:!!uid&&membership.uid===uid&&membership.ready,memberGroups:uid&&membership.uid===uid&&membership.ready?membership.groups:[],ready,mutedIds,pendingId,changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}
 }

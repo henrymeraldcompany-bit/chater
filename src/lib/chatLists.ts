@@ -5,19 +5,20 @@ export const CHAT_LIST_LIMIT=10
 export const CHAT_LIST_PEER_LIMIT=30
 export const CHAT_LIST_NAME_LIMIT=40
 export const CHAT_LIST_SLOTS=Array.from({length:CHAT_LIST_LIMIT},(_,i)=>String(i))
-export type ChatList={id:string;key:string;revision:number;name:string;peerUids:string[]}
-export type ChatListDraft={name:string;peerUids:string[]}
+export type ChatList={id:string;key:string;revision:number;name:string;peerUids:string[];groupIds?:string[]}
+export type ChatListDraft={name:string;peerUids:string[];groupIds?:string[]}
 const validPeer=(peer:unknown):peer is string=>typeof peer==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(peer)
 export function validChatListDraft(draft:ChatListDraft,uid:string){
- return draft.name.trim().length>0&&draft.name.trim().length<=CHAT_LIST_NAME_LIMIT&&
-  draft.peerUids.length<=CHAT_LIST_PEER_LIMIT&&new Set(draft.peerUids).size===draft.peerUids.length&&
+ const groups=draft.groupIds??[]
+ return Array.isArray(groups)&&new Set(groups).size===groups.length&&groups.every(validPeer)&&draft.name.trim().length>0&&draft.name.trim().length<=CHAT_LIST_NAME_LIMIT&&
+  draft.peerUids.length+groups.length<=CHAT_LIST_PEER_LIMIT&&new Set(draft.peerUids).size===draft.peerUids.length&&
   draft.peerUids.every(peer=>validPeer(peer)&&peer!==uid)
 }
 export function readChatList(id:string,data:unknown,uid:string):ChatList|null{
  if(!CHAT_LIST_SLOTS.includes(id)||!data||typeof data!=='object')return null
  const d=data as Record<string,unknown>
- if(typeof d.key!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(d.key)||typeof d.revision!=='number'||!Number.isSafeInteger(d.revision)||d.revision<1||typeof d.name!=='string'||!Array.isArray(d.peerUids)||!validChatListDraft({name:d.name,peerUids:d.peerUids},uid))return null
- return {id,key:d.key,revision:d.revision,name:d.name,peerUids:d.peerUids}
+ if(typeof d.key!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(d.key)||typeof d.revision!=='number'||!Number.isSafeInteger(d.revision)||d.revision<1||typeof d.name!=='string'||!Array.isArray(d.peerUids)||('groupIds' in d&&!Array.isArray(d.groupIds))||!validChatListDraft({name:d.name,peerUids:d.peerUids,groupIds:d.groupIds as string[]|undefined},uid))return null
+ return {id,key:d.key,revision:d.revision,name:d.name,peerUids:d.peerUids,...(Array.isArray(d.groupIds)?{groupIds:d.groupIds}:{})}
 }
 export async function saveChatList(db:Firestore,uid:string,id:string,previous:ChatList|null,draft:ChatListDraft,active:()=>boolean){
  if(!CHAT_LIST_SLOTS.includes(id)||!validChatListDraft(draft,uid))throw Error('Invalid list.')
@@ -28,7 +29,7 @@ export async function saveChatList(db:Firestore,uid:string,id:string,previous:Ch
   const current=snap.exists()?readChatList(id,snap.data(),uid):null
   if(!active())throw Error('Account or panel changed.')
   if(previous?(!current||current.key!==previous.key||current.revision!==previous.revision):snap.exists())throw Error('List changed on another device. Reopen it and try again.')
-  tx.set(ref,{name:draft.name.trim(),peerUids:draft.peerUids,key,revision:(previous?.revision??0)+1,updatedAt:serverTimestamp()})
+  tx.set(ref,{name:draft.name.trim(),peerUids:draft.peerUids,groupIds:draft.groupIds??[],key,revision:(previous?.revision??0)+1,updatedAt:serverTimestamp()})
  })
 }
 export async function removeChatList(db:Firestore,uid:string,previous:ChatList,active:()=>boolean){
