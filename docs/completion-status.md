@@ -1756,3 +1756,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   devices, not exact unseen-message counts or group-wide counters. Tests
   cover owner access, concurrent toggles, duplicate/stale state, pending
   snapshots, reconnect, and organization flag preservation.
+
+### R92 — owner-controlled group detail permissions
+- Group settings now show who can edit the group name and description.
+  Existing and newly created groups default to admins only. The group
+  owner can explicitly allow all current members to edit these two
+  fields, then revoke the permission at any time. Other admins can
+  still edit group details and posting rules, but cannot change this
+  owner-controlled permission. Member editing never grants group photo,
+  invitation, posting-policy, membership, or administration rights.
+- The new optional boolean is validated by Firestore, is retained during
+  unrelated updates, and cannot be removed or mixed with privileged
+  mutations to bypass the owner-only policy. Former members and stale
+  queued member updates after revocation are denied by current server
+  state. The UI requires confirmed group access before writing and
+  surfaces server rejection rather than claiming an offline save.
+- Synthetic UI and isolated Firestore tests cover legacy defaults,
+  owner grant/revocation, ordinary member edits, admin separation,
+  denied privileged field changes, invalid values, and removed members.
+  No production group is modified for acceptance testing.
+- The numbered checklist now reflects automatic eligible photo
+  optimization (R82) and Cloudflare R2 storage authorization (R28 onward);
+  historical media and broader retention audits remain separate.

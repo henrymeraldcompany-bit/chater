@@ -100,9 +100,9 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 88 | Promote members to administrators. | Verified increment | R3 promote with permission rules |
 | 89 | Demote administrators. | Verified increment | R3 demote with permission rules |
 | 90 | Transfer group ownership. | Verified increment | R3 transfer ownership |
-| 91 | Add administrator permissions. | Partial | R3 basic admin privileges; granular permissions pending |
-| 92 | Add member permissions. | Partial | R3 membership privileges; granular controls pending |
-| 93 | Restrict who can edit group information. | Verified increment | R3 admin-only group info edits |
+| 91 | Add administrator permissions. | Partial | R3 basic admin privileges; R92 owner-controlled delegation of name/description editing only; additional granular controls pending |
+| 92 | Add member permissions. | Partial | R3 membership privileges; R92 optional member name/description edit permission, enforced server-side; additional granular controls pending |
+| 93 | Restrict who can edit group information. | Verified increment | R92 owner-controlled name/description editing for all current members or admins only (default); photo and privileged controls remain admin-only |
 | 94 | Restrict who can add participants. | Verified increment | R3 admin invitation constraints |
 | 95 | Restrict who can send messages. | Verified increment | R3 admin-only posting |
 | 96 | Add approval for new participants. | Verified increment | R39 invite-link join requests require current administrator approval |
@@ -153,7 +153,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending |
-| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R56 explicit local smaller still JPEG option in direct and group queues; video/audio compression and resumable uploads pending |
+| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R82 automatic eligible JPEG optimization in direct and group queues without a prompt; video/audio compression and resumable uploads pending |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Partial | R18 real WebRTC offer/answer, call UI and authorized signaling; two-device media and TURN reliability pending |
@@ -176,7 +176,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 160 | Implement appropriate group encryption. | Open | Not yet verified as implemented. |
 | 161 | Secure media and file access. | Partial | Private direct/notes/group attachments, R48 new Moment assets; legacy public media and E2EE pending |
 | 162 | Configure database security rules. | Verified increment | R1–R8 scoped Firestore rules published after emulator validation |
-| 163 | Configure storage security rules. | Partial | Authenticated Cloudinary raw private assets; public legacy assets pending |
+| 163 | Configure storage security rules. | Partial | R28 verified Cloudflare R2 cutover, R37 member-authorized group photos, R48 authenticated Moment delivery, destination-bound direct/group/note private access; audit historical references and retention separately |
 | 164 | Add abuse prevention and rate limits. | Partial | Upload rate limit and block policy; comprehensive abuse protection remaining |
 | 165 | Add suspicious-login protection. | Open | Not yet verified as implemented. |
 | 166 | Add privacy controls. | Partial | Read receipt toggle and block controls; wider privacy options pending |

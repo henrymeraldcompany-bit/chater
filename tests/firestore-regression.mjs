@@ -422,6 +422,8 @@ try {
  const groupMessage=(db,key)=>doc(db,'groups','demo-group','messages',key);
  const groupFields={name:'Test group',description:'Local test',ownerId:'alice',adminIds:['alice'],memberIds:['alice'],adminOnly:false,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),lastMessageText:'',lastMessageId:'',lastMessageAt:serverTimestamp()};
  await assertFails(setDoc(group(alice),{...groupFields,memberIds:['alice','cathy']}));
+ await assertFails(setDoc(group(alice),{...groupFields,memberEditInfo:true}));
+ await assertFails(setDoc(group(alice),{...groupFields,memberEditInfo:'true'}));
  await assertSucceeds(setDoc(group(alice),groupFields));
  await assertFails(getDoc(group(bob)));
  await assertFails(updateDoc(group(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
@@ -433,6 +435,27 @@ try {
  await assertSucceeds(writeBatch(bob).update(invite(bob,'bob'),{status:'accepted',respondedAt:serverTimestamp()}).update(group(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}).commit());
  await assertSucceeds(getDoc(group(bob)));
  await assertSucceeds(getDocs(query(collection(bob,'groups'),where('memberIds','array-contains','bob'))));
+ // Old groups without a setting remain admin-only. The owner can enable
+ // only name/description editing, not confer administrative powers.
+ await assertFails(updateDoc(group(bob),{name:'Member change',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{memberEditInfo:true,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{memberEditInfo:'true',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{memberEditInfo:true,adminOnly:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberEditInfo:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(bob),{name:'Member change',description:'Member description',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{name:'',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{description:'x'.repeat(501),updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{memberEditInfo:false,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{adminOnly:true,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{avatarKey:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(cathy),{name:'Outside change',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{memberEditInfo:deleteField(),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberEditInfo:false,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{name:'Stale offline edit',updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{name:'Test group',description:'Local test',updatedAt:serverTimestamp()}));
+ console.log('Group detail permissions: old default, owner enable/revoke, member field limits, outsider and stale writes denied.');
+
  const groupMute=(db,owner,id='demo-group')=>doc(db,'users',owner,'groupMutes',id);
  const muteData={groupId:'demo-group',updatedAt:serverTimestamp()};
  await assertSucceeds(setDoc(groupMute(bob,'bob'),muteData));
@@ -700,12 +723,17 @@ try {
  await assertFails(forwardGroup(bob,'bob','admin-only-forward'));
  await assertFails(updateDoc(groupPresence(bob,'bob'),{typing:true,typingAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{memberEditInfo:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(bob),{description:'Admin edit',updatedAt:serverTimestamp()}));
  await assertSucceeds(sendGroup(bob,'bob','two','Admin now'));
  await assertSucceeds(setDoc(groupPin(bob),pinData('two','bob')));
  await assertSucceeds(deleteDoc(groupPin(alice)));
  await assertSucceeds(setDoc(groupPin(bob),pinData('one','bob')));
  await assertFails(updateDoc(group(bob),{memberIds:arrayRemove('alice'),adminIds:arrayRemove('alice'),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberEditInfo:true,updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{memberIds:arrayRemove('bob'),adminIds:arrayRemove('bob'),updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{name:'Removed member edit',updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberEditInfo:false,updatedAt:serverTimestamp()}));
  await assertFails(getDoc(groupMessage(bob,'one')));
  await assertFails(getDoc(poll(bob,'open')));
  await assertFails(getDoc(event(bob,'open')));

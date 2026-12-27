@@ -1,9 +1,10 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
+import {updateDoc} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number}}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,adminIds:['alice']}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
@@ -15,14 +16,14 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
   if(JSON.stringify((ref as {path?:unknown[]}).path?.slice(1))==='["groups","test-group"]'){if(error)f.groupErrors.push(error);const stop=vi.fn();f.groupStops.push(stop);next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['alice','bob']})});return stop}
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
-  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:['alice']})}]});return vi.fn()
+  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo})}]});return vi.fn()
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn()
 }))
 describe('Group media composer',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[]})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.adminIds=['alice']})
  it('renders full-screen group chat outside the animated tab and keeps the composer within the app boundary',async()=>{
   const view=render(<main><div className="tab-slide tab-slide-forward"><GroupsScreen uid="alice"/></div><div id="chater-group-overlay-root"/><nav aria-label="Navigation"/></main>)
   const host=view.container.querySelector('#chater-group-overlay-root')!
@@ -74,6 +75,63 @@ describe('Group media composer',()=>{
   expect(screen.queryByRole('button',{name:'Open group Test group'})).not.toBeInTheDocument()
   act(()=>f.groupErrors[0]({code:'permission-denied'}))
   expect(screen.queryByText('Private synthetic group message')).not.toBeInTheDocument()
+ })
+ it('only the owner can toggle member detail editing, without changing posting permission',async()=>{
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const allow=screen.getByRole('button',{name:'Allow all members to edit'})
+  await waitFor(()=>expect(allow).toBeEnabled())
+  fireEvent.click(allow)
+  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberEditInfo:true,updatedAt:'SERVER_TIMESTAMP'}))
+  expect(await screen.findByText('Members can now edit the group name and description.')).toBeInTheDocument()
+ })
+ it('owner can revoke and a rejected save is never reported as success',async()=>{
+  f.memberEditInfo=true
+  vi.mocked(updateDoc).mockRejectedValueOnce(new Error('permission denied'))
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const restrict=screen.getByRole('button',{name:'Restrict to admins'})
+  await waitFor(()=>expect(restrict).toBeEnabled())
+  fireEvent.click(restrict)
+  expect(await screen.findByText('Could not save that change. Check your connection and permissions.')).toBeInTheDocument()
+  expect(screen.queryByText('Only admins can now edit group information.')).not.toBeInTheDocument()
+  fireEvent.click(restrict)
+  await waitFor(()=>expect(updateDoc).toHaveBeenLastCalledWith(expect.anything(),{memberEditInfo:false,updatedAt:'SERVER_TIMESTAMP'}))
+  expect(await screen.findByText('Only admins can now edit group information.')).toBeInTheDocument()
+ })
+ it('keeps legacy group detail editing restricted to admins',async()=>{
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  expect(screen.queryByLabelText('Group name')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Allow all members to edit'})).not.toBeInTheDocument()
+  expect(screen.getByText('Admins only')).toBeInTheDocument()
+ })
+ it('enabled member editing sends only name and description, with no admin controls',async()=>{
+  f.memberEditInfo=true
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  expect(screen.queryByLabelText('Only admins can send messages')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Choose group photo')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Restrict to admins'})).not.toBeInTheDocument()
+  const name=screen.getByLabelText('Group name')
+  await waitFor(()=>expect(name).toBeEnabled())
+  fireEvent.change(name,{target:{value:'Better description'}})
+  fireEvent.change(screen.getByLabelText('Description'),{target:{value:'New details'}})
+  fireEvent.click(screen.getByRole('button',{name:'Save group settings'}))
+  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{name:'Better description',description:'New details',updatedAt:'SERVER_TIMESTAMP'}))
+ })
+ it('a promoted admin may edit information but cannot alter owner permission',async()=>{
+  f.adminIds=['alice','bob'];f.memberEditInfo=true
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  expect(screen.getByLabelText('Group name')).toBeInTheDocument()
+  expect(screen.getByLabelText('Only admins can send messages')).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Restrict to admins'})).not.toBeInTheDocument()
  })
  it('opens group polls from the conversation and returns without changing the draft',async()=>{
   render(<GroupsScreen uid="alice"/>)
