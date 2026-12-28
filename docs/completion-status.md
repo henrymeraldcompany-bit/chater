@@ -1902,3 +1902,28 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   incoming calls and missed-call alerts retain their existing behavior.
   A signed-in navigation regression checks exactly one panel in settings
   and none on Calls.
+
+### R98 — reliable pending Moment confirmation
+- Keep the exact R97 single Sharing action. After storage has acknowledged
+  the file, the button explains when the device is offline or the server
+  acknowledgement is taking longer than eight seconds. Neither condition
+  is a failure or a timeout of the already queued Firestore write; the
+  original promise remains active. Stop/close remain unavailable during
+  final confirmation, no second upload or Moment ID is started, and no
+  publication is claimed before server acknowledgement. The notice timer
+  is removed when the operation settles or its account is abandoned.
+- The Moment feed subscribes to metadata changes and excludes rows with
+  pending local writes. A metadata-only acknowledgement can make the
+  same row visible; a rejected optimistic row never appears as a shared
+  Moment. Previously confirmed cached rows keep existing behavior.
+- Mock transport tests hold the write after storage success, simulate
+  acknowledgement, actual rejection, retry and account changes; the
+  composer regression verifies one progress label and absent Stop
+  during confirmation. An isolated emulator test disables Firestore
+  networking, confirms a pending local row but no remote row, then
+  reenables networking and checks exactly one acknowledged row.
+  No production data, security rules or R2 bindings are modified.
+- This improves honest recovery feedback, not the connection's speed.
+  If the server remains unreachable, final confirmation stays pending;
+  the app does not pretend to cancel it or claim persistence after a
+  page reload. Actual Android/iOS carrier behavior remains handset QA.

@@ -2598,8 +2598,8 @@ describe('Chater application shell', () => {
     vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user } as never)
     vi.mocked(reload).mockResolvedValue(undefined)
     const storyDocs=[
-      { id: 'other-1', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/one.jpg', mediaType: 'image', caption: 'First update', createdAt: timestamp(1000), expiresAt: Date.now() + 86400000 }) },
-      { id: 'other-2', data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/two.jpg', mediaType: 'image', caption: 'Second update', createdAt: timestamp(2000), expiresAt: Date.now() + 86400000 }) }
+      { id: 'other-1', metadata:{hasPendingWrites:false}, data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/one.jpg', mediaType: 'image', caption: 'First update', createdAt: timestamp(1000), expiresAt: Date.now() + 86400000 }) },
+      { id: 'other-2', metadata:{hasPendingWrites:false}, data: () => ({ uid: 'other-user', displayName: 'Other Person', mediaUrl: 'https://media.example/two.jpg', mediaType: 'image', caption: 'Second update', createdAt: timestamp(2000), expiresAt: Date.now() + 86400000 }) }
     ]
     vi.mocked(onSnapshot).mockImplementation(((reference: { parts?: unknown[] }, optionsOrNext: unknown, onNext?: (snapshot: unknown) => void) => {
       const next=(typeof optionsOrNext==='function'?optionsOrNext:onNext) as (snapshot:unknown)=>void
@@ -2825,4 +2825,40 @@ it('keeps incoming and missed-call controls exclusively in Chat settings Notific
  expect(screen.getAllByRole('region',{name:'Incoming call notifications'})).toHaveLength(1)
  expect(screen.getByRole('checkbox',{name:'Show missed-call alerts while Chater is open'})).toBeInTheDocument()
  await waitFor(()=>expect(screen.getByRole('heading',{name:'Notifications'})).toBeInTheDocument())
+})
+
+it('keeps the single share action truthful during delayed confirmation and offline recovery',()=>{
+ const props={busy:false,stage:null,allowStop:false,onStop:vi.fn(),notice:'',onClose:vi.fn(),onShare:vi.fn()}
+ const view=render(<MomentComposer {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Text'}))
+ fireEvent.change(screen.getByPlaceholderText('Type a Moment'),{target:{value:'Synthetic text'}})
+ view.rerender(<MomentComposer {...props} busy stage="Confirming Moment…" online={false}/>)
+ expect(screen.getAllByText('Sharing… waiting for connection')).toHaveLength(1)
+ expect(screen.getByRole('button',{name:'Sharing… waiting for connection'})).toBeDisabled()
+ expect(screen.queryByRole('button',{name:'Stop upload'})).not.toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Close'})).toBeDisabled()
+ view.rerender(<MomentComposer {...props} busy stage="Waiting for confirmation…" online/>)
+ expect(screen.getAllByText('Sharing… waiting for confirmation')).toHaveLength(1)
+ expect(screen.getByRole('button',{name:'Sharing… waiting for confirmation'})).toBeDisabled()
+ expect(screen.queryByText('Sharing… waiting for connection')).not.toBeInTheDocument()
+})
+it('excludes locally pending Moments until the metadata-only acknowledgement arrives',async()=>{
+ const user={uid:'pending-moment-user',email:'tester@example.com',emailVerified:true,photoURL:null,displayName:'Synthetic Tester',getIdToken:vi.fn(async()=> 'TEST_TOKEN')}
+ vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
+ const row={id:'one-moment',metadata:{hasPendingWrites:true},data:()=>({uid:user.uid,displayName:'Synthetic Tester',mediaUrl:'https://media.example/photo.jpg',mediaType:'image',caption:'test',createdAt:{toMillis:()=>1000},expiresAt:Date.now()+86400000})}
+ let publish!:(snapshot:unknown)=>void
+ let metadataOptions:unknown
+ vi.mocked(onSnapshot).mockImplementation(((reference:unknown,optionsOrNext:unknown,onNext?:(snapshot:unknown)=>void)=>{
+  const next=(typeof optionsOrNext==='function'?optionsOrNext:onNext) as (snapshot:unknown)=>void
+  const isOwnMoments=JSON.stringify(reference).includes('moments')&&JSON.stringify(reference).includes(user.uid)&&JSON.stringify(reference).includes('==')
+  if(isOwnMoments){publish=next;metadataOptions=optionsOrNext;next({docs:[row]})}
+  else next?.({docs:[],empty:true,metadata:{fromCache:false}})
+  return vi.fn()
+ }) as never)
+ openApp()
+ fireEvent.click(screen.getAllByRole('button',{name:'Moments'})[0])
+ expect(metadataOptions).toEqual({includeMetadataChanges:true})
+ expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('Share a Moment')
+ act(()=>publish({docs:[{...row,metadata:{hasPendingWrites:false}}]}))
+ expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('1 Moment')
 })

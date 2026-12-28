@@ -796,8 +796,10 @@ export default function App() {
     }
     const subscribeOwner=(owner:string)=>{
       if(activeOwners.has(owner))return
-      const unsubscribe=onSnapshot(firestoreQuery(collection(db,'moments'),where('uid','==',owner)),snapshot=>{
-        const entries=snapshot.docs.filter(item=>item.data().uid===owner).map(item=>{
+      // Metadata-only acknowledgements must update the feed; local queued
+      // uploads are never presented as a shared Moment.
+      const unsubscribe=onSnapshot(firestoreQuery(collection(db,'moments'),where('uid','==',owner)),{includeMetadataChanges:true},snapshot=>{
+        const entries=snapshot.docs.filter(item=>item.metadata.hasPendingWrites===false&&item.data().uid===owner).map(item=>{
           const data=item.data()
           const expiresAt=typeof data.expiresAt==='number'?data.expiresAt:0
           const savedAt=data.createdAt&&typeof data.createdAt.toMillis==='function'?data.createdAt.toMillis():typeof data.createdAt==='number'?data.createdAt:0
@@ -1813,7 +1815,7 @@ export default function App() {
     {activeTab==='Moments'&&<button className="compose-button compose-moment" aria-label="Add a moment" onClick={()=>{setMomentNotice('');setDialog(authUser?'moment':'login')}}><Camera size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
     {inviteLinkCode&&!dialog&&<GroupJoinLink key={inviteLinkCode+':'+(authUser?.uid||'guest')} code={inviteLinkCode} uid={authUser?.uid||null} onClose={dismissInviteLink} onSignIn={()=>setDialog('login')} onOpen={()=>{dismissInviteLink();openTab('Groups')}}/>}
     {dialog==='moment-audience' && authUser && <MomentAudienceSettings key={'moment-audience:'+authUser.uid} uid={authUser.uid} onClose={()=>setDialog(null)}/>}
-    {dialog==='moment' && authUser && <MomentComposer key={authUser.uid} busy={momentBusy} stage={momentStage} allowStop={momentBusy&&!!momentStage&&!momentSession.current?.hasCommitAttempted()} onStop={cancelMomentUpload} notice={momentNotice} onClose={closeMomentComposer} onShare={handleShareMoment}/>}
+    {dialog==='moment' && authUser && <MomentComposer key={authUser.uid} busy={momentBusy} stage={momentStage} online={networkOnline} allowStop={momentBusy&&!!momentStage&&!momentSession.current?.hasCommitAttempted()} onStop={cancelMomentUpload} notice={momentNotice} onClose={closeMomentComposer} onShare={handleShareMoment}/>}
 
     {activeTab==='Calls'&&<button className="compose-button compose-call" aria-label="Make a call" onClick={()=>setDialog('call')}><Phone size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
     <div id="chater-group-overlay-root"/>
@@ -2491,9 +2493,10 @@ function CallsScreen({uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStar
     </section>
   </div>
 }
-export function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
+export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;online?:boolean;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
   const uploadPercent=stage?.match(/^Uploading to storage… (\d+)%$/)?.[1]
-  const sharingLabel=uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
+  const confirming=stage==='Confirming Moment…'||stage==='Waiting for confirmation…'
+  const sharingLabel=confirming&&!online?'Sharing… waiting for connection':stage==='Waiting for confirmation…'?'Sharing… waiting for confirmation':uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
   const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'>('gallery')
   const [file,setFile]=useState<File|null>(null)
   const [layoutFiles,setLayoutFiles]=useState<File[]>([])

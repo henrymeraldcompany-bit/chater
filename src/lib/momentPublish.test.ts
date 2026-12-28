@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import type {Firestore} from 'firebase/firestore'
 import {doc,getDocFromServer,setDoc} from 'firebase/firestore'
-import {createMomentPublish,prepareMomentFile,validateMomentFile,MOMENT_LIMIT} from './momentPublish'
+import {createMomentPublish,prepareMomentFile,validateMomentFile,MOMENT_LIMIT,MOMENT_CONFIRMATION_NOTICE_MS} from './momentPublish'
 import {uploadChaterMedia,privateMomentParts} from './media'
 import {canMakeSmallerPhoto,makeSmallerPhoto} from './photoCompression'
 vi.mock('./firebase',()=>({firebaseApp:null,firestoreDb:null}))
@@ -29,7 +29,7 @@ beforeEach(()=>{
   return url
  })
 })
-afterEach(()=>vi.restoreAllMocks())
+afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks()})
 it('validates supported content and size before any network use',()=>{
  expect(()=>validateMomentFile(new File([],'empty.jpg',{type:'image/jpeg'}))).toThrow(/50 MB/)
  expect(()=>validateMomentFile(new File(['text'],'wrong.txt',{type:'text/plain'}))).toThrow(/supported/)
@@ -102,4 +102,59 @@ it('shows actual storage upload progress before final database confirmation',asy
  })
  await createMomentPublish(db,user,video,'caption').publish(signal(),active,status)
  expect(status.mock.calls.flat()).toEqual(['Uploading to storage…','Uploading to storage… 18%','Uploading to storage… 99%','Confirming Moment…'])
+})
+
+it('keeps one unresolved write and upload while server acknowledgement is delayed',async()=>{
+ vi.useFakeTimers()
+ let acknowledge!:()=>void
+ vi.mocked(setDoc).mockImplementationOnce(()=>new Promise<void>(resolve=>{acknowledge=resolve}))
+ const session=createMomentPublish(db,user,video,'caption'),complete=vi.fn()
+ const pending=session.publish(signal(),active,status).then(complete)
+ await vi.advanceTimersByTimeAsync(0)
+ expect(setDoc).toHaveBeenCalledTimes(1)
+ expect(session.hasCommitAttempted()).toBe(true)
+ await vi.advanceTimersByTimeAsync(MOMENT_CONFIRMATION_NOTICE_MS)
+ expect(status).toHaveBeenLastCalledWith('Waiting for confirmation…')
+ expect(complete).not.toHaveBeenCalled()
+ await expect(session.publish(signal(),active,status)).rejects.toThrow(/already being shared/)
+ expect(uploadChaterMedia).toHaveBeenCalledTimes(1)
+ expect(setDoc).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(60000)
+ expect(complete).not.toHaveBeenCalled()
+ acknowledge();await pending
+ expect(complete).toHaveBeenCalledTimes(1)
+ expect(vi.getTimerCount()).toBe(0)
+})
+it('keeps the uploaded file for an actual delayed write failure and retries the same row',async()=>{
+ vi.useFakeTimers()
+ let reject!: (error:Error)=>void
+ vi.mocked(setDoc).mockImplementationOnce(()=>new Promise<void>((_resolve,r)=>{reject=r}))
+ const session=createMomentPublish(db,user,video,'caption')
+ const pending=session.publish(signal(),active,status)
+ const result=expect(pending).rejects.toThrow(/Permission denied/)
+ await vi.advanceTimersByTimeAsync(MOMENT_CONFIRMATION_NOTICE_MS)
+ expect(status).toHaveBeenLastCalledWith('Waiting for confirmation…')
+ reject(Error('Permission denied'))
+ await result;expect(vi.getTimerCount()).toBe(0)
+ await session.publish(signal(),active,status)
+ expect(uploadChaterMedia).toHaveBeenCalledTimes(1)
+ expect(setDoc).toHaveBeenCalledTimes(2)
+ expect(setDoc).toHaveBeenNthCalledWith(2,...vi.mocked(setDoc).mock.calls[0])
+})
+it('suppresses late waiting updates when the account changes, without racing the queued write',async()=>{
+ vi.useFakeTimers()
+ let acknowledge!:()=>void
+ vi.mocked(setDoc).mockImplementationOnce(()=>new Promise<void>(resolve=>{acknowledge=resolve}))
+ const controller=new AbortController()
+ let current=true
+ const session=createMomentPublish(db,user,video,'caption')
+ const pending=session.publish(controller.signal,()=>current,status)
+ const result=expect(pending).rejects.toThrow()
+ await vi.advanceTimersByTimeAsync(0)
+ current=false;controller.abort()
+ await vi.advanceTimersByTimeAsync(MOMENT_CONFIRMATION_NOTICE_MS)
+ expect(status).not.toHaveBeenCalledWith('Waiting for confirmation…')
+ expect(setDoc).toHaveBeenCalledTimes(1)
+ expect(vi.getTimerCount()).toBe(0)
+ acknowledge();await result
 })

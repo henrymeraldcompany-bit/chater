@@ -1,6 +1,6 @@
 // Run against a local Firestore emulator only. No live project or credentials.
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing';
-import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, startAfter, documentId, Timestamp, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove} from 'firebase/firestore';
+import {doc, collection, getDoc, getDocs, query, where, orderBy, limit, startAfter, documentId, Timestamp, setDoc, serverTimestamp, runTransaction, writeBatch, deleteDoc, updateDoc, deleteField, arrayUnion, arrayRemove, onSnapshot, disableNetwork, enableNetwork, getDocFromServer} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 const projectId = 'demo-chater';
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -92,6 +92,43 @@ try {
  await assertFails(setDoc(moment(alice,'wrong-id'),momentData('alice')));
  await assertSucceeds(setDoc(moment(alice,'alice'),momentData('alice')));
  await assertSucceeds(setDoc(moment(bob,'bob'),momentData('bob')));
+ // Reproduce the transport handoff after a hypothetical completed R2 upload.
+ // Firestore may expose a local queued row even when remote acknowledgement
+ // is pending; reconnect must confirm precisely that same row.
+ const offlineWriter=env.authenticatedContext('cathy',{email_verified:true}).firestore();
+ const offlineId='cathy-offline-moment';
+ const offlineRef=doc(offlineWriter,'moments',offlineId);
+ const offlineData={...momentData('cathy'),mediaUrl:momentData('cathy').mediaUrl.replace('/cathy/cathy/','/cathy/'+offlineId+'/')};
+ let observePending,observeConfirmed;
+ const pendingObserved=new Promise(resolve=>{observePending=resolve});
+ const confirmedObserved=new Promise(resolve=>{observeConfirmed=resolve});
+ let acknowledged=false,stopOffline;
+ const bounded=(promise,label)=>{
+  let timer;
+  return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),12000)})]).finally(()=>clearTimeout(timer));
+ };
+ try{
+  await disableNetwork(offlineWriter);
+  stopOffline=onSnapshot(query(collection(offlineWriter,'moments'),where('uid','==','cathy')),{includeMetadataChanges:true},snapshot=>{
+   const row=snapshot.docs.find(item=>item.id===offlineId);
+   if(row?.metadata.hasPendingWrites)observePending();
+   if(row&&row.metadata.hasPendingWrites===false&&!row.metadata.fromCache)observeConfirmed();
+  });
+  const write=setDoc(offlineRef,offlineData).then(()=>{acknowledged=true;});
+  await bounded(pendingObserved,'Local pending Moment was not observed');
+  if(acknowledged)throw Error('Offline Moment was acknowledged prematurely');
+  await env.withSecurityRulesDisabled(async ctx=>{
+   if((await getDocFromServer(doc(ctx.firestore(),'moments',offlineId))).exists())throw Error('Offline Moment already existed on server');
+  });
+  await enableNetwork(offlineWriter);
+  await bounded(write,'Moment write did not acknowledge after reconnection');
+  await bounded(confirmedObserved,'Metadata acknowledgement was not observed');
+  const owned=await getDocs(query(collection(offlineWriter,'moments'),where('uid','==','cathy')));
+  if(owned.size!==1||owned.docs[0].id!==offlineId||owned.docs[0].metadata.hasPendingWrites)throw Error('Expected one confirmed Moment');
+  console.log('Moment pending write: local metadata, no server row before reconnect, one acknowledged row passed.');
+ }finally{stopOffline?.();await offlineWriter.terminate();}
+ await assertSucceeds(deleteDoc(doc(cathy,'moments',offlineId)));
+
  await assertSucceeds(getDoc(moment(alice,'alice')));
  await assertFails(getDoc(moment(bob,'alice')));
  await assertFails(getDoc(moment(guest,'alice')));

@@ -6,7 +6,8 @@ import {assertNotCancelled} from './attachmentQueue'
 export const MOMENT_LIMIT=50*1024*1024
 const SUPPORTED=new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/mpeg','audio/mp4','audio/aac','audio/ogg','audio/wav','audio/webm'])
 type MomentUser={uid:string;displayName:string|null;getIdToken:()=>Promise<string>}
-export type MomentStage='Optimizing photo…'|'Uploading to storage…'|`Uploading to storage… ${number}%`|'Confirming Moment…'
+export type MomentStage='Optimizing photo…'|'Uploading to storage…'|`Uploading to storage… ${number}%`|'Confirming Moment…'|'Waiting for confirmation…'
+export const MOMENT_CONFIRMATION_NOTICE_MS=8000
 export function validateMomentFile(file:File){
  if(!SUPPORTED.has(file.type))throw Error('Choose a supported JPG, PNG, WebP, GIF, MP4, WebM, MOV or audio file.')
  if(!file.size||file.size>MOMENT_LIMIT)throw Error('Choose a Moment between 1 byte and 50 MB.')
@@ -53,18 +54,30 @@ export function createMomentPublish(db:Firestore,user:MomentUser,file:File,capti
    guard()
    if(expiresAt<=Date.now())throw Error('This prepared Moment expired. Close the editor and choose the file again.')
    onStage('Confirming Moment…')
-   if(commitAttempted){
-    // The rules intentionally deny some missing-document reads. An exact
-    // same-ID create never overwrites an existing Moment (updates disallowed).
-    const row=await getDocFromServer(ref).catch(()=>null);guard()
-    if(row?.exists()){
-     const observed=row.data()
-     if(row.metadata.fromCache||row.metadata.hasPendingWrites||observed.uid!==user.uid||observed.mediaUrl!==mediaUrl||observed.mediaType!==mediaType||observed.caption!==normalized||observed.expiresAt!==expiresAt)throw Error('The existing Moment could not be verified.')
-     return
+   // A pending Firestore write can still commit after reconnecting. A UI
+   // timer may describe the wait, but must never race/cancel/retry the write.
+   const timer=window.setTimeout(()=>{
+    if(!signal.aborted&&isCurrent())onStage('Waiting for confirmation…')
+   },MOMENT_CONFIRMATION_NOTICE_MS)
+   const clearNotice=()=>window.clearTimeout(timer)
+   signal.addEventListener('abort',clearNotice,{once:true})
+   try{
+    if(commitAttempted){
+     // The rules intentionally deny some missing-document reads. An exact
+     // same-ID create never overwrites an existing Moment (updates disallowed).
+     const row=await getDocFromServer(ref).catch(()=>null);guard()
+     if(row?.exists()){
+      const observed=row.data()
+      if(row.metadata.fromCache||row.metadata.hasPendingWrites||observed.uid!==user.uid||observed.mediaUrl!==mediaUrl||observed.mediaType!==mediaType||observed.caption!==normalized||observed.expiresAt!==expiresAt)throw Error('The existing Moment could not be verified.')
+      return
+     }
     }
+    guard();commitAttempted=true
+    await setDoc(ref,{uid:user.uid,displayName:user.displayName||'Chater member',mediaUrl,mediaType,caption:normalized,createdAt:serverTimestamp(),expiresAt})
+    guard()
+   }finally{
+    clearNotice();signal.removeEventListener('abort',clearNotice)
    }
-   guard();commitAttempted=true
-   await setDoc(ref,{uid:user.uid,displayName:user.displayName||'Chater member',mediaUrl,mediaType,caption:normalized,createdAt:serverTimestamp(),expiresAt})
   }finally{inFlight=false}
  }
  return {matches,publish,hasUploaded:()=>!!mediaUrl,hasCommitAttempted:()=>commitAttempted}
