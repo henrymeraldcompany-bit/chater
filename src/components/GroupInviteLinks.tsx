@@ -1,3 +1,4 @@
+import {timestampToMillis} from '../lib/chat'
 import {useEffect,useState} from 'react'
 import {Copy,Link2,QrCode,RefreshCw,X} from 'lucide-react'
 import {collection,doc,getDoc,limit,onSnapshot,query,where} from 'firebase/firestore'
@@ -66,25 +67,35 @@ export function GroupInviteLinks({groupId,uid,name,adminIds}:{groupId:string;uid
 }
 export function GroupJoinLink({code,uid,onClose,onSignIn,onOpen}:{code:string;uid:string|null;onClose:()=>void;onSignIn:()=>void;onOpen:()=>void}){
  const [link,setLink]=useState<GroupLink|null>(null),[status,setStatus]=useState(''),[requestCode,setRequestCode]=useState(''),[requestReady,setRequestReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+ const [respondedAt,setRespondedAt]=useState(0),[now,setNow]=useState(Date.now)
+ const waitRequired=(status==='withdrawn'&&requestCode===code)||status==='declined'
+ const retryAt=waitRequired?(respondedAt?respondedAt+(status==='withdrawn'?120000:86400000):Infinity):0
+ const coolingDown=retryAt>now
+ // One local timer for the server-confirmed response time. No reads/polling.
  useEffect(()=>{
-  let active=true;setLink(null);setStatus('');setRequestCode('');setRequestReady(false);setNotice('')
+  if(!requestReady||!Number.isFinite(retryAt)||retryAt<=now)return
+  const timer=window.setTimeout(()=>setNow(Date.now()),Math.max(0,retryAt-Date.now()+50))
+  return()=>clearTimeout(timer)
+ },[requestReady,retryAt,now])
+ useEffect(()=>{
+  let active=true;setLink(null);setStatus('');setRequestCode('');setRespondedAt(0);setRequestReady(false);setNotice('')
   if(uid)void loadGroupLink(code).then(value=>{if(active)setLink(value)}).catch(()=>{if(active)setNotice('This invite link is invalid, expired or revoked.')})
   return()=>{active=false}
  },[code,uid])
  useEffect(()=>{
   if(!link||!uid||!firestoreDb)return
   return onSnapshot(doc(firestoreDb,'groups',link.groupId,'joinRequests',uid),{includeMetadataChanges:true},snap=>{
-   if(!snap.metadata?.fromCache&&!snap.metadata?.hasPendingWrites){setStatus(String(snap.data()?.status||''));setRequestCode(String(snap.data()?.code||''));setRequestReady(true)}else setRequestReady(false)
+   if(!snap.metadata?.fromCache&&!snap.metadata?.hasPendingWrites){const d=snap.data();setStatus(String(d?.status||''));setRequestCode(String(d?.code||''));setRespondedAt(timestampToMillis(d?.respondedAt));setNow(Date.now());setRequestReady(true)}else setRequestReady(false)
   },()=>{setRequestReady(false);setNotice('Could not check your request. Reopen the invitation to retry.')})
  },[link,uid])
  const action=async(withdraw=false)=>{
-  if(!link||!uid||busy||!requestReady)return;setBusy(true);setNotice('')
-  try{if(withdraw)await withdrawGroupJoin(uid,link.groupId);else await requestGroupJoin(uid,link,code);setNotice(withdraw?(requestCode&&requestCode!==code?'Previous request withdrawn. You can now request with this link.':'Request withdrawn.'):'Request sent. An admin will need to approve it.')}
-  catch{setNotice('Could not save your request. The link may be expired, revoked or you may already be a member.')}
+  if(!link||!uid||busy||!requestReady||(!withdraw&&coolingDown))return;setBusy(true);setNotice('')
+  try{if(withdraw)await withdrawGroupJoin(uid,link.groupId);else await requestGroupJoin(uid,link,code);setNotice(withdraw?(requestCode&&requestCode!==code?'Previous request withdrawn. You can now request with this link.':'Request withdrawn. You can request again after two minutes.'):'Request sent. An admin will need to approve it.')}
+  catch{setNotice('Could not save your request. The link may be expired or revoked, you may already be a member, or you may need to wait before requesting again.')}
   finally{setBusy(false)}
  }
  const oldRequest=status==='pending'&&!!requestCode&&requestCode!==code
  return <div className="dialog-backdrop"><section className="dialog-card" role="dialog" aria-modal="true" aria-label="Group invitation"><div className="dialog-head"><h2>Group invitation</h2><button type="button" className="icon-button" aria-label="Close group invitation" onClick={onClose}><X size={20}/></button></div>
- {!uid?<><p>Sign in to review this invitation.</p><button className="primary-button" type="button" onClick={onSignIn}>Sign in to Chater</button></>:link?<><h3>{link.groupName}</h3><p>Request to join this group. If an admin approves you, you can see group chat history.</p>{status==='pending'?<><p role="status">{oldRequest?'Your request was made using an older link and cannot be approved. Withdraw it, then separately request to join with this link.':'Your request is waiting for admin approval.'}</p><button type="button" className="secondary-button" disabled={busy||!requestReady} onClick={()=>void action(true)}>{oldRequest?'Withdraw old request':'Withdraw request'}</button></>:status==='approved'?<button type="button" className="primary-button" onClick={onOpen}>Open Groups</button>:status==='declined'?<p>Your request was declined.</p>:<button type="button" className="primary-button" disabled={busy||!requestReady} onClick={()=>void action()}>{status==='withdrawn'&&requestCode&&requestCode!==code?'Request with this link':'Request to join'}</button>}</>:!notice?<p>Checking invitation…</p>:null}
+ {!uid?<><p>Sign in to review this invitation.</p><button className="primary-button" type="button" onClick={onSignIn}>Sign in to Chater</button></>:link?<><h3>{link.groupName}</h3><p>Request to join this group. If an admin approves you, you can see group chat history.</p>{status==='pending'?<><p role="status">{oldRequest?'Your request was made using an older link and cannot be approved. Withdraw it, then separately request to join with this link.':'Your request is waiting for admin approval.'}</p><button type="button" className="secondary-button" disabled={busy||!requestReady} onClick={()=>void action(true)}>{oldRequest?'Withdraw old request':'Withdraw request'}</button></>:status==='approved'?<button type="button" className="primary-button" onClick={onOpen}>Open Groups</button>:<>{status==='declined'&&<p>Your request was declined.</p>}{coolingDown&&<p role="status">{Number.isFinite(retryAt)?'Request again after '+new Date(retryAt).toLocaleString()+'.':'Reopen the invitation to check when you can request again.'}</p>}<button type="button" className="primary-button" disabled={busy||!requestReady||coolingDown} onClick={()=>void action()}>{status==='withdrawn'&&requestCode&&requestCode!==code?'Request with this link':'Request to join'}</button></>}</>:!notice?<p>Checking invitation…</p>:null}
  {notice&&<p role="status">{notice}</p>}</section></div>
 }

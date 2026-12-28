@@ -2,7 +2,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {GroupInviteLinks,GroupJoinLink} from './GroupInviteLinks'
 import {setGroupInviteLink,loadGroupLink,requestGroupJoin,withdrawGroupJoin,resolveGroupJoin} from '../lib/groupInviteLinks'
-const f=vi.hoisted(()=>({code:'a'.repeat(48),setting:{code:'',expiresAt:0,createdBy:''},requests:[] as {id:string;code:string}[],status:'',requestCode:'',statusCallback:null as null|((snapshot:unknown)=>void)}))
+const f=vi.hoisted(()=>({code:'a'.repeat(48),setting:{code:'',expiresAt:0,createdBy:''},requests:[] as {id:string;code:string}[],status:'',requestCode:'',respondedAt:0,statusCallback:null as null|((snapshot:unknown)=>void)}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/groupInviteLinks',()=>({
  isInviteCode:(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{48}$/.test(v),
@@ -22,12 +22,12 @@ vi.mock('firebase/firestore',()=>({
    const requests=f.requests.filter(x=>!code||x.code===code).slice(0,cap)
    next({docs:requests.map(x=>({id:x.id,data:()=>({code:x.code})})),metadata:meta})
   }else if(ref.includes('inviteSettings'))next({data:()=>f.setting,metadata:meta})
-  else{f.statusCallback=next;next({data:()=>({status:f.status,code:f.requestCode}),metadata:meta})}
+  else{f.statusCallback=next;next({data:()=>({status:f.status,code:f.requestCode,respondedAt:f.respondedAt}),metadata:meta})}
   return vi.fn()
  })
 }))
 describe('Group link management and approval',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.setting={code:'',expiresAt:0,createdBy:''};f.requests=[];f.status='';f.requestCode='';f.statusCallback=null})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.setting={code:'',expiresAt:0,createdBy:''};f.requests=[];f.status='';f.requestCode='';f.respondedAt=0;f.statusCallback=null})
  it('creates a private expiring invite and only copies or revokes by explicit action',async()=>{
   const view=render(<GroupInviteLinks groupId="g" uid="alice" name="Campus group" adminIds={['alice']}/>)
   fireEvent.click(screen.getByRole('button',{name:'Create invite link'}))
@@ -104,13 +104,35 @@ describe('Group link management and approval',()=>{
   act(()=>f.statusCallback?.({data:()=>({status:'pending'}),metadata:{fromCache:false,hasPendingWrites:false}}))
   fireEvent.click(screen.getByRole('button',{name:'Withdraw request'}))
   await waitFor(()=>expect(withdrawGroupJoin).toHaveBeenCalledWith('bob','g'))
-  act(()=>f.statusCallback?.({data:()=>({status:'withdrawn'}),metadata:{fromCache:false,hasPendingWrites:false}}))
+  act(()=>f.statusCallback?.({data:()=>({status:'withdrawn',code:f.code,respondedAt:Date.now()}),metadata:{fromCache:false,hasPendingWrites:false}}))
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Request to join'})).toBeDisabled())
+  expect(screen.getByText(/Request again after/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Request to join'}))
+  expect(requestGroupJoin).toHaveBeenCalledTimes(1)
+  act(()=>f.statusCallback?.({data:()=>({status:'withdrawn',code:f.code,respondedAt:Date.now()-121000}),metadata:{fromCache:false,hasPendingWrites:false}}))
   await waitFor(()=>expect(screen.getByRole('button',{name:'Request to join'})).toBeEnabled())
   fireEvent.click(screen.getByRole('button',{name:'Request to join'}))
   await waitFor(()=>expect(requestGroupJoin).toHaveBeenCalledTimes(2))
   act(()=>f.statusCallback?.({data:()=>({status:'approved'}),metadata:{fromCache:false,hasPendingWrites:false}}))
   fireEvent.click(screen.getByRole('button',{name:'Open Groups'}))
   expect(onOpen).toHaveBeenCalled()
+ })
+ it('automatically enables same-link retry when the confirmed cooldown ends',async()=>{
+  f.status='withdrawn';f.requestCode=f.code;f.respondedAt=Date.now()-119700
+  render(<GroupJoinLink code={f.code} uid="bob" onClose={vi.fn()} onSignIn={vi.fn()} onOpen={vi.fn()}/>)
+  await screen.findByText('Campus group')
+  expect(screen.getByRole('button',{name:'Request to join'})).toBeDisabled()
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Request to join'})).toBeEnabled(),{timeout:1500})
+  expect(requestGroupJoin).not.toHaveBeenCalled()
+ })
+ it('honors admin declines for a day, then permits only an explicit retry',async()=>{
+  f.status='declined';f.requestCode=f.code;f.respondedAt=Date.now()
+  render(<GroupJoinLink code={f.code} uid="bob" onClose={vi.fn()} onSignIn={vi.fn()} onOpen={vi.fn()}/>)
+  await screen.findByText('Your request was declined.')
+  expect(screen.getByRole('button',{name:'Request to join'})).toBeDisabled()
+  act(()=>f.statusCallback?.({data:()=>({status:'declined',code:f.code,respondedAt:Date.now()-86401000}),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(screen.getByRole('button',{name:'Request to join'})).toBeEnabled()
+  expect(requestGroupJoin).not.toHaveBeenCalled()
  })
  it('signed-out visitor must sign in and revoked invite never offers request',async()=>{
   const signIn=vi.fn()

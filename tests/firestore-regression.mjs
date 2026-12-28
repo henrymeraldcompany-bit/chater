@@ -451,6 +451,12 @@ try {
  await assertFails(createLink(bob,code2,'bob'));
  await assertFails(setDoc(linkSettings(bob),{code:'',expiresAt:0,createdBy:'',updatedAt:serverTimestamp()}));
  await assertSucceeds(requestLink(cathy,'cathy',code1));
+ const withdrawCathy=()=>updateDoc(joinRequest(cathy,'cathy'),{status:'withdrawn',respondedAt:serverTimestamp(),respondedBy:'cathy'});
+ await assertSucceeds(withdrawCathy());
+ await assertFails(requestLink(cathy,'cathy',code1));
+ await assertFails(deleteDoc(joinRequest(cathy,'cathy')));
+ await env.withSecurityRulesDisabled(async ctx=>await updateDoc(joinRequest(ctx.firestore(),'cathy'),{respondedAt:Timestamp.fromMillis(Date.now()-121000)}));
+ await assertSucceeds(requestLink(cathy,'cathy',code1));
  await assertSucceeds(setDoc(linkSettings(alice),{code:'',expiresAt:0,createdBy:'',updatedAt:serverTimestamp()}));
  await assertFails(getDoc(linkDoc(cathy,code1)));
  await assertFails(approveLink(alice,'alice','cathy'));
@@ -484,7 +490,38 @@ try {
  await assertFails(getDoc(group(bob)));
  await assertFails(updateDoc(group(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  const invitation=(recipient)=>({groupId:'demo-group',name:'Test group',invitedBy:'alice',recipientId:recipient,status:'pending',createdAt:serverTimestamp()});
- await assertSucceeds(setDoc(invite(alice,'bob'),invitation('bob')));
+ const invitationRate=(db,uid)=>doc(db,'users',uid,'settings','groupInviteRate');
+ const sendInvitation=(db,recipient,groupId='demo-group',name='Test group',inviter='alice',rateId=groupId+'__'+recipient)=>
+  writeBatch(db).set(invitationRate(db,inviter),{lastAt:serverTimestamp(),inviteId:rateId})
+   .set(doc(db,'groupInvites',groupId+'__'+recipient),{groupId,name,invitedBy:inviter,recipientId:recipient,status:'pending',createdAt:serverTimestamp()}).commit();
+ await assertFails(setDoc(invite(alice,'bob'),invitation('bob')));
+ await assertFails(setDoc(invitationRate(alice,'alice'),{inviteId:'demo-group__bob',lastAt:serverTimestamp()}));
+ await assertFails(sendInvitation(alice,'bob','demo-group','Test group','alice','demo-group__cathy'));
+ await assertFails(writeBatch(alice).set(invitationRate(alice,'alice'),{lastAt:Timestamp.fromMillis(1),inviteId:'demo-group__bob'}).set(invite(alice,'bob'),invitation('bob')).commit());
+ await assertSucceeds(sendInvitation(alice,'bob'));
+ await assertFails(getDoc(invitationRate(bob,'alice')));
+ await assertFails(deleteDoc(invitationRate(alice,'alice')));
+ // Even a different group or another signed-in device cannot bypass pacing.
+ const otherInviteGroup=db=>doc(db,'groups','rate-group');
+ await assertSucceeds(setDoc(otherInviteGroup(alice),{...groupFields,name:'Rate group'}));
+ await assertFails(sendInvitation(alice,'cathy','rate-group','Rate group'));
+ const aliceAnother=env.authenticatedContext('alice',{email_verified:true}).firestore();
+ await assertFails(sendInvitation(aliceAnother,'cathy'));
+ await assertFails(sendInvitation(bob,'cathy','rate-group','Rate group','bob'));
+ const ageInvitationRate=()=>env.withSecurityRulesDisabled(async ctx=>await updateDoc(invitationRate(ctx.firestore(),'alice'),{lastAt:Timestamp.fromMillis(Date.now()-11000)}));
+ await ageInvitationRate();
+ await assertFails(writeBatch(alice).set(invitationRate(alice,'alice'),{lastAt:serverTimestamp(),inviteId:'rate-group__cathy'})
+  .set(doc(alice,'groupInvites','rate-group__cathy'),{...invitation('cathy'),groupId:'rate-group',name:'Rate group'})
+  .set(invite(alice,'cathy'),invitation('cathy')).commit());
+ await assertSucceeds(sendInvitation(alice,'cathy','rate-group','Rate group'));
+ const secondInvite=db=>doc(db,'groupInvites','rate-group__cathy');
+ await assertSucceeds(updateDoc(secondInvite(cathy),{status:'declined',respondedAt:serverTimestamp()}));
+ await ageInvitationRate();
+ await assertFails(sendInvitation(alice,'cathy','rate-group','Rate group'));
+ await env.withSecurityRulesDisabled(async ctx=>await updateDoc(secondInvite(ctx.firestore()),{respondedAt:Timestamp.fromMillis(Date.now()-86401000)}));
+ await assertSucceeds(sendInvitation(alice,'cathy','rate-group','Rate group'));
+ await assertFails(sendInvitation(alice,'cathy','rate-group','Rate group'));
+ console.log('Invitation spam protection: exact atomic binding, multi-device/group server-time pace, multi-invite/pending/reset denial, and existing one-day resend guard passed.');
  await assertFails(getDoc(invite(cathy,'bob')));
  await assertSucceeds(getDocs(query(collection(bob,'groupInvites'),where('recipientId','==','bob'),where('status','==','pending'))));
  await assertFails(updateDoc(invite(bob,'bob'),{status:'accepted',respondedAt:serverTimestamp()}));
@@ -1075,13 +1112,17 @@ try {
  if((await getDoc(accountMessage(continuing,'reply'))).data()?.text!=='Peer reply')throw Error('Stale client removed shared history');
  const closure=db=>doc(db,'accountClosures','former');
  const closureData=()=>({profileRemovedAt:serverTimestamp()});
+ await env.withSecurityRulesDisabled(async ctx=>await setDoc(invitationRate(ctx.firestore(),'former'),{lastAt:Timestamp.fromMillis(Date.now()),inviteId:'old__continuing'}));
+ await assertFails(deleteDoc(invitationRate(former,'former')));
+ await assertFails(deleteDoc(invitationRate(continuing,'former')));
  await assertFails(setDoc(closure(continuing),closureData()));
  await assertFails(setDoc(closure(former),closureData())); // profile still exists
  const staleFormer=env.authenticatedContext('former',{email_verified:true,auth_time:Math.floor(Date.now()/1000)-901}).firestore();
  await assertFails(runTransaction(staleFormer,async tx=>{tx.set(closure(staleFormer),closureData());tx.delete(doc(staleFormer,'users','former'));}));
  await assertSucceeds(runTransaction(former,async tx=>{
-  tx.set(closure(former),closureData());tx.delete(doc(former,'users','former'));
+  tx.set(closure(former),closureData());tx.delete(doc(former,'users','former'));tx.delete(invitationRate(former,'former'));
  }));
+ if((await getDoc(invitationRate(former,'former'))).exists())throw Error('Account closure left private invitation pacing record');
  await assertSucceeds(getDoc(closure(former)));
  await assertFails(getDoc(closure(continuing)));
  await assertFails(getDocs(collection(former,'accountClosures')));

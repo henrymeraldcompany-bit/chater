@@ -18,7 +18,7 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
   next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo,...f.readSummary})}]});return vi.fn()
  }),
- getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
+ getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>ref.path.includes('usernames')?{uid:'cathy'}:ref.path.at(-1)==='cathy'?{displayName:'QA Cathy',username:'cathy'}:({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
@@ -86,6 +86,36 @@ describe('Group media composer',()=>{
   expect(screen.getByText('Still here')).toBeInTheDocument()
   expect(screen.queryByText('This message was deleted')).not.toBeInTheDocument()
   expect(document.querySelector('[data-message-id="gone"]')).toBeNull()
+ })
+ it('sends one paced invitation and reports success only after the atomic commit',async()=>{
+  let settle!:()=>void
+  f.commit.mockImplementationOnce(()=>new Promise<undefined>(resolve=>{settle=()=>resolve(undefined)}))
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  expect(screen.getByText(/one direct invitation every 10 seconds/)).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Chater username'),{target:{value:'cathy'}})
+  fireEvent.click(screen.getByRole('button',{name:'Find member'}))
+  const send=await screen.findByRole('button',{name:'Send invitation'})
+  fireEvent.click(send);fireEvent.click(send)
+  expect(f.commit).toHaveBeenCalledTimes(1)
+  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:[{},'users','alice','settings','groupInviteRate']}),{lastAt:'SERVER_TIMESTAMP',inviteId:'test-group__cathy'})
+  expect(screen.queryByText('Invitation sent.')).not.toBeInTheDocument()
+  await act(async()=>settle())
+  expect(await screen.findByText('Invitation sent.')).toBeInTheDocument()
+ })
+ it('leaves a denied invitation available for an explicit retry without claiming it was sent',async()=>{
+  f.commit.mockRejectedValueOnce(Error('permission-denied'))
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  fireEvent.change(screen.getByLabelText('Chater username'),{target:{value:'cathy'}})
+  fireEvent.click(screen.getByRole('button',{name:'Find member'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Send invitation'}))
+  expect(await screen.findByText(/Wait 10 seconds before trying again/)).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Send invitation'})).toBeEnabled()
+  expect(screen.queryByText('Invitation sent.')).not.toBeInTheDocument()
+  expect(f.commit).toHaveBeenCalledTimes(1)
  })
  it('only offers an actual group photo upload to a group admin',async()=>{
   const view=render(<GroupsScreen uid="bob"/>)

@@ -1584,6 +1584,7 @@ export default function App() {
         if (usernameSnapshot.exists() && usernameSnapshot.data()?.uid === authUser.uid) transaction.delete(usernameRef)
       }
       if(!closure.exists())transaction.set(closureRef,{profileRemovedAt:serverTimestamp()})
+      transaction.delete(doc(db,'users',authUser.uid,'settings','groupInviteRate'))
       transaction.delete(profileRef)
     })
     authEpoch.current++

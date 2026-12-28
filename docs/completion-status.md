@@ -1973,3 +1973,32 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   owner-only visibility, membership and account checks, old-client
   compatibility, forged sender denial, monotone markers and two-device
   private state. No production group message or preference is mutated.
+
+### R101 — bounded, server-enforced invitation pacing
+- Each administrator's direct group invitation is now one atomic write
+  with a private, exact-invitation server-time pacing record. The same
+  account must wait at least 10 seconds between direct invitations across
+  all groups, recipients, devices and browser tabs. A standalone invite,
+  fabricated/reset pacing record, multiple invitations sharing a record,
+  or unauthorized send is denied by Firestore. Existing one-day
+  re-invitation and block/member restrictions still apply. Users who need
+  many legitimate invitees can share the existing revocable join link.
+- Withdrawing a link join request still works immediately. Repeated
+  withdrawal/reapplication using the same link has a two-minute
+  server-enforced cooldown. A genuinely replaced link remains eligible
+  immediately after withdrawing the old request. Existing 24-hour
+  cooldown after an admin decline remains; the applicant sees retry
+  eligibility and a local one-shot timer without additional polling.
+- The direct invitation editor explains pacing, disables duplicate taps,
+  waits for a confirmed commit, and allows manual retry after rejection.
+  The pacing record is owner-private, cannot be reset while an account
+  is active, and is removed with the account-closure transaction.
+- Synthetic UI/batch tests and isolated emulator coverage exercise real
+  rule authorization, cross-device/group pacing, forged/reset requests,
+  pending and one-day resend protection, same-link cooldown, link
+  replacement, and account-closure cleanup. Older cached clients must
+  refresh to send new direct invitations; existing pending invites,
+  responses, membership and other group operations remain unchanged.
+- This reduces repeated invitation spam; it does not claim coordinated
+  multi-account abuse detection, service-wide quotas, moderation audit
+  or production handset testing.

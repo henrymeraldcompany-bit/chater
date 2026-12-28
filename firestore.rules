@@ -189,6 +189,32 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // One owner-private pacing record binds each direct group invitation
+      // to its exact atomic send. Its clock comes from the server, not a
+      // browser, and clients cannot reset it to bypass pacing.
+      match /settings/groupInviteRate {
+        function matchesInvitation() {
+          let d = request.resource.data;
+          let p = /databases/$(database)/documents/groupInvites/$(d.inviteId);
+          return d.inviteId is string && d.inviteId.size() > 0 && d.inviteId.size() <= 300
+            && (!exists(p) || get(p).data.status != 'pending')
+            && getAfter(p).data.invitedBy == userId
+            && getAfter(p).data.status == 'pending'
+            && getAfter(p).data.createdAt == request.time;
+        }
+        allow get: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && request.resource.data.keys().hasOnly(['lastAt','inviteId'])
+          && request.resource.data.lastAt == request.time && matchesInvitation()
+          && (resource == null || request.time >= resource.data.lastAt + duration.value(10,'s'));
+        // Remove the private record only when account closure is committed.
+        allow delete: if verified() && request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(userId))
+          && existsAfter(/databases/$(database)/documents/accountClosures/$(userId));
+        allow list: if false;
+      }
+
       // One private server-time cutoff hides older calls in this owner's UI.
       // It never mutates shared call records or another participant's history.
       match /settings/callHistory {
@@ -848,7 +874,11 @@ service cloud.firestore {
               && request.resource.data.status == 'withdrawn' && request.resource.data.respondedAt == request.time
               && request.resource.data.respondedBy == requesterId)
           || (validRequest() && resource.data.status != 'pending'
-              && (resource.data.status == 'withdrawn' || resource.data.respondedAt + duration.value(1,'d') <= request.time));
+              && ((resource.data.status == 'withdrawn'
+                    && (resource.data.code != request.resource.data.code
+                        || resource.data.respondedAt + duration.value(2,'m') <= request.time))
+                  || (resource.data.status != 'withdrawn'
+                    && resource.data.respondedAt + duration.value(1,'d') <= request.time)));
         allow delete: if false;
       }
 
@@ -1154,7 +1184,10 @@ service cloud.firestore {
           && request.auth.uid in invitationGroup().adminIds
           && !(request.resource.data.recipientId in invitationGroup().memberIds)
           && exists(/databases/$(database)/documents/users/$(request.resource.data.recipientId))
-          && canMessage(request.auth.uid,request.resource.data.recipientId);
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && canMessage(request.auth.uid,request.resource.data.recipientId)
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/groupInviteRate).data.inviteId == inviteId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/groupInviteRate).data.lastAt == request.time;
       }
       allow read: if verified() && (request.auth.uid == resource.data.recipientId || request.auth.uid == resource.data.invitedBy);
       allow create: if validInvite();

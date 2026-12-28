@@ -109,7 +109,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 97 | Add group announcement messages. | Verified increment | R44 private admin-published notices, member-only reads, bounded history and explicit irreversible archive. Push remains pending. |
 | 98 | Add group activity and administration logs. | Partial | R45 immutable report review decisions with administrator and server time; comprehensive group activity log pending. |
 | 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal; R45 private per-message reports and administrator review queue; complete audit, escalation and retention pending |
-| 100 | Add protection against invitation spam. | Partial | Basic invitation authorization; rate/spam defenses pending |
+| 100 | Add protection against invitation spam. | Partial | R101 exact atomic server-time per-admin direct invite pacing across groups/devices (10s), existing one-day resend guard and two-minute same-link reapplication cooldown; coordinated abuse controls pending |
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
 | 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
@@ -177,7 +177,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 161 | Secure media and file access. | Partial | Private direct/notes/group attachments, R48 new Moment assets; legacy public media and E2EE pending |
 | 162 | Configure database security rules. | Verified increment | R1–R8 scoped Firestore rules published after emulator validation |
 | 163 | Configure storage security rules. | Partial | R28 verified Cloudflare R2 cutover, R37 member-authorized group photos, R48 authenticated Moment delivery, destination-bound direct/group/note private access; audit historical references and retention separately |
-| 164 | Add abuse prevention and rate limits. | Partial | Upload rate limit and block policy; comprehensive abuse protection remaining |
+| 164 | Add abuse prevention and rate limits. | Partial | Upload/call pace, block policy, R101 direct group invite pacing and same-link reapplication cooldown; comprehensive coordinated abuse protection remaining |
 | 165 | Add suspicious-login protection. | Open | Not yet verified as implemented. |
 | 166 | Add privacy controls. | Partial | Read receipt toggle and block controls; wider privacy options pending |
 | 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
