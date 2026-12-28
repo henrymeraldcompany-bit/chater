@@ -35,7 +35,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 27 | Add light, dark and system themes. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 28 | Add chat wallpaper customization. | Partial | R25/R27 R2 preview and upload; R64 stale per-chat upload cancellation, scoped retry and latest-choice regression fixed; physical-device QA remains. |
 | 29 | Add message bubble customization. | Reported built | Historical implementation; confirm in final acceptance testing. |
-| 30 | Add accessibility and reduced-motion support. | Partial | Baseline accessibility and keyboard controls; comprehensive audit remaining |
+| 30 | Add accessibility and reduced-motion support. | Partial | Baseline plus R103 keyboard focus containment, Escape/return focus for selected chat dialogs and explicit reduced-motion scrolling; comprehensive audit remaining |
 | | **PHASE 3 — ACCOUNT AND AUTHENTICATION** | | |
 | 31 | Set up Firebase project. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 32 | Configure Firebase Authentication. | Reported built | Historical implementation; confirm in final acceptance testing. |
@@ -203,7 +203,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 185 | Add group reminders. | Partial | R75 private personal event reminders with 15/5/1-minute lead, exact current membership/event validation, on-device bounded storage and cross-tab dedup. Visible app only; closed-app and cross-device reminders pending. |
 | 186 | Add advanced chat organization. | Partial | R76–R78 account-private synced named filters and quick per-chat/group assignment, bounded combined selections, mixed-version overwrite and stale revision protection; physical-device QA pending. |
 | 187 | Add multiple language support. | Open | Not yet verified as implemented. |
-| 188 | Add accessibility improvements. | Partial | Baseline accessible controls, no comprehensive audit |
+| 188 | Add accessibility improvements. | Partial | R103 selected direct/group chat dialog keyboard focus and reduced-motion improvements; no comprehensive audit |
 | | **PHASE 13 — ADMINISTRATION AND MODERATION** | | |
 | 189 | Build secure administration dashboard. | Open | Not yet verified as implemented. |
 | 190 | Add administrator roles and permissions. | Open | Not yet verified as implemented. |
@@ -239,7 +239,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 218 | Test weak-network conditions. | Open | Not yet verified as implemented. |
 | 219 | Test large groups. | Open | Not yet verified as implemented. |
 | 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; R88 scroll-to-bottom in direct/group history; R95 established/confirmed text send skips an extra read, smaller Moment JPEGs and retry without reupload; physical-network QA remains |
-| 221 | Fix accessibility issues. | Partial | Historical foundation; verify and finish. |
+| 221 | Fix accessibility issues. | Partial | R103 keyboard dialog containment/restoration and reduced-motion chat jumps; broader assistive-technology and physical-device QA remains. |
 | 222 | Complete production security audit. | Open | Not yet verified as implemented. |
 | | **PHASE 16 — PRODUCTION RELEASE** | | |
 | 223 | Finalize production infrastructure. | Partial | Historical foundation; verify and finish. |

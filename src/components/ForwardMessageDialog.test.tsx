@@ -13,6 +13,21 @@ const group={kind:'group' as const,id:'qa-group',name:'QA Group',detail:'Group Â
 describe('Message forwarding',()=>{
   beforeEach(()=>{vi.clearAllMocks();vi.mocked(listForwardDestinations).mockResolvedValue([direct,group]);vi.mocked(forwardText).mockResolvedValue(undefined)})
   afterEach(cleanup)
+  it('keeps keyboard focus inside forwarding and restores the original message control',async()=>{
+    const opener=document.createElement('button');document.body.append(opener);opener.focus()
+    const view=render(<ForwardMessageDialog uid="alice" text="Original" returnFocus={opener} onClose={vi.fn()} onSent={vi.fn()}/>)
+    try{
+      const search=screen.getByLabelText('Search chats to forward to')
+      expect(search).toHaveFocus()
+      const last=await screen.findByRole('button',{name:/QA Group/})
+      const close=screen.getByRole('button',{name:'Close forwarding'})
+      close.focus();fireEvent.keyDown(window,{key:'Tab',shiftKey:true})
+      expect(last).toHaveFocus()
+      fireEvent.keyDown(window,{key:'Tab'})
+      expect(close).toHaveFocus()
+      view.unmount();await waitFor(()=>expect(opener).toHaveFocus())
+    }finally{opener.remove()}
+  })
   it('requires an explicit destination and send, then reports the successful forward',async()=>{
     const sent=vi.fn()
     render(<ForwardMessageDialog uid="alice" text="Original text" onClose={vi.fn()} onSent={sent}/>)

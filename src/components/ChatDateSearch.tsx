@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useState} from 'react'
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {CalendarDays,FileText,Search,X} from 'lucide-react'
 import {onSnapshot,type Firestore} from 'firebase/firestore'
 import {confirmedDatePage,dateHistoryQuery,localDateInput,localDayBounds,visibleDateRows,type DateBounds,type DateRow} from '../lib/dateHistory'
@@ -14,14 +15,7 @@ export default function ChatDateSearch({db,scope,id,uid,allowed,hiddenIds,clearB
  const [result,setResult]=useState<Result|null>(null)
  const [extra,setExtra]=useState<{hidden:string[];clear:number}>({hidden:[],clear:0})
  const [invalid,setInvalid]=useState(false)
- const dialog=useRef<HTMLElement>(null)
- const close=useRef(onClose);close.current=onClose
- useEffect(()=>{
-  dialog.current?.focus()
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close.current()}}
-  window.addEventListener('keydown',key,true)
-  return()=>window.removeEventListener('keydown',key,true)
- },[])
+ const dialog=useModalKeyboardFocus(true,'[aria-label="Close date search"]',onClose)
  // Same-device hides/clear in another tab must not reappear in date results.
  useEffect(()=>{
   const refresh=()=>{

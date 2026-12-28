@@ -1,3 +1,4 @@
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, MessageCircle, Users, X } from 'lucide-react'
 import { createAttachmentForward, type AttachmentForwardSource } from '../lib/attachmentForward'
@@ -6,7 +7,8 @@ import { fileSizeLabel } from '../lib/attachments'
 import { firestoreDb } from '../lib/firebase'
 import { forwardText, listForwardDestinations, type ForwardDestination } from '../lib/forwarding'
 
-export default function ForwardMessageDialog({uid,text,attachmentSource,textSelection,onClose,onSent}:{uid:string;text:string;attachmentSource?:AttachmentForwardSource;textSelection?:TextForwardSelection;onClose:()=>void;onSent:(name:string)=>void}) {
+export default function ForwardMessageDialog({uid,text,attachmentSource,textSelection,onClose,onSent,returnFocus}:{uid:string;text:string;attachmentSource?:AttachmentForwardSource;textSelection?:TextForwardSelection;onClose:()=>void;onSent:(name:string)=>void;returnFocus?:HTMLElement|null}) {
+  const modalRef=useModalKeyboardFocus(true,'[aria-label="Search chats to forward to"]',undefined,returnFocus)
   const [destinations,setDestinations]=useState<ForwardDestination[]>([])
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
@@ -100,11 +102,11 @@ export default function ForwardMessageDialog({uid,text,attachmentSource,textSele
     operation.current.abort();setCanStop(false);setProgress('Stopping…')
   }
   return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget&&!lock.current)onClose()}}>
-    <section className="chat-action-sheet forward-message-sheet" role="dialog" aria-modal="true" aria-label="Forward message">
+    <section ref={modalRef} tabIndex={-1} className="chat-action-sheet forward-message-sheet" role="dialog" aria-modal="true" aria-label="Forward message">
       <div className="groups-heading"><h3>Forward to</h3><button type="button" className="icon-button" disabled={sending} aria-label="Close forwarding" onClick={onClose}><X size={20}/></button></div>
       <blockquote className="forward-preview">{attachmentSource&&<><strong>{attachmentSource.attachment.name}</strong><br/><small>{fileSizeLabel(attachmentSource.attachment.size)} · Private copy</small>{text&&<br/>}</>}{textSelection?textSelection.choices.filter(row=>selectedTexts.some(value=>sameTextForwardRow(value,row))).map(row=>row.text).join("\n\n"):text}</blockquote>{attachmentSource&&<p className="accent-help">{prepared?'The private copy is already uploaded. Retry checks delivery without transferring the file again.':<>A new private copy will be sent to the selected chat. About {fileSizeLabel(attachmentSource.attachment.size*2)} of data for download and upload, before overhead or retries.</>}</p>}
       {textSelection&&<div className="forward-text-selection"><button type="button" className="secondary-button" aria-expanded={textPickerOpen} disabled={sending||textLocked} onClick={()=>setTextPickerOpen(value=>!value)}>{selectedTexts.length} selected · {textPickerOpen?'Hide messages':'Select messages'}</button>{textPickerOpen&&<div className="forward-text-choices" role="group" aria-label="Select text messages to forward">{textSelection.choices.map(row=><label key={row.id}><input type="checkbox" checked={selectedTexts.some(value=>value.id===row.id)} disabled={sending||textLocked||(selectedTexts.length>=MAX_FORWARD_TEXTS&&!selectedTexts.some(value=>value.id===row.id))} onChange={()=>selectText(row)}/><span>{row.text}</span></label>)}<small>Choose up to five loaded text messages. Files are forwarded individually.</small></div>}{!selectedValid&&!textLocked&&<small role="status">Select available messages before forwarding.</small>}</div>}
-      <label className="search-box group-search"><input autoFocus aria-label="Search chats to forward to" placeholder="Search chats" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <label className="search-box group-search"><input aria-label="Search chats to forward to" placeholder="Search chats" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       {error&&<p className="conversation-list-notice" role="alert">{error}</p>}
       <div className="forward-destination-list">
         {loading?<p role="status">Loading chats…</p>:results.length===0?<p>{destinations.length?'No matching chats.':'No available chats. Start a conversation or join a group first.'}</p>:results.map(item=><button type="button" key={key(item)} className="conversation-list-item" aria-pressed={selected===key(item)} disabled={sending||((prepared||textLocked)&&selected!==key(item))} onClick={()=>setSelected(key(item))}><span className="profile-avatar">{item.kind==='group'?<Users size={20}/>:<MessageCircle size={20}/>}</span><span className="conversation-list-copy"><strong>{item.name}</strong><span>{item.detail}</span></span>{selected===key(item)&&<Check size={20} className="forward-selected"/>}</button>)}

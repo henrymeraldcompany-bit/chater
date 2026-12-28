@@ -1,3 +1,4 @@
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {ChevronLeft,ChevronRight,Download,File,X} from 'lucide-react'
@@ -54,8 +55,8 @@ export default function ChatAttachmentGallery({items,selection,scope,id,onClose,
  const close=useRef(onClose);close.current=onClose
  const go=(direction:number)=>{const next=items[index+direction];if(next)setSelected(next.id)}
  const navigate=useRef(go);navigate.current=go
- const closeButton=useRef<HTMLButtonElement>(null)
- useEffect(()=>{closeButton.current?.focus()
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Close media"]')
+ useEffect(()=>{
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();close.current()}else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!(e.target instanceof HTMLElement&&e.target.closest('video,audio,input,textarea'))){e.preventDefault();navigate.current(e.key==='ArrowLeft'?-1:1)}}
   const back=(e:Event)=>{e.preventDefault();close.current()}
   window.addEventListener('keydown',key,true);window.addEventListener('chater:android-back',back,true)
@@ -64,8 +65,8 @@ export default function ChatAttachmentGallery({items,selection,scope,id,onClose,
  useEffect(()=>{if(!item)close.current()},[item])
  if(!item)return null
  const root=document.getElementById('chater-group-overlay-root')||document.body
- return createPortal(<section className="private-media-viewer attachment-gallery" role="dialog" aria-modal="true" aria-label="Chat attachment viewer">
-  <header><button ref={closeButton} type="button" aria-label="Close media" onClick={onClose}><X size={24}/></button><span>{item.attachment.name}<small>{index+1} of {items.length}{hasOlder?' loaded':''}</small></span></header>
+ return createPortal(<section ref={modalRef} tabIndex={-1} className="private-media-viewer attachment-gallery" role="dialog" aria-modal="true" aria-label="Chat attachment viewer">
+  <header><button type="button" aria-label="Close media" onClick={onClose}><X size={24}/></button><span>{item.attachment.name}<small aria-live="polite" aria-atomic="true">{index+1} of {items.length}{hasOlder?' loaded':''}</small></span></header>
   <div className="gallery-swipe-area" onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest('button,audio,input,a'))return;const video=(e.target as HTMLElement).closest('video');if(video&&e.clientY>video.getBoundingClientRect().bottom-55)return;swipe.current={x:e.clientX,y:e.clientY,pointer:e.pointerId};e.currentTarget.setPointerCapture?.(e.pointerId)}} onPointerUp={e=>{const start=swipe.current;swipe.current=null;if(!start||start.pointer!==e.pointerId)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.3)go(dx<0?1:-1)}} onPointerCancel={()=>{swipe.current=null}}>
    <GalleryFile key={scope+':'+id+':'+item.id+':'+item.attachment.ticketId} item={item} scope={scope} id={id} initialBlob={initial.current.id===item.id?initial.current.blob:undefined}/>
   </div>

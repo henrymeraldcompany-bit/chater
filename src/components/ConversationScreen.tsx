@@ -1,3 +1,4 @@
+import {useModalKeyboardFocus,preferredChatScroll} from '../lib/modalKeyboardFocus'
 import {textForwardChoices} from '../lib/textForwardBatch'
 import {sameAttachment} from '../lib/attachmentForward'
 import ChatJumpLatest from './ChatJumpLatest'
@@ -149,6 +150,8 @@ export default function ConversationScreen({
   const [editMessage, setEditMessage] = useState<ChatMessage | null>(null)
   const [forwardMessage,setForwardMessage]=useState<ChatMessage|null>(null)
   const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null)
+  const actionOpener=useRef<HTMLElement|null>(null)
+  const actionModal=useModalKeyboardFocus(!!actionMessage,undefined,()=>setActionMessage(null),actionOpener.current)
   const [confirmRetract, setConfirmRetract] = useState<ChatMessage | null>(null)
   const [hiddenIds, setHiddenIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(localMessageKey) || '{}').hidden || [] } catch { return [] } })
   const [starredIds, setStarredIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(localMessageKey) || '{}').starred || [] } catch { return [] } })
@@ -176,6 +179,7 @@ export default function ConversationScreen({
   const pressRef=useRef<{timer:number;x:number;y:number}|null>(null)
   const stopPress=()=>{if(pressRef.current){window.clearTimeout(pressRef.current.timer);pressRef.current=null}}
   const openActions=(message:ChatMessage, element:HTMLElement)=>{
+   actionOpener.current=element.querySelector<HTMLElement>('button[aria-label="Message actions"],button[aria-label="Group message actions"]')
     stopPress()
     const rect=element.getBoundingClientRect()
     const width=Math.min(340,window.innerWidth-24)
@@ -224,7 +228,7 @@ export default function ConversationScreen({
   }
   useEffect(()=>{
     if(!highlighted)return
-    Array.from(scrollThread.current?.querySelectorAll<HTMLElement>('[data-message-id]')||[]).find(el=>el.dataset.messageId===highlighted)?.scrollIntoView?.({behavior:'smooth',block:'center'})
+    Array.from(scrollThread.current?.querySelectorAll<HTMLElement>('[data-message-id]')||[]).find(el=>el.dataset.messageId===highlighted)?.scrollIntoView?.({behavior:preferredChatScroll(),block:'center'})
   },[highlighted])
   const menuRef = useRef<HTMLDivElement | null>(null)
   const chatWallpaperInputRef = useRef<HTMLInputElement | null>(null)
@@ -378,7 +382,7 @@ export default function ConversationScreen({
     // away from their current history position because an old row changed.
     if(!first&&previousIds.has(last.id))return
     if(first||nearEnd.current||last.senderId===currentUserId){
-      messageEndRef.current?.scrollIntoView?.({behavior:first?'instant':'smooth',block:'end'})
+      messageEndRef.current?.scrollIntoView?.({behavior:first?'instant':preferredChatScroll(),block:'end'})
       clearNewMessages()
     }
   }, [messages,currentUserId,messagesConfirmed,history.fatal,hiddenIds,clearBefore,clearNewMessages])
@@ -866,8 +870,8 @@ export default function ConversationScreen({
     {gallery&&<ChatAttachmentGallery key={gallery.id} items={messagesConfirmed&&!isBlocked?galleryItems(locallyVisibleMessages):[]} selection={gallery} scope="direct" id={conversationId} onClose={()=>setGallery(null)} hasOlder={history.mayHaveOlder} onLoadOlder={loadOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
-    {forwardMessage&&<ForwardMessageDialog key={currentUserId+":"+forwardMessage.id} uid={currentUserId} text={forwardMessage.text} textSelection={!forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?textForwardChoices(filteredMessages,forwardMessage.id):[]}:undefined} attachmentSource={forwardMessage.attachment?{scope:"direct",id:conversationId,messageId:forwardMessage.id,senderId:forwardMessage.senderId,text:forwardMessage.text,attachment:forwardMessage.attachment}:undefined} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
-    {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message actions">
+    {forwardMessage&&<ForwardMessageDialog returnFocus={actionOpener.current} key={currentUserId+":"+forwardMessage.id} uid={currentUserId} text={forwardMessage.text} textSelection={!forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?textForwardChoices(filteredMessages,forwardMessage.id):[]}:undefined} attachmentSource={forwardMessage.attachment?{scope:"direct",id:conversationId,messageId:forwardMessage.id,senderId:forwardMessage.senderId,text:forwardMessage.text,attachment:forwardMessage.attachment}:undefined} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
+    {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section ref={actionModal} tabIndex={-1} className="chat-action-sheet" role="dialog" aria-modal="true" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
       {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>Message info</button>}
       {!actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}

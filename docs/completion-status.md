@@ -2029,3 +2029,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   without a duplicate and authorized preview. No new schema, settings,
   paid services, or production message sends. Forwarding mixed media or
   multiple files is still pending.
+
+### R103 — keyboard navigation and reduced-motion chat accessibility
+- Direct/group message actions, forwarding, date search, shared-media
+  browser and nested attachment viewer contain Tab/Shift+Tab within their
+  enabled visible controls. Opening moves keyboard focus to a meaningful
+  control; closing restores the still-available opener, including after
+  forwarding or nested gallery navigation. Escape closes message actions
+  without invoking other shortcuts; existing busy/Back behavior is kept.
+- The focus scope ignores independently managed dialogs, and cleanup does
+  not steal focus from a newly opened dialog. React StrictMode replay
+  preserves the initial opener. Attachment position is announced politely
+  and focused message action buttons are fully visible.
+- Explicit programmatic message jumps and direct chat autoscroll respect
+  the system reduced-motion setting, instead of requesting smooth scroll
+  despite the CSS preference. Existing touch gestures, appearance,
+  authorization and messaging behavior are unchanged.
+- Synthetic keyboard regressions cover both wrap directions, nested
+  scopes, disabled/hidden controls, unrelated dialogs, opening/closing
+  under StrictMode, new focus preservation and changing OS preference.
+  This is targeted accessibility work, not a full screen-reader or
+  physical-device accessibility audit.

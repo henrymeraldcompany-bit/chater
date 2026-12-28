@@ -1,3 +1,4 @@
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import ChatAttachmentGallery from './ChatAttachmentGallery'
 import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import {useEffect,useMemo,useRef,useState} from 'react'
@@ -14,16 +15,16 @@ export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,o
  const [limit,setLimit]=useState(PAGE)
  const [opened,setOpened]=useState<string>('')
  const [gallery,setGallery]=useState<GallerySelection|null>(null)
- const closeButton=useRef<HTMLButtonElement>(null)
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Close media browser"]')
  const closeRef=useRef(onClose)
  useEffect(()=>{closeRef.current=onClose},[onClose])
- useEffect(()=>{closeButton.current?.focus();const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.private-media-viewer')){e.preventDefault();closeRef.current()}};window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true)},[])
+ useEffect(()=>{const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.private-media-viewer')){e.preventDefault();closeRef.current()}};window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true)},[])
  const entries=useMemo(()=>collectSharedItems(messages),[messages])
  const matching=entries.filter(item=>item.kind===kind&&(item.label+' '+memberName(item.message.senderId)).toLowerCase().includes(search.trim().toLowerCase()))
  const items=matching.slice(0,limit)
  const tabs:SharedMediaKind[]=['Media','Links','Docs','Audio']
- return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><section className="chat-action-sheet media-browser shared-media-browser" role="dialog" aria-modal="true" aria-label="Media, links, and docs">
-  <div className="groups-heading"><h3>Media, links, and docs</h3><button ref={closeButton} type="button" className="icon-button" aria-label="Close media browser" onClick={onClose}><X size={20}/></button></div>
+ return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><section ref={modalRef} tabIndex={-1} className="chat-action-sheet media-browser shared-media-browser" role="dialog" aria-modal="true" aria-label="Media, links, and docs">
+  <div className="groups-heading"><h3>Media, links, and docs</h3><button type="button" className="icon-button" aria-label="Close media browser" onClick={onClose}><X size={20}/></button></div>
   <div className="shared-media-tabs" role="group" aria-label="Shared item categories">{tabs.map(tab=><button type="button" key={tab} className={'filter-chip'+(kind===tab?' selected':'')} aria-pressed={kind===tab} onClick={()=>{setKind(tab);setLimit(PAGE);setOpened('')}}>{tab} <small>{entries.filter(item=>item.kind===tab).length}</small></button>)}</div>
   <label className="search-box"><Search size={17}/><input aria-label="Search shared items" placeholder="Search name, link or sender" value={search} onChange={e=>{setSearch(e.target.value);setLimit(PAGE);setOpened('')}}/></label>
   {historyPartial&&<div className="history-status"><span>Showing items from loaded messages only.</span>{onLoadOlder&&<button className="secondary-button" type="button" onClick={loadingOlder?onCancelOlder:onLoadOlder} disabled={!canLoadOlder&&!(loadingOlder&&onCancelOlder)} aria-label={loadingOlder?'Cancel loading older messages':undefined}>{loadingOlder?'Loading… tap to cancel':canLoadOlder?'Load older messages':'Connect to load older messages'}</button>}</div>}
