@@ -54,7 +54,7 @@ export async function forwardText(db:Firestore,uid:string,destination:ForwardDes
       const snapshot=await tx.get(group), members=snapshot.data()?.memberIds
       if(!Array.isArray(members)||!members.includes(uid))throw Error('This group is unavailable.')
       tx.set(message,{senderId:uid,text,forwarded:true,recipientIds:members.filter(id=>id!==uid),createdAt:serverTimestamp()})
-      tx.update(group,{lastMessageText:summary,lastMessageId:message.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+      tx.update(group,{lastMessageText:summary,lastMessageId:message.id,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:message.id,senderId:uid},updatedAt:serverTimestamp()})
       return members.length-1
     })
     if(recipientCount>0)notifyMessageForAccount(uid,'group',destination.id,message.id,recipientCount)

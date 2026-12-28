@@ -2002,3 +2002,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - This reduces repeated invitation spam; it does not claim coordinated
   multi-account abuse detection, service-wide quotas, moderation audit
   or production handset testing.
+
+### R102 — multiple text messages in a single forwarding picker
+- In direct and group conversations, select Forward on a confirmed text
+  message, then expand Select messages to choose up to five eligible
+  loaded text messages in a bounded 21-message window around the original.
+  Selection honors the visible chat/search and excludes pending, hidden,
+  cleared, retracted and attachment rows. Send remains explicit, to one
+  chosen destination. The preview and sequence follow chronological order.
+- Each row is forwarded separately with its own stable preallocated ID
+  and immutable Forwarded label. A transaction verifies the original
+  message and current source membership, local visibility, destination
+  participants or exact frozen group membership/posting permission.
+  Destination message/preview commit together, including exact group
+  sender origin; no source ID, original sender or quote metadata is
+  included. Existing single private attachment workflow is unchanged.
+- On a partial or ambiguous failure the dialog shows confirmed progress,
+  locks the selection/destination and checks the exact prior message ID
+  before retrying. No duplicate of an acknowledged or already committed
+  row is sent within that picker. This is not an all-or-nothing batch:
+  already committed rows remain sent, and reopening a new picker is a
+  new intentional send. No claims of persistent retry after reload.
+- Unit/component regressions cover selection, order, stale source,
+  changed group recipients and lost acknowledgement; isolated Firestore
+  verifies exact sequential writes, immutable forwarding label, replay
+  without a duplicate and authorized preview. No new schema, settings,
+  paid services, or production message sends. Forwarding mixed media or
+  multiple files is still pending.

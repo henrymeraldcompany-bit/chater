@@ -66,6 +66,22 @@ describe('Group media composer',()=>{
    expect(f.set.mock.calls.some(call=>call[1]?.readMessageId)).toBe(false)
   }finally{rect.mockRestore();visibility.mockRestore();if(oldHit)Object.defineProperty(document,'elementFromPoint',oldHit);else Reflect.deleteProperty(document,'elementFromPoint')}
  })
+ it('offers only loaded visible plain texts when forwarding from a group message',async()=>{
+  const stamp=Date.now()-1000
+  f.messages=[{id:'one',data:()=>({senderId:'bob',text:'First original',createdAt:stamp})},{id:'two',data:()=>({senderId:'alice',text:'Second original',createdAt:stamp+1})},{id:'gone',data:()=>({senderId:'bob',text:'Removed original',deletedAt:stamp,createdAt:stamp+2})}]
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.contextMenu(screen.getByText('Second original').closest('article')!)
+  fireEvent.click(screen.getByRole('button',{name:/^Forward$/}))
+  fireEvent.click(screen.getByRole('button',{name:/1 selected/}))
+  expect(screen.getByRole('checkbox',{name:'Second original'})).toBeChecked()
+  expect(screen.getByRole('checkbox',{name:'First original'})).not.toBeChecked()
+  expect(screen.queryByRole('checkbox',{name:'Removed original'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox',{name:'First original'}))
+  expect(screen.getByRole('button',{name:/2 selected/})).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Close forwarding'}))
+  expect(screen.queryByRole('dialog',{name:'Forward message'})).not.toBeInTheDocument()
+ })
  it('renders full-screen group chat outside the animated tab and keeps the composer within the app boundary',async()=>{
   const view=render(<main><div className="tab-slide tab-slide-forward"><GroupsScreen uid="alice"/></div><div id="chater-group-overlay-root"/><nav aria-label="Navigation"/></main>)
   const host=view.container.querySelector('#chater-group-overlay-root')!

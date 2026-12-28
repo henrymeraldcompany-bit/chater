@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ForwardMessageDialog from './ForwardMessageDialog'
+import {createTextForwardBatch} from '../lib/textForwardBatch'
 import {createAttachmentForward} from '../lib/attachmentForward'
 import { forwardText, listForwardDestinations } from '../lib/forwarding'
+vi.mock('../lib/textForwardBatch',async(importOriginal)=>({...await importOriginal<typeof import('../lib/textForwardBatch')>(),createTextForwardBatch:vi.fn()}))
 vi.mock('../lib/attachmentForward',()=>({createAttachmentForward:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/forwarding',()=>({forwardText:vi.fn(),listForwardDestinations:vi.fn()}))
@@ -124,6 +126,26 @@ describe('Message forwarding',()=>{
     await act(async()=>finish())
     expect(sent).toHaveBeenCalledTimes(1)
     expect(createAttachmentForward).toHaveBeenCalledTimes(1)
+  })
+  it('selects multiple texts explicitly, preserves chronological order and retries the same picker',async()=>{
+    const choices=[{id:'a',senderId:'bob',text:'First text'},{id:'b',senderId:'alice',text:'Second text'},{id:'c',senderId:'bob',text:'Third text'}]
+    const source={scope:'direct' as const,id:'alice__bob',initialId:'b',choices}
+    const send=vi.fn().mockRejectedValueOnce(Error('acknowledgement lost')).mockResolvedValueOnce(undefined),sent=vi.fn()
+    vi.mocked(createTextForwardBatch).mockReturnValue({send,confirmedCount:()=>1,total:3})
+    render(<ForwardMessageDialog uid="alice" text="Second text" textSelection={source} onClose={vi.fn()} onSent={sent}/>)
+    fireEvent.click(screen.getByRole('button',{name:/1 selected/}))
+    fireEvent.click(screen.getByRole('checkbox',{name:'Third text'}))
+    fireEvent.click(screen.getByRole('checkbox',{name:'First text'}))
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    expect(createTextForwardBatch).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward 3 to QA Group'}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 of 3 confirmed')
+    expect(createTextForwardBatch).toHaveBeenCalledWith({},'alice',source,choices,group)
+    expect(screen.getByRole('button',{name:/Bob Tester/})).toBeDisabled()
+    expect(screen.getByRole('checkbox',{name:'First text'})).toBeDisabled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward 3 to QA Group'}))
+    await waitFor(()=>expect(sent).toHaveBeenCalledWith('QA Group'))
+    expect(createTextForwardBatch).toHaveBeenCalledTimes(1)
   })
   it('never forwards merely by opening or dismissing the picker',async()=>{
     const close=vi.fn()

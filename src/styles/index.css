@@ -2592,3 +2592,14 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .chater-video-data{flex:none;text-align:center;max-width:420px;align-self:center}
 .chater-video-data [aria-pressed=true]{color:var(--accent)}
 .chater-video-data p{font-size:12px;line-height:1.4;margin:0 8px 4px;color:var(--text-muted)}
+
+/* Multi-text forwarding: compact, scrollable choices without hiding the
+   destination list or the primary action on small phones. */
+.forward-text-selection{min-height:0;flex:0 1 auto;display:flex;flex-direction:column;gap:5px}
+.forward-text-selection>.secondary-button{align-self:flex-start;padding:7px 10px}
+.forward-text-choices{max-height:min(24dvh,166px);overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:10px;background:var(--panel);padding:4px 8px}
+.forward-text-choices label{display:flex;align-items:center;gap:10px;min-height:40px;padding:5px 2px;cursor:pointer}
+.forward-text-choices label+label{border-top:1px solid var(--border)}
+.forward-text-choices input{flex:none;accent-color:var(--accent);width:18px;height:18px}
+.forward-text-choices label span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.86rem}
+.forward-text-choices small{display:block;padding:6px 2px;line-height:1.4}

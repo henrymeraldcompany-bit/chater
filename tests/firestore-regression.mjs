@@ -1139,5 +1139,30 @@ try {
  await assertFails(accountSend(former,'former','continuing','no-sender','Should not send'));
  await assertFails(getDoc(accountMessage(cathy,'reply')));
  console.log('Account closure: no physical participant deletion, retained shared records, blocked new sends to or from missing profiles.');
+ // R102: exact stable IDs and sequential atomic group summary updates;
+ // source membership and source row are read within the same transaction.
+ const multiSource=db=>doc(db,'groups','r102-source');
+ const multiDest=db=>doc(db,'groups','r102-dest');
+ const multiRow=(db,scope,key)=>doc(db,'groups',scope,'messages',key);
+ await assertSucceeds(setDoc(multiSource(alice),{...groupFields,name:'Source'}));
+ await assertSucceeds(setDoc(multiDest(alice),{...groupFields,name:'Destination'}));
+ for(const [key,text] of [['a','First'],['b','Second']]){
+  await assertSucceeds(writeBatch(alice).set(multiRow(alice,'r102-source',key),{senderId:'alice',text,recipientIds:[],createdAt:serverTimestamp()}).update(multiSource(alice),{lastMessageText:text,lastMessageId:key,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:key,senderId:'alice'},updatedAt:serverTimestamp()}).commit());
+ }
+ const multiForward=(db,uid,sourceId,destId,text)=>runTransaction(db,async tx=>{
+  const target=await tx.get(multiDest(db)),prior=await tx.get(multiRow(db,'r102-dest',destId));
+  if(prior.exists()){if(prior.data().senderId!==uid||prior.data().text!==text||prior.data().forwarded!==true)throw Error('Unexpected existing ID');return}
+  const source=await tx.get(multiSource(db)),row=await tx.get(multiRow(db,'r102-source',sourceId));
+  if(!source.data()?.memberIds.includes(uid)||row.data()?.text!==text)throw Error('Source unavailable');
+  tx.set(multiRow(db,'r102-dest',destId),{senderId:uid,text,forwarded:true,recipientIds:target.data().memberIds.filter(i=>i!==uid),createdAt:serverTimestamp()});
+  tx.update(multiDest(db),{lastMessageText:text,lastMessageId:destId,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:destId,senderId:uid},updatedAt:serverTimestamp()});
+ });
+ await assertSucceeds(multiForward(alice,'alice','a','stable-a','First'));
+ await assertSucceeds(multiForward(alice,'alice','b','stable-b','Second'));
+ await assertSucceeds(multiForward(alice,'alice','a','stable-a','First'));
+ const multiResult=await getDocs(collection(alice,'groups','r102-dest','messages'));
+ if(multiResult.size!==2||(await getDoc(multiDest(alice))).data().lastMessageOrigin.id!=='stable-b')throw Error('Duplicate forwarded row or stale preview');
+ await assertFails(multiForward(cathy,'cathy','a','outsider','First'));
+ console.log('Multi-text forwarding: sequential exact IDs, replay without duplicate, correct preview origin and outsider denial passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }
