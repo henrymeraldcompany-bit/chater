@@ -48,6 +48,18 @@ describe('ConversationList saved contacts', () => {
     expect(back.defaultPrevented).toBe(true)
     expect(screen.queryByRole('region',{name:'Assign chat to lists'})).not.toBeInTheDocument()
   })
+  it('includes only confirmed unread groups in Chats Unread without reading each group',async()=>{
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({metadata:{fromCache:false,hasPendingWrites:false},docs:[]});return vi.fn()}) as never)
+    const props={userId:'alice',search:'',filter:'Unread' as const,onOpen:vi.fn(),onOpenGroup:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn(),groupsReady:true,memberGroups:[{id:'g1',name:'New group activity',messageId:'m',stamp:1000,senderId:'bob'},{id:'g2',name:'My own group message',messageId:'m2',stamp:1000,senderId:'alice'}],groupReads:{ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}}
+    const view=render(<ConversationList {...props}/>)
+    const row=await screen.findByRole('button',{name:'Open group New group activity'})
+    expect(row.querySelector('[aria-label="Unread"]')).not.toBeNull()
+    expect(screen.queryByRole('button',{name:'Open group My own group message'})).not.toBeInTheDocument()
+    fireEvent.click(row);expect(props.onOpenGroup).toHaveBeenCalledWith('g1')
+    expect(getDoc).not.toHaveBeenCalled()
+    view.rerender(<ConversationList {...props} groupReads={{...props.groupReads,rows:{g1:{readAt:1000,forceUnread:false}}}}/>)
+    expect(screen.queryByRole('button',{name:'Open group New group activity'})).not.toBeInTheDocument()
+  })
   it('shows selected verified groups without extra reads, hides removed or cached membership and opens by group ID',async()=>{
     const metadata={fromCache:false,hasPendingWrites:false}
     vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{

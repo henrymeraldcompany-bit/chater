@@ -2,8 +2,9 @@ import {useEffect,useRef,useState} from 'react'
 import {collection,deleteDoc,doc,getDocFromServer,onSnapshot,query,serverTimestamp,setDoc,where} from 'firebase/firestore'
 import {firestoreDb} from './firebase'
 import {timestampToMillis} from './chat'
+import {groupReadSummary,type GroupReadSummary} from './groupReadState'
 
-export type GroupSummary={id:string;name:string;messageId:string;stamp:number}
+export type GroupSummary=GroupReadSummary&{name:string}
 export type GroupAlert=GroupSummary
 type Mutes={uid:string;ids:string[];ready:boolean}
 const FRESH_MS=30_000
@@ -60,7 +61,7 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
    if(snap.metadata?.fromCache!==false||snap.metadata?.hasPendingWrites){previous=null;setAlert(null);setMembership({uid,groups:[],ready:false});return}
    const summaries=snap.docs.flatMap(item=>{
     const d=item.data()
-    return d&&Array.isArray(d.memberIds)&&d.memberIds.includes(uid)?[{id:item.id,name:typeof d.name==='string'?d.name:'Group',messageId:typeof d.lastMessageId==='string'?d.lastMessageId:'',stamp:timestampToMillis(d.lastMessageAt)}]:[]
+    return d&&Array.isArray(d.memberIds)&&d.memberIds.includes(uid)?[{...groupReadSummary(item.id,d),name:typeof d.name==='string'?d.name:'Group'}]:[]
    })
    setMembership({uid,groups:summaries,ready:true})
    const candidates=newGroupAlertCandidates(previous,summaries);previous=new Map(summaries.map(g=>[g.id,g]))

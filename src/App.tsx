@@ -29,6 +29,7 @@ import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
 import DeferredSection from './components/DeferredSection'
 import {useGroupNotifications} from './lib/groupNotifications'
+import {useGroupReadStates} from './lib/groupReadState'
 import {useDirectNotifications} from './lib/directNotifications'
 import {useMissedCallAlerts} from './lib/missedCallAlerts'
 import {useMomentNotifications} from './lib/momentNotifications'
@@ -368,6 +369,7 @@ export default function App() {
   const [activeGroupId,setActiveGroupId]=useState('')
   const [groupRequest,setGroupRequest]=useState<{uid:string;id:string}|null>(null)
   const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId)
+  const groupReads=useGroupReadStates(firestoreDb,authUser?.emailVerified&&!accountSwitching?authUser.uid:'')
   const directAlerts=useDirectNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',conversationTarget?.uid||'')
   const messagePushPrefs=JSON.stringify({
     mutedDirect:[...new Set([...directAlerts.mutedIds,...(directAlerts.pendingPeer?[directAlerts.pendingPeer]:[])])].sort(),
@@ -1539,13 +1541,14 @@ export default function App() {
     await deleteChatLists(db,authUser.uid)
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
-    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot] = await Promise.all([
+    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, groupReadSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot] = await Promise.all([
       getDocs(collection(db, 'users', authUser.uid, 'contacts')),
       getDocs(collection(db, 'users', authUser.uid, 'blocked')),
       getDocs(collection(db, 'users', authUser.uid, 'chatPreferences')),
       getDocs(collection(db, 'users', authUser.uid, 'inboxPreferences')),
       getDocs(collection(db, 'users', authUser.uid, 'mutedMoments')),
       getDocs(collection(db, 'users', authUser.uid, 'groupMutes')),
+      getDocs(collection(db, 'users', authUser.uid, 'groupReadStates')),
       getDocs(collection(db, 'users', authUser.uid, 'directMutes')),
       getDocs(collection(db, 'users', authUser.uid, 'notes')),
       getDocs(collection(db, 'users', authUser.uid, 'attachmentTickets'))
@@ -1557,6 +1560,7 @@ export default function App() {
       ...inboxPreferencesSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'inboxPreferences', preference.id))),
       ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id))),
       ...groupMuteSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'groupMutes', preference.id))),
+      ...groupReadSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'groupReadStates', preference.id))),
       ...directMuteSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'directMutes', preference.id))),
       ...noteSnapshot.docs.map(note => deleteDoc(doc(db,'users',authUser.uid,'notes',note.id))),
       ...ticketSnapshot.docs.map(ticket => deleteDoc(doc(db,'users',authUser.uid,'attachmentTickets',ticket.id)))
@@ -1785,7 +1789,7 @@ export default function App() {
         {activeTab==='Chats' && <>
           <div className="filter-row unified-chat-filters" role="group" aria-label="Chat filters">{filters.map(item=><button key={item} aria-pressed={!activeCustomList&&filter===item} className={!activeCustomList&&filter===item?'filter-chip selected':'filter-chip'} onClick={()=>{setListManagerOpen(false);setCustomList(null);setFilter(item)}}>{item}</button>)}{authUser&&<>{sharedLists.ready&&sharedLists.lists.map(list=><button type="button" key={'custom:'+list.key} className={activeCustomList===list.key?'filter-chip selected':'filter-chip'} aria-pressed={activeCustomList===list.key} onClick={()=>{setListManagerOpen(false);chooseCustomList(activeCustomList===list.key?null:list.key)}}>{list.name}</button>)}<button type="button" className="filter-chip chat-list-manage" aria-expanded={listManagerOpen} onClick={()=>{if(filter==='Groups'){setFilter('All');setCustomList(null)}setListManagerOpen(!listManagerOpen)}}><ListPlus size={15}/> My lists</button></>}</div>
           {authUser&&filter==='All'&&!activeCustomList&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}>Saved messages · Just for you</button>}
-          {filter==='Groups'&&authUser?<DeferredSection key={'groups-filter:'+authUser.uid} label="Groups"><GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<ConversationList
+          {filter==='Groups'&&authUser?<DeferredSection key={'groups-filter:'+authUser.uid} label="Groups"><GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} groupReads={groupReads} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<ConversationList
             key={authUser?.uid||'guest'}
             filter={filter}
             customListId={activeCustomList}
@@ -1796,6 +1800,7 @@ export default function App() {
             onListManagerOpenChange={setListManagerOpen}
             memberGroups={groupAlerts.memberGroups}
             groupsReady={groupAlerts.membershipReady}
+            groupReads={groupReads}
             onOpenGroup={authUser?id=>{if(groupAlerts.membershipReady&&groupAlerts.memberGroups.some(g=>g.id===id)){setGroupRequest({uid:authUser.uid,id});openTab('Groups')}}:undefined}
             directMutes={directAlerts}
             userId={authUser?.uid || null}
@@ -1806,7 +1811,7 @@ export default function App() {
           />}
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
-        {activeTab==='Groups'&&(authUser?<DeferredSection key={'groups-tab:'+authUser.uid} label="Groups"><GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
+        {activeTab==='Groups'&&(authUser?<DeferredSection key={'groups-tab:'+authUser.uid} label="Groups"><GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} groupReads={groupReads} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>

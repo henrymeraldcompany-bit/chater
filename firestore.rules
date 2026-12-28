@@ -280,6 +280,23 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
       }
 
+      // Read status is private, independent of group receipts and membership
+      // visibility. Old markers can be removed during account closure.
+      match /groupReadStates/{groupId} {
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && groupId.size() <= 128
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && request.resource.data.keys().hasOnly(['readAt','forceUnread','updatedAt'])
+          && request.resource.data.keys().hasAll(['readAt','forceUnread','updatedAt'])
+          && request.resource.data.readAt is number && request.resource.data.readAt >= 0
+          && request.resource.data.readAt <= request.time.toMillis()+5000
+          && request.resource.data.forceUnread is bool
+          && request.resource.data.updatedAt == request.time
+          && (resource == null || request.resource.data.readAt >= resource.data.readAt);
+      }
+
       // Explicit false overrides the historic ambiguous device-only mute.
       match /directMutes/{peerUid} {
         allow read, delete: if verified() && request.auth.uid == userId;
@@ -649,7 +666,8 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','lastMessageOrigin'])
+          && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
@@ -740,7 +758,9 @@ service cloud.firestore {
         let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.lastMessageId);
         return verified() && request.auth.uid in resource.data.memberIds
           && (!resource.data.adminOnly || request.auth.uid in resource.data.adminIds)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText','lastMessageAt','lastMessageId','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText','lastMessageAt','lastMessageId','updatedAt','lastMessageOrigin'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessageOrigin'])
+              || (request.resource.data.lastMessageOrigin.id == request.resource.data.lastMessageId && request.resource.data.lastMessageOrigin.senderId == request.auth.uid))
           && request.resource.data.lastMessageText is string && request.resource.data.lastMessageText.size() <= 180
           && request.resource.data.lastMessageAt == request.time
           && !exists(p) && getAfter(p).data.senderId == request.auth.uid
@@ -759,6 +779,7 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.get('avatarKey','') == ''
         && request.resource.data.get('memberEditInfo',false) == false
+        && !('lastMessageOrigin' in request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
         && request.resource.data.createdAt == request.time

@@ -27,7 +27,7 @@ export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,te
   if(signal)assertNotCancelled(signal)
   const summary=text||(attachment?(voiceName.test(attachment.name)&&attachment.mime.startsWith('audio/')?'Voice message':'Attachment: '+attachment.name):'')
   tx.set(ref,{senderId:uid,text,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp(),...(attachment?{attachment}:{}),...(replyToId?{replyToId}:{}),...(forwarded?{forwarded:true}:{})})
-  tx.update(groupRef,{lastMessageText:summary.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,updatedAt:serverTimestamp()})
+  tx.update(groupRef,{lastMessageText:summary.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,lastMessageOrigin:{id:ref.id,senderId:uid},updatedAt:serverTimestamp()})
   return ids.length-1
  })
  if(recipientCount>0)notifyMessageForAccount(uid,'group',groupId,ref.id,recipientCount)
@@ -45,7 +45,7 @@ export async function sendConfirmedGroupText(db:Firestore,groupId:string,uid:str
  const recipients=expectedMembers.filter(id=>id!==uid)
  const batch=writeBatch(db)
  batch.set(ref,{senderId:uid,text,recipientIds:recipients,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
- batch.update(group,{lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:ref.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+ batch.update(group,{lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:ref.id,lastMessageOrigin:{id:ref.id,senderId:uid},lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
  assertNotCancelled(signal)
  await batch.commit()
  if(recipients.length)notifyMessageForAccount(uid,'group',groupId,ref.id,recipients.length)

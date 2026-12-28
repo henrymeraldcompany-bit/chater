@@ -4,7 +4,7 @@ import GroupsScreen from './GroupsScreen'
 import {updateDoc} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,adminIds:['alice']}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice']}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
@@ -16,14 +16,56 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
   if(JSON.stringify((ref as {path?:unknown[]}).path?.slice(1))==='["groups","test-group"]'){if(error)f.groupErrors.push(error);const stop=vi.fn();f.groupStops.push(stop);next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['alice','bob']})});return stop}
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
-  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo})}]});return vi.fn()
+  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo,...f.readSummary})}]});return vi.fn()
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
 describe('Group media composer',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.adminIds=['alice']})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.readSummary={};f.adminIds=['alice']})
+ it('shows a private unread badge and offers explicit group read options without touching receipts',async()=>{
+  const stamp=Date.now()-1000
+  f.readSummary={lastMessageId:'latest',lastMessageAt:stamp,lastMessageText:'Hi',lastMessageOrigin:{id:'latest',senderId:'bob'}}
+  const groupReads={ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}
+  const view=render(<GroupsScreen uid="alice" readReceiptsEnabled={false} groupReads={groupReads}/>)
+  const row=await screen.findByRole('button',{name:'Open group Test group'})
+  expect(row.querySelector('[aria-label="Unread"]')).not.toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Read options for Test group'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'Mark as read'}))
+  expect(groupReads.change).toHaveBeenCalledWith('test-group',stamp,false)
+  view.rerender(<GroupsScreen uid="alice" readReceiptsEnabled={false} groupReads={{...groupReads,rows:{'test-group':{readAt:stamp,forceUnread:false}}}}/>)
+  expect(row.querySelector('[aria-label="Unread"]')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Read options for Test group'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'Mark as unread'}))
+  expect(groupReads.change).toHaveBeenCalledWith('test-group',stamp,true)
+ })
+ it('advances the private marker only when the latest group row is visible, even with receipts off',async()=>{
+  const stamp=Date.now()-1000
+  f.readSummary={lastMessageId:'latest',lastMessageAt:stamp,lastMessageText:'Visible fixture',lastMessageOrigin:{id:'latest',senderId:'bob'}}
+  f.messages=[{id:'latest',data:()=>({senderId:'bob',text:'Visible fixture',createdAt:stamp,recipientIds:['alice']})}]
+  const groupReads={ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}
+  const oldHit=Object.getOwnPropertyDescriptor(document,'elementFromPoint')
+  const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+  let visible=false
+  const rect=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+   if(this.classList.contains('conversation-thread'))return new DOMRect(0,100,360,500)
+   if(this.dataset.messageId==='latest')return new DOMRect(10,visible?300:710,200,70)
+   return new DOMRect(0,0,0,0)
+  })
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>document.querySelector('[data-message-id="latest"]')})
+  try{
+   render(<GroupsScreen uid="alice" readReceiptsEnabled={false} groupReads={groupReads}/>)
+   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+   await screen.findByText('Visible fixture')
+   await act(async()=>{await new Promise(r=>setTimeout(r,80))})
+   expect(groupReads.change).not.toHaveBeenCalled()
+   visible=true;act(()=>window.dispatchEvent(new Event('resize')))
+   await waitFor(()=>expect(groupReads.change).toHaveBeenCalledWith('test-group',stamp,false))
+   expect(groupReads.change).toHaveBeenCalledTimes(1)
+   expect(f.set.mock.calls.some(call=>call[1]?.readMessageId)).toBe(false)
+  }finally{rect.mockRestore();visibility.mockRestore();if(oldHit)Object.defineProperty(document,'elementFromPoint',oldHit);else Reflect.deleteProperty(document,'elementFromPoint')}
+ })
  it('renders full-screen group chat outside the animated tab and keeps the composer within the app boundary',async()=>{
   const view=render(<main><div className="tab-slide tab-slide-forward"><GroupsScreen uid="alice"/></div><div id="chater-group-overlay-root"/><nav aria-label="Navigation"/></main>)
   const host=view.container.querySelector('#chater-group-overlay-root')!

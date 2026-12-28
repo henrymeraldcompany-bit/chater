@@ -1,3 +1,4 @@
+import {groupReadSummary,groupIsUnread,type GroupReadSummary,type GroupReadControls} from '../lib/groupReadState'
 import {sameAttachment} from '../lib/attachmentForward'
 import ChatJumpLatest from './ChatJumpLatest'
 import {isThreadNearLatest,scrollThreadToLatest,NewBelowTracker} from '../lib/threadScroll'
@@ -42,12 +43,12 @@ import { activeGroupTypers, groupReceipt, groupRecipientStatus, type GroupPresen
 import { firebaseApp, firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
-type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; memberEditInfo:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string }
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; memberEditInfo:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
 type Message = GroupHistoryMessage
 type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
-  id,name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
+  id,readSummary:groupReadSummary(id,data),name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
   adminOnly:data.adminOnly===true,memberEditInfo:data.memberEditInfo===true,lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
@@ -56,12 +57,13 @@ function timeLabel(value:unknown) {
  return millis?new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(new Date(millis)):''
 }
 type MuteProps={mutedIds:string[];ready:boolean;pendingId:string;changeMute:(id:string,mute:boolean)=>Promise<void>}
-type GroupsScreenProps={uid:string;readReceiptsEnabled?:boolean;onOpenInvite?:()=>void;groupMutes?:MuteProps;onActiveGroup?:(id:string)=>void;requestedGroup?:string;onRequestConsumed?:()=>void;reminders?:ReminderController}
+type GroupsScreenProps={uid:string;readReceiptsEnabled?:boolean;onOpenInvite?:()=>void;groupMutes?:MuteProps;groupReads?:GroupReadControls;onActiveGroup?:(id:string)=>void;requestedGroup?:string;onRequestConsumed?:()=>void;reminders?:ReminderController}
 export default function GroupsScreen(props:GroupsScreenProps){return <GroupsScreenForOwner key={props.uid} {...props}/>}
-function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMutes,onActiveGroup,requestedGroup,onRequestConsumed,reminders}:GroupsScreenProps) {
+function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMutes,groupReads,onActiveGroup,requestedGroup,onRequestConsumed,reminders}:GroupsScreenProps) {
  const [groups,setGroups]=useState<Group[]>([])
  const [groupsConfirmed,setGroupsConfirmed]=useState(false)
  const [quickGroup,setQuickGroup]=useState('')
+ const [readMenu,setReadMenu]=useState('')
  const [invites,setInvites]=useState<Invite[]>([])
  const [selected,setSelected]=useState('')
  const [creating,setCreating]=useState(false)
@@ -147,7 +149,7 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   window.addEventListener('chater:android-back',back)
   return()=>window.removeEventListener('chater:android-back',back)
  },[selected,creating,group])
- if(group){const thread=<GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} reminders={reminders} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
+ if(group){const thread=<GroupThread key={uid+':'+group.id} uid={uid} group={group} profileDirectory={profileDirectory} groupMutes={groupMutes} groupReads={groupReads} groupListConfirmed={groupsConfirmed} reminders={reminders} readReceiptsEnabled={readReceiptsEnabled} onClose={()=>setSelected('')} onHistoryFailure={error=>{profileDirectory.drop(group.id);setNotice(error);setSelected('')}}/>
   // Tab animations create a transformed containing block. Keep the full-screen
   // conversation outside it, but inside the app's account-switch inert boundary.
   const overlay=document.getElementById('chater-group-overlay-root')
@@ -166,11 +168,11 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
   {groups.length>0&&<label className="search-box group-search"><input aria-label="Search groups" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search groups"/></label>}
   {quickTarget&&db&&<GroupQuickChatLists key={uid+':'+quickTarget.id} uid={uid} db={db} target={{kind:'group',id:quickTarget.id,name:quickTarget.name}} available={true} onClose={()=>setQuickGroup('')}/>}
   {requestedGroup&&!groupsConfirmed&&<p role="status">Verifying group access…</p>}
-  {(requestedGroup&&!groupsConfirmed?[]:groups).filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><div className="inbox-row" key={group.id}><button className="conversation-list-item" type="button" onClick={()=>{setQuickGroup('');setSelected(group.id)}} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}{groupMutes?.mutedIds.includes(group.id)&&<BellOff size={14} aria-label="Muted group"/>}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}</time></button>{groupsConfirmed&&<button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>setQuickGroup(group.id)}><ListPlus size={18}/></button>}</div>)}
+  {(requestedGroup&&!groupsConfirmed?[]:groups).filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map(group=><div className="inbox-row" key={group.id}><button className="conversation-list-item" type="button" onClick={()=>{setQuickGroup('');setSelected(group.id)}} aria-label={'Open group '+group.name}><GroupAvatar uid={uid} groupId={group.id} avatarKey={group.avatarKey}/><span className="conversation-list-copy"><strong>{group.name}{groupMutes?.mutedIds.includes(group.id)&&<BellOff size={14} aria-label="Muted group"/>}</strong><span>{group.lastMessageText||group.memberIds.length+' member'+(group.memberIds.length===1?'':'s')}</span></span><time>{timeLabel(group.lastMessageAt)}{groupsConfirmed&&groupReads?.ready&&groupIsUnread(uid,group.readSummary,groupReads.rows[group.id])&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time></button>{groupsConfirmed&&<button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>setQuickGroup(group.id)}><ListPlus size={18}/></button>}{groupsConfirmed&&groupReads&&<button type="button" className="inbox-action-button" aria-label={'Read options for '+group.name} onClick={()=>setReadMenu(readMenu===group.id?'':group.id)}><MoreVertical size={18}/></button>}{readMenu===group.id&&groupReads&&groupsConfirmed&&<div className="inbox-actions" role="menu" aria-label="Group read options"><button type="button" role="menuitem" disabled={!groupReads.ready||groupReads.pendingIds.includes(group.id)} onClick={()=>{const unread=groupIsUnread(uid,group.readSummary,groupReads.rows[group.id]);setReadMenu('');void groupReads.change(group.id,Math.max(group.readSummary.messageId?group.readSummary.stamp:0,groupReads.rows[group.id]?.readAt??0),!unread).then(ok=>{if(!ok)setNotice('Could not sync group read status. Try again.')})}}>{groupIsUnread(uid,group.readSummary,groupReads.rows[group.id])?'Mark as read':'Mark as unread'}</button><button type="button" role="menuitem" onClick={()=>setReadMenu('')}><X size={16}/>Close</button></div>}</div>)}
   {!groups.length&&!creating&&<div className="empty-state feature-empty"><div className="conversation-empty-icon"><Users size={34}/></div><h2>Bring your people together</h2><p className="empty-description">Create a group and invite other Chater members. Your groups and invitations appear here.</p></div>}
  </section>
 }
-function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readReceiptsEnabled,groupMutes,reminders}:{uid:string;group:Group;profileDirectory:GroupProfileDirectory;onClose:()=>void;onHistoryFailure:(error:string)=>void;readReceiptsEnabled:boolean;groupMutes?:MuteProps;reminders?:ReminderController}){
+function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readReceiptsEnabled,groupMutes,groupReads,groupListConfirmed,reminders}:{uid:string;group:Group;profileDirectory:GroupProfileDirectory;onClose:()=>void;onHistoryFailure:(error:string)=>void;readReceiptsEnabled:boolean;groupMutes?:MuteProps;groupReads?:GroupReadControls;groupListConfirmed:boolean;reminders?:ReminderController}){
  const db=firestoreDb
  const avatarUrl=useGroupAvatar(uid,group.id,group.avatarKey)
  const [history,setHistory]=useState(emptyGroupHistory)
@@ -433,6 +435,15 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    try{await commitReadReceipt(db,'groups',group.id,uid,latestInbound);return true}
    catch{if(ack.current.read===inboundStamp)ack.current.read=0;return false}
   }
+ })
+ // Private group inbox watermark: separate from shared read receipts. Only
+ // advance on the exact current confirmed row actually presented to the user.
+ const latestGroupRow=history.headMessages?.find(m=>m.id===group.lastMessageId&&!m.pending&&!m.deletedAt&&!hidden.includes(m.id)&&timestampToMillis(m.createdAt)===group.readSummary.stamp)
+ const privateGroupRead=groupReads?.rows[group.id]
+ useReadPresentation({
+  thread:threadRef,scopeKey:'private:'+uid+':'+group.id,messageId:latestGroupRow?.id||'',
+  enabled:!!groupReads?.ready&&groupListConfirmed&&receiptReady&&visible&&atLatest&&!settings&&!mediaOpen&&!gallery&&!pollsOpen&&!eventsOpen&&!tasksOpen&&!announcementsOpen&&!reportsOpen&&!reportTarget&&!dateSearchOpen&&!search.trim()&&!messageInfo&&!action&&!editTarget&&!retractTarget&&!forwardMessage&&!reactionDetails&&!voiceOpen&&!confirm&&!!latestGroupRow&&!groupReads.pendingIds.includes(group.id)&&(group.readSummary.stamp>(privateGroupRead?.readAt??0)||privateGroupRead?.forceUnread===true),
+  onPresented:()=>groupReads?.change(group.id,group.readSummary.stamp,false)??Promise.resolve(false)
  })
  const typers=activeGroupTypers(presence,group.memberIds,uid,now)
  // Group document (not cached group-list membership) authorizes lookups.

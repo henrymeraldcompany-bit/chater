@@ -1947,3 +1947,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   reduction or a guarantee of stable calls. Actual two-device video and
   weak-carrier reliability, TURN and ICE restart remain separate work.
   Reference: https://www.w3.org/TR/webrtc/#dom-rtcrtpsender-setparameters
+
+### R100 — private synchronized group read status
+- Groups now expose a private unread dot and a read/unread option in the
+  group row. Confirmed unread groups also appear under Chats → Unread
+  and have the dot in custom chat lists. One owner-only collection
+  listener supplies read state across signed-in devices; no per-group
+  history scans or new per-group listeners are needed.
+- Confirmed visible latest group rows advance the private marker using
+  actual foreground row intersection/hit-testing, independently of the
+  user's peer-facing read-receipt preference. Menus, galleries, calls,
+  scroll-away and hidden/retracted rows cannot mark it read. Explicit
+  manual marks are private and transactions prevent a stale read position
+  from overwriting a newer one. Account closure removes these private rows.
+- New text/file group sends atomically record a sender marker bound to
+  the actual new message ID and sender by Firestore rules; an older client
+  can send without it, and mismatched legacy markers are treated as
+  unknown. No migration scan or legacy guess. Current-member verified
+  summary and confirmed private preference are required for the dot.
+  This is a latest-message unread indicator, not an exact unseen-message
+  counter; older-client sends, retracted previews, or an own latest
+  message may have an earlier unread message behind them. Manual marking
+  remains available for all confirmed current group memberships.
+- Synthetic UI and state tests plus isolated Firestore rules test
+  owner-only visibility, membership and account checks, old-client
+  compatibility, forged sender denial, monotone markers and two-device
+  private state. No production group message or preference is mutated.

@@ -1,3 +1,4 @@
+import {groupIsUnread,type GroupReadControls} from '../lib/groupReadState'
 import type {DirectNotificationControls} from '../lib/directNotifications'
 import {resolveChaterMedia} from '../lib/media'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -24,6 +25,7 @@ type ConversationListProps = {
   onListManagerOpenChange?:(open:boolean)=>void
   memberGroups?:GroupSummary[]
   groupsReady?:boolean
+  groupReads?:GroupReadControls
   onOpenGroup?:(id:string)=>void
   directMutes?: DirectNotificationControls
   onOpen: (user: ChatUser) => void
@@ -65,7 +67,7 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, sharedLists,onSharedListRetry,listManagerOpen,onListManagerOpenChange, memberGroups=[],groupsReady=false,onOpenGroup,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, sharedLists,onSharedListRetry,listManagerOpen,onListManagerOpenChange, memberGroups=[],groupsReady=false,groupReads,onOpenGroup,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const [listRetry,setListRetry]=useState(0)
   const [listTarget,setListTarget]=useState<ListTarget|null>(null)
   const localLists=useChatLists(firestoreDb,onCustomListChange&&!sharedLists?userId||'':'',listRetry)
@@ -282,7 +284,7 @@ export default function ConversationList({ userId, search, filter='All', customL
     })
   }, [inboxItems, search, prefs, filter,userId,customListId,activeList,organizationReady])
 
-  const listedGroups=customListId&&activeList&&groupsReady&&onOpenGroup?memberGroups.filter(g=>activeList.groupIds?.includes(g.id)&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
+  const listedGroups=groupsReady&&onOpenGroup?memberGroups.filter(g=>(customListId?!!activeList?.groupIds?.includes(g.id):filter==='Unread'&&!!groupReads?.ready&&groupIsUnread(userId||'',g,groupReads.rows[g.id]))&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
   const verifiedTarget=listTarget?.kind==='group'?(groupsReady?memberGroups.find(g=>g.id===listTarget.id):undefined):inboxItems.find(item=>item.user.uid===listTarget?.id)
   const waitingGroups=!!customListId&&!!activeList?.groupIds?.length&&!groupsReady
   useEffect(()=>{if(listTarget&&!verifiedTarget)setListTarget(null)},[listTarget,verifiedTarget])
@@ -308,7 +310,7 @@ export default function ConversationList({ userId, search, filter='All', customL
     {customListId&&chatLists.ready&&!organizationReady&&!organizationNotice&&<p role="status" className="conversation-list-notice">Syncing chat organization…</p>}
     {organizationNotice&&<p className="conversation-list-notice" role="status">{organizationNotice}</p>}
     {(busy || contactsBusy) && inboxItems.length === 0 && <p className="conversation-list-loading" role="status">Loading your conversations and contacts…</p>}
-    {!busy && !contactsBusy && !notice && !customListId && inboxItems.length === 0 && <div className="empty-state chat-empty conversation-list-empty">
+    {!busy && !contactsBusy && !notice && !customListId && inboxItems.length === 0 && !listedGroups.length && <div className="empty-state chat-empty conversation-list-empty">
       <div className="conversation-empty-icon"><MessageCircle size={34}/></div>
       <p className="eyebrow">YOUR CHATS</p>
       <h2>Your conversations<br/>start here.</h2>
@@ -319,7 +321,7 @@ export default function ConversationList({ userId, search, filter='All', customL
     {!busy && !contactsBusy && (customListId||inboxItems.length > 0) && filteredItems.length === 0 && !listedGroups.length && !waitingGroups && (!customListId||chatLists.ready&&organizationReady) && <p className="conversation-list-loading">No chats match this selection.</p>}
     {waitingGroups&&<p role="status" className="conversation-list-notice">Connect to verify groups in this list.</p>}
     <div className="conversation-list">
-      {listedGroups.map(group=><div className="inbox-row" key={'group:'+group.id}><button type="button" className="conversation-list-item" onClick={()=>onOpenGroup?.(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span>Group chat</span></span><time>{formatConversationTime(group.stamp)}</time></button><button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>{setMenuId(null);setListTarget({kind:'group',id:group.id,name:group.name})}}><ListPlus size={18}/></button></div>)}
+      {listedGroups.map(group=><div className="inbox-row" key={'group:'+group.id}><button type="button" className="conversation-list-item" onClick={()=>onOpenGroup?.(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span>Group chat</span></span><time>{formatConversationTime(group.stamp)}{groupReads?.ready&&groupIsUnread(userId||'',group,groupReads.rows[group.id])&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time></button><button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>{setMenuId(null);setListTarget({kind:'group',id:group.id,name:group.name})}}><ListPlus size={18}/></button></div>)}
       {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"
         className="conversation-list-item"

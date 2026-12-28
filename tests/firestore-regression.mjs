@@ -526,6 +526,27 @@ try {
  await assertFails(setDoc(groupMute(bob,'bob'),{groupId:'other',updatedAt:serverTimestamp()}));
  await assertSucceeds(deleteDoc(groupMute(bob,'bob')));
  await assertSucceeds(setDoc(groupMute(bob,'bob'),muteData));
+ // Private group read state: owner-only, independent of receipt settings.
+ const groupRead=(db,owner,id='demo-group')=>doc(db,'users',owner,'groupReadStates',id);
+ const readState=(readAt,forceUnread=false)=>({readAt,forceUnread,updatedAt:serverTimestamp()});
+ const readStamp=Date.now()-1000;
+ await assertSucceeds(setDoc(groupRead(bob,'bob'),readState(readStamp)));
+ await assertSucceeds(getDocs(collection(bob,'users','bob','groupReadStates')));
+ await assertFails(getDoc(groupRead(alice,'bob')));
+ await assertFails(getDocs(collection(alice,'users','bob','groupReadStates')));
+ await assertFails(setDoc(groupRead(alice,'bob'),readState(readStamp)));
+ await assertFails(setDoc(groupRead(cathy,'cathy'),readState(readStamp)));
+ await assertFails(setDoc(groupRead(unverified,'unverified'),readState(readStamp)));
+ await assertFails(setDoc(groupRead(bob,'bob','missing'),readState(readStamp)));
+ await assertFails(setDoc(groupRead(bob,'bob'),readState(readStamp-1)));
+ await assertFails(setDoc(groupRead(bob,'bob'),readState(Date.now()+60000)));
+ await assertFails(setDoc(groupRead(bob,'bob'),{...readState(readStamp),other:true}));
+ await assertSucceeds(setDoc(groupRead(bob,'bob'),readState(readStamp,true)));
+ const bobOther=env.authenticatedContext('bob',{email_verified:true}).firestore();
+ if((await getDoc(groupRead(bobOther,'bob'))).data().forceUnread!==true)throw Error('Group unread did not sync');
+ await assertSucceeds(setDoc(groupRead(bobOther,'bob'),readState(readStamp,false)));
+ if((await getDoc(groupRead(bob,'bob'))).data().forceUnread!==false)throw Error('Group read did not sync');
+ console.log('Group private read state: account isolation, monotonicity and cross-device read/unread passed.');
  console.log('Group mute regression: verified owner and current group membership, admin cannot inspect, independent owner deletion passed.');
  const poll=(db,id)=>doc(db,'groups','demo-group','polls',id);
  const pollData=(uid)=>({question:'Which day?',options:['Monday','Tuesday'],createdBy:uid,createdAt:serverTimestamp(),closed:false,votes:{}});
@@ -649,7 +670,15 @@ try {
 
 
  const sendGroup=(db,sender,key,text)=>writeBatch(db).set(groupMessage(db,key),{senderId:sender,text,createdAt:serverTimestamp()}).update(group(db),{lastMessageText:text,lastMessageId:key,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
+ const sendGroupOrigin=(db,sender,key,origin)=>writeBatch(db).set(groupMessage(db,key),{senderId:sender,text:'Origin test',createdAt:serverTimestamp()}).update(group(db),{lastMessageText:'Origin test',lastMessageId:key,lastMessageOrigin:origin,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()}).commit();
+ await assertFails(sendGroupOrigin(bob,'bob','forge-origin',{id:'forge-origin',senderId:'alice'}));
+ await assertFails(sendGroupOrigin(bob,'bob','forge-id',{id:'other',senderId:'bob'}));
+ await assertSucceeds(sendGroupOrigin(bob,'bob','origin',{id:'origin',senderId:'bob'}));
+ await assertFails(updateDoc(group(alice),{lastMessageOrigin:{id:'origin',senderId:'alice'},updatedAt:serverTimestamp()}));
  await assertSucceeds(sendGroup(bob,'bob','one','Hi group'));
+ const mixedOrigin=(await getDoc(group(bob))).data();
+ if(mixedOrigin.lastMessageOrigin.id===mixedOrigin.lastMessageId||mixedOrigin.lastMessageId!=='one')throw Error('Mixed client origin must become stale');
+
  const groupPin=db=>doc(db,'groups','demo-group','pins','current');
  await assertSucceeds(setDoc(groupPin(alice),pinData('one','alice')));
  await assertSucceeds(getDoc(groupPin(bob)));
@@ -789,6 +818,9 @@ try {
  await assertFails(updateDoc(group(bob),{memberIds:arrayRemove('alice'),adminIds:arrayRemove('alice'),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{memberEditInfo:true,updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{memberIds:arrayRemove('bob'),adminIds:arrayRemove('bob'),updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(groupRead(bob,'bob'),readState(Math.max(readStamp,Date.now()-1000))));
+ await assertSucceeds(deleteDoc(groupRead(bob,'bob')));
+
  await assertFails(updateDoc(group(bob),{name:'Removed member edit',updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{memberEditInfo:false,updatedAt:serverTimestamp()}));
  await assertFails(getDoc(groupMessage(bob,'one')));
