@@ -6,7 +6,7 @@ import {assertNotCancelled} from './attachmentQueue'
 export const MOMENT_LIMIT=50*1024*1024
 const SUPPORTED=new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/mpeg','audio/mp4','audio/aac','audio/ogg','audio/wav','audio/webm'])
 type MomentUser={uid:string;displayName:string|null;getIdToken:()=>Promise<string>}
-export type MomentStage='Optimizing photo…'|'Uploading to storage…'|'Confirming Moment…'
+export type MomentStage='Optimizing photo…'|'Uploading to storage…'|`Uploading to storage… ${number}%`|'Confirming Moment…'
 export function validateMomentFile(file:File){
  if(!SUPPORTED.has(file.type))throw Error('Choose a supported JPG, PNG, WebP, GIF, MP4, WebM, MOV or audio file.')
  if(!file.size||file.size>MOMENT_LIMIT)throw Error('Choose a Moment between 1 byte and 50 MB.')
@@ -45,7 +45,7 @@ export function createMomentPublish(db:Firestore,user:MomentUser,file:File,capti
    if(!mediaUrl){
     expiresAt=Date.now()+86400000
     onStage('Uploading to storage…')
-    const url=await uploadChaterMedia(user,prepared,{category:'moment',momentId:ref.id,expiresAt,timeoutMs:600000,signal})
+    const url=await uploadChaterMedia(user,prepared,{category:'moment',momentId:ref.id,expiresAt,timeoutMs:600000,signal,onProgress:percent=>{if(!signal.aborted&&isCurrent()&&Number.isFinite(percent)&&percent>=0&&percent<100)onStage(`Uploading to storage… ${Math.floor(percent)}%`)}})
     const parts=privateMomentParts(url)
     if(!parts||parts.owner!==user.uid||parts.id!==ref.id)throw Error('The storage service returned an unexpected Moment link.')
     mediaUrl=url

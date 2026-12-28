@@ -1862,3 +1862,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   the existing QR dependencies and Rollup override). Both CI workflows
   now use npm ci so the quality gate and deployment use the same exact
   dependency versions, rather than silently picking new ones each run.
+
+### R96 — real Moment upload progress and stalled-network recovery
+- The existing composer displays percentages from browser upload byte
+  events only, without a fabricated timer or claiming completion at 100%.
+  Storage still must acknowledge a correctly owned/matched private URL;
+  publication still requires the confirmed Firestore write from R95.
+- After 90 seconds with no additional bytes (including connection startup
+  or a stalled storage response), the upload returns a concrete retry
+  message. Each advancing byte event renews the inactivity deadline, so
+  steady slow connections are not mistaken for stalled connections. The
+  overall ten-minute transfer ceiling remains. No automatic upload retry
+  or new storage request before the user explicitly retries.
+- Stop cancels the active transfer, ignores late callbacks and cannot
+  trigger a publication. Existing same-composer prepared copy reuse after
+  database failure remains unchanged. Browsers without progress support
+  retain the fetch path and do not display invented percentages.
+- Synthetic XHR tests distinguish actual bytes, storage acknowledgement,
+  bad object identity, abort, indeterminate length and stalled/slow
+  transfers. No changes to Workers, security rules or existing media.
+  This improves feedback and stalled-transfer recovery, not carrier
+  throughput; actual Android/iOS speed remains handset QA.

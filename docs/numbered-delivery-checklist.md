@@ -147,9 +147,9 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; R57 finalized local preview before explicit Send; actual Android/iPhone cross-device recording pending |
 | 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
 | 135 | Implement multiple-file selection. | Partial | R54/R55/R59 direct, group and Saved Messages up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel. |
-| 136 | Implement upload progress. | Verified increment | R6 actual XHR progress |
+| 136 | Implement upload progress. | Verified increment | R6 actual attachment XHR progress; R96 actual Moment upload progress and bounded inactivity recovery |
 | 137 | Implement pause and resume. | Open | Not yet verified as implemented. |
-| 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry, R94 pre-commit forward Stop, R95 Moment pre-commit Stop and prepared upload retry |
+| 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry, R94 pre-commit forward Stop, R95 Moment pre-commit Stop and prepared upload retry; R96 stalled-upload recovery without automatic retransmission |
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending |

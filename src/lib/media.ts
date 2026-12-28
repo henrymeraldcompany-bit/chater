@@ -20,6 +20,7 @@ type ChaterMediaUploadOptions = {
   momentId?: string
   timeoutMs?: number
   signal?: AbortSignal
+  onProgress?: (percent: number) => void
 }
 
 type ChaterMediaUploadResponse = {
@@ -106,6 +107,52 @@ export async function deleteChaterMedia(user: TokenUser, mediaUrl: string): Prom
   }
 }
 
+// Use the browser's actual upload events for long Moment transfers. The
+// progress ceiling is 99 until the storage service acknowledges the object.
+// A stalled connection should return to the editor, not spin for ten minutes.
+export function postMediaWithProgress(url:string,file:File,headers:Record<string,string>,signal:AbortSignal,timeoutMs:number,onProgress:(percent:number)=>void):Promise<{ok:boolean;result:ChaterMediaUploadResponse}> {
+ return new Promise((resolve,reject)=>{
+  if(signal.aborted){reject(new DOMException('Upload cancelled','AbortError'));return}
+  const xhr=new XMLHttpRequest()
+  let settled=false,lastBytes=0,lastPercent=-1,idleTimer:number|undefined
+  const cleanup=()=>{window.clearTimeout(idleTimer);signal.removeEventListener('abort',abort)}
+  const fail=(error:Error)=>{if(settled)return;settled=true;cleanup();reject(error)}
+  const abort=()=>{fail(new DOMException('Upload cancelled','AbortError'));xhr.abort()}
+  const resetIdle=()=>{
+   window.clearTimeout(idleTimer)
+   idleTimer=window.setTimeout(()=>{
+    fail(Error('The upload stopped making progress. Check your connection and retry.'));
+    xhr.abort()
+   },90000)
+  }
+  try{
+   xhr.open('POST',url)
+   xhr.timeout=timeoutMs
+   for(const [name,value] of Object.entries(headers))xhr.setRequestHeader(name,value)
+   xhr.upload.onprogress=event=>{
+    if(settled||!Number.isFinite(event.loaded)||event.loaded<=lastBytes)return
+    lastBytes=event.loaded;resetIdle()
+    if(event.lengthComputable&&event.total>0){
+     const percent=Math.min(99,Math.max(0,Math.floor(event.loaded/event.total*100)))
+     if(percent>lastPercent){lastPercent=percent;onProgress(percent)}
+    }
+   }
+   xhr.onload=()=>{
+    if(settled)return
+    let result:ChaterMediaUploadResponse={}
+    try{result=JSON.parse(xhr.responseText)??{}}catch{/* Invalid response is rejected by shared validation. */}
+    settled=true;cleanup();resolve({ok:xhr.status>=200&&xhr.status<300,result})
+   }
+   xhr.onerror=()=>fail(Error('The upload could not connect. Check your connection and retry.'))
+   xhr.ontimeout=()=>fail(Error('The upload took too long. Check your connection and retry.'))
+   xhr.onabort=()=>fail(new DOMException('Upload cancelled','AbortError'))
+   signal.addEventListener('abort',abort,{once:true})
+   if(signal.aborted){abort();return}
+   resetIdle();xhr.send(file)
+  }catch(error){fail(error instanceof Error?error:Error('The upload could not start.'))}
+ })
+}
+
 export async function uploadChaterMedia(
   user: TokenUser,
   file: File,
@@ -113,6 +160,7 @@ export async function uploadChaterMedia(
 ): Promise<string> {
   if(options.signal?.aborted)throw new DOMException('Upload cancelled','AbortError')
   const token = await user.getIdToken()
+  if(options.signal?.aborted)throw new DOMException('Upload cancelled','AbortError')
   const headers: Record<string, string> = {
     Authorization: 'Bearer ' + token,
     'Content-Type': file.type,
@@ -133,18 +181,21 @@ export async function uploadChaterMedia(
   if(options.signal?.aborted)abort()
   const timeout = window.setTimeout(abort, options.timeoutMs ?? 60_000)
   try {
-    const response = await fetch(CHATER_MEDIA_BASE_URL + '/upload', {
-      method: 'POST',
-      headers,
-      body: file,
-      signal: controller.signal,
-    })
-    const result = await response.json().catch(() => ({})) as ChaterMediaUploadResponse
+    let ok:boolean,result:ChaterMediaUploadResponse
+    if(options.category==='moment'&&options.onProgress&&typeof XMLHttpRequest==='function'){
+      const response=await postMediaWithProgress(CHATER_MEDIA_BASE_URL+'/upload',file,headers,controller.signal,options.timeoutMs??60_000,options.onProgress)
+      ok=response.ok;result=response.result
+    }else{
+      const response=await fetch(CHATER_MEDIA_BASE_URL+'/upload',{method:'POST',headers,body:file,signal:controller.signal})
+      ok=response.ok
+      result=await response.json().catch(()=>({})) as ChaterMediaUploadResponse
+    }
     const privateParts=privateMomentParts(result.url)
     const valid=options.category==='moment'?privateParts?.owner===user.uid&&privateParts?.id===options.momentId:isChaterMediaUrl(result.url)&&new URL(result.url).pathname.startsWith('/media/users/'+encodeURIComponent(user.uid)+'/')
-    if (!response.ok || !result.success || !valid || typeof result.url!=='string') {
+    if (!ok || !result.success || !valid || typeof result.url!=='string') {
       throw new Error(result.error || 'Chater could not upload this file to Cloudflare R2. Please try again.')
     }
+    if(controller.signal.aborted)throw new DOMException('Upload cancelled','AbortError')
     return result.url
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {

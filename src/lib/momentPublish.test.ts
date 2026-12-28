@@ -93,3 +93,13 @@ it('stops an unfinished optimization without sending the original or writing a M
  await expect(createMomentPublish(db,user,original,'caption').publish(controller.signal,active,status)).rejects.toMatchObject({name:'AbortError'})
  expect(uploadChaterMedia).not.toHaveBeenCalled();expect(setDoc).not.toHaveBeenCalled()
 })
+it('shows actual storage upload progress before final database confirmation',async()=>{
+ vi.mocked(uploadChaterMedia).mockImplementationOnce(async(_user,_file,opts)=>{
+  opts.onProgress?.(18);opts.onProgress?.(99)
+  expect(setDoc).not.toHaveBeenCalled()
+  vi.mocked(privateMomentParts).mockReturnValue({owner:'alice',id:opts.momentId!,file:'file.jpg'})
+  return 'https://media.test/moment-media/alice/'+opts.momentId+'/file.jpg'
+ })
+ await createMomentPublish(db,user,video,'caption').publish(signal(),active,status)
+ expect(status.mock.calls.flat()).toEqual(['Uploading to storage…','Uploading to storage… 18%','Uploading to storage… 99%','Confirming Moment…'])
+})
