@@ -168,7 +168,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; R71 checks exact hidden-entry preference before alert; closed-app missed push and real handset QA pending. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
 | 155 | Add screen sharing where supported. | Partial | R74 connected video-call explicit browser display capture, selected video-only track replacement, peer source label, stop and camera-off recovery. Synthetic controls/track lifecycle verified; genuine two-device WebRTC and handset support QA pending. |
-| 156 | Improve call reliability on weak networks. | Open | Not yet verified as implemented. |
+| 156 | Improve call reliability on weak networks. | Partial | R99 opt-in outgoing video bitrate cap on actual sender; no ICE restart or relay yet; physical weak-network tests pending. |
 | | **PHASE 10 — SECURITY AND PRIVACY** | | |
 | 157 | Design an audited end-to-end encryption system. | Open | Not yet verified as implemented. |
 | 158 | Implement secure key management. | Open | Not yet verified as implemented. |
@@ -197,7 +197,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 179 | Add voice transcription. | Open | Not yet verified as implemented. |
 | 180 | Add optional message translation. | Open | Not yet verified as implemented. |
 | 181 | Add optional AI assistance with consent. | Open | Not yet verified as implemented. |
-| 182 | Add low-data mode. | Partial | R15 shared direct/group/saved media; R43 zero-original-request Moments rail and explicit per-item loading with truthful views; calls and physical-network QA pending |
+| 182 | Add low-data mode. | Partial | R15 shared direct/group/saved media; R43 zero-original-request Moments rail and explicit per-item loading with truthful views; R99 opt-in outgoing video data cap; physical-network QA pending |
 | 183 | Add scheduled messages. | Open | Not yet verified as implemented. |
 | 184 | Add group task lists. | Verified increment | R72 current-member-only task board, explicit single-member assignment, reassignment, assignee completion, creator/admin cancellation, 20-row cursor paging; isolated rules and mobile browser verified. |
 | 185 | Add group reminders. | Partial | R75 private personal event reminders with 15/5/1-minute lead, exact current membership/event validation, on-device bounded storage and cross-tab dedup. Visible app only; closed-app and cross-device reminders pending. |

@@ -1927,3 +1927,23 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   If the server remains unreachable, final confirmation stays pending;
   the app does not pretend to cancel it or claim persistence after a
   page reload. Actual Android/iOS carrier behavior remains handset QA.
+
+### R99 — optional low-data outgoing video
+- During a connected video call, Low-data video uses the negotiated video
+  sender's actual WebRTC encoding parameters (W3C RTCRtpSender.setParameters).
+  It limits the aggregate outgoing video payload to 240 kbit/s, preserving
+  any tighter pre-existing per-encoding limit. No microphone, incoming video,
+  new call, or media permission is changed. The original settings can be
+  restored in the same call. This also applies to screen sharing on that
+  same sender; image quality may be reduced.
+- The control is opt-in per call, disabled during reconnect or camera
+  operations, does not reopen a disabled camera, and reflects low-data mode
+  only after the browser returns the applied limits. Unsupported/failed/
+  unconfirmed setting changes explain the limitation and allow restoration
+  where possible. No new signaling, storage, paid service or telemetry.
+- Synthetic sender and component tests check limits and restoration,
+  failed/ignored requests, duplicate taps, cleanup and the actual call
+  control. The limit is a video payload cap, not a measured total data
+  reduction or a guarantee of stable calls. Actual two-device video and
+  weak-carrier reliability, TURN and ICE restart remain separate work.
+  Reference: https://www.w3.org/TR/webrtc/#dom-rtcrtpsender-setparameters

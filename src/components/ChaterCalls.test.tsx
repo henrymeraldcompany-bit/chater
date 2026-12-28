@@ -159,6 +159,23 @@ describe('Chater call controls',()=>{
   act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
   return rendered
  }
+ it('low-data control changes only the video sender, keeps the active call and restores normal bitrate',async()=>{
+  await connectVideo(makeVideo('front','user'),vi.fn())
+  let encodings=[{active:true,maxBitrate:850000}]
+  const setParameters=vi.fn(async(p:RTCRtpSendParameters)=>{encodings=p.encodings as typeof encodings})
+  Object.assign(lastPeer!.videoSender,{getParameters:()=>({encodings:structuredClone(encodings)}),setParameters})
+  fireEvent.click(screen.getByRole('button',{name:'Low-data video: Off'}))
+  await screen.findByRole('button',{name:'Low-data video: On',pressed:true})
+  expect(encodings[0].maxBitrate).toBe(240000)
+  expect(media).toHaveBeenCalledTimes(1)
+  expect(createCallSignal).toHaveBeenCalledTimes(1)
+  expect(track.stop).not.toHaveBeenCalled()
+  expect(lastPeer?.videoSender.replaceTrack).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Low-data video: On'}))
+  await screen.findByRole('button',{name:'Low-data video: Off'})
+  expect(encodings[0].maxBitrate).toBe(850000)
+  expect(screen.getByRole('button',{name:'End call'})).toBeEnabled()
+ })
  it('explicitly shares only the selected display video and leaves the camera off on stopping',async()=>{
   const front=makeVideo('front','user'),displayTrack=makeVideo('screen','environment'),reopened=makeVideo('front','user')
   const unexpectedAudio={stop:vi.fn()}

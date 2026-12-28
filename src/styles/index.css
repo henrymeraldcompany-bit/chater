@@ -2587,3 +2587,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 
 /* The Moment composer reports actual preparation/transfer/confirmation stages. */
 .moment-stop-upload{margin:8px auto 16px;min-height:42px;width:min(90%,340px)}
+
+/* Compact optional control; keep the camera/audio/hang-up row unchanged. */
+.chater-video-data{flex:none;text-align:center;max-width:420px;align-self:center}
+.chater-video-data [aria-pressed=true]{color:var(--accent)}
+.chater-video-data p{font-size:12px;line-height:1.4;margin:0 8px 4px;color:var(--text-muted)}
