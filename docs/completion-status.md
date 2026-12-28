@@ -1854,3 +1854,11 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   actual atomic sends and the current membership/participant rules. No
   real contact receives test messages or a test Moment. Actual handset
   timing remains network dependent; no claim of guaranteed seconds.
+
+- Deployment reproducibility: both initial R95 jobs stopped before any
+  app build because the public npm registry returned 404 for newly
+  resolved @typescript-eslint/scope-manager 8.78.0. The lockfile preserves
+  the already-tested dependency graph (typescript-eslint 8.77.0, with
+  the existing QR dependencies and Rollup override). Both CI workflows
+  now use npm ci so the quality gate and deployment use the same exact
+  dependency versions, rather than silently picking new ones each run.
