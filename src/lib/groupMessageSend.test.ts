@@ -1,10 +1,10 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import type {Firestore} from 'firebase/firestore'
-import {sendGroupMessage} from './groupMessageSend'
-const f=vi.hoisted(()=>({get:vi.fn(),set:vi.fn(),update:vi.fn()}))
+import {sendGroupMessage,sendConfirmedGroupText} from './groupMessageSend'
+const f=vi.hoisted(()=>({get:vi.fn(),set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined)}))
 vi.mock('./firebase',()=>({firebaseApp:null,firestoreDb:null}))
 vi.mock('firebase/firestore',()=>({
- doc:vi.fn((...parts:unknown[])=>({parts,id:parts.at(-1)})),collection:vi.fn((...p:unknown[])=>p),serverTimestamp:()=> 'SERVER_TIME',runTransaction:vi.fn(async(_db,fn)=>fn(f))
+ doc:vi.fn((...parts:unknown[])=>({parts,id:parts.at(-1)})),collection:vi.fn((...p:unknown[])=>p),serverTimestamp:()=> 'SERVER_TIME',writeBatch:vi.fn(()=>f),runTransaction:vi.fn(async(_db,fn)=>fn(f))
 }))
 const db={} as Firestore
 const file={ticketId:'group-ticket',name:'image.png',mime:'image/png',size:100}
@@ -44,4 +44,18 @@ it('marks a forwarded copy while retaining actual current recipients',async()=>{
  f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing)
  await sendGroupMessage(db,'g','alice','caption',undefined,file,signal(),['alice','bob'],true)
  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id:'att_group-ticket'}),{senderId:'alice',text:'caption',recipientIds:['bob'],attachment:file,forwarded:true,createdAt:'SERVER_TIME'})
+})
+
+it('sends confirmed group text with the exact observed recipients and no read round trip',async()=>{
+ await sendConfirmedGroupText(db,'g','alice','fast text','reply',['alice','bob','cathy'],signal())
+ expect(f.get).not.toHaveBeenCalled();expect(f.commit).toHaveBeenCalledTimes(1)
+ expect(f.set).toHaveBeenCalledWith(expect.anything(),{senderId:'alice',text:'fast text',recipientIds:['bob','cathy'],replyToId:'reply',createdAt:'SERVER_TIME'})
+ expect(f.update).toHaveBeenCalledWith(expect.objectContaining({id:'g'}),expect.objectContaining({lastMessageText:'fast text'}))
+})
+it('fails closed for stale membership rejection without transaction fallback',async()=>{
+ f.commit.mockRejectedValueOnce(Error('Permission denied'))
+ await expect(sendConfirmedGroupText(db,'g','alice','fast text',undefined,['alice','bob'],signal())).rejects.toThrow(/Permission/)
+ expect(f.get).not.toHaveBeenCalled();expect(f.commit).toHaveBeenCalledTimes(1)
+ await expect(sendConfirmedGroupText(db,'g','alice','fast text',undefined,['bob'],signal())).rejects.toThrow(/unavailable/)
+ expect(f.commit).toHaveBeenCalledTimes(1)
 })

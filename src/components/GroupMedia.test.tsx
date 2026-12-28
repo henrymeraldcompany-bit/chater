@@ -4,7 +4,7 @@ import GroupsScreen from './GroupsScreen'
 import {updateDoc} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,adminIds:['alice']}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,adminIds:['alice']}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
@@ -20,7 +20,7 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
- addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn()
+ addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.adminIds=['alice']})
@@ -190,7 +190,8 @@ describe('Group media composer',()=>{
   fireEvent.click(await screen.findByRole('button',{name:/QA Bobby @bobby/}))
   expect(composer).toHaveValue('Hello @bobby ')
   fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
-  await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',text:'Hello @bobby'})))
+  await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',text:'Hello @bobby',recipientIds:['bob']})))
+  expect(f.commit).toHaveBeenCalledTimes(1)
  })
  it('offers a voice recorder and binds a selected file to the group before sending',async()=>{
   render(<GroupsScreen uid="alice"/>)

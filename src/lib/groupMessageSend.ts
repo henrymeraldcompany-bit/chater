@@ -1,5 +1,5 @@
 import {notifyMessageForAccount} from './callPush'
-import {collection,doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
+import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
 import {assertNotCancelled} from './attachmentQueue'
 import type {ChatAttachment} from './chat'
 import {voiceName} from './mediaPresentation'
@@ -31,4 +31,22 @@ export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,te
   return ids.length-1
  })
  if(recipientCount>0)notifyMessageForAccount(uid,'group',groupId,ref.id,recipientCount)
+}
+
+/** The observed member set is included verbatim; the existing server rule
+ * requires its exact equality to the current group and checks posting rights.
+ * If membership changed, the whole batch is rejected, never auto-redirected. */
+export async function sendConfirmedGroupText(db:Firestore,groupId:string,uid:string,text:string,replyToId:string|undefined,expectedMembers:readonly string[],signal:AbortSignal){
+ assertNotCancelled(signal)
+ if(!text.trim()||text.length>4000||!expectedMembers.includes(uid)||expectedMembers.length>256||new Set(expectedMembers).size!==expectedMembers.length)throw Error('Group or message is unavailable.')
+ if(typeof navigator!=='undefined'&&navigator.onLine===false)throw Error('You are offline. Connect and try sending again.')
+ const group=doc(db,'groups',groupId)
+ const ref=doc(collection(db,'groups',groupId,'messages'))
+ const recipients=expectedMembers.filter(id=>id!==uid)
+ const batch=writeBatch(db)
+ batch.set(ref,{senderId:uid,text,recipientIds:recipients,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
+ batch.update(group,{lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:ref.id,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+ assertNotCancelled(signal)
+ await batch.commit()
+ if(recipients.length)notifyMessageForAccount(uid,'group',groupId,ref.id,recipients.length)
 }

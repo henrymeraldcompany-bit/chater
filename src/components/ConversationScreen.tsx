@@ -7,7 +7,7 @@ import ChatDateSearch from './ChatDateSearch'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
-import {sendDirectMessage} from '../lib/directMessageSend'
+import {sendDirectMessage,sendEstablishedDirectText} from '../lib/directMessageSend'
 import {legacyDirectMute,type DirectNotificationControls} from '../lib/directNotifications'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import PinnedMessageBanner from './PinnedMessageBanner'
@@ -485,7 +485,8 @@ export default function ConversationScreen({
           }
         })
       }else{
-        await sendDirectMessage(db,conversationId,currentUserId,target.uid,text,replyTo?.id,undefined,controller.signal)
+        if(messagesConfirmed&&messages.some(m=>!m.pending))await sendEstablishedDirectText(db,conversationId,currentUserId,target.uid,text,replyTo?.id,controller.signal)
+        else await sendDirectMessage(db,conversationId,currentUserId,target.uid,text,replyTo?.id,undefined,controller.signal)
         if(attachmentMounted.current)resetCaption()
       }
     } catch (error) {

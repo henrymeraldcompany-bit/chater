@@ -1,5 +1,5 @@
 import {notifyMessageForAccount} from './callPush'
-import {collection,doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
+import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
 import type {ChatAttachment} from './chat'
 import {voiceName} from './mediaPresentation'
 import {assertNotCancelled} from './attachmentQueue'
@@ -34,4 +34,21 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
   tx.set(messageRef,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),...(attachment?{attachment}:{}),...(forwarded?{forwarded:true}:{}),createdAt:serverTimestamp()})
  })
  notifyMessageForAccount(senderId,'direct',conversationId,messageRef.id)
+}
+
+/** Existing, server-confirmed conversation only. Firestore rules still
+ * enforce the two current participants, blocks, profiles, reply target,
+ * and the atomic new-message/summary pair. No separate read round trip. */
+export async function sendEstablishedDirectText(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId: string|undefined,signal:AbortSignal){
+ assertNotCancelled(signal)
+ if(!text.trim()||text.length>4000||senderId===recipientId||[senderId,recipientId].sort().join('__')!==conversationId)throw Error('This conversation or message is unavailable.')
+ if(typeof navigator!=='undefined'&&navigator.onLine===false)throw Error('You are offline. Connect and try sending again.')
+ const thread=doc(db,'conversations',conversationId)
+ const message=doc(collection(db,'conversations',conversationId,'messages'))
+ const batch=writeBatch(db)
+ batch.update(thread,{lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:message.id,lastMessageSenderId:senderId,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+ batch.set(message,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
+ assertNotCancelled(signal)
+ await batch.commit()
+ notifyMessageForAccount(senderId,'direct',conversationId,message.id)
 }

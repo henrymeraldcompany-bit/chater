@@ -11,7 +11,7 @@ import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparatio
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
 import {createGroupHistorySession,emptyGroupHistory,type GroupHistoryMessage} from '../lib/directHistorySession'
-import {sendGroupMessage} from '../lib/groupMessageSend'
+import {sendGroupMessage,sendConfirmedGroupText} from '../lib/groupMessageSend'
 import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import {createGroupProfileDirectory,emptyGroupDirectory,type GroupProfileDirectory} from '../lib/groupProfileDirectory'
@@ -522,7 +522,8 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
      }
     })
    }else{
-    await sendGroupMessage(db,group.id,uid,text,replyTo?.id,undefined,controller.signal)
+    if(authorized&&history.confirmed&&authorizedMembers.length===expectedMembers.length&&expectedMembers.every(id=>authorizedMembers.includes(id)))await sendConfirmedGroupText(db,group.id,uid,text,replyTo?.id,expectedMembers,controller.signal)
+    else await sendGroupMessage(db,group.id,uid,text,replyTo?.id,undefined,controller.signal)
     if(attachmentMounted.current)resetCaption()
    }
   }catch(error){

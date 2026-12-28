@@ -4,6 +4,7 @@ import CallFavorites from './components/CallFavorites'
 import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
+import {createMomentPublish,type MomentStage} from './lib/momentPublish'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -272,6 +273,9 @@ export default function App() {
   const [momentViewerUid,setMomentViewerUid]=useState('')
   const [momentBusy, setMomentBusy] = useState(false)
   const [momentNotice, setMomentNotice] = useState('')
+  const [momentStage,setMomentStage]=useState<MomentStage|null>(null)
+  const momentSession=useRef<ReturnType<typeof createMomentPublish>|null>(null)
+  const momentOperation=useRef<AbortController|null>(null)
   const [scheduledCalls, setScheduledCalls] = useState<ScheduledCall[]>([])
   const touchStartRef = useRef<{ x: number; y: number; target: HTMLElement } | null>(null)
   const [accountPanel, setAccountPanel] = useState<'closed' | 'choices' | 'signout' | 'delete'>('closed')
@@ -825,53 +829,43 @@ export default function App() {
   }, [authUser?.uid, blockedUserIds,activeTab])
 
 
+  useEffect(()=>{
+    setMomentBusy(false);setMomentStage(null);setMomentNotice('')
+    return ()=>{momentOperation.current?.abort();momentOperation.current=null;momentSession.current=null}
+  },[authUser?.uid])
   const handleShareMoment = async (file: File, caption: string) => {
+    if(momentOperation.current)return
     if (!authUser?.emailVerified || !firestoreDb) {
       setMomentNotice('Sign in to publish a Moment. Your selected file has not been uploaded.')
       return
     }
-    const isImage = file.type.startsWith('image/')
-    const isVideo = file.type.startsWith('video/')
-    const isAudio = file.type.startsWith('audio/')
-    if (!isImage && !isVideo && !isAudio) { setMomentNotice('Choose an image, video or audio file.'); return }
-    setMomentBusy(true)
-    setMomentNotice('')
-    const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 10 * 60 * 1000)
-    let stage: 'R2 upload' | 'Firestore save' = 'R2 upload'
-    try {
-      const expiresAt=Date.now()+24*60*60*1000
-      const ref=doc(firestoreDb,'moments',crypto.randomUUID())
-      const uploadedUrl=await uploadChaterMedia(authUser,file,{category:'moment',momentId:ref.id,expiresAt,timeoutMs:600000,signal:controller.signal})
-      if(observedUser.current?.uid!==authUser.uid)throw Error('Account changed before the Moment could be shared.')
-      const mediaType: MomentEntry['mediaType'] = isAudio ? 'audio' : isVideo ? 'video' : 'image'
-      const data = {
-        uid: authUser.uid,
-        displayName: authUser.displayName || 'Chater member',
-        mediaUrl: uploadedUrl,
-        mediaType,
-        caption: caption.trim().slice(0, 180),
-        createdAt: serverTimestamp(),
-        expiresAt
+    if(typeof navigator!=='undefined'&&navigator.onLine===false){setMomentNotice('You are offline. Connect and try sharing again.');return}
+    const controller=new AbortController()
+    momentOperation.current=controller
+    const owner=authUser.uid
+    const current=()=>momentOperation.current===controller&&observedUser.current?.uid===owner&&!accountSwitchingRef.current
+    setMomentBusy(true);setMomentNotice('');setMomentStage(null)
+    try{
+      if(!momentSession.current?.matches(owner,file,caption)){
+        momentSession.current=null
+        momentSession.current=createMomentPublish(firestoreDb,authUser,file,caption)
       }
-      stage = 'Firestore save'
-      await setDoc(ref,data)
-      setDialog(null)
-      setMomentNotice('')
-    } catch (error) {
-      const errorCode = typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code || '')
-        : ''
-      const detail = error instanceof Error ? error.message : 'Please try again.'
-      setMomentNotice(error instanceof Error && error.name === 'AbortError'
-        ? 'The upload took too long. Check your connection and try again.'
-        : stage === 'Firestore save'
-          ? `R2 upload succeeded, but Firestore could not save the Moment${errorCode ? ` (${errorCode})` : ''}: ${detail}`
-          : detail)
-    } finally {
-      window.clearTimeout(timeout)
-      setMomentBusy(false)
+      const session=momentSession.current
+      await session.publish(controller.signal,current,stage=>{if(current())setMomentStage(stage)})
+      if(current()){momentSession.current=null;setDialog(null);setMomentNotice('')}
+    }catch(error){
+      if(current()){
+        const detail=controller.signal.aborted?'Sharing stopped. Try again when ready.':error instanceof Error?error.message:'Check your connection and try again.'
+        setMomentNotice(momentSession.current?.hasUploaded()?'Your file is already uploaded. Retry to confirm the Moment without uploading it again. '+detail:detail)
+      }
+    }finally{
+      if(momentOperation.current===controller){momentOperation.current=null;setMomentBusy(false);setMomentStage(null)}
     }
+  }
+  const cancelMomentUpload=()=>{if(momentOperation.current&&!momentSession.current?.hasCommitAttempted())momentOperation.current.abort()}
+  const closeMomentComposer=()=>{
+    if(momentOperation.current)return
+    momentSession.current=null;setMomentNotice('');setMomentStage(null);setDialog(null)
   }
 
   const handleScheduleCall = (target: ChatUser, kind: CallKind, at: string) => {
@@ -1674,7 +1668,7 @@ export default function App() {
 
       const current = appBackStateRef.current
       let handled = true
-      if (current.accountBusy) {
+      if (current.accountBusy || (current.dialog==='moment'&&momentOperation.current)) {
         // A destructive account operation cannot be cancelled by hiding its dialog.
         addAppBackEntry()
         return
@@ -1703,6 +1697,7 @@ export default function App() {
         setSecurityPanel(false)
         setSecurityNotice('')
       } else if (current.dialog) {
+        if(current.dialog==='moment'){momentSession.current=null;setMomentNotice('');setMomentStage(null)}
         setDialog(null)
       } else if (tabHistoryRef.current.length > 1) {
         tabHistoryRef.current.pop()
@@ -1818,7 +1813,7 @@ export default function App() {
     {activeTab==='Moments'&&<button className="compose-button compose-moment" aria-label="Add a moment" onClick={()=>{setMomentNotice('');setDialog(authUser?'moment':'login')}}><Camera size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
     {inviteLinkCode&&!dialog&&<GroupJoinLink key={inviteLinkCode+':'+(authUser?.uid||'guest')} code={inviteLinkCode} uid={authUser?.uid||null} onClose={dismissInviteLink} onSignIn={()=>setDialog('login')} onOpen={()=>{dismissInviteLink();openTab('Groups')}}/>}
     {dialog==='moment-audience' && authUser && <MomentAudienceSettings key={'moment-audience:'+authUser.uid} uid={authUser.uid} onClose={()=>setDialog(null)}/>}
-    {dialog==='moment' && authUser && <MomentComposer busy={momentBusy} notice={momentNotice} onClose={()=>setDialog(null)} onShare={handleShareMoment}/>}
+    {dialog==='moment' && authUser && <MomentComposer key={authUser.uid} busy={momentBusy} stage={momentStage} allowStop={momentBusy&&!!momentStage&&!momentSession.current?.hasCommitAttempted()} onStop={cancelMomentUpload} notice={momentNotice} onClose={closeMomentComposer} onShare={handleShareMoment}/>}
 
     {activeTab==='Calls'&&<button className="compose-button compose-call" aria-label="Make a call" onClick={()=>setDialog('call')}><Phone size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
     <div id="chater-group-overlay-root"/>
@@ -2497,7 +2492,7 @@ function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,o
     </section>
   </div>
 }
-function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
+function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
   const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'>('gallery')
   const [file,setFile]=useState<File|null>(null)
   const [layoutFiles,setLayoutFiles]=useState<File[]>([])
@@ -2510,6 +2505,10 @@ function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:strin
   const [layoutURLs,setLayoutURLs]=useState<string[]>([])
   const galleryInput=useRef<HTMLInputElement|null>(null)
   const layoutInput=useRef<HTMLInputElement|null>(null)
+  const generatedDraft=useRef<{key:string;files?:File[];file:File}|null>(null)
+  const compiling=useRef(false)
+  const composerMounted=useRef(true)
+  useEffect(()=>{composerMounted.current=true;return()=>{composerMounted.current=false}},[])
 
   useEffect(()=>{
     if(!file){setPreviewURL('');return}
@@ -2524,11 +2523,15 @@ function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:strin
   },[layoutFiles])
 
   const shareFile=(nextFile:File,nextCaption=caption)=>{
+    if(!composerMounted.current||busy)return
     setLocalNotice('')
     onShare(nextFile,nextCaption)
   }
   const createTextMoment=()=>{
+    if(compiling.current||busy)return
     if(!textDraft.trim()){setLocalNotice('Write something before sharing your text Moment.');return}
+    const key=JSON.stringify([textDraft,background,fontStyle])
+    if(generatedDraft.current?.key===key){shareFile(generatedDraft.current.file,'');return}
     const canvas=document.createElement('canvas')
     canvas.width=1080
     canvas.height=1920
@@ -2555,13 +2558,19 @@ function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:strin
     const lineHeight=fontSize*1.3
     const startY=(canvas.height-(lines.length*lineHeight))/2+lineHeight/2
     lines.forEach((item,index)=>context.fillText(item,canvas.width/2,startY+index*lineHeight,maxWidth))
+    compiling.current=true
     canvas.toBlob(blob=>{
+      compiling.current=false
+      if(!composerMounted.current)return
       if(!blob){setLocalNotice('Could not prepare your text Moment. Try again.');return}
-      shareFile(new File([blob],'chater-text-moment.png',{type:'image/png'}),'')
+      const generated=new File([blob],'chater-text-moment.png',{type:'image/png'});generatedDraft.current={key,file:generated};shareFile(generated,'')
     },'image/png')
   }
   const createLayoutMoment=async()=>{
+    if(compiling.current||busy)return
     if(layoutFiles.length<2){setLocalNotice('Choose at least two photos for your Moments layout.');return}
+    if(generatedDraft.current?.key==='layout'&&generatedDraft.current.files?.length===layoutFiles.length&&layoutFiles.every((file,i)=>file===generatedDraft.current?.files?.[i])){shareFile(generatedDraft.current.file,'');return}
+    compiling.current=true
     try{
       const photos=await Promise.all(layoutFiles.slice(0,4).map(item=>createImageBitmap(item)))
       const canvas=document.createElement('canvas')
@@ -2595,8 +2604,9 @@ function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:strin
       })
       const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'))
       if(!blob)throw new Error('Could not prepare the Moments layout.')
-      shareFile(new File([blob],'chater-moments-layout.png',{type:'image/png'}),'')
-    }catch(error){setLocalNotice(error instanceof Error?error.message:'Could not create the Moments layout.')}
+      const generated=new File([blob],'chater-moments-layout.png',{type:'image/png'});generatedDraft.current={key:'layout',files:layoutFiles.slice(),file:generated};shareFile(generated,'')
+    }catch(error){if(composerMounted.current)setLocalNotice(error instanceof Error?error.message:'Could not create the Moments layout.')}
+    finally{compiling.current=false}
   }
 
   const actions=[
@@ -2607,42 +2617,42 @@ function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:strin
   ]
   return <div className="moment-create-overlay" role="dialog" aria-modal="true" aria-label="Add Moments">
     <header className="moment-create-header">
-      <button type="button" className="moment-create-close" onClick={onClose} aria-label="Close"><X size={23}/></button>
+      <button type="button" className="moment-create-close" disabled={busy} onClick={onClose} aria-label="Close"><X size={23}/></button>
       <div><strong>{mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':'Add Moments'}</strong><small>Share something from your day</small></div>
-      {mode!=='gallery' && <button type="button" className="moment-create-back" onClick={()=>setMode('gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
+      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy} onClick={()=>setMode('gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
     </header>
     {mode==='gallery' && <>
       <div className="moment-create-actions">
-        {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{label}</strong></button>)}
+        {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" disabled={busy} onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{label}</strong></button>)}
       </div>
-      <div className="moment-gallery-heading"><strong>Recent</strong><button type="button" onClick={()=>galleryInput.current?.click()}>Choose from gallery <ChevronRight size={15}/></button></div>
-      <input ref={galleryInput} className="moment-hidden-input" type="file" accept="image/*,video/*,audio/*" onChange={event=>{setFile(event.target.files?.[0]||null);setMode('gallery')}}/>
+      <div className="moment-gallery-heading"><strong>Recent</strong><button type="button" disabled={busy} onClick={()=>galleryInput.current?.click()}>Choose from gallery <ChevronRight size={15}/></button></div>
+      <input ref={galleryInput} className="moment-hidden-input" disabled={busy} type="file" accept="image/*,video/*,audio/*" onChange={event=>{setFile(event.target.files?.[0]||null);setMode('gallery')}}/>
       <div className="moment-gallery-grid">
-        <button type="button" className="moment-gallery-tile moment-camera-tile" onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>Gallery</strong><small>Select a photo or video</small></button>
-        <button type="button" className="moment-gallery-tile moment-camera-tile" onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>Camera</strong><small>Take a new photo</small></button>
+        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy} onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>Gallery</strong><small>Select a photo or video</small></button>
+        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy} onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>Camera</strong><small>Take a new photo</small></button>
         {file && <button type="button" className="moment-gallery-tile moment-selected-tile" onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:<img src={previewURL} alt="Selected Moment"/>}<strong>Selected</strong></button>}
       </div>
-      <input id="moment-camera-capture" className="moment-hidden-input" type="file" accept="image/*" capture="environment" onChange={event=>setFile(event.target.files?.[0]||null)}/>
+      <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy} type="file" accept="image/*" capture="environment" onChange={event=>setFile(event.target.files?.[0]||null)}/>
       {file && <div className="moment-selected-preview">
         {file.type.startsWith('video/')?<video src={previewURL} controls playsInline/>:<img src={previewURL} alt="Selected Moment"/>}
-        <label>Caption (optional)<textarea value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(file)}>{busy?'Sharing…':'Share Moment'} <Check size={17}/></button>
+        <label>Caption (optional)<textarea disabled={busy} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
+        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(file)}>{busy?(stage||'Sharing…'):'Share Moment'} <Check size={17}/></button>
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">
-      <div className="moment-text-canvas" style={{background}}><textarea value={textDraft} onChange={event=>setTextDraft(event.target.value)} maxLength={500} placeholder="Type a Moment" style={{fontFamily:fontStyle==='serif'?'Georgia,serif':'Arial,sans-serif',fontWeight:fontStyle==='bold'?800:500}}/></div>
+      <div className="moment-text-canvas" style={{background}}><textarea disabled={busy} value={textDraft} onChange={event=>setTextDraft(event.target.value)} maxLength={500} placeholder="Type a Moment" style={{fontFamily:fontStyle==='serif'?'Georgia,serif':'Arial,sans-serif',fontWeight:fontStyle==='bold'?800:500}}/></div>
       <div className="moment-editor-toolbar">
         <div className="moment-color-palette" aria-label="Moment background colours">{['#9dba3d','#c18b49','#8f79c6','#cc7782','#287b82','#253b62','#101619'].map(color=><button type="button" key={color} style={{background:color}} aria-label={'Background '+color} aria-pressed={background===color} onClick={()=>setBackground(color)}/>)}</div>
         <div className="moment-editor-tools"><button type="button" className={fontStyle==='clean'?'selected':''} onClick={()=>setFontStyle('clean')}>Aa</button><button type="button" className={fontStyle==='serif'?'selected':''} onClick={()=>setFontStyle('serif')}>Serif</button><button type="button" className={fontStyle==='bold'?'selected':''} onClick={()=>setFontStyle('bold')}>Bold</button></div>
         <div className="moment-emoji-row">{['😊','❤️','🙏','😂','✨','🔥','👍'].map(emoji=><button type="button" key={emoji} onClick={()=>setTextDraft(value=>value+emoji)}>{emoji}</button>)}</div>
-        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}>{busy?'Sharing…':'Share Moment'} <Check size={17}/></button>
+        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}>{busy?(stage||'Sharing…'):'Share Moment'} <Check size={17}/></button>
       </div>
     </div>}
     {mode==='layout' && <div className="moment-layout-editor">
       <div className="moment-layout-preview"><LayoutGrid size={34}/><strong>Create a photo layout</strong><small>Choose two to four photos. Chater will arrange them into one Moment.</small></div>
-      <label className="moment-gallery-picker">Choose photos<input ref={layoutInput} type="file" accept="image/*" multiple onChange={event=>setLayoutFiles(Array.from(event.target.files||[]).slice(0,4))}/></label>
+      <label className="moment-gallery-picker">Choose photos<input ref={layoutInput} disabled={busy} type="file" accept="image/*" multiple onChange={event=>setLayoutFiles(Array.from(event.target.files||[]).slice(0,4))}/></label>
       {layoutURLs.length>0 && <div className="moment-layout-thumbs">{layoutURLs.map((url,index)=><img key={url} src={url} alt={'Layout photo '+(index+1)}/>)}</div>}
-      <button type="button" className="moment-publish-button" disabled={layoutFiles.length<2||busy} onClick={createLayoutMoment}>{busy?'Creating…':'Create and share layout'} <Check size={17}/></button>
+      <button type="button" className="moment-publish-button" disabled={layoutFiles.length<2||busy} onClick={createLayoutMoment}>{busy?(stage||'Creating…'):'Create and share layout'} <Check size={17}/></button>
     </div>}
     {(mode==='music'||mode==='voice') && <div className="moment-audio-unavailable">
       <span>{mode==='music'?<Music2 size={34}/>:<Mic size={34}/>}</span>
@@ -2651,6 +2661,8 @@ function MomentComposer({busy,notice,onClose,onShare}:{busy:boolean;notice:strin
       <small>That needs a small Firestore rules and data-format update. I have not changed those rules for this redesign.</small>
       <button type="button" className="moment-audio-back" onClick={()=>setMode('gallery')}>Back to Moments</button>
     </div>}
+    {busy&&stage&&<p className="moment-create-notice" role="status">{stage}</p>}
+    {allowStop&&<button type="button" className="secondary-button moment-stop-upload" onClick={onStop}>Stop upload</button>}
     {(notice||localNotice) && <p className="moment-create-notice" role="alert">{localNotice||notice}</p>}
   </div>
 }

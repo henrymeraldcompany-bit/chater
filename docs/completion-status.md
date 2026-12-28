@@ -1827,3 +1827,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   lost acknowledgement resulting in exactly one destination send. These are
   mock transport tests, not measured handset carrier performance. No real
   account content or pending upload is modified.
+
+### R95 — faster message and Moment delivery after storage verification
+- Dec 28 check: the live media and account-deletion Workers both use the
+  original chater-media R2 bucket; its user-object listing is accessible.
+  The live media, attachment and call-push health endpoints and Pages
+  returned HTTP 200 from the cloud test environment. No storage bindings,
+  billing, existing media or production user records were changed.
+- Established server-confirmed direct conversations and confirmed groups
+  send ordinary text and replies in a single atomic Firestore write batch,
+  avoiding a separate transaction read. Existing rules enforce the
+  message/preview pair, recipients, membership, posting rights, profiles
+  and block state. First conversations, attachment tickets, and unavailable
+  or uncertain membership retain the existing transaction path.
+- The Moments composer automatically optimizes eligible ordinary JPEGs
+  (up to the same safe 10 MiB decoder input as chat; >10 MiB photos,
+  unsupported/motion JPEG, video, GIF, audio and other files retain the
+  original). The existing 50 MiB Moment limit is validated before upload.
+  A confirmed private R2 upload can be retried against the same owner/
+  file/caption/Moment ID after an interrupted Firestore save, without
+  transferring it again. The composer distinguishes preparation, upload,
+  confirmation, pre-commit Stop and failure, and never claims publication
+  until a confirmed server write or exact existing row.
+- Synthetic tests and isolated rules cover optimized file size, unchanged
+  video, cancellation, retry, lost acknowledgement, failed permission,
+  actual atomic sends and the current membership/participant rules. No
+  real contact receives test messages or a test Moment. Actual handset
+  timing remains network dependent; no claim of guaranteed seconds.

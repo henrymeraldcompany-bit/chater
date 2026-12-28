@@ -101,6 +101,15 @@ try {
  await assertFails(setDoc(thread(alice),{participants:['alice','bob'],createdAt:serverTimestamp(),...summary('alice','fake','not-present')}));
  await assertSucceeds(send(alice,'alice','bob','first','Hello'));
  await assertSucceeds(getDoc(message(bob,'first')));
+ // R95: the established-chat fast path makes one atomic write, no client read.
+ const fastDirect=(db,sender,recipient,key,extra={})=>writeBatch(db).update(thread(db),summary(sender,'Fast message',key)).set(message(db,key),{senderId:sender,recipientId:recipient,text:'Fast message',createdAt:serverTimestamp(),...extra}).commit();
+ await assertSucceeds(fastDirect(alice,'alice','bob','fast-established'));
+ await assertSucceeds(fastDirect(bob,'bob','alice','fast-reply',{replyToId:'first'}));
+ await assertFails(fastDirect(alice,'alice','cathy','fast-wrong-peer'));
+ await assertFails(fastDirect(cathy,'cathy','alice','fast-outsider'));
+ await assertFails(fastDirect(alice,'alice','bob','fast-missing-reply',{replyToId:'nope'}));
+ if((await getDoc(thread(alice))).data().lastMessageId!=='fast-reply')throw Error('Rejected fast message changed preview');
+ console.log('Established direct fast send: atomic summary, valid reply and denied wrong peer, outsider and missing reply passed.');
  await assertFails(getDoc(message(cathy,'first')));
  await assertFails(getDoc(thread(cathy)));
  await assertSucceeds(getDoc(moment(bob,'alice')));
@@ -188,6 +197,8 @@ try {
  await assertSucceeds(send(bob,'bob','alice','second','Reply'));
  await assertSucceeds(setDoc(doc(alice,'users','alice','blocked','bob'),{uid:'bob',createdAt:serverTimestamp()}));
  await assertFails(send(bob,'bob','alice','blocked','Blocked'));
+ await assertFails(fastDirect(bob,'bob','alice','fast-blocked'));
+ await assertFails(fastDirect(alice,'alice','bob','fast-blocked-back'));
  await assertFails(getDoc(directPin(bob)));
  await assertFails(setDoc(directPin(alice),pinData('first','alice')));
  await assertFails(send(alice,'alice','bob','blocked2','Blocked'));
@@ -697,6 +708,7 @@ try {
  const groupPresence=(db,uid)=>doc(db,'groups','demo-group','presence',uid);
  await assertFails(ackGroup(alice,'missing-recipient','alice',[]));
  await assertFails(ackGroup(alice,'wrong-recipient','alice',['cathy']));
+ await assertFails(ackGroup(cathy,'fast-group-outsider','cathy',['alice','bob']));
  await assertSucceeds(ackGroup(alice,'group-receipt','alice',['bob']));
  const groupStamp=(await getDoc(groupMessage(bob,'group-receipt'))).data().createdAt;
  await assertFails(setDoc(groupPresence(alice,'bob'),{deliveredAt:groupStamp,deliveredMessageId:'group-receipt'}));

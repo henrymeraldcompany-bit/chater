@@ -2584,3 +2584,6 @@ body,.app-shell{background:var(--page);color:var(--text)}
 @media(prefers-reduced-motion:reduce){.deferred-section-spinner{animation:none}}
 .closure-recovery-form{width:min(100%,320px);text-align:left;display:grid;gap:12px}
 .closure-recovery-form button{width:100%}
+
+/* The Moment composer reports actual preparation/transfer/confirmation stages. */
+.moment-stop-upload{margin:8px auto 16px;min-height:42px;width:min(90%,340px)}

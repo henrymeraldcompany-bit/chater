@@ -62,7 +62,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 52 | Add privacy controls for discovery. | Partial | Historical foundation; verify and finish. |
 | | **PHASE 5 — PRIVATE MESSAGING** | | |
 | 53 | Build real-time one-to-one messaging. | Verified increment | R1 direct messaging and atomic preview rules tested |
-| 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; push/offline delivery pending |
+| 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; R84 message push; R95 established/confirmed ordinary direct/group sends use one atomic batch, no pre-read; physical closed-app and offline QA pending |
 | 55 | Implement sent and read receipts. | Verified increment | R7/R60 exact receipt states and owner-private monotonic read transactions; read needs exposed foreground row, delivery remains recipient fetch |
 | 56 | Implement typing indicators. | Verified increment | R4 typing ownership and expiration tested |
 | 57 | Implement online and last-seen preferences. | Partial | R25 real contact-only foreground presence, server last seen, account privacy, multi-session expiry; physical multi-device QA and retention pending. |
@@ -129,9 +129,9 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 117 | Add group notifications and mute controls. | Partial | R46 verified foreground group alerts, private cross-device mute and account cleanup; background push pending. |
 | 118 | Add group storage and media management. | Partial | R26 searchable media plus visible attachment counts and combined sizes; quota and retention management pending |
 | | **PHASE 7 — MOMENTS** | | |
-| 119 | Implement text Moments. | Partial | Text Moment composer present; secure media and full testing pending |
-| 120 | Implement photo Moments. | Partial | Photo Moment composer present; secure media migration pending |
-| 121 | Implement video Moments. | Partial | Video Moment composer present; secure media migration pending |
+| 119 | Implement text Moments. | Partial | Text Moment composer; R48 protected R2 audience checks, R95 confirmation retry; physical QA remains |
+| 120 | Implement photo Moments. | Partial | Photo Moment composer; R28 R2, R48 protected audience, R95 eligible JPEG optimization and same-ID retry; physical QA remains |
+| 121 | Implement video Moments. | Partial | Video Moment composer; R28 R2 and R48 protected audience; R95 preflight and same-ID retry, original video retained; physical QA remains |
 | 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending |
 | 123 | Implement Moment privacy settings. | Partial | R51 private dynamic all chats, exceptions, selected chats or only me; existing direct chat and blocks required; R48 new media authenticated, legacy public URL access pending |
 | 124 | Implement 24-hour automatic expiry. | Partial | R5 visibility expires; R48 immediate private-media access expiry; R49 bounded scheduled private-file purge; expired Firestore document and legacy retention pending |
@@ -149,11 +149,11 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 135 | Implement multiple-file selection. | Partial | R54/R55/R59 direct, group and Saved Messages up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel. |
 | 136 | Implement upload progress. | Verified increment | R6 actual XHR progress |
 | 137 | Implement pause and resume. | Open | Not yet verified as implemented. |
-| 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry |
+| 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry, R94 pre-commit forward Stop, R95 Moment pre-commit Stop and prepared upload retry |
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending |
-| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R82 automatic eligible JPEG optimization in direct and group queues without a prompt; video/audio compression and resumable uploads pending |
+| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R82 automatic eligible JPEG optimization in direct and group queues without a prompt; R95 also optimizes eligible Moment JPEGs; video/audio compression and resumable uploads pending |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Partial | R18 real WebRTC offer/answer, call UI and authorized signaling; two-device media and TURN reliability pending |
@@ -238,7 +238,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 217 | Test encryption and security. | Partial | Access-control rules tested; audited E2EE pending |
 | 218 | Test weak-network conditions. | Open | Not yet verified as implemented. |
 | 219 | Test large groups. | Open | Not yet verified as implemented. |
-| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; R88 scroll-to-bottom in direct/group history; physical-network QA remains |
+| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; R88 scroll-to-bottom in direct/group history; R95 established/confirmed text send skips an extra read, smaller Moment JPEGs and retry without reupload; physical-network QA remains |
 | 221 | Fix accessibility issues. | Partial | Historical foundation; verify and finish. |
 | 222 | Complete production security audit. | Open | Not yet verified as implemented. |
 | | **PHASE 16 — PRODUCTION RELEASE** | | |
