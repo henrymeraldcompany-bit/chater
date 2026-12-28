@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
 import { addDoc, deleteDoc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
-import App, { MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
+import App, { MomentComposer,MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import ConversationList from './components/ConversationList'
 import {loadInbox} from './lib/inboxPreferences'
@@ -2774,4 +2774,55 @@ describe('Chater application shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a moment' }))
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
   })
+})
+
+describe('Moment composer single sharing indicator',()=>{
+ const props={busy:false,stage:null,allowStop:false,onStop:vi.fn(),notice:'',onClose:vi.fn(),onShare:vi.fn()}
+ it('shows exactly one busy button and the actual percentage, without the duplicate storage status',()=>{
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:qa');static revokeObjectURL=vi.fn()})
+  try{
+   const view=render(<MomentComposer {...props}/>)
+   const input=view.container.querySelector('input[type="file"]')!
+   fireEvent.change(input,{target:{files:[new File(['photo'],'photo.jpg',{type:'image/jpeg'})]}})
+   expect(screen.getByRole('button',{name:'Share Moment'})).toBeEnabled()
+   view.rerender(<MomentComposer {...props} busy stage="Uploading to storage… 42%" allowStop/>)
+   expect(screen.getAllByText('Sharing… 42%',{exact:true})).toHaveLength(1)
+   expect(screen.getByRole('button',{name:'Sharing… 42%'})).toBeDisabled()
+   expect(screen.queryByText(/Uploading to storage/)).not.toBeInTheDocument()
+   fireEvent.click(screen.getByRole('button',{name:'Stop upload'}))
+   expect(props.onStop).toHaveBeenCalledTimes(1)
+   view.rerender(<MomentComposer {...props} busy stage="Confirming Moment…"/>)
+   expect(screen.getAllByText('Sharing…',{exact:true})).toHaveLength(1)
+   expect(screen.queryByRole('button',{name:'Stop upload'})).not.toBeInTheDocument()
+   view.rerender(<MomentComposer {...props} notice="Check your connection and retry."/>)
+   expect(screen.getByRole('alert')).toHaveTextContent('Check your connection and retry.')
+   expect(screen.getByRole('button',{name:'Share Moment'})).toBeEnabled()
+  }finally{cleanup();vi.unstubAllGlobals()}
+ })
+ it('uses the identical single sharing label when publishing a text Moment',()=>{
+  const view=render(<MomentComposer {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Text'}))
+  fireEvent.change(screen.getByPlaceholderText('Type a Moment'),{target:{value:'Synthetic text'}})
+  view.rerender(<MomentComposer {...props} busy stage="Optimizing photo…"/>)
+  expect(screen.getAllByText('Sharing…',{exact:true})).toHaveLength(1)
+  view.rerender(<MomentComposer {...props} busy stage="Uploading to storage… 99%"/>)
+  expect(screen.getAllByText('Sharing… 99%',{exact:true})).toHaveLength(1)
+  expect(screen.queryByText(/Uploading to storage/)).not.toBeInTheDocument()
+ })
+})
+
+it('keeps incoming and missed-call controls exclusively in Chat settings Notifications, not Calls',async()=>{
+ const user={uid:'settings-call-user',email:'tester@example.com',emailVerified:true,photoURL:null,displayName:'Synthetic Tester',getIdToken:vi.fn(async()=> 'TEST_TOKEN')}
+ vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
+ openApp()
+ fireEvent.click(screen.getAllByRole('button',{name:'Calls'})[0])
+ expect(screen.getByRole('heading',{name:'Recent'})).toBeInTheDocument()
+ expect(screen.queryByRole('region',{name:'Incoming call notifications'})).not.toBeInTheDocument()
+ expect(screen.queryByText('Show missed-call alerts while Chater is open')).not.toBeInTheDocument()
+ fireEvent.click(screen.getAllByRole('button',{name:'You'})[0])
+ fireEvent.click(screen.getByRole('button',{name:'Chat settings'}))
+ fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Notifications'}))
+ expect(screen.getAllByRole('region',{name:'Incoming call notifications'})).toHaveLength(1)
+ expect(screen.getByRole('checkbox',{name:'Show missed-call alerts while Chater is open'})).toBeInTheDocument()
+ await waitFor(()=>expect(screen.getByRole('heading',{name:'Notifications'})).toBeInTheDocument())
 })

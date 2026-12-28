@@ -1805,7 +1805,7 @@ export default function App() {
         </>}
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
         {activeTab==='Groups'&&(authUser?<DeferredSection key={'groups-tab:'+authUser.uid} label="Groups"><GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
-        {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} user={authUser} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
+        {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
     </section>
@@ -2468,7 +2468,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
     </div>
   </div>
 }
-function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStartCall,onScheduleCall,favoritesBlocksReady,favoritesBlocked,onManageFavorites}:{user:User|null;uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;scheduledCalls:ScheduledCall[];onRemoveScheduled:(id:string)=>void;onStartCall:()=>void;onScheduleCall:()=>void;favoritesBlocksReady:boolean;favoritesBlocked:string[];onManageFavorites:()=>void}) {
+function CallsScreen({uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStartCall,onScheduleCall,favoritesBlocksReady,favoritesBlocked,onManageFavorites}:{uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;scheduledCalls:ScheduledCall[];onRemoveScheduled:(id:string)=>void;onStartCall:()=>void;onScheduleCall:()=>void;favoritesBlocksReady:boolean;favoritesBlocked:string[];onManageFavorites:()=>void}) {
   const [showFavorites,setShowFavorites]=useState(false)
   const actions = [
     {label:'Call',icon:PhoneCall,action:onStartCall},
@@ -2481,7 +2481,6 @@ function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,o
         <span><Icon size={28} strokeWidth={2}/></span><strong>{label}</strong>
       </button>)}
     </section>
-    {user&&<CallNotificationSettings user={user} compact/>}
     <section className="recent-calls" aria-labelledby="recent-calls-heading">
       <div className="recent-calls-heading"><h2 id="recent-calls-heading">{showFavorites?'Favorites':'Recent'}</h2>{showFavorites&&<button type="button" className="text-button" onClick={()=>setShowFavorites(false)}>Back to recent</button>}</div>
       {showFavorites
@@ -2492,7 +2491,9 @@ function CallsScreen({user,uid,blocked,onCall,scheduledCalls,onRemoveScheduled,o
     </section>
   </div>
 }
-function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
+export function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
+  const uploadPercent=stage?.match(/^Uploading to storage… (\d+)%$/)?.[1]
+  const sharingLabel=uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
   const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'>('gallery')
   const [file,setFile]=useState<File|null>(null)
   const [layoutFiles,setLayoutFiles]=useState<File[]>([])
@@ -2636,7 +2637,7 @@ function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{bu
       {file && <div className="moment-selected-preview">
         {file.type.startsWith('video/')?<video src={previewURL} controls playsInline/>:<img src={previewURL} alt="Selected Moment"/>}
         <label>Caption (optional)<textarea disabled={busy} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(file)}>{busy?(stage||'Sharing…'):'Share Moment'} <Check size={17}/></button>
+        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">
@@ -2645,14 +2646,14 @@ function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{bu
         <div className="moment-color-palette" aria-label="Moment background colours">{['#9dba3d','#c18b49','#8f79c6','#cc7782','#287b82','#253b62','#101619'].map(color=><button type="button" key={color} style={{background:color}} aria-label={'Background '+color} aria-pressed={background===color} onClick={()=>setBackground(color)}/>)}</div>
         <div className="moment-editor-tools"><button type="button" className={fontStyle==='clean'?'selected':''} onClick={()=>setFontStyle('clean')}>Aa</button><button type="button" className={fontStyle==='serif'?'selected':''} onClick={()=>setFontStyle('serif')}>Serif</button><button type="button" className={fontStyle==='bold'?'selected':''} onClick={()=>setFontStyle('bold')}>Bold</button></div>
         <div className="moment-emoji-row">{['😊','❤️','🙏','😂','✨','🔥','👍'].map(emoji=><button type="button" key={emoji} onClick={()=>setTextDraft(value=>value+emoji)}>{emoji}</button>)}</div>
-        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}>{busy?(stage||'Sharing…'):'Share Moment'} <Check size={17}/></button>
+        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>
     </div>}
     {mode==='layout' && <div className="moment-layout-editor">
       <div className="moment-layout-preview"><LayoutGrid size={34}/><strong>Create a photo layout</strong><small>Choose two to four photos. Chater will arrange them into one Moment.</small></div>
       <label className="moment-gallery-picker">Choose photos<input ref={layoutInput} disabled={busy} type="file" accept="image/*" multiple onChange={event=>setLayoutFiles(Array.from(event.target.files||[]).slice(0,4))}/></label>
       {layoutURLs.length>0 && <div className="moment-layout-thumbs">{layoutURLs.map((url,index)=><img key={url} src={url} alt={'Layout photo '+(index+1)}/>)}</div>}
-      <button type="button" className="moment-publish-button" disabled={layoutFiles.length<2||busy} onClick={createLayoutMoment}>{busy?(stage||'Creating…'):'Create and share layout'} <Check size={17}/></button>
+      <button type="button" className="moment-publish-button" disabled={layoutFiles.length<2||busy} onClick={createLayoutMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Create and share layout'}</span> {!busy&&<Check size={17}/>}</button>
     </div>}
     {(mode==='music'||mode==='voice') && <div className="moment-audio-unavailable">
       <span>{mode==='music'?<Music2 size={34}/>:<Mic size={34}/>}</span>
@@ -2661,7 +2662,6 @@ function MomentComposer({busy,stage,allowStop,onStop,notice,onClose,onShare}:{bu
       <small>That needs a small Firestore rules and data-format update. I have not changed those rules for this redesign.</small>
       <button type="button" className="moment-audio-back" onClick={()=>setMode('gallery')}>Back to Moments</button>
     </div>}
-    {busy&&stage&&<p className="moment-create-notice" role="status">{stage}</p>}
     {allowStop&&<button type="button" className="secondary-button moment-stop-upload" onClick={onStop}>Stop upload</button>}
     {(notice||localNotice) && <p className="moment-create-notice" role="alert">{localNotice||notice}</p>}
   </div>

@@ -1883,3 +1883,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   transfers. No changes to Workers, security rules or existing media.
   This improves feedback and stalled-transfer recovery, not carrier
   throughput; actual Android/iOS speed remains handset QA.
+
+### R97 — one concise Moment sharing indicator
+- Henry requested removal of the second upload status bar and the wording
+  “Uploading to storage”. Photo, text and layout publishers now show a
+  single disabled action labelled “Sharing…” (with the actual percent
+  during byte transfer); the duplicate status box is removed. The label
+  has polite live announcement within the existing button. Stop before
+  commit and actionable error notices remain, and the check icon appears
+  only on the ready-to-share action. No storage, privacy, or send behavior
+  changed. Tests exercise the actual composer with synthetic selected
+  media and text, progress, stop, confirmation and retry.
+
+- The call notification panel (including existing closed-app call opt-in,
+  repair, and foreground missed-call preference) no longer renders on the
+  Calls tab. It remains in You → Chat settings → Notifications beside
+  other notification preferences. No setting is reset or changed, and
+  incoming calls and missed-call alerts retain their existing behavior.
+  A signed-in navigation regression checks exactly one panel in settings
+  and none on Calls.
