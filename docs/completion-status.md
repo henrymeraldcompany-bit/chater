@@ -2546,3 +2546,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   current admin. Rule checks denied limit 21, outsiders, unverified and
   unauthenticated users; ordinary members and demoted admins could not list
   private join decisions or reports. No production rule publication needed.
+
+### R128 — photo layout editor and exact preview
+
+- Moments > Layout accepts two to four JPG, PNG or WebP photos, each
+  up to 10 MB. Reorder or remove photos, choose stacked or side-by-side
+  for two, and use a full-width top photo with two below for three.
+  Four use a balanced grid. The images are center-cropped into a
+  1080 × 1350 still composition, not animated.
+- Explicit Preview layout renders locally; a caption up to 180 characters
+  can be added before sharing. The exact prepared high-quality JPEG is
+  shared and reused for retry, without another automatic re-encode.
+  Changing order or arrangement invalidates the preview. Invalid selections
+  preserve previous photos; cancel/close stops or invalidates rendering.
+- Sequential bounded decode with release after each photo, ordinary still
+  JPEG header checking, decoded-pixel guard, cancellation/late-resource
+  cleanup, bounded encoding, and canvas cleanup. No upload until explicit
+  Share, no new backend or rule changes, and original files unchanged.
+- #17 remains partial; 46 consolidated entries outstanding. Real handset
+  photo selection/preview/upload QA and richer video editing remain.

@@ -7,6 +7,7 @@ import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentPart
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
 import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,sameMomentFraming,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
+import MomentLayoutEditor from './components/MomentLayoutEditor'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -2547,18 +2548,15 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const [musicFile,setMusicFile]=useState<File|null>(null)
   const [voiceCaption,setVoiceCaption]=useState('')
   const [musicCaption,setMusicCaption]=useState('')
-  const [layoutFiles,setLayoutFiles]=useState<File[]>([])
   const [caption,setCaption]=useState('')
   const [textDraft,setTextDraft]=useState('')
   const [background,setBackground]=useState('#9dba3d')
   const [fontStyle,setFontStyle]=useState<'clean'|'serif'|'bold'>('clean')
   const [localNotice,setLocalNotice]=useState('')
   const [previewState,setPreviewState]=useState<{file:File;url:string}|null>(null)
-  const [layoutURLs,setLayoutURLs]=useState<string[]>([])
   const galleryInput=useRef<HTMLInputElement|null>(null)
-  const layoutInput=useRef<HTMLInputElement|null>(null)
   const musicInput=useRef<HTMLInputElement|null>(null)
-  const generatedDraft=useRef<{key:string;files?:File[];file:File}|null>(null)
+  const generatedDraft=useRef<{key:string;file:File}|null>(null)
   const compiling=useRef(false)
   const composerMounted=useRef(true)
   useEffect(()=>{composerMounted.current=true;return()=>{composerMounted.current=false;photoController.current?.abort();photoController.current=null}},[])
@@ -2571,11 +2569,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     setPreviewState({file:previewFile,url})
     return ()=>URL.revokeObjectURL(url)
   },[previewFile])
-  useEffect(()=>{
-    const urls=layoutFiles.map(item=>URL.createObjectURL(item))
-    setLayoutURLs(urls)
-    return ()=>urls.forEach(url=>URL.revokeObjectURL(url))
-  },[layoutFiles])
+
 
   const selectMedia=(nextFile:File|undefined,update:(value:File)=>void,audioOnly=false)=>{
     if(!nextFile||busy||!composerMounted.current)return
@@ -2659,49 +2653,6 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
       const generated=new File([blob],'chater-text-moment.png',{type:'image/png'});generatedDraft.current={key,file:generated};shareFile(generated,'')
     },'image/png')
   }
-  const createLayoutMoment=async()=>{
-    if(compiling.current||busy)return
-    if(layoutFiles.length<2){setLocalNotice('Choose at least two photos for your Moments layout.');return}
-    if(generatedDraft.current?.key==='layout'&&generatedDraft.current.files?.length===layoutFiles.length&&layoutFiles.every((file,i)=>file===generatedDraft.current?.files?.[i])){shareFile(generatedDraft.current.file,'');return}
-    compiling.current=true
-    try{
-      const photos=await Promise.all(layoutFiles.slice(0,4).map(item=>createImageBitmap(item)))
-      const canvas=document.createElement('canvas')
-      canvas.width=1080
-      canvas.height=1350
-      const context=canvas.getContext('2d')
-      if(!context)throw new Error('Could not prepare the layout.')
-      context.fillStyle='#080d10'
-      context.fillRect(0,0,canvas.width,canvas.height)
-      const gap=12
-      const count=photos.length
-      const columns=count===2?2:2
-      const rows=Math.ceil(count/columns)
-      const cellWidth=(canvas.width-gap*(columns+1))/columns
-      const cellHeight=(canvas.height-gap*(rows+1))/rows
-      photos.forEach((photo,index)=>{
-        const x=gap+(index%columns)*(cellWidth+gap)
-        const y=gap+Math.floor(index/columns)*(cellHeight+gap)
-        const scale=Math.max(cellWidth/photo.width,cellHeight/photo.height)
-        const sourceWidth=cellWidth/scale
-        const sourceHeight=cellHeight/scale
-        const sx=(photo.width-sourceWidth)/2
-        const sy=(photo.height-sourceHeight)/2
-        context.save()
-        context.beginPath()
-        context.roundRect(x,y,cellWidth,cellHeight,24)
-        context.clip()
-        context.drawImage(photo,sx,sy,sourceWidth,sourceHeight,x,y,cellWidth,cellHeight)
-        context.restore()
-        photo.close()
-      })
-      const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'))
-      if(!blob)throw new Error('Could not prepare the Moments layout.')
-      const generated=new File([blob],'chater-moments-layout.png',{type:'image/png'});generatedDraft.current={key:'layout',files:layoutFiles.slice(),file:generated};shareFile(generated,'')
-    }catch(error){if(composerMounted.current)setLocalNotice(error instanceof Error?error.message:'Could not create the Moments layout.')}
-    finally{compiling.current=false}
-  }
-
   const actions=[
     {id:'text' as const,label:'Text',icon:Type},
     {id:'music' as const,label:'Music',icon:Music2},
@@ -2766,12 +2717,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
         <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>
     </div>}
-    {mode==='layout' && <div className="moment-layout-editor">
-      <div className="moment-layout-preview"><LayoutGrid size={34}/><strong>Create a photo layout</strong><small>Choose two to four photos. Chater will arrange them into one Moment.</small></div>
-      <label className="moment-gallery-picker">Choose photos<input ref={layoutInput} disabled={busy} type="file" accept="image/*" multiple onChange={event=>setLayoutFiles(Array.from(event.target.files||[]).slice(0,4))}/></label>
-      {layoutURLs.length>0 && <div className="moment-layout-thumbs">{layoutURLs.map((url,index)=><img key={url} src={url} alt={'Layout photo '+(index+1)}/>)}</div>}
-      <button type="button" className="moment-publish-button" disabled={layoutFiles.length<2||busy} onClick={createLayoutMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Create and share layout'}</span> {!busy&&<Check size={17}/>}</button>
-    </div>}
+    {mode==='layout' && <MomentLayoutEditor busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}
     {mode==='voice' && <div className="moment-audio-editor">
       <h3>Record a Voice Moment</h3>
       <p className="accent-help">Record, pause and listen before sharing. Your microphone is used only when you start recording.</p>

@@ -198,3 +198,47 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
   throw Error('Edited photo is too large. Original retained.')
  }finally{source.release();if(canvas){canvas.width=0;canvas.height=0}}
 }
+
+// Layout photos are local, rendered sequentially to a fixed-size still image.
+// The preview is the exact JPEG shared (no second automatic optimization).
+export function canUseLayoutPhoto(file:File){
+ return ['image/jpeg','image/png','image/webp'].includes(file.type)&&file.size>0&&file.size<=ATTACHMENT_LIMIT
+}
+export function momentLayoutCells(count:number,arrangement:'stack'|'grid'){
+ const width=1080,height=1350,gap=12,innerW=width-2*gap,innerH=height-2*gap
+ const halfW=(innerW-gap)/2,halfH=(innerH-gap)/2
+ if(count===2)return arrangement==='stack'?[{x:gap,y:gap,w:innerW,h:halfH},{x:gap,y:gap+halfH+gap,w:innerW,h:halfH}]:[{x:gap,y:gap,w:halfW,h:innerH},{x:gap+halfW+gap,y:gap,w:halfW,h:innerH}]
+ if(count===3)return [{x:gap,y:gap,w:innerW,h:halfH},{x:gap,y:gap+halfH+gap,w:halfW,h:halfH},{x:gap+halfW+gap,y:gap+halfH+gap,w:halfW,h:halfH}]
+ if(count===4)return Array.from({length:4},(_,i)=>({x:gap+(i%2)*(halfW+gap),y:gap+Math.floor(i/2)*(halfH+gap),w:halfW,h:halfH}))
+ throw Error('Choose two to four photos.')
+}
+export async function createMomentLayout(files:readonly File[],arrangement:'stack'|'grid',signal:AbortSignal){
+ assertNotCancelled(signal)
+ const cells=momentLayoutCells(files.length,arrangement)
+ if(!files.every(canUseLayoutPhoto))throw Error('Choose JPG, PNG or WebP photos up to 10 MB each.')
+ const canvas=document.createElement('canvas')
+ canvas.width=1080;canvas.height=1350
+ try{
+  const ctx=canvas.getContext('2d')
+  if(!ctx)throw Error('Photo layouts are unavailable in this browser.')
+  ctx.fillStyle='#080d10';ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
+  for(const [i,file] of files.entries()){
+   assertNotCancelled(signal)
+   if(file.type==='image/jpeg')validateStillJpeg(new Uint8Array(await file.arrayBuffer()))
+   const source=await decodePhoto(file,signal)
+   try{
+    assertNotCancelled(signal)
+    if(!source.width||!source.height||source.width*source.height>MAX_PIXELS)throw Error('A photo is too large to edit safely.')
+    const {x,y,w,h}=cells[i],scale=Math.max(w/source.width,h/source.height),sw=w/scale,sh=h/scale
+    ctx.drawImage(source.image,(source.width-sw)/2,(source.height-sh)/2,sw,sh,x,y,w,h)
+   }finally{source.release()}
+  }
+  const blob=await encodeJpeg(canvas,.92,signal)
+  assertNotCancelled(signal)
+  if(blob.type!=='image/jpeg'||!blob.size||blob.size>ATTACHMENT_LIMIT)throw Error('Could not prepare a safe photo layout.')
+  const result=new File([blob],'chater-moments-layout.jpg',{type:'image/jpeg'})
+  editedMomentPhotos.add(result)
+  return result
+ }finally{canvas.width=0;canvas.height=0}
+}
