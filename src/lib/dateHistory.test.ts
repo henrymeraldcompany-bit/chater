@@ -26,6 +26,8 @@ describe('bounded historical date search',()=>{
     const constraints=[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end),orderBy('createdAt','desc'),orderBy(documentId(),'desc')]
     expect(queryEqual(dateHistoryQuery(db,scope,'fixture',bounds,null),query(ref,...constraints,limit(60)))).toBe(true)
     expect(queryEqual(dateHistoryQuery(db,scope,'fixture',bounds,cursor),query(ref,...constraints,startAfter(cursor.createdAt,cursor.id),limit(60)))).toBe(true)
+    expect(queryEqual(dateHistoryQuery(db,scope,'fixture',null,null),query(ref,orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(60)))).toBe(true)
+    expect(queryEqual(dateHistoryQuery(db,scope,'fixture',null,cursor),query(ref,orderBy('createdAt','desc'),orderBy(documentId(),'desc'),startAfter(cursor.createdAt,cursor.id),limit(60)))).toBe(true)
    }
   }finally{await deleteApp(app)}
  })
@@ -42,6 +44,7 @@ describe('bounded historical date search',()=>{
   expect(visibleDateRows(p.rows,new Set(['hidden']),b.start.toMillis(),'')).toEqual([p.rows[0],p.rows[3]])
   expect(visibleDateRows(p.rows,new Set(),b.start.toMillis(),'pdf').map(r=>r.id)).toEqual(['attachment'])
   expect(confirmedDatePage(make([row('tomorrow',b.end)]),b)).toBeNull()
+  expect(confirmedDatePage(make([row('tomorrow',b.end)]),null)?.rows[0].id).toBe('tomorrow')
   expect(confirmedDatePage(make(docs,true),b)).toBeNull()
   expect(confirmedDatePage(make(docs,false,true),b)).toBeNull()
  })

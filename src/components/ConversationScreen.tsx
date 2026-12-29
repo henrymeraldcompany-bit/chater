@@ -799,7 +799,7 @@ export default function ConversationScreen({
       <Search size={18}/>
       <input autoFocus aria-label="Search messages" placeholder="Search in this chat" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
       <span>{messageSearch.trim() ? filteredMessages.length + (history.mayHaveOlder?' found in loaded messages':' found') : ''}</span>
-      <button type="button" disabled={isBlocked||!messagesConfirmed||!firestoreDb} className="date-search-trigger" aria-label="Find messages by date" onClick={()=>setDateSearchOpen(true)}>Date</button>
+      <button type="button" disabled={isBlocked||!messagesConfirmed||!firestoreDb} className="date-search-trigger" aria-label="Search message history" onClick={()=>setDateSearchOpen(true)}>History</button>
       <button type="button" aria-label="Close message search" onClick={() => { setSearchOpen(false); setMessageSearch('') }}><X size={18}/></button>
     </div>}
 

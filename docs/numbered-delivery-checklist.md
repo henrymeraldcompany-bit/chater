@@ -76,7 +76,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 65 | Implement chat muting. | Partial | R47 private synced direct-chat mute, legacy device choice preserved until explicit change; closed-app push pending. |
 | 66 | Implement disappearing messages. | Open | Not yet verified as implemented. |
 | 67 | Implement view-once media. | Open | Not yet verified as implemented. |
-| 68 | Implement chat search. | Partial | R65 loaded-window search and R80 bounded local-date text/file search, exact date paging; full-history/global search remains pending. |
+| 68 | Implement chat search. | Partial | R65 loaded-window search, R80 date paging, R107 all-dates keyword search in explicit batches of up to 180 rows; indexed/global search remains pending. |
 | 69 | Implement unread-message counters. | Partial | R91 private direct read/unread state synchronizes across connected devices on actual presentation or explicit mark; independent of peer receipt privacy. R100 private group read/unread sync, group row badge and Chats Unread; exact unseen counts remain pending |
 | 70 | Add smart chat folders. | Partial | R4 basic filters; R76–R78 private synced named folders for direct chats, contacts and verified groups with quick assignment; device QA pending. |
 | 71 | Add scheduled messages. | Open | Not yet verified as implemented. |
@@ -120,7 +120,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 108 | Implement group read receipts where appropriate. | Partial | R13/R60 group recipient acknowledgements, aggregation, privacy and foreground row presentation; background delivery and physical multi-device QA pending |
 | 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
 | 110 | Implement group mentions (@username). | Partial | R31 current-member autocomplete, insertion at caret, exact text highlighting and own-mention emphasis; stable UID targeting and mention push pending. |
-| 111 | Implement message search within groups. | Partial | R3/R8 and R66 loaded-window group search; R80 bounded date-page text/file search with live current membership; full-history/global search pending. |
+| 111 | Implement message search within groups. | Partial | R3/R8 and R66 loaded-window group search; R80/R107 date or all-dates bounded keyword paging with current membership; indexed/global search pending. |
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
 | 113 | Implement group polls. | Verified increment | R32 member-only single-choice polls, live tally and voter list, changing/withdrawing own vote, creator/admin closure; latest 20 polls. |
 | 114 | Implement group events. | Verified increment | R33 future group events with local time, place, description, member RSVP, attendee lists, creator/admin cancellation, latest 20 events. |

@@ -1221,5 +1221,28 @@ try {
  await assertSucceeds(deleteDoc(directHidden));
  if((await getDoc(doc(bob,'conversations','alice__bob-hidden','messages','x'))).data().text!=='Retained')throw Error('Private hide altered peer copy');
  console.log('Individual hidden messages: exact append, owner scope, member checks, no shared deletion and cleanup passed.');
+ // R107: all-dates query uses the existing participant/member rules and
+ // exact timestamp+ID cursor; equal timestamps cannot skip a row.
+ const r107Stamp=new Timestamp(1600000000,123456000);
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const d=ctx.firestore(),batch=writeBatch(d);
+  batch.set(doc(d,'conversations','r107-direct'),{participants:['alice','bob']});
+  batch.set(doc(d,'groups','r107-group'),{ownerId:'alice',adminIds:['alice'],memberIds:['alice','bob']});
+  for(const [scope,thread] of [['conversations','r107-direct'],['groups','r107-group']]){
+   for(let n=0;n<65;n++)batch.set(doc(d,scope,thread,'messages','row-'+String(n).padStart(3,'0')),{senderId:'alice',text:'Fixture '+n,createdAt:r107Stamp});
+  }
+  await batch.commit();
+ });
+ const allDates=(db,scope,thread,cursor=null)=>query(collection(db,scope,thread,'messages'),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),...(cursor?[startAfter(cursor.data().createdAt,cursor.id)]:[]),limit(60));
+ for(const [scope,thread] of [['conversations','r107-direct'],['groups','r107-group']]){
+  const first=await assertSucceeds(getDocs(allDates(bob,scope,thread)));
+  const next=await assertSucceeds(getDocs(allDates(bob,scope,thread,first.docs.at(-1))));
+  if(first.size!==60||next.size!==5||new Set([...first.docs,...next.docs].map(d=>d.id)).size!==65||next.docs.at(-1).id!=='row-000')throw Error('All-dates exact paging lost or repeated rows');
+  await assertFails(getDocs(allDates(cathy,scope,thread)));
+  await assertFails(getDocs(allDates(unverified,scope,thread)));
+ }
+ await env.withSecurityRulesDisabled(async ctx=>updateDoc(doc(ctx.firestore(),'groups','r107-group'),{memberIds:['alice']}));
+ await assertFails(getDocs(allDates(bob,'groups','r107-group')));
+ console.log('All-dates history: exact 60+5 equal-timestamp cursors and outsider, unverified, removed-member denial passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

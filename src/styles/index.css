@@ -2524,7 +2524,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .date-search-sheet p{margin:0;font-size:13px;overflow-wrap:anywhere}
 .date-search-form{display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap}
 .date-search-form label{display:grid;flex:1;gap:4px;font-size:13px;min-width:125px}
-.date-search-form input{color:var(--text-strong);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px;min-height:42px;width:100%}
+.date-search-form input,.date-search-form select{color:var(--text-strong);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px;min-height:42px;width:100%}
 .date-search-results{max-height:38vh;overflow:auto;display:grid;gap:7px}
 .date-search-result{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:9px;display:grid;gap:5px}
 .date-search-result>div{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}

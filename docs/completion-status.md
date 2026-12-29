@@ -2113,3 +2113,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   list suppresses a hidden latest-message preview and unread marker, rather
   than loading older messages to replace it. Later messages still appear.
   Physical multi-device QA and legacy local hide migration remain separate.
+
+### R107 — bounded search across all chat dates
+- Direct Search → History and group Search message history offer a specific
+  date or all dates, with an optional text or file-name keyword. An explicit
+  keyword search visits at most three 60-document pages, newest first, and
+  stops at the first page containing visible matches. Find earlier matches
+  starts another bounded scan; no-keyword browsing remains one page at a time.
+- Only one authorized live query is open; exact stored Timestamp/document ID
+  cursors advance between pages, with no accumulation of stale content or
+  entire history downloads. Stop search, changing the period, closing the
+  panel, access loss, query errors and keyword edits stop automatic scanning.
+  Pending snapshots never advance; cached snapshots are not displayed.
+- Existing hidden and cleared history, retractions and membership fences
+  apply; no attachment bytes, read receipts, message writes or indexing.
+  Matches on skipped earlier pages may change as other devices edit them;
+  restart to search the newest state. This is not global indexed search.

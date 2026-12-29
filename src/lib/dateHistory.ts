@@ -17,11 +17,11 @@ export function localDayBounds(value:string):DateBounds|null{
  return {start:Timestamp.fromDate(start),end:Timestamp.fromDate(end)}
 }
 /** One page in one active conversation/group only, no collection-group scan. */
-export function dateHistoryQuery(db:Firestore,scope:HistoryScope,id:string,bounds:DateBounds,after:HistoryCursor|null){
- return query(collection(db,scope,id,'messages'),where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end),
+export function dateHistoryQuery(db:Firestore,scope:HistoryScope,id:string,bounds:DateBounds|null,after:HistoryCursor|null){
+ return query(collection(db,scope,id,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),
   orderBy('createdAt','desc'),orderBy(documentId(),'desc'),...(after?[startAfter(after.createdAt,after.id)]:[]),limit(DIRECT_HISTORY_PAGE_SIZE))
 }
-export function confirmedDatePage(snapshot:Pick<QuerySnapshot<DocumentData>,'docs'|'metadata'>,bounds:DateBounds){
+export function confirmedDatePage(snapshot:Pick<QuerySnapshot<DocumentData>,'docs'|'metadata'>,bounds:DateBounds|null){
  const page=confirmedHistoryPage(snapshot)
  if(!page)return null
  const rows:DateRow[]=[]
@@ -29,7 +29,7 @@ export function confirmedDatePage(snapshot:Pick<QuerySnapshot<DocumentData>,'doc
   const d=row.data(),stamp=d.createdAt as Timestamp
   // Both bounds are calendar midnights (integer seconds); avoid rounding
   // a timestamp one nanosecond before midnight into the next day.
-  if(stamp.seconds<bounds.start.seconds||stamp.seconds>=bounds.end.seconds)return null
+  if(bounds&&(stamp.seconds<bounds.start.seconds||stamp.seconds>=bounds.end.seconds))return null
   if(typeof d.senderId!=='string'||!d.senderId)continue
   const retracted=!!d.deletedAt
   rows.push({id:row.id,senderId:d.senderId,text:!retracted&&typeof d.text==='string'?d.text:'',fileName:!retracted&&typeof d.attachment?.name==='string'?d.attachment.name:'',stamp,retracted})
