@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R121 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R122 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -24,7 +24,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R121 
 | 18 | Finish automatic removal of expired Moment database records and any remaining legacy media. | Partial | R48/R49 protected Moment expiry and cleanup; trusted expired database and legacy cleanup remains. |
 | 19 | Add resumable file uploads with pause and resume. | Partial | R96 bounded progress/Stop and retry; resumable transfers remain. |
 | 20 | Support larger media safely, with optional video and audio compression. | Partial | R82 automatic clear photo optimization; larger files and video/audio compression remain. |
-| 21 | Add storage usage indicators, quotas and authorized cleanup controls. | Partial | R62 offline diagnostics; quotas and authorized cleanup controls remain. |
+| 21 | Add storage usage indicators, quotas and authorized cleanup controls. | Partial | R62 offline diagnostics; R122 local per-chat selected/loaded file review with known-size breakdown, unknown sizes and largest-first navigation, without downloading files. Authoritative quotas and authorized cleanup controls remain. |
 | 22 | Verify all older media uses secure Cloudflare R2 access; correct any remaining legacy references. | Partial | R26 R2 migration, R62 diagnostic; historical media audit remains. |
 | 23 | Implement group voice calls. | Open | Real group voice calling not implemented. |
 | 24 | Implement group video calls. | Open | Real group video calling not implemented. |

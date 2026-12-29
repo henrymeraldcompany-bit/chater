@@ -2324,7 +2324,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .shared-media-browser{max-height:min(82dvh,720px);max-width:520px;grid-template-rows:auto auto auto minmax(0,1fr);overflow:hidden;min-height:290px}
 .shared-media-browser .groups-heading{margin-bottom:2px}
 .shared-media-tabs{display:flex;gap:5px;overflow-x:auto;padding:2px 0 5px}
-.shared-media-tabs .filter-chip{flex:1;padding:9px 7px;font-size:12px;min-height:38px}
+.shared-media-tabs .filter-chip{flex:1 0 auto;padding:9px 7px;font-size:12px;min-height:38px}
 .shared-media-tabs small{font-size:10px;opacity:.78}
 .shared-media-results{overflow:auto;min-height:0;display:grid;align-content:start;gap:8px}
 .shared-media-date{display:block;font-size:11px;color:var(--text-muted);font-weight:650;padding:10px 2px 4px}
@@ -2337,6 +2337,16 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .shared-media-item>.private-inline-media,.shared-media-item>.private-voice-message,.shared-media-item>.private-attachment{margin:6px 0;max-width:100%}
 .group-media-entry{width:100%;margin:12px 0}
 .shared-media-summary{font-size:11px;color:var(--text-muted);margin:2px 0}
+.shared-storage-review{display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:13px;background:var(--panel)}
+.shared-storage-total{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.shared-storage-total>div{display:grid;gap:4px;min-width:0}
+.shared-storage-total strong{font-size:23px;line-height:1.2;overflow-wrap:anywhere}
+.shared-storage-total small,.shared-storage-total>span{font-size:11px;color:var(--text-muted)}
+.shared-storage-categories{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.shared-storage-category{display:grid;gap:4px;text-align:left;min-height:46px;padding:8px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.shared-storage-category:first-child{grid-column:1/-1}
+.shared-storage-category small{font-size:11px;color:var(--text-muted);overflow-wrap:anywhere}
+.shared-storage-category.selected{border-color:var(--accent);background:var(--selected)}
 
 /* Keep profile images round even when portrait photos have intrinsic sizing. */
 .voice-message-avatar{flex:0 0 43px;min-width:43px;max-width:43px;min-height:43px;max-height:43px;aspect-ratio:1;isolation:isolate}

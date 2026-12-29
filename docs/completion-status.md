@@ -2397,3 +2397,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   rule changes. Tests cover query bounds, privacy checks, permission loss,
   older unloaded rows and cancellation through the actual Group settings
   entry point. Full-history export, encrypted backups and physical QA remain.
+
+
+### R122 — shared attachment storage review
+
+- Both private and group chats' existing Media, links, and docs browser
+  has a Storage tab showing the recorded sizes of visible loaded message
+  attachments. Photos, videos, audio and documents have separate counts and
+  known-byte totals, with missing/zero/invalid sizes explicitly unknown.
+  Counts describe message attachment references, not unique stored objects,
+  cloud quota, bytes reclaimable, or complete account history.
+- Review largest files first across types, filter by file category or search
+  name/sender, expand 24 rows at a time, and jump to the original message
+  using existing controls. Explicit Load older messages remains available;
+  review uses only metadata from the current visible message selection.
+  No file download, scan, write, deletion, storage access or new permissions
+  is triggered by opening the Storage tab. Existing private preview is
+  still explicit. Pending/retracted and locally hidden messages are excluded.
+- Tests cover known/unknown sizes, invalid metadata, category separation,
+  largest-first ordering, bounded paging, filtering, explicit older history
+  loading, retraction and removal from the visible input, and avoiding
+  preview requests until explicitly selected. Account-wide authoritative
+  storage quota and trusted cleanup remain separate tasks.

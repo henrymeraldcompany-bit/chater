@@ -1,7 +1,7 @@
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import ChatMediaBrowser from './ChatMediaBrowser'
-import {collectSharedItems} from '../lib/sharedMedia'
+import {collectSharedItems,knownSharedFileSize,largestSharedFiles,summarizeSharedFiles} from '../lib/sharedMedia'
 vi.mock('./PrivateAttachment',()=>({default:({scope,id,message}:{scope:string;id:string;message:string})=><p>Private preview: {scope}/{id}/{message}</p>}))
 const message=(id:string,text='',name='',mime='',extra:Record<string,unknown>={})=>({id,senderId:'alice',text,createdAt:1700000000000,...(name?{attachment:{name,mime,size:1024,ticketId:id}}:{}),...extra})
 const msgs=[
@@ -53,4 +53,59 @@ describe('Shared media browser',()=>{
   expect(screen.queryByText(/Private preview/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button',{name:'photo-0.jpg'})).not.toBeInTheDocument()
  })
+ it('calculates known metadata only, separates unknown sizes and excludes links/retracted/pending files',()=>{
+  const sized=(id:string,mime:string,size:unknown)=>message(id,'',id,mime,{attachment:{ticketId:id,name:id,mime,size}})
+  const entries=collectSharedItems([sized('photo','image/jpeg',512),sized('video','video/mp4',4096),sized('audio','audio/mpeg',2048),sized('doc','application/pdf',1024),sized('missing','image/jpeg',undefined),sized('zero','audio/mpeg',0),sized('bad','application/pdf',-20),sized('nan','image/jpeg',NaN),sized('fraction','image/jpeg',1.3),sized('infinite','image/jpeg',Infinity),sized('string','image/jpeg','1000'),...msgs.slice(4)])
+  expect(summarizeSharedFiles(entries)).toEqual({total:{count:11,knownBytes:7680,unknownCount:7},categories:{
+   Photos:{count:6,knownBytes:512,unknownCount:5},Videos:{count:1,knownBytes:4096,unknownCount:0},Audio:{count:2,knownBytes:2048,unknownCount:1},Documents:{count:2,knownBytes:1024,unknownCount:1}
+  }})
+  expect(largestSharedFiles(entries).map(e=>e.message.id)).toEqual(['video','audio','doc','photo','missing','zero','bad','nan','fraction','infinite','string'])
+  expect(knownSharedFileSize(undefined)).toBeNull()
+ })
+ it('reviews all visible loaded files largest first, filters categories and search, and jumps without downloading',()=>{
+  const jump=vi.fn(),load=vi.fn()
+  const photos=[
+   message('photo','','small.jpg','image/jpeg',{attachment:{name:'small.jpg',mime:'image/jpeg',size:1024,ticketId:'photo'}}),
+   message('video','','big.mp4','video/mp4',{attachment:{name:'big.mp4',mime:'video/mp4',size:4*1024*1024,ticketId:'video'}}),
+   message('unknown','','legacy.pdf','application/pdf',{attachment:{name:'legacy.pdf',mime:'application/pdf',size:0,ticketId:'unknown'}}),
+   message('audio','','sound.mp3','audio/mpeg',{attachment:{name:'sound.mp3',mime:'audio/mpeg',size:2*1024*1024,ticketId:'audio'}}),
+   ...msgs.slice(4)
+  ]
+  render(<ChatMediaBrowser messages={photos} scope="direct" id="direct-a" memberName={()=> 'Alice'} onClose={vi.fn()} onJump={jump} historyPartial onLoadOlder={load} canLoadOlder/>)
+  fireEvent.click(screen.getByRole('button',{name:'Storage 4'}))
+  expect(screen.getByText('Known size of visible loaded files')).toBeInTheDocument()
+  expect(screen.getByText('6.0 MB')).toBeInTheDocument()
+  expect(screen.getByText('1 file has an unknown size.')).toBeInTheDocument()
+  expect(screen.getByText(/Not your account's storage quota/)).toBeInTheDocument()
+  expect(screen.getAllByRole('button',{name:/Go to message:/}).map(b=>b.getAttribute('aria-label'))).toEqual(['Go to message: big.mp4','Go to message: sound.mp3','Go to message: small.jpg','Go to message: legacy.pdf'])
+  expect(screen.queryByText(/Private preview/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:/^Documents 1/}))
+  expect(screen.getByRole('button',{name:'legacy.pdf'})).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'big.mp4'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:/^All files/}))
+  fireEvent.change(screen.getByRole('textbox',{name:'Search shared items'}),{target:{value:'big'}})
+  expect(screen.getAllByRole('button',{name:/Go to message:/})).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button',{name:'Go to message: big.mp4'}))
+  expect(jump).toHaveBeenCalledWith('video')
+  fireEvent.click(screen.getByRole('button',{name:'Load older messages'}))
+  expect(load).toHaveBeenCalledOnce()
+ })
+ it('keeps storage review bounded and removes retracted and no-longer-visible files from its totals',()=>{
+  const photos=Array.from({length:29},(_,i)=>message(String(i),'','p'+i+'.jpg','image/jpeg'))
+  const props={scope:'group' as const,id:'group-a',memberName:()=> 'Alice',onClose:vi.fn(),onJump:vi.fn()}
+  const {rerender}=render(<ChatMediaBrowser {...props} messages={photos}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Storage 29'}))
+  expect(screen.getByText('29.0 KB')).toBeInTheDocument()
+  expect(screen.getAllByRole('button',{name:/Go to message:/})).toHaveLength(24)
+  fireEvent.click(screen.getByRole('button',{name:'Show more (5 remaining)'}))
+  expect(screen.getAllByRole('button',{name:/Go to message:/})).toHaveLength(29)
+  fireEvent.click(screen.getByRole('button',{name:'p0.jpg'}))
+  expect(screen.getByText('Private preview: group/group-a/0')).toBeInTheDocument()
+  rerender(<ChatMediaBrowser {...props} messages={photos.filter(p=>p.id!=='1').map(p=>p.id==='0'?{...p,deletedAt:Date.now()}:p)}/>)
+  expect(screen.getByText('27.0 KB')).toBeInTheDocument()
+  expect(screen.queryByText(/Private preview/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'p1.jpg'})).not.toBeInTheDocument()
+ })
+
 })
