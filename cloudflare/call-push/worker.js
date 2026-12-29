@@ -158,7 +158,23 @@ async function readCall(token,id){
  if(!response.ok)return null;const fields=(await response.json()).fields||{};
  return {callerId:fields.callerId?.stringValue,calleeId:fields.calleeId?.stringValue,kind:fields.kind?.stringValue,state:fields.state?.stringValue,createdAt:Date.parse(fields.createdAt?.timestampValue||"")}
 }
-async function readMessage(token,scope,id,messageId){
+// The sender cannot supply mention targets to the notification endpoint.
+// Resolve only explicitly selected bindings in the authenticated committed
+// record. Edits/forwards and malformed legacy metadata get ordinary alerts.
+export function committedMentionRecipients(fields){
+ if(fields.editedAt||fields.deletedAt||fields.forwarded?.booleanValue===true)return [];
+ const text=fields.text?.stringValue,values=fields.mentionBindings?.arrayValue?.values;
+ if(typeof text!=="string"||text.length>4000||!Array.isArray(values)||values.length>3)return [];
+ const handles=new Set(),uids=new Set();
+ for(const value of values){
+  const b=value?.mapValue?.fields,handle=b?.handle?.stringValue,uid=b?.uid?.stringValue;
+  if(!b||Object.keys(b).length!==2||typeof handle!=="string"||!/^[a-z0-9_]{3,20}$/.test(handle)||!safeId(uid)||uid.length>128||handles.has(handle)||uids.has(uid)||uid===fields.senderId?.stringValue)return [];
+  if(!new RegExp('(^|[\\s([{"\'“‘])@'+handle+'(?![a-z0-9_@/])','i').test(text))return [];
+  handles.add(handle);uids.add(uid);
+ }
+ return [...uids]
+}
+export async function readMessage(token,scope,id,messageId){
  const collection=scope==="group"?"groups":"conversations";
  const base="https://firestore.googleapis.com/v1/projects/"+FIREBASE_PROJECT_ID+"/databases/(default)/documents/"+collection+"/"+encodeURIComponent(id);
  const get=async url=>{const response=await fetch(url,{headers:{authorization:"Bearer "+token},cache:"no-store"});return response.ok?(await response.json()).fields||{}:null};
@@ -170,6 +186,7 @@ async function readMessage(token,scope,id,messageId){
   if(!group)return null;
   fields.recipients=(m.recipientIds?.arrayValue?.values||[]).map(v=>v.stringValue);
   fields.members=(group.memberIds?.arrayValue?.values||[]).map(v=>v.stringValue);
+  fields.mentioned=committedMentionRecipients(m);
  }
  return fields
 }
@@ -190,7 +207,7 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,readMess
   if(request.method==="OPTIONS")return json({ok:true});
   if(request.method==="GET"&&(url.pathname==="/health"||url.pathname==="/public-key")){
    if(!env.VAPID_JWK||!env.PUSH_DB)return json({ok:false,error:"Call notifications not configured."},503);
-   try{const jwk=JSON.parse(env.VAPID_JWK);return json(url.pathname==="/public-key"?{publicKey:publicKey(jwk)}:{ok:true,service:"chater-call-push",messagePush:true})}catch{return json({ok:false},503)}
+   try{const jwk=JSON.parse(env.VAPID_JWK);return json(url.pathname==="/public-key"?{publicKey:publicKey(jwk)}:{ok:true,service:"chater-call-push",messagePush:true,mentionPush:true})}catch{return json({ok:false},503)}
   }
   if(request.method!=="POST"||!["/register","/unregister","/notify","/message-prefs","/notify-message"].includes(url.pathname))return json({error:"Not found."},404);
   if(!env.PUSH_DB||!env.VAPID_JWK)return json({error:"Call notifications not configured."},503);
@@ -236,7 +253,7 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,readMess
      if(!devices.length)continue;
      const inserted=await db.prepare("INSERT OR IGNORE INTO sent_messages(message_key,expires_at) VALUES(?,?)").bind(messageKey,now+MESSAGE_TTL*1000).run();
      if(!inserted.meta?.changes)continue;
-     const payload={type:"incoming-message",scope,id,sender:uid,recipient,messageKey,expiresAt:now+MESSAGE_TTL*1000};
+     const payload={type:"incoming-message",scope,id,sender:uid,recipient,messageKey,expiresAt:now+MESSAGE_TTL*1000,...(scope==="group"&&Array.isArray(m.mentioned)&&m.mentioned.includes(recipient)?{mentioned:true}:{})};
      await Promise.all(devices.map(async device=>{
       try{const status=await deps.sendPush(device,jwk,payload,MESSAGE_TTL);
        if(status===404||status===410)await db.prepare("DELETE FROM devices WHERE endpoint_hash=? AND uid=? AND updated_at=?").bind(device.endpoint_hash,device.uid,device.updated_at).run()

@@ -22,3 +22,8 @@ alter foreground presence. OS permission and real-device verification remain
 necessary; no native repeating ringtone is promised.
 See [Cloudflare limits](https://developers.cloudflare.com/workers/platform/limits/)
 and [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
+
+R111: the Worker derives mention targets exclusively from committed, selected
+group bindings; only current recipients get the generic mention flag. It never
+overrides mute/block, device opt-in, or message deduplication. Deploy only the
+script content, preserving the existing secret, compatibility and D1 binding.

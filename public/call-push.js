@@ -29,8 +29,9 @@ self.addEventListener('push',event=>{
   if(!Array.isArray(prefs?.mutedDirect)||!Array.isArray(prefs?.mutedGroups)||!Array.isArray(prefs?.blocked)||prefs.blocked.includes(payload.sender)||(payload.scope==='direct'?prefs.mutedDirect.includes(payload.sender):prefs.mutedGroups.includes(payload.id)))return;
   const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   if(clients.some(client=>client.url.startsWith(CHATER_CALL_SCOPE)&&client.visibilityState==='visible'))return;
-  await self.registration.showNotification('New Chater message',{
-   body:'Open Chater to read your message.',
+  const mentioned=payload.scope==='group'&&payload.mentioned===true;
+  await self.registration.showNotification(mentioned?'Chater group mention':'New Chater message',{
+   body:mentioned?'You were mentioned in a group. Open Chater to read your message.':'Open Chater to read your message.',
    icon:new URL('icons/chater.svg',CHATER_CALL_SCOPE).href,
    tag:'chater-message-'+payload.messageKey,
    data:{recipient:payload.recipient,expiresAt:payload.expiresAt},

@@ -2177,3 +2177,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   or rule changes. The viewer's audio controls sit above story tap targets
   and do not trigger navigation gestures. Actual microphone/codec playback
   on physical Android/iOS devices remains pending.
+
+### R111 — private group mention push
+- The existing authenticated message Worker reads selected mention bindings
+  only from the committed Firestore group message. Edited, forwarded,
+  retracted, malformed and unbound handles never generate mention alerts.
+  UID bindings remain stable across username changes, and only current
+  recipients can receive the alert. No request-supplied targets are accepted.
+- A selected recipient receives one generic group mention notification;
+  others receive the normal message alert. Existing per-device message
+  opt-in, current group membership, mute/block, deduplication, rate caps,
+  expiry and active-account service-worker checks remain in force. No group
+  names, message text, or handles enter the notification. Foreground apps
+  continue using existing message alerts. No D1 or Firestore schema change.
+- Older service workers still display a generic message alert; the new
+  service worker distinguishes a mention and opens Chater neutrally. Actual
+  Android/iOS closed-app delivery remains physical-device QA.

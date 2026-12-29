@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createECDH,createDecipheriv,hkdfSync,createPublicKey,verify} from 'node:crypto';
 import vm from 'node:vm';
-import {createHandler,encryptPayload,vapidAuthorization,validateSubscription} from '../cloudflare/call-push/worker.js';
+import {createHandler,committedMentionRecipients,readMessage,encryptPayload,vapidAuthorization,validateSubscription} from '../cloudflare/call-push/worker.js';
 const now=Date.now();
 const receiver=createECDH('prime256v1');const pub=receiver.generateKeys();const auth=crypto.getRandomValues(new Uint8Array(16));
 const b64=x=>Buffer.from(x).toString('base64url');
@@ -33,6 +33,38 @@ assert(verify('sha256',Buffer.from(header+'.'+claims),{key:createPublicKey({key:
 const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../cloudflare/call-push/schema.sql',import.meta.url),'utf8'));
 const db={prepare(sql){let params=[];return {bind(...values){params=values;return this},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...params).changes)}}},async first(){return sqlite.prepare(sql).get(...params)||null},async all(){return {results:sqlite.prepare(sql).all(...params)}}}},async batch(statements){sqlite.exec('BEGIN');try{const result=[];for(const s of statements)result.push(await s.run());sqlite.exec('COMMIT');return result}catch(error){sqlite.exec('ROLLBACK');throw error}}};
 const delivered=[],calls=new Map([['qa-call',{callerId:'alice',calleeId:'bob',kind:'video',state:'ringing',createdAt:now-1000}],['expired',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ringing',createdAt:now-100000}],['second',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ringing',createdAt:now-1000}],['ended',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ended',createdAt:now-1000}]]);
+const mention=(handle,uid)=>({mapValue:{fields:{handle:{stringValue:handle},uid:{stringValue:uid}}}});
+const storedMention={senderId:{stringValue:'alice'},text:{stringValue:'Hello @bob_old and (@removed) as well.'},mentionBindings:{arrayValue:{values:[mention('bob_old','bob'),mention('removed','removed')]}}};
+assert.deepEqual(committedMentionRecipients(storedMention),['bob','removed']); // UID survives rename
+for(const fields of [
+ {...storedMention,editedAt:{timestampValue:new Date(now).toISOString()}},
+ {...storedMention,deletedAt:{timestampValue:new Date(now).toISOString()}},
+ {...storedMention,forwarded:{booleanValue:true}},
+ {...storedMention,text:{stringValue:'https://site/@bob_old @removed'}},
+ {...storedMention,text:{stringValue:'@bob_older @removed'}},
+ {...storedMention,mentionBindings:{arrayValue:{values:[mention('bob_old','bob'),mention('removed','bob')]}}},
+ {...storedMention,mentionBindings:{arrayValue:{values:[mention('bob_old','alice')]}}},
+ {...storedMention,mentionBindings:{arrayValue:{values:[mention('bob_old','bob'),mention('removed','removed'),mention('third','third'),mention('fourth','fourth')]}}},
+])assert.deepEqual(committedMentionRecipients(fields),[]);
+assert.deepEqual(committedMentionRecipients({text:{stringValue:'@bob_old'}}),[]);
+// Actual Firestore REST decoder consumes only the committed snapshot and
+// derives membership from a second authenticated group read, not caller input.
+const originalFetch=globalThis.fetch,values=ids=>({arrayValue:{values:ids.map(stringValue=>({stringValue}))}});
+try{
+ const reads=[];
+ globalThis.fetch=async(url,options)=>{
+  assert.equal(options.headers.authorization,'Bearer synthetic-token');
+  assert.equal(options.cache,'no-store');reads.push(url);
+  return Response.json({fields:url.endsWith('/messages/mention')?{...storedMention,createdAt:{timestampValue:new Date(now-1000).toISOString()},recipientIds:values(['bob','removed','cathy'])}:{memberIds:values(['alice','bob','cathy'])}});
+ };
+ const actual=await readMessage('synthetic-token','group','group1','mention');
+ assert.deepEqual(actual.mentioned,['bob','removed']);
+ assert.deepEqual(actual.members,['alice','bob','cathy']);
+ assert.deepEqual(actual.recipients,['bob','removed','cathy']);
+ assert.equal(reads.length,2);
+ globalThis.fetch=async()=>new Response(null,{status:403});
+ assert.equal(await readMessage('synthetic-token','group','group1','mention'),null);
+}finally{globalThis.fetch=originalFetch}
 const directMessage={senderId:'alice',recipientId:'bob',createdAt:now-1000};
 const messageRows=new Map([
  ['direct:alice__bob:one',directMessage],
@@ -41,7 +73,11 @@ const messageRows=new Map([
  ['direct:alice__bob:later',directMessage],
  ['direct:alice__bob:expired',{...directMessage,createdAt:now-130000}],
  ['direct:alice__bob:deleted',{...directMessage,deleted:true}],
- ['group:group1:g1',{senderId:'alice',recipients:['bob','cathy','removed'],members:['alice','bob','cathy'],createdAt:now-1000}]
+ ['group:group1:g1',{senderId:'alice',recipients:['bob','cathy','removed'],members:['alice','bob','cathy'],createdAt:now-1000}],
+ ['group:group1:mention',{senderId:'alice',recipients:['bob','cathy','removed'],members:['alice','bob','cathy'],createdAt:now-1000,mentioned:committedMentionRecipients(storedMention)}],
+ ['group:group1:muted-mention',{senderId:'alice',recipients:['bob','cathy'],members:['alice','bob','cathy'],createdAt:now-1000,mentioned:['bob']}],
+ ['group:group1:blocked-mention',{senderId:'alice',recipients:['bob','cathy'],members:['alice','bob','cathy'],createdAt:now-1000,mentioned:['bob']}],
+ ['group:group1:edited-mention',{senderId:'alice',recipients:['bob','cathy'],members:['alice','bob','cathy'],createdAt:now-1000,mentioned:committedMentionRecipients({...storedMention,editedAt:{timestampValue:new Date(now).toISOString()}})}]
 ]);
 const handler=createHandler({now:()=>now,verify:async token=>{if(!['alice','bob','cathy','removed'].includes(token))throw Error('invalid');return {sub:token}},readCall:async(_token,id)=>calls.get(id),readMessage:async(_token,scope,id,messageId)=>messageRows.get(scope+':'+id+':'+messageId),sendPush:async(device,key,message,ttl)=>{delivered.push({uid:device.uid,message,ttl});return 201}});
 const env={PUSH_DB:db,VAPID_JWK:JSON.stringify(jwk)};
@@ -102,6 +138,24 @@ assert.equal(delivered.at(-1).message.scope,'group');assert.equal(delivered.at(-
 await notify('alice','g1','group','group1');assert.equal(delivered.length,beforeMessages+3);
 assert.equal((await notify('alice','g1','group','group1',64)).status,400);
 assert.equal((await call('/register','bob',{deviceKey,sequence:6,subscription,callEnabled:false,messageEnabled:false})).status,400);
+// One mention alert for the actual current selected member; ordinary alert for
+// everyone else. Caller fields cannot create an alert or defeat mute/block.
+await prefs('cathy',[],[],[],6);
+assert.equal((await call('/register','removed',{deviceKey:b64(crypto.getRandomValues(new Uint8Array(32))),sequence:1,subscription:{...subscription,endpoint:subscription.endpoint+'-removed'},callEnabled:false,messageEnabled:true})).status,200);
+await prefs('removed');
+let start=delivered.length;
+await call('/notify-message','alice',{scope:'group',id:'group1',messageId:'mention',mentioned:true,recipient:'cathy',text:'forged'});
+assert.equal(delivered.length,start+2);
+assert.equal(delivered.find((x,i)=>i>=start&&x.uid==='bob').message.mentioned,true);
+assert.equal(delivered.find((x,i)=>i>=start&&x.uid==='cathy').message.mentioned,undefined);
+assert(!delivered.slice(start).some(x=>JSON.stringify(x.message).includes('bob_old')));
+await notify('alice','mention','group','group1');assert.equal(delivered.length,start+2);
+await prefs('bob',[],['group1'],[],7);start=delivered.length;
+await notify('alice','muted-mention','group','group1');assert.equal(delivered.length,start+1);assert.equal(delivered.at(-1).uid,'cathy');
+await prefs('bob',[],[],['alice'],8);start=delivered.length;
+await notify('alice','blocked-mention','group','group1');assert.equal(delivered.length,start+1);assert.equal(delivered.at(-1).uid,'cathy');
+await prefs('bob',[],[],[],9);start=delivered.length;
+await notify('alice','edited-mention','group','group1');assert.equal(delivered.length,start+2);assert(delivered.slice(start).every(x=>x.message.mentioned===undefined));
 sqlite.close();
 // Service worker test exercises the visible notification, expiry, inactive
 // account filtering, and click-to-open without sending a real contact a call.
@@ -134,4 +188,9 @@ state.messagePrefs.blocked=[];state.messageReady=false;await fire('push',{data:{
 state.messageReady=true;state.uid='cathy';await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
 state.uid='bob';sw.clients.matchAll=async()=>[{url:sw.registration.scope,visibilityState:'visible'}];await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,2);
 sw.clients.matchAll=async()=>[];await fire('notificationclick',{notification:{tag:'chater-message-'+mp.messageKey,data:{recipient:'bob',expiresAt:1},close:()=>{}}});assert(!opened.at(-1).includes('incoming'));
+const mentionPayload={...mp,scope:'group',id:'group1',mentioned:true};
+await fire('push',{data:{json:()=>mentionPayload}});assert.equal(shown.at(-1).title,'Chater group mention');assert(!JSON.stringify(shown.at(-1)).includes('group1'));
+const shownBefore=shown.length;
+state.messagePrefs.mutedGroups=['group1'];await fire('push',{data:{json:()=>mentionPayload}});assert.equal(shown.length,shownBefore);
+state.messagePrefs.mutedGroups=[];await fire('push',{data:{json:()=>({...mp,mentioned:true})}});assert.equal(shown.at(-1).title,'New Chater message');
 console.log('Call and message push Worker tests passed: independent Web Push decryption/VAPID signature, approved endpoints, verified caller/recipient isolation, stale/duplicate/revoked device registration, service-worker alert/click.');
