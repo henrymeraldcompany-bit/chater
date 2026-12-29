@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R119 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R120 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -41,7 +41,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R119 
 | 35 | Conduct an independent production security and privacy audit. | Open | Independent production audit not completed. |
 | 36 | Build a secure administration dashboard and role-based access controls. | Open | Secure platform-wide administration dashboard/RBAC not implemented. |
 | 37 | Add administrative account-management tools. | Open | Platform account-management tools not implemented. |
-| 38 | Add private report review and resolution for users, groups and Moments. | Partial | Group reports and private Moment reports exist; resolution workflows remain. |
+| 38 | Add private report review and resolution for users, groups and Moments. | Partial | Group admins can privately review/dismiss reports; R120 lets reporters explicitly check their own confirmed report status from the original message and hides unconfirmed admin report content. Platform-wide user/Moment review, report history and appeals remain. |
 | 39 | Add abuse-investigation tools, spam/fraud detection and proportionate account suspension/appeals. | Open | Abuse investigation, fraud detection, suspension and appeals not implemented. |
 | 40 | Add privacy-respecting service health monitoring, alerts and essential usage metrics. | Partial | CI and offline service diagnostics exist; production alerts and privacy metrics remain. |
 | 41 | Add voice-note transcription and message translation, if feasible without unnecessary cost or privacy compromise. | Open | Feasible private transcription/translation not implemented. |

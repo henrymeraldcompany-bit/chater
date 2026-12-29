@@ -2348,3 +2348,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   and keeping edits local. Video editing, arbitrary aspect ratios and
   physical handset QA remain; no data model, storage or backend changes.
 - Interaction benchmark: [WhatsApp's Android photo/video editing guide](https://faq.whatsapp.com/812276063311533/?cms_platform=android) describes crop and rotate followed by explicit completion. Chater uses keyboard-accessible framing sliders and explicit Apply, rather than duplicating a native touch-only editor.
+
+
+### R120 — private group report status and safer review
+
+- A current group member can long-press another member's available message,
+  open Report message and select Check my report status. Chater reads only
+  that reporter's deterministic report document from the server, not a
+  list of other reports. A matching confirmed record shows awaiting review,
+  reviewed or dismissed, with an explicit refresh. A previously confirmed
+  report disables duplicate submission. A rejected duplicate submission
+  also checks its exact existing report instead of suggesting failure.
+- An absent, denied, cached, pending or mismatched result cannot establish a
+  report decision. No automatic report reads, new permissions, persistent
+  report cache, new database fields or background polling are introduced.
+  Closing/unmounting invalidates outstanding report checks. A report
+  decision does not itself remove a message or member.
+- Administrator report pages now hide report content and invalidate pending
+  previews and confirmations when server confirmation is lost. Group
+  membership, confirmed group state and administrator status gate the
+  report interface; review still relies on the existing server security
+  rules for authorization. No changes to those rules or Worker code.
+- Tests cover confirmed status, exact reporter identity, cached and
+  outstanding writes, duplicate rejection, stale preview results and
+  existing report/moderation controls. Private report history independent
+  of the original available message, platform-wide reporting/moderation,
+  and physical device acceptance remain.

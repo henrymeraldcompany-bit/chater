@@ -1,4 +1,4 @@
-import {useEffect,useState,useRef,type FormEvent} from 'react'
+import {useEffect,useLayoutEffect,useState,useRef,type FormEvent} from 'react'
 import {ShieldCheck,Flag,X} from 'lucide-react'
 import {collection,doc,getDocFromServer,limit,onSnapshot,orderBy,query,serverTimestamp,setDoc,startAfter,updateDoc,where,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
@@ -8,28 +8,62 @@ const reasons=['Harassment or bullying','Spam or scam','Hateful or abusive conte
 type Reason=typeof reasons[number]
 const isReason=(v:unknown):v is Reason=>reasons.includes(v as Reason)
 type Target={id:string;senderId:string}
+type ReportStatus='pending'|'reviewed'|'dismissed'
+function ownReportStatus(d:DocumentData|undefined,uid:string,target:Target):ReportStatus|null{
+ return d?.messageId===target.id&&d.reporterUid===uid&&d.reportedUid===target.senderId&&isReason(d.reason)&&timestampToMillis(d.createdAt)>0&&['pending','reviewed','dismissed'].includes(d.status)?d.status:null
+}
+const statusText:Record<ReportStatus,string>={
+ pending:'Your report is awaiting administrator review.',
+ reviewed:'Your report has been reviewed by a group administrator.',
+ dismissed:'A group administrator dismissed your report.'
+}
 export function GroupReportDialog({groupId,uid,target,onClose,onReported}:{groupId:string;uid:string;target:Target;onClose:()=>void;onReported:(text:string)=>void}){
  const [reason,setReason]=useState<Reason|''>('')
- const [busy,setBusy]=useState(false)
+ const [busy,setBusy]=useState<'checking'|'submitting'|null>(null)
  const [notice,setNotice]=useState('')
+ const [existing,setExisting]=useState<ReportStatus|null>(null)
+ const activity=useRef<object|null>(null)
+ useLayoutEffect(()=>{return()=>{activity.current=null}},[groupId,uid,target.id,target.senderId])
  const modalRef=useModalKeyboardFocus(true,'[aria-label="Report reason"]',()=>{if(!busy)onClose()})
+ const previous=async()=>{
+  if(!firestoreDb||activity.current||target.senderId===uid)return
+  const task={};activity.current=task
+  setBusy('checking');setNotice('');setExisting(null)
+  try{
+   const snap=await getDocFromServer(doc(firestoreDb,'groups',groupId,'reports',target.id+'__'+uid))
+   if(activity.current!==task)return
+   const status=snap.exists()&&snap.metadata?.fromCache===false&&!snap.metadata.hasPendingWrites?ownReportStatus(snap.data(),uid,target):null
+   if(status){setExisting(status);setNotice(statusText[status])}
+   else setNotice('No previous report could be confirmed. You can submit a report if needed.')
+  }catch{if(activity.current===task)setNotice('Could not confirm a previous report. Check your connection or submit a report if needed.')}
+  finally{if(activity.current===task){activity.current=null;setBusy(null)}}
+ }
  const save=async(event:FormEvent)=>{
   event.preventDefault()
-  if(!firestoreDb||!reason||busy||target.senderId===uid)return
-  setBusy(true);setNotice('')
+  if(!firestoreDb||!reason||activity.current||existing||target.senderId===uid)return
+  const task={};activity.current=task
+  setBusy('submitting');setNotice('')
   const ref=doc(firestoreDb,'groups',groupId,'reports',target.id+'__'+uid)
   try{
    await setDoc(ref,{messageId:target.id,reporterUid:uid,reportedUid:target.senderId,reason,createdAt:serverTimestamp(),status:'pending'})
-   onReported('Report sent privately to group administrators.')
+   if(activity.current===task)onReported('Report sent privately to group administrators.')
   }catch{
-   try{if((await getDocFromServer(ref)).exists()){onReported('You have already reported this message.');return}}catch{/* Fail closed if membership or connectivity changed. */}
-   setNotice('Could not submit the report. Check your connection or membership.')}
-  finally{setBusy(false)}
+   try{
+    const snap=await getDocFromServer(ref)
+    if(activity.current!==task)return
+    const status=snap.exists()&&snap.metadata?.fromCache===false&&!snap.metadata.hasPendingWrites?ownReportStatus(snap.data(),uid,target):null
+    if(status){setExisting(status);setNotice(statusText[status]);return}
+   }catch{/* Fail closed if membership or connectivity changed. */}
+   if(activity.current===task)setNotice('Could not submit the report. Check your connection or membership.')
+  }
+  finally{if(activity.current===task){activity.current=null;setBusy(null)}}
  }
  return <div className="chat-action-overlay"><section ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Report group message" className="chat-action-sheet">
   <form className="group-editor" onSubmit={save}><h3><Flag size={18}/> Report message</h3><p>Current group administrators can see your report and review the message. Other group members cannot see your report.</p>
-   <label>Reason<select aria-label="Report reason" disabled={busy} value={reason} onChange={e=>setReason(isReason(e.target.value)?e.target.value:'')} required><option value="">Choose a reason</option>{reasons.map(r=><option key={r} value={r}>{r}</option>)}</select></label>
-   {notice&&<p role="status">{notice}</p>}<div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="primary-button" disabled={!reason||busy}>{busy?'Submitting…':'Submit report'}</button></div>
+   <label>Reason<select aria-label="Report reason" disabled={!!busy||!!existing} value={reason} onChange={e=>setReason(isReason(e.target.value)?e.target.value:'')} required><option value="">Choose a reason</option>{reasons.map(r=><option key={r} value={r}>{r}</option>)}</select></label>
+   <button type="button" className="text-button" disabled={!!busy} onClick={()=>void previous()}>{busy==='checking'?'Checking your report…':existing?'Refresh my report status':'Check my report status'}</button>
+   {notice&&<p role="status">{notice}</p>}{existing&&<small>A report decision does not automatically remove the message or member.</small>}
+   <div className="group-row-actions"><button type="button" className="secondary-button" disabled={!!busy} onClick={onClose}>{existing?'Close':'Cancel'}</button><button type="submit" className="primary-button" disabled={!reason||!!busy||!!existing}>{busy==='submitting'?'Submitting…':'Submit report'}</button></div>
   </form></section></div>
 }
 type Report={id:string;messageId:string;reporterUid:string;reportedUid:string;reason:Reason;createdAt:number;status:'pending'|'reviewed'|'dismissed';reviewedBy:string}
@@ -58,14 +92,14 @@ export function GroupReports({groupId,uid,memberIds,adminIds,memberName,onClose,
   const stop=onSnapshot(page,{includeMetadataChanges:true},snapshot=>{
    if(!active)return
    setLoading(false)
-   if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites){setReady(false);return}
+   if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites){readEpoch.current++;setReady(false);setPreview(null);setConfirm(null);return}
    setRows(snapshot.docs.flatMap(item=>{
     const d=item.data(),createdAt=timestampToMillis(d.createdAt)
     return isReason(d.reason)&&createdAt>0&&typeof d.messageId==='string'&&typeof d.reporterUid==='string'&&typeof d.reportedUid==='string'&&['pending','reviewed','dismissed'].includes(d.status)?[{id:item.id,messageId:d.messageId,reporterUid:d.reporterUid,reportedUid:d.reportedUid,reason:d.reason,createdAt,status:d.status,reviewedBy:typeof d.reviewedBy==='string'?d.reviewedBy:''}]:[]
    }))
    setLast(snapshot.docs.length===20?snapshot.docs.at(-1)||null:null);setReady(true)
-  },()=>{if(active){setRows([]);setReady(false);setLoading(false);setPreview(null);setNotice('Could not load reports. Check connection and administrator permissions.')}})
-  return()=>{active=false;stop()}
+  },()=>{if(active){readEpoch.current++;setRows([]);setReady(false);setLoading(false);setPreview(null);setConfirm(null);setNotice('Could not load reports. Check connection and administrator permissions.')}})
+  return()=>{active=false;readEpoch.current++;stop()}
  },[db,groupId,uid,permitted,mode,cursor])
  const chooseMessage=async(row:Report)=>{
   if(!db||!permitted||!ready)return
@@ -78,7 +112,7 @@ export function GroupReports({groupId,uid,memberIds,adminIds,memberName,onClose,
   }catch{if(readEpoch.current===epoch)setPreview({id:row.id,text:'Could not load the current message.'})}
  }
  const resolve=async()=>{
-  if(!db||!permitted||!ready||busy||!confirm)return
+  if(!db||!permitted||!ready||busy||!confirm||!rows.some(row=>row.id===confirm.id&&row.status==='pending'))return
   setBusy(true);setNotice('')
   try{await updateDoc(doc(db,'groups',groupId,'reports',confirm.id),{status:confirm.status,reviewedBy:uid,reviewedAt:serverTimestamp()});setConfirm(null);setNotice('Report decision saved. No message or membership was changed.')}
   catch{setNotice('Could not save this decision. The report may already have been reviewed.')}
@@ -91,7 +125,7 @@ export function GroupReports({groupId,uid,memberIds,adminIds,memberName,onClose,
    <div className="group-row-actions"><button type="button" className="secondary-button" aria-pressed={mode==='pending'} onClick={()=>changeMode('pending')}>Open reports</button><button type="button" className="secondary-button" aria-pressed={mode==='all'} onClick={()=>changeMode('all')}>All reports</button></div>
    {notice&&<p role="status">{notice}</p>}{loading?<p>Loading reports…</p>:!ready&&<p role="status">Waiting for a confirmed connection. Review is disabled.</p>}
    {ready&&!rows.length&&<p>No reports on this page.</p>}
-   <div className="group-poll-list">{rows.map(row=><article className="group-poll-card group-announcement-card" key={row.id}><div className="group-poll-title"><h3>{row.reason}</h3><span>{row.status}</span></div><small>Reported by {memberName(row.reporterUid)} · {new Date(row.createdAt).toLocaleString()}</small><p>Message from {memberName(row.reportedUid)}</p>{row.reviewedBy&&<small>Reviewed by {memberName(row.reviewedBy)}</small>}
+   <div className="group-poll-list">{ready&&rows.map(row=><article className="group-poll-card group-announcement-card" key={row.id}><div className="group-poll-title"><h3>{row.reason}</h3><span>{row.status}</span></div><small>Reported by {memberName(row.reporterUid)} · {new Date(row.createdAt).toLocaleString()}</small><p>Message from {memberName(row.reportedUid)}</p>{row.reviewedBy&&<small>Reviewed by {memberName(row.reviewedBy)}</small>}
    <div className="group-row-actions"><button type="button" className="secondary-button" disabled={!ready} onClick={()=>void chooseMessage(row)}>View current message</button>{loadedIds.includes(row.messageId)&&<button type="button" className="text-button" onClick={()=>onJump(row.messageId)}>Open in chat</button>}</div>
    {preview?.id===row.id&&<p className="group-report-preview">{preview.text}</p>}{row.status==='pending'&&<div className="group-row-actions"><button type="button" className="secondary-button" disabled={!ready||busy} onClick={()=>setConfirm({id:row.id,status:'reviewed'})}>Mark reviewed</button><button type="button" className="text-button" disabled={!ready||busy} onClick={()=>setConfirm({id:row.id,status:'dismissed'})}>Dismiss report</button></div>}
    {confirm?.id===row.id&&row.status==='pending'&&<div className="group-editor"><strong>Confirm {confirm.status==='reviewed'?'review':'dismissal'}? This decision is final.</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>void resolve()}>Confirm decision</button></div></div>}</article>)}</div>

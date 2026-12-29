@@ -1,7 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {GroupReportDialog,GroupReports} from './GroupReports'
-const f=vi.hoisted(()=>({set:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),get:vi.fn(async()=>({exists:()=>true,data:()=>({text:'Current message'})})),next:null as null|((s:unknown)=>void),docs:[] as {id:string;data:()=>unknown}[]}))
+const f=vi.hoisted(()=>({set:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),get:vi.fn(async():Promise<{exists:()=>boolean;data:()=>Record<string,unknown>;metadata?:{fromCache:boolean;hasPendingWrites:boolean}}>=>({exists:()=>true,data:()=>({text:'Current message'})})),next:null as null|((s:unknown)=>void),docs:[] as {id:string;data:()=>unknown}[]}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({setDoc:f.set,updateDoc:f.update,getDocFromServer:f.get,collection:vi.fn((...p:unknown[])=>p),doc:vi.fn((...p:unknown[])=>p),query:vi.fn(),where:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),startAfter:vi.fn(),serverTimestamp:()=> 'SERVER_TIME',onSnapshot:vi.fn((_q:unknown,_o:unknown,next:(s:unknown)=>void)=>{f.next=next;next({docs:f.docs,metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()})}))
 const props={groupId:'g',uid:'alice',memberIds:['alice','bob'],adminIds:['alice'],memberName:(id:string)=>id,onClose:vi.fn(),onJump:vi.fn(),loadedIds:['message']}
@@ -47,6 +47,49 @@ describe('group report workflow',()=>{
   await act(async()=>finish())
   expect(onReported).toHaveBeenCalledTimes(1)
  })
+ it('checks only the signed-in reporter’s exact document, shows confirmed status, and prevents duplicate submissions',async()=>{
+  f.get.mockResolvedValueOnce({exists:()=>true,data:report('reviewed').data,metadata:{fromCache:false,hasPendingWrites:false}})
+  render(<GroupReportDialog groupId="g" uid="bob" target={{id:'message',senderId:'alice'}} onClose={vi.fn()} onReported={vi.fn()}/>)
+  expect(f.get).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Check my report status'}))
+  expect(await screen.findByText('Your report has been reviewed by a group administrator.')).toBeInTheDocument()
+  expect(f.get).toHaveBeenCalledWith([expect.anything(),'groups','g','reports','message__bob'])
+  expect(screen.getByRole('button',{name:'Submit report'})).toBeDisabled()
+  expect(f.set).not.toHaveBeenCalled()
+  f.get.mockResolvedValueOnce({exists:()=>true,data:report('dismissed').data,metadata:{fromCache:false,hasPendingWrites:false}})
+  fireEvent.click(screen.getByRole('button',{name:'Refresh my report status'}))
+  expect(await screen.findByText('A group administrator dismissed your report.')).toBeInTheDocument()
+ })
+ it.each(['wrong reporter','cache','pending writes'])('does not display an unconfirmed or unrelated report (%s)',async(kind)=>{
+  f.get.mockResolvedValueOnce({exists:()=>true,data:()=>({...report('reviewed').data(),reporterUid:kind==='wrong reporter'?'eve':'bob'}),metadata:{fromCache:kind==='cache',hasPendingWrites:kind==='pending writes'}})
+  render(<GroupReportDialog groupId="g" uid="bob" target={{id:'message',senderId:'alice'}} onClose={vi.fn()} onReported={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Check my report status'}))
+  expect(await screen.findByText('No previous report could be confirmed. You can submit a report if needed.')).toBeInTheDocument()
+  expect(screen.queryByText('Your report has been reviewed by a group administrator.')).not.toBeInTheDocument()
+  expect(f.set).not.toHaveBeenCalled()
+ })
+ it('shows a confirmed existing decision after a duplicate submission is rejected',async()=>{
+  f.set.mockRejectedValueOnce(Error('conflict'))
+  f.get.mockResolvedValueOnce({exists:()=>true,data:report().data,metadata:{fromCache:false,hasPendingWrites:false}})
+  const onReported=vi.fn()
+  render(<GroupReportDialog groupId="g" uid="bob" target={{id:'message',senderId:'alice'}} onClose={vi.fn()} onReported={onReported}/>)
+  fireEvent.change(screen.getByLabelText('Report reason'),{target:{value:'Other'}})
+  fireEvent.click(screen.getByRole('button',{name:'Submit report'}))
+  expect(await screen.findByText('Your report is awaiting administrator review.')).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Submit report'})).toBeDisabled()
+  expect(onReported).not.toHaveBeenCalled()
+ })
+ it('discards a late server preview after the report connection becomes unconfirmed',async()=>{
+  let finish!:(value:{exists:()=>boolean;data:()=>Record<string,unknown>})=>void
+  f.get.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+  f.docs=[report()]
+  render(<GroupReports {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'View current message'}))
+  act(()=>f.next?.({docs:f.docs,metadata:{fromCache:true,hasPendingWrites:false}}))
+  await act(async()=>finish({exists:()=>true,data:()=>({text:'Late private preview'})}))
+  act(()=>f.next?.({docs:f.docs,metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(screen.queryByText('Late private preview')).not.toBeInTheDocument()
+ })
  it('shows reports to current admins, allows explicit current-message preview, and records review without changing a message',async()=>{
   f.docs=[report()]
   render(<GroupReports {...props}/>)
@@ -67,7 +110,8 @@ describe('group report workflow',()=>{
   f.docs=[report()]
   const {rerender}=render(<GroupReports {...props}/>)
   act(()=>f.next?.({docs:f.docs,metadata:{fromCache:true,hasPendingWrites:false}}))
-  expect(screen.getByRole('button',{name:'Mark reviewed'})).toBeDisabled()
+  expect(screen.queryByText('Spam or scam')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Mark reviewed'})).not.toBeInTheDocument()
   rerender(<GroupReports {...props} adminIds={['bob']}/>)
   expect(screen.queryByText('Spam or scam')).not.toBeInTheDocument()
   expect(screen.queryByRole('button',{name:'View current message'})).not.toBeInTheDocument()
