@@ -132,7 +132,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 119 | Implement text Moments. | Partial | Text Moment composer; R48 protected R2 audience checks, R95 confirmation retry; physical QA remains |
 | 120 | Implement photo Moments. | Partial | Photo Moment composer; R28 R2, R48 protected audience, R95 eligible JPEG optimization and same-ID retry; physical QA remains |
 | 121 | Implement video Moments. | Partial | Video Moment composer; R28 R2 and R48 protected audience; R95 preflight and same-ID retry, original video retained; physical QA remains |
-| 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending |
+| 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending; R110 optional independent audio/voice captions and playable local drafts. |
 | 123 | Implement Moment privacy settings. | Partial | R51 private dynamic all chats, exceptions, selected chats or only me; existing direct chat and blocks required; R48 new media authenticated, legacy public URL access pending |
 | 124 | Implement 24-hour automatic expiry. | Partial | R5 visibility expires; R48 immediate private-media access expiry; R49 bounded scheduled private-file purge; expired Firestore document and legacy retention pending |
 | 125 | Implement Moment viewers. | Verified increment | R5 actual view records and owner list |

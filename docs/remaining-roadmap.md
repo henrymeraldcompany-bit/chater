@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R109 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Four of 51 have a verified scoped implementation; 47 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R110 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Four of 51 have a verified scoped implementation; 47 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -20,7 +20,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R109 
 | 14 | Improve permanent group deletion and media-retention cleanup. | Partial | Group close seals history; trusted retention cleanup remains. |
 | 15 | Ensure @mentions remain linked to the correct member when usernames change. | Built (scoped) | R108 selected mentions bind up to three UIDs, not old unbound or edited text. Push tracked in #28. |
 | 16 | Add synchronized reminders for group events and tasks, including background delivery. | Partial | R72 tasks and R75 event reminders while open; background delivery remains. |
-| 17 | Improve the Moments editor with richer captions and media editing. | Partial | Basic captions and media exist; richer editing remains. |
+| 17 | Improve the Moments editor with richer captions and media editing. | Partial | R110 real voice recording, standalone audio and local caption/preview; photo/video editing and audio/photo mixing remain. |
 | 18 | Finish automatic removal of expired Moment database records and any remaining legacy media. | Partial | R48/R49 protected Moment expiry and cleanup; trusted expired database and legacy cleanup remains. |
 | 19 | Add resumable file uploads with pause and resume. | Partial | R96 bounded progress/Stop and retry; resumable transfers remain. |
 | 20 | Support larger media safely, with optional video and audio compression. | Partial | R82 automatic clear photo optimization; larger files and video/audio compression remain. |

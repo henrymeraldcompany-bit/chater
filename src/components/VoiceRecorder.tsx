@@ -6,7 +6,7 @@ import WaveformPlayer,{Waveform} from './WaveformPlayer'
 const MAX_MS=300000
 const formats=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus','audio/webm']
 type Phase='idle'|'requesting'|'recording'|'paused'|'review'|'finalizing'|'error'
-export default function VoiceRecorder({onReady,onCancel,autoStart=false}:{onReady:(file:File)=>void;onCancel:()=>void;autoStart?:boolean}){
+export default function VoiceRecorder({onReady,onCancel,autoStart=false,forMoment=false}:{onReady:(file:File)=>void;onCancel:()=>void;autoStart?:boolean;forMoment?:boolean}){
  const [phase,setPhase]=useState<Phase>('idle')
  const [elapsed,setElapsed]=useState(0)
  const [peaks,setPeaks]=useState<number[]>([])
@@ -129,15 +129,16 @@ export default function VoiceRecorder({onReady,onCancel,autoStart=false}:{onRead
   else if(phaseRef.current==='review')setError('This browser could not play the completed recording. You can try playback again or discard it.')
  }
  const send=()=>{
+  if(forMoment&&phaseRef.current!=='review')return
   if(phaseRef.current==='review'&&reviewFile)sendOnce(reviewFile)
   else if(phaseRef.current==='recording'||phaseRef.current==='paused')finish(true)
  }
- return <section className="voice-recorder compact-voice-recorder" aria-label="Record voice message">
+ return <section className="voice-recorder compact-voice-recorder" aria-label={forMoment?'Record voice Moment':'Record voice message'}>
   {(phase==='recording'||phase==='paused'||phase==='review'||phase==='finalizing')?<><div className="recording-wave-row">{(phase==='paused'||phase==='review')&&preview?<WaveformPlayer key={preview} url={preview} peaks={peaks} duration={elapsed/1000} voice showSpeed={false} onError={previewError}/>:<><strong>{formatMediaTime(elapsed/1000)}</strong><Waveform peaks={peaks}/><span className="recording-dot" aria-label={phase==='paused'?'Paused':phase==='finalizing'?'Finalizing':'Recording'}/></>}</div>
   <div className="recording-controls"><button className="record-delete" type="button" aria-label="Discard voice recording" onClick={cancel}><Trash2 size={22}/></button>
    {phase==='recording'||phase==='paused'?<div className="recording-middle"><button className="record-pause" type="button" aria-label={phase==='paused'?'Resume recording':'Pause recording'} onClick={togglePause}>{phase==='paused'?<Mic size={20}/>:<Pause size={20}/>}<span>{phase==='paused'?'Resume':'Pause'}</span></button><button className="record-finish" type="button" aria-label="Finish to preview" onClick={()=>finish(false)}><Square size={15} fill="currentColor"/><span>Finish to preview</span></button></div>:<span className="record-review-status" role="status">{phase==='review'?'Ready to preview · recording finished':'Finalizing recording…'}</span>}
-   <button className="record-send" type="button" aria-label="Send voice message" disabled={phase==='finalizing'} onClick={send}><Send size={22} fill="currentColor"/></button>
-  </div>{phase==='review'&&<p className="record-review-note">Listen before sending. This recording is finished and cannot be resumed.</p>}</>:<div className="recording-controls"><button className="record-delete" type="button" aria-label="Cancel voice recording" onClick={cancel}><X size={22}/></button>{phase==='requesting'?<span role="status">Waiting for microphone…</span>:<button className="record-pause" type="button" onClick={()=>void start()}><Mic size={20}/>{phase==='error'?'Try again':'Start recording'}</button>}</div>}
+   <button className="record-send" type="button" aria-label={forMoment?'Use recording':'Send voice message'} disabled={phase==='finalizing'||forMoment&&phase!=='review'} onClick={send}><Send size={22} fill="currentColor"/></button>
+  </div>{phase==='review'&&<p className="record-review-note">{forMoment?'Listen before adding your recording. Nothing is shared yet.':'Listen before sending. This recording is finished and cannot be resumed.'}</p>}</>:<div className="recording-controls"><button className="record-delete" type="button" aria-label="Cancel voice recording" onClick={cancel}><X size={22}/></button>{phase==='requesting'?<span role="status">Waiting for microphone…</span>:<button className="record-pause" type="button" onClick={()=>void start()}><Mic size={20}/>{phase==='error'?'Try again':'Start recording'}</button>}</div>}
 
   {error&&<p className="media-error" role="status">{error}</p>}
  </section>

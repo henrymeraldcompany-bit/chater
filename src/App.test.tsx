@@ -162,6 +162,11 @@ describe('Moments Data Saver',()=>{
       expect(onSeen).not.toHaveBeenCalledWith('other-audio')
       fireEvent.click(screen.getByRole('button',{name:'Load and play audio'}))
       const audio=container.querySelector('audio')!
+      expect(audio.closest('.moment-audio-playback')).not.toBeNull()
+      expect(audio).toHaveAttribute('controls')
+      fireEvent.touchStart(audio,{touches:[{clientX:300,clientY:200}]})
+      fireEvent.touchEnd(audio,{changedTouches:[{clientX:100,clientY:200}]})
+      expect(screen.getByText('3 of 3')).toBeInTheDocument()
       fireEvent.playing(audio)
       await waitFor(()=>expect(onSeen).toHaveBeenCalledWith('other-audio'))
       expect(setDoc).toHaveBeenCalledWith(refFor('other-audio'),expect.objectContaining({viewerUid:'my-user'}),{merge:true})
@@ -2858,6 +2863,85 @@ describe('Moment composer single sharing indicator',()=>{
    expect(screen.getByRole('alert')).toHaveTextContent('Check your connection and retry.')
    expect(screen.getByRole('button',{name:'Share Moment'})).toBeEnabled()
   }finally{cleanup();vi.unstubAllGlobals()}
+ })
+ it('records an audio Moment only after permission, keeps preview local and shares exactly the chosen file',async()=>{
+  const stop=vi.fn(), getUserMedia=vi.fn(async()=>({getTracks:()=>[{stop}]})), share=vi.fn(),revoke=vi.fn()
+  class Recorder {
+   static isTypeSupported(type:string){return type.startsWith('audio/webm')}
+   mimeType='audio/webm;codecs=opus';state='inactive'
+   ondataavailable?:(e:{data:Blob})=>void;onstop?:()=>void
+   start(){this.state='recording'}
+   stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['voice fixture'],{type:'audio/webm'})});this.onstop?.()}
+  }
+  const originalMedia=Object.getOwnPropertyDescriptor(navigator,'mediaDevices')
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia}})
+  vi.stubGlobal('MediaRecorder',Recorder)
+  let count=0
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:voice-qa-'+(++count));static revokeObjectURL=revoke})
+  try{
+   const view=render(<MomentComposer {...props} onShare={share}/>)
+   fireEvent.click(screen.getByRole('button',{name:'Voice'}))
+   const start=await screen.findByRole('button',{name:'Start recording'})
+   expect(getUserMedia).not.toHaveBeenCalled()
+   fireEvent.click(start)
+   await screen.findByRole('button',{name:'Finish to preview'})
+   expect(screen.getByRole('button',{name:'Use recording'})).toBeDisabled()
+   fireEvent.click(screen.getByRole('button',{name:'Finish to preview'}))
+   const use=await screen.findByRole('button',{name:'Use recording'})
+   expect(use).toBeEnabled();expect(stop).toHaveBeenCalledTimes(1)
+   expect(share).not.toHaveBeenCalled()
+   fireEvent.click(use)
+   expect(screen.getByLabelText('Preview audio Moment')).toHaveAttribute('controls')
+   expect(share).not.toHaveBeenCalled()
+   fireEvent.change(screen.getByLabelText('Caption (optional)'),{target:{value:'Voice caption'}})
+   fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+   const selected=share.mock.calls[0][0]
+   expect(selected).toBeInstanceOf(File);expect(selected.type).toBe('audio/webm')
+   expect(share).toHaveBeenCalledWith(selected,'Voice caption')
+   view.rerender(<MomentComposer {...props} onShare={share} busy stage="Uploading to storage… 42%"/>)
+   expect(screen.getAllByText('Sharing… 42%',{exact:true})).toHaveLength(1)
+   expect(screen.getByRole('button',{name:'Record again'})).toBeDisabled()
+   view.rerender(<MomentComposer {...props} onShare={share} notice="Retry requested"/>)
+   fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+   expect(share.mock.calls[1][0]).toBe(selected)
+   view.unmount();expect(revoke).toHaveBeenCalledWith('blob:voice-qa-2')
+  }finally{if(originalMedia)Object.defineProperty(navigator,'mediaDevices',originalMedia);else Reflect.deleteProperty(navigator,'mediaDevices')}
+ })
+ it('accepts only supported audio in Music, previews locally, and keeps gallery drafts separate',()=>{
+  const share=vi.fn()
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:selected-qa');static revokeObjectURL=vi.fn()})
+  const view=render(<MomentComposer {...props} onShare={share}/>)
+  const gallery=view.container.querySelector('input[type="file"]')!
+  const image=new File(['image'],'photo.jpg',{type:'image/jpeg'})
+  fireEvent.change(gallery,{target:{files:[image]}})
+  fireEvent.change(screen.getByLabelText('Caption (optional)'),{target:{value:'Photo caption'}})
+  fireEvent.click(screen.getByRole('button',{name:'Music'}))
+  const input=screen.getByLabelText('Choose audio file')
+  fireEvent.change(input,{target:{files:[image]}})
+  expect(screen.getByRole('alert')).toHaveTextContent('Choose a supported audio file.')
+  expect(screen.queryByRole('button',{name:'Share Moment'})).not.toBeInTheDocument()
+  const audio=new File(['audio'],'own-audio.mp3',{type:'audio/mpeg'})
+  fireEvent.change(input,{target:{files:[audio]}})
+  expect(screen.getByLabelText('Preview audio Moment')).toBeInTheDocument()
+  expect(share).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Caption (optional)'),{target:{value:'Audio caption'}})
+  fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+  expect(share).toHaveBeenCalledWith(audio,'Audio caption')
+  fireEvent.click(screen.getByRole('button',{name:'Back'}))
+  expect(screen.getByLabelText('Caption (optional)')).toHaveValue('Photo caption')
+  fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+  expect(share).toHaveBeenLastCalledWith(image,'Photo caption')
+ })
+ it('previews a gallery audio selection with playable controls instead of a broken image',()=>{
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:gallery-audio');static revokeObjectURL=vi.fn()})
+  const share=vi.fn(),view=render(<MomentComposer {...props} onShare={share}/>)
+  const audio=new File(['voice'],'recording.webm',{type:'audio/webm'})
+  fireEvent.change(view.container.querySelector('input[type="file"]')!,{target:{files:[audio]}})
+  expect(screen.getByLabelText('Preview audio Moment')).toHaveAttribute('src','blob:gallery-audio')
+  expect(screen.queryByAltText('Selected Moment')).not.toBeInTheDocument()
+  expect(share).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+  expect(share).toHaveBeenCalledWith(audio,'')
  })
  it('uses the identical single sharing label when publishing a text Moment',()=>{
   const view=render(<MomentComposer {...props}/>)

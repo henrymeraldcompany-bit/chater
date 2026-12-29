@@ -158,3 +158,17 @@ it('suppresses late waiting updates when the account changes, without racing the
  expect(vi.getTimerCount()).toBe(0)
  acknowledge();await result
 })
+
+it('publishes an audio Moment with unmodified bytes, correct media type and same-id retry',async()=>{
+ const audio=new File(['synthetic voice'],'voice.webm',{type:'audio/webm'})
+ vi.mocked(setDoc).mockRejectedValueOnce(Error('Interrupted'))
+ const session=createMomentPublish(db,user,audio,' Voice caption ')
+ await expect(session.publish(signal(),active,status)).rejects.toThrow('Interrupted')
+ expect(makeSmallerPhoto).not.toHaveBeenCalled()
+ const [,file,options]=vi.mocked(uploadChaterMedia).mock.calls[0]
+ expect(file).toBe(audio);expect(options.category).toBe('moment')
+ expect(setDoc).toHaveBeenCalledWith({id:options.momentId},expect.objectContaining({uid:'alice',mediaType:'audio',caption:'Voice caption',expiresAt:options.expiresAt}))
+ await session.publish(signal(),active,status)
+ expect(uploadChaterMedia).toHaveBeenCalledTimes(1)
+ expect(setDoc).toHaveBeenNthCalledWith(2,...vi.mocked(setDoc).mock.calls[0])
+})

@@ -4,7 +4,7 @@ import CallFavorites from './components/CallFavorites'
 import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
-import {createMomentPublish,type MomentStage} from './lib/momentPublish'
+import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -49,6 +49,7 @@ import { createConversationId, isValidChatMessage, normalizeChatMessage, timesta
 const ConversationScreen=lazy(()=>import('./components/ConversationScreen'))
 const GroupsScreen=lazy(()=>import('./components/GroupsScreen'))
 const SavedMessagesScreen=lazy(()=>import('./components/SavedMessagesScreen'))
+const MomentVoiceRecorder=lazy(()=>import('./components/VoiceRecorder'))
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
@@ -2424,7 +2425,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
 
   if (!group || !moment) return null
   return <div className="moment-story-overlay" role="dialog" aria-modal="true" aria-label={`Moment from ${group.displayName}`} data-paused={paused ? 'true' : 'false'}
-    onTouchStart={event=>{if(reporting)return;if(event.target instanceof Element&&event.target.closest('.moment-controls'))return;const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
+    onTouchStart={event=>{if(reporting)return;if(event.target instanceof Element&&event.target.closest('.moment-controls,.moment-audio-playback')){touchStart.current=null;return}const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
     onTouchEnd={event=>{
       const start=touchStart.current
       touchStart.current=null
@@ -2508,33 +2509,53 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const sharingLabel=confirming&&!online?'Sharing… waiting for connection':stage==='Waiting for confirmation…'?'Sharing… waiting for confirmation':uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
   const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'>('gallery')
   const [file,setFile]=useState<File|null>(null)
+  const [voiceFile,setVoiceFile]=useState<File|null>(null)
+  const [musicFile,setMusicFile]=useState<File|null>(null)
+  const [voiceCaption,setVoiceCaption]=useState('')
+  const [musicCaption,setMusicCaption]=useState('')
   const [layoutFiles,setLayoutFiles]=useState<File[]>([])
   const [caption,setCaption]=useState('')
   const [textDraft,setTextDraft]=useState('')
   const [background,setBackground]=useState('#9dba3d')
   const [fontStyle,setFontStyle]=useState<'clean'|'serif'|'bold'>('clean')
   const [localNotice,setLocalNotice]=useState('')
-  const [previewURL,setPreviewURL]=useState('')
+  const [previewState,setPreviewState]=useState<{file:File;url:string}|null>(null)
   const [layoutURLs,setLayoutURLs]=useState<string[]>([])
   const galleryInput=useRef<HTMLInputElement|null>(null)
   const layoutInput=useRef<HTMLInputElement|null>(null)
+  const musicInput=useRef<HTMLInputElement|null>(null)
   const generatedDraft=useRef<{key:string;files?:File[];file:File}|null>(null)
   const compiling=useRef(false)
   const composerMounted=useRef(true)
   useEffect(()=>{composerMounted.current=true;return()=>{composerMounted.current=false}},[])
 
+  const previewFile=mode==='voice'?voiceFile:mode==='music'?musicFile:mode==='gallery'?file:null
+  const previewURL=previewState?.file===previewFile?previewState.url:''
   useEffect(()=>{
-    if(!file){setPreviewURL('');return}
-    const url=URL.createObjectURL(file)
-    setPreviewURL(url)
+    if(!previewFile){setPreviewState(null);return}
+    const url=URL.createObjectURL(previewFile)
+    setPreviewState({file:previewFile,url})
     return ()=>URL.revokeObjectURL(url)
-  },[file])
+  },[previewFile])
   useEffect(()=>{
     const urls=layoutFiles.map(item=>URL.createObjectURL(item))
     setLayoutURLs(urls)
     return ()=>urls.forEach(url=>URL.revokeObjectURL(url))
   },[layoutFiles])
 
+  const selectMedia=(nextFile:File|undefined,update:(value:File)=>void,audioOnly=false)=>{
+    if(!nextFile||busy||!composerMounted.current)return
+    try{
+      validateMomentFile(nextFile)
+      if(audioOnly&&!nextFile.type.startsWith('audio/'))throw Error('Choose a supported audio file.')
+      update(nextFile);setLocalNotice('')
+    }catch(error){setLocalNotice(error instanceof Error?error.message:'Could not select this file.')}
+  }
+  const renderAudioPreview=(item:File)=><div className="moment-local-audio">
+    <span className="moment-local-audio-icon"><Mic size={30}/></span>
+    <strong>{item.name}</strong>
+    <audio key={previewURL} src={previewURL||undefined} controls preload="metadata" aria-label="Preview audio Moment" onError={()=>setLocalNotice('This browser could not play the selected audio. Try another supported file or recording.')}/>
+  </div>
   const shareFile=(nextFile:File,nextCaption=caption)=>{
     if(!composerMounted.current||busy)return
     setLocalNotice('')
@@ -2639,15 +2660,15 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
         {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" disabled={busy} onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{label}</strong></button>)}
       </div>
       <div className="moment-gallery-heading"><strong>Recent</strong><button type="button" disabled={busy} onClick={()=>galleryInput.current?.click()}>Choose from gallery <ChevronRight size={15}/></button></div>
-      <input ref={galleryInput} className="moment-hidden-input" disabled={busy} type="file" accept="image/*,video/*,audio/*" onChange={event=>{setFile(event.target.files?.[0]||null);setMode('gallery')}}/>
+      <input ref={galleryInput} className="moment-hidden-input" disabled={busy} type="file" accept="image/*,video/*,audio/*" onChange={event=>{selectMedia(event.target.files?.[0],setFile);event.currentTarget.value=''}}/>
       <div className="moment-gallery-grid">
         <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy} onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>Gallery</strong><small>Select a photo or video</small></button>
         <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy} onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>Camera</strong><small>Take a new photo</small></button>
-        {file && <button type="button" className="moment-gallery-tile moment-selected-tile" onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:<img src={previewURL} alt="Selected Moment"/>}<strong>Selected</strong></button>}
+        {file && <button type="button" className="moment-gallery-tile moment-selected-tile" onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:file.type.startsWith('audio/')?<Mic size={30}/>:<img src={previewURL||undefined} alt="Selected Moment"/>}<strong>Selected</strong></button>}
       </div>
-      <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy} type="file" accept="image/*" capture="environment" onChange={event=>setFile(event.target.files?.[0]||null)}/>
+      <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy} type="file" accept="image/*" capture="environment" onChange={event=>{selectMedia(event.target.files?.[0],setFile);event.currentTarget.value=''}}/>
       {file && <div className="moment-selected-preview">
-        {file.type.startsWith('video/')?<video src={previewURL} controls playsInline/>:<img src={previewURL} alt="Selected Moment"/>}
+        {file.type.startsWith('video/')?<video src={previewURL||undefined} controls playsInline/>:file.type.startsWith('audio/')?renderAudioPreview(file):<img src={previewURL||undefined} alt="Selected Moment"/>}
         <label>Caption (optional)<textarea disabled={busy} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
         <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>}
@@ -2667,12 +2688,26 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
       {layoutURLs.length>0 && <div className="moment-layout-thumbs">{layoutURLs.map((url,index)=><img key={url} src={url} alt={'Layout photo '+(index+1)}/>)}</div>}
       <button type="button" className="moment-publish-button" disabled={layoutFiles.length<2||busy} onClick={createLayoutMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Create and share layout'}</span> {!busy&&<Check size={17}/>}</button>
     </div>}
-    {(mode==='music'||mode==='voice') && <div className="moment-audio-unavailable">
-      <span>{mode==='music'?<Music2 size={34}/>:<Mic size={34}/>}</span>
-      <strong>{mode==='music'?'Music Moments':'Voice Moments'}</strong>
-      <p>{mode==='music'?'Adding music requires Chater to save an audio track alongside a photo.':'Voice Moments require Chater to save an audio recording as its own Moment type.'}</p>
-      <small>That needs a small Firestore rules and data-format update. I have not changed those rules for this redesign.</small>
-      <button type="button" className="moment-audio-back" onClick={()=>setMode('gallery')}>Back to Moments</button>
+    {mode==='voice' && <div className="moment-audio-editor">
+      <h3>Record a Voice Moment</h3>
+      <p className="accent-help">Record, pause and listen before sharing. Your microphone is used only when you start recording.</p>
+      {!voiceFile?<DeferredSection label="Voice recorder"><MomentVoiceRecorder forMoment onReady={recording=>selectMedia(recording,setVoiceFile,true)} onCancel={()=>{setMode('gallery');setLocalNotice('')}}/></DeferredSection>:<>
+        {renderAudioPreview(voiceFile)}
+        <button type="button" className="secondary-button" disabled={busy} onClick={()=>{setVoiceFile(null);setLocalNotice('')}}>Record again</button>
+        <label>Caption (optional)<textarea disabled={busy} value={voiceCaption} maxLength={180} onChange={event=>setVoiceCaption(event.target.value)} placeholder="Add a caption…"/></label>
+        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(voiceFile,voiceCaption)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+      </>}
+    </div>}
+    {mode==='music' && <div className="moment-audio-editor">
+      <h3>Share an audio Moment</h3>
+      <p className="accent-help">Choose an audio file you have permission to share. It plays as a standalone audio Moment; photo-and-music mixing is not included.</p>
+      <input ref={musicInput} className="moment-hidden-input" type="file" accept="audio/*" aria-label="Choose audio file" disabled={busy} onChange={event=>{selectMedia(event.target.files?.[0],setMusicFile,true);event.currentTarget.value=''}}/>
+      <button type="button" className="secondary-button" disabled={busy} onClick={()=>musicInput.current?.click()}>{musicFile?'Choose another audio file':'Choose audio file'}</button>
+      {musicFile&&<>
+        {renderAudioPreview(musicFile)}
+        <label>Caption (optional)<textarea disabled={busy} value={musicCaption} maxLength={180} onChange={event=>setMusicCaption(event.target.value)} placeholder="Add a caption…"/></label>
+        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(musicFile,musicCaption)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+      </>}
     </div>}
     {allowStop&&<button type="button" className="secondary-button moment-stop-upload" onClick={onStop}>Stop upload</button>}
     {(notice||localNotice) && <p className="moment-create-notice" role="alert">{localNotice||notice}</p>}

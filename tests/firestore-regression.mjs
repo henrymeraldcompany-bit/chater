@@ -163,6 +163,21 @@ try {
  await assertSucceeds(getDoc(moment(bob,'alice')));
  await assertFails(getDoc(moment(cathy,'alice')));
  await assertSucceeds(getDocs(query(collection(bob,'moments'),where('uid','==','alice'))));
+ // R110 uses the existing private audio Moment schema, not a public audio URL.
+ const audioMomentId='alice-voice-qa';
+ const audioMoment=db=>doc(db,'moments',audioMomentId);
+ const audioMomentData={...momentData('alice'),mediaType:'audio',caption:'Synthetic voice',
+  mediaUrl:momentData('alice').mediaUrl.replace('/alice/alice/','/alice/'+audioMomentId+'/').replace('.png','.weba')};
+ await assertFails(setDoc(audioMoment(bob),audioMomentData));
+ await assertFails(setDoc(audioMoment(alice),{...audioMomentData,mediaUrl:'https://example.test/voice.webm'}));
+ await assertSucceeds(setDoc(audioMoment(alice),audioMomentData));
+ await assertSucceeds(getDoc(audioMoment(alice)));
+ await assertSucceeds(getDoc(audioMoment(bob)));
+ await assertFails(getDoc(audioMoment(cathy)));
+ await assertFails(getDoc(audioMoment(guest)));
+ await assertFails(updateDoc(audioMoment(bob),{caption:'tampered'}));
+ await assertSucceeds(deleteDoc(audioMoment(alice)));
+ console.log('Private audio Moment regression: exact owner/id, authorized audience, outsider, public URL and mutation denial passed.');
  const view=(db,owner,uid)=>doc(db,'moments',owner,'views',uid);
  await assertSucceeds(setDoc(view(bob,'alice','bob'),{viewerUid:'bob',seenAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(view(bob,'alice','bob'),{liked:true}));

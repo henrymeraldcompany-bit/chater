@@ -2158,3 +2158,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   with their original admin-only UI.
 - The current 51-item roadmap is now linked from README, distinct from the
   historical 236-task tracker, with scoped implementation and QA separated.
+
+### R110 — real voice and standalone audio Moments
+- The Voice composer now uses the existing private voice recorder. It
+  requests permission only after Start recording, supports pause/resume
+  and explicit finish-to-preview, releases the microphone on cancel/close,
+  and requires Use recording followed by a separate Share Moment action.
+  The recording remains device-local until sharing; the same File reference
+  is retained for a retry. Recorded audio is limited by the existing
+  five-minute and 10 MiB recorder safeguards.
+- Music now chooses a supported, user-provided standalone audio file,
+  with a playable local preview and optional caption. It does not fetch,
+  synthesize, or mix music with photos. Gallery audio also has a proper
+  audio player rather than a broken image. Gallery, Music and Voice keep
+  independent captions/drafts; original photos and audio bytes are retained.
+- Existing private R2 audience, Firestore ownership, expiry, exact-ID retry,
+  upload progress and Data Saver playback apply without backend deployment
+  or rule changes. The viewer's audio controls sit above story tap targets
+  and do not trigger navigation gestures. Actual microphone/codec playback
+  on physical Android/iOS devices remains pending.

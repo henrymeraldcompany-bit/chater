@@ -853,7 +853,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 @media(min-width:760px){.moments-top-title{display:none}}
 
 /* Audio Moments use the same full-screen viewer and a clear playback control. */
-.moment-audio-playback{width:min(88%,460px);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;padding:28px;border:1px solid var(--border);border-radius:18px;background:var(--panel);color:var(--text-strong)}
+.moment-audio-playback{position:relative;z-index:4;width:min(88%,460px);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;padding:28px;border:1px solid var(--border);border-radius:18px;background:var(--panel);color:var(--text-strong)}
 .moment-audio-playback audio{width:100%;max-width:360px}
 .moment-audio-playback>span{color:var(--text-muted);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 .moment-audio-card-icon{width:100%;height:100%;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,#173d40,#101719)}
@@ -2603,3 +2603,15 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .forward-text-choices input{flex:none;accent-color:var(--accent);width:18px;height:18px}
 .forward-text-choices label span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.86rem}
 .forward-text-choices small{display:block;padding:6px 2px;line-height:1.4}
+
+/* Local audio Moment editor: recording and playback never upload until Share. */
+.moment-audio-editor{display:grid;gap:14px;padding:18px 15px 24px}
+.moment-audio-editor h3{margin:0;color:var(--text-strong);font-size:17px}
+.moment-audio-editor .accent-help{margin:0;line-height:1.5}
+.moment-audio-editor label{display:grid;gap:6px;color:var(--text-muted);font-size:11px}
+.moment-audio-editor textarea{width:100%;min-height:65px;padding:11px;border:1px solid var(--border);border-radius:12px;background:var(--field);color:var(--text-strong);resize:vertical}
+.moment-local-audio{display:grid;justify-items:center;gap:12px;padding:18px 12px;border:1px solid var(--border);border-radius:15px;background:var(--panel);min-width:0}
+.moment-local-audio-icon{width:60px;height:60px;display:grid;place-items:center;border-radius:50%;background:var(--panel-raised);color:var(--accent)}
+.moment-local-audio strong{max-width:100%;overflow-wrap:anywhere;font-size:13px;color:var(--text-strong);text-align:center}
+.moment-local-audio audio{width:100%;max-width:420px}
+.moment-audio-editor .voice-recorder{width:100%;min-width:0}
