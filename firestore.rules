@@ -731,9 +731,10 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','lastMessageOrigin'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','lastMessageOrigin'])
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
+          && g.get('memberPinMessages',false) is bool
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -763,6 +764,12 @@ service cloud.firestore {
           && request.auth.uid in resource.data.memberIds
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberEditInfo','updatedAt'])
           && 'memberEditInfo' in request.resource.data;
+      }
+      function editMemberPinPermission() {
+        return verified() && resource.data.ownerId == request.auth.uid
+          && request.auth.uid in resource.data.memberIds
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberPinMessages','updatedAt'])
+          && 'memberPinMessages' in request.resource.data;
       }
       function changeRole() {
         let before = resource.data.adminIds.toSet();
@@ -844,6 +851,7 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.get('avatarKey','') == ''
         && request.resource.data.get('memberEditInfo',false) == false
+        && request.resource.data.get('memberPinMessages',false) == false
         && !('lastMessageOrigin' in request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
@@ -852,7 +860,7 @@ service cloud.firestore {
         && request.resource.data.lastMessageId == ''
         && request.resource.data.lastMessageAt == request.time;
       allow update: if verified() && validShape(request.resource.data)
-        && (editInfo() || editMemberInfoPermission() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview() || approveLinkJoin());
+        && (editInfo() || editMemberInfoPermission() || editMemberPinPermission() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview() || approveLinkJoin());
       // A sole owner may close a group; if no messages were ever written the
       // empty document can be removed outright. Otherwise keep history sealed
       // until trusted background retention cleanup is implemented.
@@ -922,10 +930,11 @@ service cloud.firestore {
       }
 
       // One shared pointer, never a duplicate of message contents. Current
-      // group administrators alone can change it; all current members may read.
+      // group administrators or owner-authorized members can change it.
       match /pins/{pinId} {
-        function groupPinAdmin() {
-          return member() && request.auth.uid in groupData().adminIds;
+        function groupPinAllowed() {
+          return member() && (request.auth.uid in groupData().adminIds
+            || groupData().get('memberPinMessages',false) == true);
         }
         function validGroupPin() {
           let d = request.resource.data;
@@ -937,8 +946,8 @@ service cloud.firestore {
             && exists(p) && !('deletedAt' in get(p).data);
         }
         allow get: if pinId == 'current' && member();
-        allow create, update: if pinId == 'current' && groupPinAdmin() && validGroupPin();
-        allow delete: if pinId == 'current' && groupPinAdmin();
+        allow create, update: if pinId == 'current' && groupPinAllowed() && validGroupPin();
+        allow delete: if pinId == 'current' && groupPinAllowed();
       }
 
       // Single-choice polls. Current verified members can read/vote, while

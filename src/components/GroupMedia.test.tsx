@@ -1,10 +1,10 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
 import {updateDoc} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice']}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,memberPinMessages:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice']}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
@@ -16,14 +16,14 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
   const next=typeof options==='function'?options:callback!,key=JSON.stringify(ref)
   if(JSON.stringify((ref as {path?:unknown[]}).path?.slice(1))==='["groups","test-group"]'){if(error)f.groupErrors.push(error);const stop=vi.fn();f.groupStops.push(stop);next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['alice','bob']})});return stop}
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
-  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo,...f.readSummary})}]});return vi.fn()
+  next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo,memberPinMessages:f.memberPinMessages,...f.readSummary})}]});return vi.fn()
  }),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>ref.path.includes('usernames')?{uid:'cathy'}:ref.path.at(-1)==='cathy'?{displayName:'QA Cathy',username:'cathy'}:({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
 describe('Group media composer',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.readSummary={};f.adminIds=['alice']})
+ afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.memberPinMessages=undefined;f.readSummary={};f.adminIds=['alice']})
  it('shows a private unread badge and offers explicit group read options without touching receipts',async()=>{
   const stamp=Date.now()-1000
   f.readSummary={lastMessageId:'latest',lastMessageAt:stamp,lastMessageText:'Hi',lastMessageOrigin:{id:'latest',senderId:'bob'}}
@@ -212,7 +212,32 @@ describe('Group media composer',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
   expect(screen.queryByLabelText('Group name')).not.toBeInTheDocument()
   expect(screen.queryByRole('button',{name:'Allow all members to edit'})).not.toBeInTheDocument()
-  expect(screen.getByText('Admins only')).toBeInTheDocument()
+  expect(within(screen.getByRole('region',{name:'Group information permissions'})).getByText('Admins only')).toBeInTheDocument()
+ })
+ it('owner can enable group pinning without changing other permissions',async()=>{
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const panel=screen.getByRole('region',{name:'Group pinning permissions'})
+  expect(within(panel).getByText('Admins only')).toBeInTheDocument()
+  const allow=within(panel).getByRole('button',{name:'Allow all members to pin'})
+  await waitFor(()=>expect(allow).toBeEnabled())
+  fireEvent.click(allow)
+  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberPinMessages:true,updatedAt:'SERVER_TIMESTAMP'}))
+  expect(await screen.findByText('All members can now pin and unpin messages.')).toBeInTheDocument()
+ })
+ it('member sees pin controls only with the owner-enabled setting and cannot change it',async()=>{
+  f.memberPinMessages=true
+  f.messages=[{id:'first',data:()=>({senderId:'alice',text:'Pin this fixture',createdAt:Date.now()-1000})}]
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.contextMenu((await screen.findByText('Pin this fixture')).closest('article')!)
+  expect(await screen.findByRole('button',{name:'Pin for group'})).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const panel=screen.getByRole('region',{name:'Group pinning permissions'})
+  expect(within(panel).getByText('All members')).toBeInTheDocument()
+  expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
  })
  it('enabled member editing sends only name and description, with no admin controls',async()=>{
   f.memberEditInfo=true

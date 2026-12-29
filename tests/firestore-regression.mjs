@@ -497,6 +497,8 @@ try {
  await assertFails(setDoc(group(alice),{...groupFields,memberIds:['alice','cathy']}));
  await assertFails(setDoc(group(alice),{...groupFields,memberEditInfo:true}));
  await assertFails(setDoc(group(alice),{...groupFields,memberEditInfo:'true'}));
+ await assertFails(setDoc(group(alice),{...groupFields,memberPinMessages:true}));
+ await assertFails(setDoc(group(alice),{...groupFields,memberPinMessages:'true'}));
  await assertSucceeds(setDoc(group(alice),groupFields));
  await assertFails(getDoc(group(bob)));
  await assertFails(updateDoc(group(bob),{memberIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
@@ -736,6 +738,22 @@ try {
  await assertFails(setDoc(groupPin(alice),pinData('nonexistent','alice')));
  await assertFails(setDoc(groupPin(alice),pinData('one','bob')));
  await assertFails(setDoc(groupPin(alice),{...pinData('one','alice'),text:'copied'}));
+ await assertFails(updateDoc(group(bob),{memberPinMessages:true,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{memberPinMessages:'true',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{memberPinMessages:true,memberEditInfo:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberPinMessages:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(groupPin(bob),pinData('one','bob')));
+ await assertFails(setDoc(groupPin(bob),pinData('missing','bob')));
+ await assertFails(setDoc(groupPin(cathy),pinData('one','cathy')));
+ await assertSucceeds(deleteDoc(groupPin(bob)));
+ await assertSucceeds(setDoc(groupPin(bob),pinData('one','bob')));
+ await assertFails(updateDoc(group(bob),{memberPinMessages:false,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(alice),{memberPinMessages:deleteField(),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberPinMessages:false,updatedAt:serverTimestamp()}));
+ await assertFails(deleteDoc(groupPin(bob)));
+ await assertFails(setDoc(groupPin(bob),pinData('one','bob')));
+ await assertSucceeds(setDoc(groupPin(alice),pinData('one','alice')));
+ console.log('Group pin permission: owner-only exact setting, verified member pin/unpin, outsider and stale permission denial passed.');
  await assertSucceeds(getDoc(groupMessage(alice,'one')));
  await assertFails(getDoc(groupMessage(cathy,'one')));
  await assertSucceeds(updateDoc(groupMessage(alice,'one'),{'reactions.alice':'🔥'}));
@@ -858,6 +876,7 @@ try {
  await assertFails(updateDoc(groupPresence(bob,'bob'),{typing:true,typingAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{adminIds:arrayUnion('bob'),updatedAt:serverTimestamp()}));
  await assertFails(updateDoc(group(bob),{memberEditInfo:true,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(group(bob),{memberPinMessages:true,updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(bob),{description:'Admin edit',updatedAt:serverTimestamp()}));
  await assertSucceeds(sendGroup(bob,'bob','two','Admin now'));
  await assertSucceeds(setDoc(groupPin(bob),pinData('two','bob')));
@@ -865,6 +884,7 @@ try {
  await assertSucceeds(setDoc(groupPin(bob),pinData('one','bob')));
  await assertFails(updateDoc(group(bob),{memberIds:arrayRemove('alice'),adminIds:arrayRemove('alice'),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{memberEditInfo:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(group(alice),{memberPinMessages:true,updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(group(alice),{memberIds:arrayRemove('bob'),adminIds:arrayRemove('bob'),updatedAt:serverTimestamp()}));
  await assertFails(setDoc(groupRead(bob,'bob'),readState(Math.max(readStamp,Date.now()-1000))));
  await assertSucceeds(deleteDoc(groupRead(bob,'bob')));

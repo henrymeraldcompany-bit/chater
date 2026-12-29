@@ -1,0 +1,57 @@
+# Chater — current 51-item roadmap
+
+Baseline: the consolidated list sent on December 27, 2026. Updated through R109 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Four of 51 have a verified scoped implementation; 47 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+
+| # | Original consolidated task | Status | Evidence / remainder |
+|---:|---|---|---|
+| 1 | Complete secure account deletion and associated data-retention cleanup. | Partial | R89–R90: shared history preserved and interrupted Auth deletion recovery; trusted cross-service retention and stale clients remain. |
+| 2 | Add more profile visibility and discovery privacy controls. | Partial | Contact-only presence and block controls exist; discovery/profile visibility options remain. |
+| 3 | Add suspicious-login protection and security alerts. | Open | Suspicious-login and security alerts not verified. |
+| 4 | Forward media and multiple messages securely. | Built (scoped) | R93/R94/R102/R104: private media copies, up to five texts or five files; mixed batches and physical QA remain. |
+| 5 | Add disappearing messages in private chats and groups. | Open | Disappearing messages not verified. |
+| 6 | Add view-once photos and videos. | Open | View-once media not verified. |
+| 7 | Complete bounded date-based message search and improve remaining full-history search capabilities if necessary. | Built (scoped) | R80/R107: per-chat date or all-dates keyword search, explicit bounded 180-row scans; global indexing not implemented. |
+| 8 | Add accurate unread-message counts synced across devices. | Partial | R91/R100 synchronize direct/group read state; exact counts remain. |
+| 9 | Add scheduled messages with reliable delivery and cancellation. | Open | Reliable server scheduling and cancellation not implemented. |
+| 10 | Sync personal message deletion and hidden-message preferences across devices. | Built (scoped) | R105/R106: new private direct-clear and direct/group Delete for me sync; legacy hides stay local and cap is 1,000 markers per thread. |
+| 11 | Add granular administrator and member permissions. | Partial | R92 group detail rights; R109 adds owner-controlled pin rights. Additional granular permissions remain. |
+| 12 | Add group administration and activity logs. | Open | Administration/activity logs not implemented. |
+| 13 | Strengthen group moderation and invitation-spam protection. | Partial | R45 reports, R101 invite cooldowns; broader moderation remains. |
+| 14 | Improve permanent group deletion and media-retention cleanup. | Partial | Group close seals history; trusted retention cleanup remains. |
+| 15 | Ensure @mentions remain linked to the correct member when usernames change. | Built (scoped) | R108 selected mentions bind up to three UIDs, not old unbound or edited text. Push tracked in #28. |
+| 16 | Add synchronized reminders for group events and tasks, including background delivery. | Partial | R72 tasks and R75 event reminders while open; background delivery remains. |
+| 17 | Improve the Moments editor with richer captions and media editing. | Partial | Basic captions and media exist; richer editing remains. |
+| 18 | Finish automatic removal of expired Moment database records and any remaining legacy media. | Partial | R48/R49 protected Moment expiry and cleanup; trusted expired database and legacy cleanup remains. |
+| 19 | Add resumable file uploads with pause and resume. | Partial | R96 bounded progress/Stop and retry; resumable transfers remain. |
+| 20 | Support larger media safely, with optional video and audio compression. | Partial | R82 automatic clear photo optimization; larger files and video/audio compression remain. |
+| 21 | Add storage usage indicators, quotas and authorized cleanup controls. | Partial | R62 offline diagnostics; quotas and authorized cleanup controls remain. |
+| 22 | Verify all older media uses secure Cloudflare R2 access; correct any remaining legacy references. | Partial | R26 R2 migration, R62 diagnostic; historical media audit remains. |
+| 23 | Implement group voice calls. | Open | Real group voice calling not implemented. |
+| 24 | Implement group video calls. | Open | Real group video calling not implemented. |
+| 25 | Add revocable call invitation links. | Open | Revocable call links not implemented. |
+| 26 | Improve call reliability and reconnection on weak networks. | Partial | Direct calls and recovery UI exist; real weak-network reconnection remains. |
+| 27 | Finish low-data calling options and reliable cross-network audio/video transport. | Partial | R99 opt-in video bitrate cap; carrier/audio transport QA remains. |
+| 28 | Add closed-app notifications for private messages, groups and mentions. | Partial | R84 direct/group closed-app push; stable mention-specific push remains. |
+| 29 | Add closed-app Moment notifications and missed-call alerts. | Partial | R68/R69 foreground alerts; closed-app delivery remains. |
+| 30 | Complete notification preferences, quiet/mute behavior and reliable delivery on Android and iOS. | Partial | R61/R84/R97 per-device opt-in, alert settings, mute checks; quiet behavior and handset verification remain. |
+| 31 | Implement independently reviewed end-to-end encryption and secure key management for private and group chats and media. | Open | No claim of audited end-to-end encryption or key management. |
+| 32 | Improve platform-wide abuse prevention and rate limiting. | Partial | R101 invitations paced; platform-wide abuse limits remain. |
+| 33 | Add encrypted chat backups and secure restoration. | Open | Encrypted backups/restoration not implemented. |
+| 34 | Add media backup preferences and complete private chat export where appropriate. | Partial | R58/R70 visible text export only; backup preferences and broader export remain. |
+| 35 | Conduct an independent production security and privacy audit. | Open | Independent production audit not completed. |
+| 36 | Build a secure administration dashboard and role-based access controls. | Open | Secure platform-wide administration dashboard/RBAC not implemented. |
+| 37 | Add administrative account-management tools. | Open | Platform account-management tools not implemented. |
+| 38 | Add private report review and resolution for users, groups and Moments. | Partial | Group reports and private Moment reports exist; resolution workflows remain. |
+| 39 | Add abuse-investigation tools, spam/fraud detection and proportionate account suspension/appeals. | Open | Abuse investigation, fraud detection, suspension and appeals not implemented. |
+| 40 | Add privacy-respecting service health monitoring, alerts and essential usage metrics. | Partial | CI and offline service diagnostics exist; production alerts and privacy metrics remain. |
+| 41 | Add voice-note transcription and message translation, if feasible without unnecessary cost or privacy compromise. | Open | Feasible private transcription/translation not implemented. |
+| 42 | Add multiple-language support. | Open | Multilingual UI not implemented. |
+| 43 | Improve offline access, queued actions and reliable background synchronization. | Partial | R85/R86 offline shell and recovery; safe queued actions and background sync remain. |
+| 44 | Optimize Android, iOS, tablet and desktop layouts, installation and app updates. | Partial | R85 install icons/help, R87 lazy loading; broader device/update QA remains. |
+| 45 | Complete accessibility, keyboard navigation and reduced-motion improvements. | Partial | R103 selected dialog focus, keyboard and reduced motion; full audit remains. |
+| 46 | Test registration, account switching, direct messaging, receipts, group permissions, invitations, media and wallpapers on real devices. | QA pending | Synthetic/browser tests do not replace physical device testing. |
+| 47 | Test calls, camera switching, speaker controls, screen sharing and closed-app notifications on supported devices. | QA pending | Direct call controls and web push require supported physical phones; continuous native-style ringing is not guaranteed. |
+| 48 | Test weak networks, large groups, performance and cross-device synchronization. | QA pending | Large-history optimizations tested; real networks and multiple devices remain. |
+| 49 | Finalize infrastructure, free-tier quota safeguards, recovery and monitoring. | Partial | CI, Pages, Firebase and R2 established; free-tier safeguards/recovery/monitoring remain. |
+| 50 | Finalize the privacy policy and terms of service. | Open | Final production privacy and terms review remains. |
+| 51 | Run controlled beta testing, fix feedback and complete production launch acceptance. | Open | Controlled beta, feedback and release acceptance remain. |

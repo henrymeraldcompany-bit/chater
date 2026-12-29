@@ -12,6 +12,12 @@ function readPin(data:unknown):SharedPin|null{
  const p=data as Partial<SharedPin>
  return typeof p.messageId==='string'&&!!p.messageId&&typeof p.pinnedBy==='string'&&!!p.pinnedBy&&timestampToMillis(p.pinnedAt)>0?{messageId:p.messageId,pinnedBy:p.pinnedBy,pinnedAt:p.pinnedAt}:null
 }
+export function canManageGroupPin(group:unknown,uid:string):boolean{
+ if(!group||typeof group!=='object'||!uid)return false
+ const g=group as {memberIds?:unknown;adminIds?:unknown;memberPinMessages?:unknown}
+ return Array.isArray(g.memberIds)&&g.memberIds.includes(uid)&&Array.isArray(g.adminIds)
+  && (g.adminIds.includes(uid)||g.memberPinMessages===true)
+}
 export function sameSharedPin(a:SharedPin|null,b:SharedPin|null){
  if(!a||!b)return a===b
  return a.messageId===b.messageId&&a.pinnedBy===b.pinnedBy&&timestampToMillis(a.pinnedAt)===timestampToMillis(b.pinnedAt)
@@ -41,6 +47,10 @@ export function useSharedPin(scope:PinScope,id:string,enabled:boolean){
 export async function changeSharedPin(db:Firestore,scope:PinScope,id:string,uid:string,expected:SharedPin|null,messageId:string|null){
  const ref=doc(db,root(scope),id,'pins','current')
  await runTransaction(db,async tx=>{
+  if(scope==='group'){
+   const group=await tx.get(doc(db,'groups',id))
+   if(!group.exists()||!canManageGroupPin(group.data(),uid))throw Error('You no longer have permission to pin messages in this group.')
+  }
   const snapshot=await tx.get(ref)
   const actual=snapshot.exists()?readPin(snapshot.data()):null
   if(snapshot.exists()&&!actual)throw Error('Pinned message data is unavailable. Refresh and try again.')

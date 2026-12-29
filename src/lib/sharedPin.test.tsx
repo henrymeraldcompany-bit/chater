@@ -1,6 +1,6 @@
 import {act,cleanup,fireEvent,render,renderHook,screen} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
-import {changeSharedPin,sameSharedPin,useSharedPin,visiblePinnedMessage,type SharedPin} from './sharedPin'
+import {canManageGroupPin,changeSharedPin,sameSharedPin,useSharedPin,visiblePinnedMessage,type SharedPin} from './sharedPin'
 import PinnedMessageBanner from '../components/PinnedMessageBanner'
 import type {Firestore} from 'firebase/firestore'
 const f=vi.hoisted(()=>({snapshot:null as ((v:unknown)=>void)|null,denied:null as (()=>void)|null,stop:vi.fn(),get:vi.fn(),set:vi.fn(),del:vi.fn()}))
@@ -38,16 +38,31 @@ describe('Shared chat pins',()=>{
   expect(result.current.pin).toBeNull()
  })
  it('changes only the expected shared pointer and refuses stale unpin or replacement',async()=>{
-  f.get.mockResolvedValue(snapshot(pin))
+  f.get.mockImplementation((path:string)=>Promise.resolve(path==='groups/group-a'?snapshot({memberIds:['alice'],adminIds:['alice']} as unknown as SharedPin):snapshot(pin)))
   await changeSharedPin(db,'group','group-a','alice',pin,'next')
   expect(f.set).toHaveBeenCalledWith('groups/group-a/pins/current',{messageId:'next',pinnedBy:'alice',pinnedAt:'SERVER'})
-  f.get.mockResolvedValue(snapshot({...pin,messageId:'some-new-pin'}))
+  f.get.mockImplementation((path:string)=>Promise.resolve(path==='groups/group-a'?snapshot({memberIds:['alice'],adminIds:['alice']} as unknown as SharedPin):snapshot({...pin,messageId:'some-new-pin'})))
   await expect(changeSharedPin(db,'group','group-a','alice',pin,null)).rejects.toThrow('changed')
   expect(f.del).not.toHaveBeenCalled()
   f.get.mockResolvedValue(snapshot(pin))
   await changeSharedPin(db,'direct','direct-a','bob',pin,null)
   expect(f.del).toHaveBeenCalledWith('conversations/direct-a/pins/current')
   expect(sameSharedPin(pin,{...pin,pinnedAt:1700000001000})).toBe(false)
+ })
+ it('requires active membership and literal owner-enabled pin rights, including transaction recheck',async()=>{
+  const members={memberIds:['alice','bob'],adminIds:['alice']}
+  expect(canManageGroupPin(members,'alice')).toBe(true)
+  expect(canManageGroupPin(members,'bob')).toBe(false)
+  expect(canManageGroupPin({...members,memberPinMessages:'true'},'bob')).toBe(false)
+  expect(canManageGroupPin({...members,memberPinMessages:true},'bob')).toBe(true)
+  expect(canManageGroupPin({...members,memberPinMessages:true},'outsider')).toBe(false)
+  f.get.mockImplementation((path:string)=>Promise.resolve(path==='groups/group-a'?snapshot({...members,memberPinMessages:true} as unknown as SharedPin):snapshot(pin)))
+  await changeSharedPin(db,'group','group-a','bob',pin,null)
+  expect(f.del).toHaveBeenCalledWith('groups/group-a/pins/current')
+  f.del.mockClear()
+  f.get.mockResolvedValue(snapshot(members as unknown as SharedPin))
+  await expect(changeSharedPin(db,'group','group-a','bob',pin,null)).rejects.toThrow('permission')
+  expect(f.del).not.toHaveBeenCalled()
  })
  it('does not display a deleted, pending, locally hidden or unavailable pin and jumps explicitly',()=>{
   const m={id:'first',text:'Important'}

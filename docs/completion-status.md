@@ -2145,3 +2145,16 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - No new notification, profile visibility, or message-read behavior; mention
   alerts and physical cross-device verification remain pending. No historical
   username resolution is attempted for unbound text.
+
+### R109 — owner-controlled group pinning
+- Group settings now separates who can edit details from who can pin,
+  replace or unpin a message for everyone. Existing groups remain admin-only
+  by default. Only the active owner may enable or revoke member pinning;
+  this does not grant posting, deletion, invitation or moderation privileges.
+- Membership, permission and current shared pointer are rechecked in a
+  transaction; Firestore independently enforces current rights, exact
+  existing message pointer and owner-only permission changes. A stale
+  action after revocation or removal is denied; old clients still work
+  with their original admin-only UI.
+- The current 51-item roadmap is now linked from README, distinct from the
+  historical 236-task tracker, with scoped implementation and QA separated.
