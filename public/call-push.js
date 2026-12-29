@@ -29,13 +29,28 @@ self.addEventListener('push',event=>{
   if(!Array.isArray(prefs?.mutedDirect)||!Array.isArray(prefs?.mutedGroups)||!Array.isArray(prefs?.blocked)||prefs.blocked.includes(payload.sender)||(payload.scope==='direct'?prefs.mutedDirect.includes(payload.sender):prefs.mutedGroups.includes(payload.id)))return;
   const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   if(clients.some(client=>client.url.startsWith(CHATER_CALL_SCOPE)&&client.visibilityState==='visible'))return;
+  // Quiet periods affect only authenticated message alerts. A separate
+  // account-keyed cache record survives registration refresh and expires
+  // automatically. Keep the notification visible; omit vibration when silent.
+  let quiet=false;
+  try{
+   const url=new URL('__message_quiet__',CHATER_CALL_SCOPE);
+   url.searchParams.set('account',state.uid);
+   const saved=await cache.match(url.href),entry=saved?await saved.json().catch(()=>null):null;
+   const now=Date.now();
+   quiet=entry?.uid===state.uid&&Number.isSafeInteger(entry.until)&&entry.until>now&&entry.until<=now+8*60*60*1000;
+  }catch{/* If the quiet record cannot be read, avoid an unwanted sound. */quiet=true}
+  // Re-check owner and preferences after the asynchronous local lookup.
+  const latestResponse=await cache.match(CHATER_CALL_STATE),latest=latestResponse?await latestResponse.json().catch(()=>null):null;
+  const latestPrefs=latest?.messagePrefs;
+  if(payload.expiresAt<=Date.now()||latest?.uid!==payload.recipient||latest.messageEnabled!==true||latest.messageReady!==true||!Array.isArray(latestPrefs?.mutedDirect)||!Array.isArray(latestPrefs?.mutedGroups)||!Array.isArray(latestPrefs?.blocked)||latestPrefs.blocked.includes(payload.sender)||(payload.scope==='direct'?latestPrefs.mutedDirect.includes(payload.sender):latestPrefs.mutedGroups.includes(payload.id)))return;
   const mentioned=payload.scope==='group'&&payload.mentioned===true;
   await self.registration.showNotification(mentioned?'Chater group mention':'New Chater message',{
    body:mentioned?'You were mentioned in a group. Open Chater to read your message.':'Open Chater to read your message.',
    icon:new URL('icons/chater.svg',CHATER_CALL_SCOPE).href,
    tag:'chater-message-'+payload.messageKey,
    data:{recipient:payload.recipient,expiresAt:payload.expiresAt},
-   timestamp:Date.now(),silent:false,vibrate:[150,70,150],
+   timestamp:Date.now(),silent:quiet,...(quiet?{}:{vibrate:[150,70,150]}),
   });
  })());
 });

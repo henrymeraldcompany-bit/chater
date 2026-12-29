@@ -25,7 +25,7 @@ export function directCandidates(previous:Map<string,Summary>|null,rows:Summary[
    (old?row.messageId!==old.messageId&&row.stamp>old.stamp:row.created>=baseline&&row.created<=row.stamp)
  }).sort((a,b)=>b.stamp-a.stamp)
 }
-export function useDirectNotifications(uid:string,activePeer:string){
+export function useDirectNotifications(uid:string,activePeer:string,quiet=false){
  const db=firestoreDb
  const [prefs,setPrefs]=useState<Prefs>({uid:'',values:{},ready:false})
  const [blocks,setBlocks]=useState<Blocks>({uid:'',ids:[],ready:false})
@@ -37,8 +37,10 @@ export function useDirectNotifications(uid:string,activePeer:string){
  const blockReady=!!uid&&blocks.uid===uid&&blocks.ready
  const blocked=blocks.uid===uid?blocks.ids:[]
  const pendingPeer=pending?.uid===uid?pending.peer:''
- const current=useRef({uid,activePeer,ready,values,blockReady,blocked,pendingPeer})
- current.current={uid,activePeer,ready,values,blockReady,blocked,pendingPeer}
+ const quietRevision=useRef({quiet,revision:0})
+ if(quietRevision.current.quiet!==quiet)quietRevision.current={quiet,revision:quietRevision.current.revision+1}
+ const current=useRef({uid,activePeer,quiet,ready,values,blockReady,blocked,pendingPeer})
+ current.current={uid,activePeer,quiet,ready,values,blockReady,blocked,pendingPeer}
  useEffect(()=>{
   setPrefs({uid,values:{},ready:false});setBlocks({uid,ids:[],ready:false});setPending(null);setAlert(null)
   if(!db||!uid)return
@@ -72,7 +74,7 @@ export function useDirectNotifications(uid:string,activePeer:string){
   let active=true,previous:Map<string,Summary>|null=null,baseline=0
   const eligible=(peer:string)=>{
    const c=current.current
-   return active&&c.uid===uid&&c.ready&&c.blockReady&&!c.pendingPeer&&!c.blocked.includes(peer)&&!directMuted(uid,peer,c.values)&&c.activePeer!==peer&&document.visibilityState==='visible'
+   return active&&c.uid===uid&&!c.quiet&&c.ready&&c.blockReady&&!c.pendingPeer&&!c.blocked.includes(peer)&&!directMuted(uid,peer,c.values)&&c.activePeer!==peer&&document.visibilityState==='visible'
   }
   const stop=onSnapshot(query(collection(db,'conversations'),where('participants','array-contains',uid)),{includeMetadataChanges:true},snap=>{
    if(!active)return
@@ -94,12 +96,13 @@ export function useDirectNotifications(uid:string,activePeer:string){
    if(!previous)baseline=Date.now()
    previous=new Map(rows.map(r=>[r.id,r]))
    setAlert(old=>old?.uid===uid&&!previous?.has(old.value.id)?null:old)
+   const alertRevision=quietRevision.current.revision
    void (async()=>{
     for(const row of hits.filter(r=>eligible(r.peer)).slice(0,3)){
      try{
       const message=await getDocFromServer(doc(db,'conversations',row.id,'messages',row.messageId))
       const d=message.data()
-      const stillEligible=()=>eligible(row.peer)&&previous?.get(row.id)?.messageId===row.messageId&&Date.now()-row.stamp<=FRESH_MS
+      const stillEligible=()=>quietRevision.current.revision===alertRevision&&eligible(row.peer)&&previous?.get(row.id)?.messageId===row.messageId&&Date.now()-row.stamp<=FRESH_MS
       if(!stillEligible()||!message.exists()||!d||d.senderId!==row.peer||d.recipientId!==uid||d.deletedAt||timestampToMillis(d.createdAt)!==row.stamp)continue
       // Only public profile fields, never a message preview in the alert.
       const profile=await getDocFromServer(doc(db,'users',row.peer))
@@ -116,7 +119,7 @@ export function useDirectNotifications(uid:string,activePeer:string){
   document.addEventListener('visibilitychange',visibility)
   return()=>{active=false;stop();document.removeEventListener('visibilitychange',visibility)}
  },[db,uid])
- const visibleAlert=alert?.uid===uid&&ready&&blockReady&&!pendingPeer&&alert.value.peer!==activePeer&&!blocked.includes(alert.value.peer)&&!directMuted(uid,alert.value.peer,values)?alert.value:null
+ const visibleAlert=alert?.uid===uid&&!quiet&&ready&&blockReady&&!pendingPeer&&alert.value.peer!==activePeer&&!blocked.includes(alert.value.peer)&&!directMuted(uid,alert.value.peer,values)?alert.value:null
  useEffect(()=>{if(!alert)return;const t=window.setTimeout(()=>setAlert(old=>old===alert?null:old),10000);return()=>clearTimeout(t)},[alert])
  useEffect(()=>{if(alert&&!visibleAlert)setAlert(null)},[alert,visibleAlert])
  return {ready,blockReady,blocked,mutedIds:[...new Set([...Object.keys(values),...(peerFeed.uid===uid&&peerFeed.ready?peerFeed.ids:[])])].filter(peer=>directMuted(uid,peer,values)),recentPeers:peerFeed.uid===uid&&peerFeed.ready?peerFeed.ids:[],peerFeedReady:peerFeed.uid===uid&&peerFeed.ready,pendingPeer,isMuted:(peer:string)=>directMuted(uid,peer,values),changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}

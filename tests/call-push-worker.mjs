@@ -160,9 +160,9 @@ sqlite.close();
 // Service worker test exercises the visible notification, expiry, inactive
 // account filtering, and click-to-open without sending a real contact a call.
 const handlers={},shown=[],opened=[];
-let state={uid:'bob',enabled:true},focused=0;
+let state={uid:'bob',enabled:true},quietEntry=null,quietReadFails=false,switchOnQuiet=false,focused=0;
 const sw={registration:{scope:'https://henrymeraldcompany-bit.github.io/chater/',showNotification:async(title,options)=>shown.push({title,options})},addEventListener:(name,fn)=>{handlers[name]=fn},clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)}};
-vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url),'utf8'),{self:sw,URL,Date,caches:{open:async()=>({match:async()=>({json:async()=>state})})}});
+vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url),'utf8'),{self:sw,URL,Date,caches:{open:async()=>({match:async key=>{if(key.includes('__message_quiet__')){if(switchOnQuiet)state={...state,uid:'alice'};if(quietReadFails)throw Error('cache unavailable');return quietEntry?{json:async()=>quietEntry}:null}return {json:async()=>state}}})}});
 const fire=async(type,event)=>{let promise;handlers[type]({...event,waitUntil:p=>{promise=p}});await promise};
 await fire('push',{data:{json:()=>payload}});
 assert.equal(shown.length,1);assert.equal(shown[0].title,'Incoming Chater video call');
@@ -193,4 +193,17 @@ await fire('push',{data:{json:()=>mentionPayload}});assert.equal(shown.at(-1).ti
 const shownBefore=shown.length;
 state.messagePrefs.mutedGroups=['group1'];await fire('push',{data:{json:()=>mentionPayload}});assert.equal(shown.length,shownBefore);
 state.messagePrefs.mutedGroups=[];await fire('push',{data:{json:()=>({...mp,mentioned:true})}});assert.equal(shown.at(-1).title,'New Chater message');
+// Quiet is per recipient and only changes message sound; expiry and mute/owner
+// checks still apply. Never supply vibration with silent:true.
+assert.equal(shown.at(-1).options.silent,false);
+assert.deepEqual(Array.from(shown.at(-1).options.vibrate),[150,70,150]);
+quietEntry={uid:'bob',until:Date.now()+3600000};
+await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,true);assert(!('vibrate' in shown.at(-1).options));
+await fire('push',{data:{json:()=>mentionPayload}});assert.equal(shown.at(-1).title,'Chater group mention');assert.equal(shown.at(-1).options.silent,true);
+state.enabled=true;await fire('push',{data:{json:()=>({...payload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,false);assert(shown.at(-1).options.vibrate.length>0);
+quietEntry={uid:'alice',until:Date.now()+3600000};await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,false);
+quietEntry={uid:'bob',until:Date.now()-1};await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,false);
+quietEntry={uid:'bob',until:Date.now()+9*3600000};await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,false);
+quietReadFails=true;await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,true);quietReadFails=false;
+quietEntry={uid:'bob',until:Date.now()+3600000};switchOnQuiet=true;const beforeSwitch=shown.length;await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,beforeSwitch);switchOnQuiet=false;
 console.log('Call and message push Worker tests passed: independent Web Push decryption/VAPID signature, approved endpoints, verified caller/recipient isolation, stale/duplicate/revoked device registration, service-worker alert/click.');

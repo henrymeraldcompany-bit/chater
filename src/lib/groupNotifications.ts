@@ -15,7 +15,7 @@ export function newGroupAlertCandidates(previous:Map<string,GroupSummary>|null,c
   return !!old&&!!g.messageId&&g.messageId!==old.messageId&&g.stamp>old.stamp&&g.stamp<=now+2000&&now-g.stamp<=FRESH_MS
  }).sort((a,b)=>b.stamp-a.stamp)
 }
-export function useGroupNotifications(uid:string,activeGroupId:string){
+export function useGroupNotifications(uid:string,activeGroupId:string,quiet=false){
  const db=firestoreDb
  const [membership,setMembership]=useState<{uid:string;groups:GroupSummary[];ready:boolean}>({uid:'',groups:[],ready:false})
  const [prefs,setPrefs]=useState<Mutes>({uid:'',ids:[],ready:false})
@@ -24,8 +24,10 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
  const ready=!!uid&&prefs.uid===uid&&prefs.ready
  const mutedIds=prefs.uid===uid?prefs.ids:[]
  const pendingId=pending?.uid===uid?pending.id:''
- const current=useRef({uid,activeGroupId,ready,mutedIds,pendingId})
- current.current={uid,activeGroupId,ready,mutedIds,pendingId}
+ const quietRevision=useRef({quiet,revision:0})
+ if(quietRevision.current.quiet!==quiet)quietRevision.current={quiet,revision:quietRevision.current.revision+1}
+ const current=useRef({uid,activeGroupId,quiet,ready,mutedIds,pendingId})
+ current.current={uid,activeGroupId,quiet,ready,mutedIds,pendingId}
  useEffect(()=>{
   setPrefs({uid,ids:[],ready:false});setPending(null);setAlert(null)
   if(!db||!uid)return
@@ -54,7 +56,7 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
   let active=true,previous:Map<string,GroupSummary>|null=null
   const eligible=(id:string)=>{
    const c=current.current
-   return active&&c.uid===uid&&c.ready&&!c.pendingId&&!c.mutedIds.includes(id)&&c.activeGroupId!==id&&document.visibilityState==='visible'
+   return active&&c.uid===uid&&!c.quiet&&c.ready&&!c.pendingId&&!c.mutedIds.includes(id)&&c.activeGroupId!==id&&document.visibilityState==='visible'
   }
   const stop=onSnapshot(query(collection(db,'groups'),where('memberIds','array-contains',uid)),{includeMetadataChanges:true},snap=>{
    if(!active)return
@@ -68,12 +70,13 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
    setAlert(old=>old?.uid===uid&&!previous?.has(old.value.id)?null:old)
    // At most three candidate reads, most recent first. Coalesced summaries
    // never claim to be one notification for every message.
+   const alertRevision=quietRevision.current.revision
    void (async()=>{
     for(const g of candidates.filter(g=>eligible(g.id)).slice(0,3)){
      try{
       const msg=await getDocFromServer(doc(db,'groups',g.id,'messages',g.messageId))
       const data=msg.data()
-      if(!eligible(g.id)||previous?.get(g.id)?.messageId!==g.messageId||!msg.exists()||!data||typeof data.senderId!=='string'||data.senderId===uid||data.deletedAt||timestampToMillis(data.createdAt)!==g.stamp||Date.now()-g.stamp>FRESH_MS)continue
+      if(quietRevision.current.revision!==alertRevision||!eligible(g.id)||previous?.get(g.id)?.messageId!==g.messageId||!msg.exists()||!data||typeof data.senderId!=='string'||data.senderId===uid||data.deletedAt||timestampToMillis(data.createdAt)!==g.stamp||Date.now()-g.stamp>FRESH_MS)continue
       setAlert(old=>old?.uid===uid&&old.value.stamp>g.stamp?old:{uid,value:g});break
      }catch{/* Never create an alert based on unverified or inaccessible content. */}
     }
@@ -83,7 +86,7 @@ export function useGroupNotifications(uid:string,activeGroupId:string){
   document.addEventListener('visibilitychange',visibility)
   return()=>{active=false;stop();document.removeEventListener('visibilitychange',visibility)}
  },[db,uid])
- const visibleAlert=alert?.uid===uid&&ready&&!pendingId&&alert.value.id!==activeGroupId&&!mutedIds.includes(alert.value.id)?alert.value:null
+ const visibleAlert=alert?.uid===uid&&!quiet&&ready&&!pendingId&&alert.value.id!==activeGroupId&&!mutedIds.includes(alert.value.id)?alert.value:null
  useEffect(()=>{if(!alert)return;const timeout=window.setTimeout(()=>setAlert(currentAlert=>currentAlert===alert?null:currentAlert),10000);return()=>clearTimeout(timeout)},[alert])
  useEffect(()=>{if(alert&&!visibleAlert)setAlert(null)},[alert,visibleAlert])
  return {membershipReady:!!uid&&membership.uid===uid&&membership.ready,memberGroups:uid&&membership.uid===uid&&membership.ready?membership.groups:[],ready,mutedIds,pendingId,changeMute,alert:visibleAlert,dismiss:()=>setAlert(null)}

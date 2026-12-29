@@ -2419,3 +2419,32 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   loading, retraction and removal from the visible input, and avoiding
   preview requests until explicitly selected. Account-wide authoritative
   storage quota and trusted cleanup remain separate tasks.
+
+
+### R123 — timed quiet message alerts
+
+- Chat settings → Notifications → Message notifications → Quiet message
+  alerts offers one or eight hours, with a visible end time and Resume
+  normal message alerts. It applies to this device and account only and
+  expires automatically. It does not change subscriptions, messages,
+  unread counts, individual mutes, incoming voice/video calls, missed call
+  notices, Moments or event reminders.
+- Direct/group foreground alert eligibility is suppressed while quiet;
+  subscription and confirmed membership/peer feeds continue. Activating
+  quiet invalidates any outstanding alert verification so it cannot replay
+  if the user resumes early. Background direct/group/mention notifications
+  remain visible with silent:true and no vibration request while quiet;
+  normal notification options resume at expiry. The device/browser still
+  controls OS-level sound and delivery.
+- One validated account-specific expiry record in existing private
+  CacheStorage is separate from the active subscription owner; registration,
+  sign-out and a different account cannot overwrite it. Same-origin tabs
+  refresh via change events and focus; no network request or new backend
+  field. The service worker rechecks the owner, block/mute preferences and
+  expiration before displaying a message alert after quiet lookup. Calls
+  retain their existing notification style. No Worker/Firebase rule changes.
+- Tests cover duration, account isolation, storage failure, merged
+  preferences, no stale foreground banners, quiet/normal message and
+  mention options, expired/malformed/wrong recipient records, account
+  switch during lookup, and unchanged incoming call vibration request.
+  Physical PWA/OS sound and cross-device QA remain.

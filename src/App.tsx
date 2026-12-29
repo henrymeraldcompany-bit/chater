@@ -15,6 +15,7 @@ import {prepareWallpaper,clearAccountPendingWallpapers,fileFromWallpaperData,rea
 import CallNotificationSettings from './components/CallNotificationSettings'
 import {reconcileCallPush,deactivateCallPush,notifyIncomingCall,syncMessagePushPreferences,notifyMessageForAccount} from './lib/callPush'
 import MessageNotificationSettings from './components/MessageNotificationSettings'
+import {useMessageQuiet} from './lib/messageQuiet'
 import ChaterCalls from './components/ChaterCalls'
 import ChaterCallPicker from './components/ChaterCallPicker'
 import type { CallKind, CallRequest } from './lib/calls'
@@ -394,9 +395,10 @@ export default function App() {
   useEffect(()=>{if(activeTab!=='Chats'||accountSwitching||!authUser?.uid)setListManagerOwner(null)},[activeTab,accountSwitching,authUser?.uid])
   const [activeGroupId,setActiveGroupId]=useState('')
   const [groupRequest,setGroupRequest]=useState<{uid:string;id:string}|null>(null)
-  const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId)
+  const messageQuiet=useMessageQuiet(authUser?.emailVerified&&!accountSwitching?authUser.uid:'')
+  const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId,messageQuiet.quiet)
   const groupReads=useGroupReadStates(firestoreDb,authUser?.emailVerified&&!accountSwitching?authUser.uid:'')
-  const directAlerts=useDirectNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',conversationTarget?.uid||'')
+  const directAlerts=useDirectNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',conversationTarget?.uid||'',messageQuiet.quiet)
   const messagePushPrefs=JSON.stringify({
     mutedDirect:[...new Set([...directAlerts.mutedIds,...(directAlerts.pendingPeer?[directAlerts.pendingPeer]:[])])].sort(),
     mutedGroups:[...new Set([...groupAlerts.mutedIds,...(groupAlerts.pendingId?[groupAlerts.pendingId]:[])])].sort(),
