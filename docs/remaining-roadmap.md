@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R117 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R118 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -37,7 +37,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R117 
 | 31 | Implement independently reviewed end-to-end encryption and secure key management for private and group chats and media. | Open | No claim of audited end-to-end encryption or key management. |
 | 32 | Improve platform-wide abuse prevention and rate limiting. | Partial | R101 invitations paced; platform-wide abuse limits remain. |
 | 33 | Add encrypted chat backups and secure restoration. | Open | Encrypted backups/restoration not implemented. |
-| 34 | Add media backup preferences and complete private chat export where appropriate. | Partial | R58/R70 visible text export only; backup preferences and broader export remain. |
+| 34 | Add media backup preferences and complete private chat export where appropriate. | Partial | R58/R70 loaded text export; R118 explicit recent private history up to 300 rows with server privacy checks. Full export and backup preferences remain. |
 | 35 | Conduct an independent production security and privacy audit. | Open | Independent production audit not completed. |
 | 36 | Build a secure administration dashboard and role-based access controls. | Open | Secure platform-wide administration dashboard/RBAC not implemented. |
 | 37 | Add administrative account-management tools. | Open | Platform account-management tools not implemented. |

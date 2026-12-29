@@ -2303,3 +2303,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   reporting write is triggered by opening or closing a keyboard dialog.
 - Regression tests cover keyboard entry, forward/reverse wrapping, Escape,
   and pending report protection. Physical assistive-technology QA remains.
+
+### R118 — explicit recent private-chat history export
+
+- Chat options → More → Export recent history (up to 300) downloads a
+  chronological, text-only snapshot of the newest 300 message rows,
+  independent of what the conversation has loaded. The 301st row detects a
+  truncated history; the file and completion notice explain that limit.
+  The original quick export of currently loaded messages remains available.
+- No automatic reads or persistent history cache: one explicit ordered,
+  server-confirmed bounded query plus three confirmed documents for access
+  and the user's hidden-message and clear-history preferences. Current
+  device-local hide/clear floors, known deletions/retractions and the exact
+  participant pair are applied before download. Pending or unconfirmed
+  snapshots, invalid privacy data and lost access fail closed. A closed
+  thread, changed account or blocked chat cannot finish a stale export.
+- The report contains text and sanitized attachment filenames only, not
+  private attachment tickets, media contents or storage URLs. This is an
+  ordinary local plaintext export, not encrypted backup or restoration.
+  The snapshot reflects the server query time, not a transactional lock on
+  subsequent message changes. Keep downloaded text private.
+- Regression tests cover the 301-row cap, clear/hidden state, wrong
+  participants, retractions, pending/cached rows, cancellation and actual
+  older unloaded export through the chat menu. No security rules, backend
+  or production data changed. Full unbounded export and backups remain.

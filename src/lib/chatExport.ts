@@ -18,9 +18,9 @@ function safeAttachmentName(value:unknown):string{
 
 export type ChatExportResult={status:'not-ready'|'empty'}|{status:'ready';text:string;filename:string;count:number}
 
-export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfirmed,currentUserId,peerId,peerName,peerUsername}:{
+export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfirmed,currentUserId,peerId,peerName,peerUsername,recentLimit}:{
   messages:readonly ChatMessage[];hidden:ReadonlySet<string>;clearBefore:number;serverConfirmed:boolean;
-  currentUserId:string;peerId:string;peerName:string;peerUsername:string
+  currentUserId:string;peerId:string;peerName:string;peerUsername:string;recentLimit?:{limit:number;truncated:boolean}
 }):ChatExportResult{
   if(!serverConfirmed)return {status:'not-ready'}
   const confirmed=messages.filter(message=>{
@@ -41,9 +41,9 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
   })
   const username=peerUsername.replace(/[^a-zA-Z0-9_-]/g,'').slice(0,60)||'contact'
   return {status:'ready',count:confirmed.length,filename:'chater-'+username+'-chat.txt',text:[
-    'Chater — visible chat with '+name,
+    'Chater — '+(recentLimit?'recent chat history with ':'visible chat with ')+name,
     'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
-    'Currently loaded messages; excludes locally cleared/hidden and unsynced messages. Media files and attachment links are not included.',
+    (recentLimit?(recentLimit.truncated?'Partial history: older messages beyond the newest '+recentLimit.limit+' rows are not included. ':'')+'Recent server-confirmed history (up to '+recentLimit.limit+' message rows).':'Currently loaded messages;')+' Excludes cleared/hidden and unsynced messages. Media files and attachment links are not included.',
     '',
     ...rows,
     ''

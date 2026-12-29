@@ -960,6 +960,53 @@ describe('Chater direct-message rules', () => {
     }finally{download.mockRestore()}
   })
 
+  it('exports recent server-confirmed history beyond loaded rows only on explicit action, and cancels on close',async()=>{
+    const uid='signed-in-user',peer='other-user',id=createConversationId(uid,peer)
+    const metadata={fromCache:false,hasPendingWrites:false}
+    const row=(key:string,text:string,stamp:number)=>({id:key,metadata,data:()=>({senderId:uid,recipientId:peer,text,createdAt:Timestamp.fromMillis(stamp)})})
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void)=>{
+      const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
+      callback(JSON.stringify(ref).includes('"messages"')?{docs:[row('loaded','Loaded',3000)],metadata}:{docs:[],exists:()=>false,data:()=>undefined,metadata})
+      return vi.fn()
+    }) as never)
+    const priorAuth=vi.mocked(getAuth).getMockImplementation()
+    vi.mocked(getAuth).mockReturnValue({currentUser:{uid}} as never)
+    const docs=vi.mocked(getDocsFromServer),read=vi.mocked(getDocFromServer)
+    const priorDocs=docs.getMockImplementation(),priorRead=read.getMockImplementation()
+    const snapshot=(data?:unknown)=>({exists:()=>data!==undefined,data:()=>data,metadata}) as never
+    docs.mockResolvedValue({docs:[row('loaded','Loaded',3000),row('hidden','Hidden on another device',2000),row('older','Older unloaded',1000)],metadata} as never)
+    read.mockImplementation(async ref=>{
+      const parts=(ref as unknown as {parts:unknown[]}).parts
+      return parts.includes('hiddenMessageStates')?snapshot({scope:'direct',threadId:id,ids:['hidden']}):parts.includes('conversations')?snapshot({participants:[uid,peer]}):snapshot()
+    })
+    const download=vi.spyOn(chatExport,'downloadChatText').mockImplementation(()=>{})
+    try{
+      const view=render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:'friend',displayName:'Friend',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+      await screen.findByText('Loaded')
+      expect(screen.queryByText('Older unloaded')).not.toBeInTheDocument()
+      const open=()=>{
+        fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+        fireEvent.click(screen.getByRole('menuitem',{name:'More'}))
+        fireEvent.click(screen.getByRole('menuitem',{name:'Export recent history (up to 300)'}))
+      }
+      expect(download).not.toHaveBeenCalled()
+      open()
+      await waitFor(()=>expect(download).toHaveBeenCalledTimes(1))
+      expect(download.mock.calls[0][0]).toContain('Older unloaded')
+      expect(download.mock.calls[0][0]).not.toContain('Hidden on another device')
+      let finish!:(value:never)=>void
+      docs.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+      open();view.unmount()
+      await act(async()=>finish({docs:[row('late','Late private text',1000)],metadata} as never))
+      expect(download).toHaveBeenCalledTimes(1)
+    }finally{
+      download.mockRestore()
+      if(priorAuth)vi.mocked(getAuth).mockImplementation(priorAuth)
+      if(priorDocs)docs.mockImplementation(priorDocs)
+      if(priorRead)read.mockImplementation(priorRead)
+    }
+  })
+
   it('opens the full contact profile from the chat menu and keeps chat theme controls available', async () => {
     const target = { uid: 'other-user', username: 'other_user', displayName: 'Other User', photoURL: '' }
     const onViewContact = vi.fn()

@@ -28,7 +28,9 @@ import {
 import {
   addDoc, collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
 } from 'firebase/firestore'
-import { firestoreDb } from '../lib/firebase'
+import { firestoreDb, firebaseApp } from '../lib/firebase'
+import {getAuth} from 'firebase/auth'
+import {fetchRecentChatExport,RECENT_EXPORT_LIMIT} from '../lib/recentChatExport'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatMessage, type ChatUser } from '../lib/chat'
 import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
@@ -229,6 +231,11 @@ export default function ConversationScreen({
   const chatWallpaperInputRef = useRef<HTMLInputElement | null>(null)
   const conversationId = createConversationId(currentUserId, target.uid)
 
+  const [recentExportBusy,setRecentExportBusy]=useState(false)
+  const recentExportRequest=useRef<object|null>(null)
+  const recentExportContext=useRef({hiddenIds,clearBefore,isBlocked,history})
+  recentExportContext.current={hiddenIds,clearBefore,isBlocked,history}
+  useLayoutEffect(()=>{setRecentExportBusy(false);return()=>{recentExportRequest.current=null}},[currentUserId,conversationId])
   const clearOwner=useRef(currentUserId+':'+conversationId)
   useLayoutEffect(()=>{clearOwner.current=currentUserId+':'+conversationId;return()=>{clearOwner.current=''}},[currentUserId,conversationId])
   // Layout cleanup invalidates work synchronously on an account/thread change
@@ -626,6 +633,29 @@ export default function ConversationScreen({
     }catch{setMessageNotice('Your browser could not start the text download. Please try again.')}
   }
 
+  const exportRecentHistory=async()=>{
+    if(recentExportRequest.current||!firestoreDb||!firebaseApp||isBlocked||!messagesConfirmed||messagesBusy||history.fatal)return
+    const auth=getAuth(firebaseApp),operation={}
+    if(auth.currentUser?.uid!==currentUserId)return
+    recentExportRequest.current=operation;setRecentExportBusy(true);closeMenu();setMessageNotice('Preparing recent chat history…')
+    const current=()=>recentExportRequest.current===operation&&auth.currentUser?.uid===currentUserId
+    const active=()=>current()&&!recentExportContext.current.isBlocked&&recentExportContext.current.history.confirmed&&!recentExportContext.current.history.fatal
+    try{
+      const fresh=await fetchRecentChatExport(firestoreDb,currentUserId,target.uid,active)
+      if(!active())return
+      const latest=recentExportContext.current
+      const hidden=new Set([...latest.hiddenIds,...fresh.hiddenIds,...latest.history.missingIds])
+      try{const local=JSON.parse(localStorage.getItem(localMessageKey)||'{}').hidden;if(Array.isArray(local))for(const id of local)if(typeof id==='string')hidden.add(id)}catch{/* local state still applies */}
+      // Live history may have confirmed a retraction after the export query.
+      for(const row of latest.history.messages)if(row.deletedAt||row.pending)hidden.add(row.id)
+      const result=buildVisibleChatExport({messages:fresh.messages,hidden,clearBefore:Math.max(fresh.clearBefore,latest.clearBefore,readChatClearBefore(currentUserId,conversationId)),serverConfirmed:true,currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username,recentLimit:{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited}})
+      if(result.status!=='ready'){setMessageNotice('There are no confirmed visible messages to export.');return}
+      downloadChatText(result.text,result.filename)
+      setMessageNotice('Recent text export prepared: '+result.count+' confirmed visible messages. '+(fresh.limited?'Older messages beyond the 300-row limit are not included. ':'')+'Media not included.')
+    }catch{if(current())setMessageNotice('Could not confirm recent chat history and privacy. Reconnect and try again.')}
+    finally{if(recentExportRequest.current===operation){recentExportRequest.current=null;setRecentExportBusy(false)}}
+  }
+
   const saveChatAppearance = async (theme: ChatTheme, imageUrl: string,version:number) => {
     if(version!==chatWallpaperVersion.current)return false
     setChatTheme(theme)
@@ -779,6 +809,7 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMediaOpen(true) }}><FolderOpen size={18}/>Media, links, and docs</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setClearConfirmOpen(true) }}><Trash2 size={18}/>Clear chat</button>
             <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>Export visible chat (text only)</button>
+            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>void exportRecentHistory()}><Download size={18}/>{recentExportBusy?'Preparing history…':'Export recent history (up to 300)'}</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('To add Chater to your home screen, open your browser menu and choose “Add to Home screen”. Individual chat shortcuts are not supported yet.') }}><Smartphone size={18}/>Add shortcut</button>
           </>}
         </div>}
