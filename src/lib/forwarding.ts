@@ -1,3 +1,4 @@
+import {groupAdminsOnly} from './groupPosting'
 import {notifyMessageForAccount} from './callPush'
 import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, where, type Firestore } from 'firebase/firestore'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis } from './chat'
@@ -24,7 +25,7 @@ export async function listForwardDestinations(db:Firestore, uid:string):Promise<
   }))
   const groupTargets=groups.docs.flatMap(item=>{
     const g=item.data()
-    if(g.adminOnly===true&&(!Array.isArray(g.adminIds)||!g.adminIds.includes(uid)))return []
+    if(groupAdminsOnly(g)&&(!Array.isArray(g.adminIds)||!g.adminIds.includes(uid)))return []
     return [{kind:'group' as const,id:item.id,name:String(g.name||'Group'),detail:'Group · '+(Array.isArray(g.memberIds)?g.memberIds.length:0)+' members',recent:timestampToMillis(g.lastMessageAt)}]
   })
   return [...contacts.filter((item):item is NonNullable<typeof item>=>item!==null),...groupTargets].sort((a,b)=>b.recent-a.recent||a.name.localeCompare(b.name))
@@ -51,8 +52,8 @@ export async function forwardText(db:Firestore,uid:string,destination:ForwardDes
     const group=doc(db,'groups',destination.id)
     const message=doc(collection(group,'messages'))
     const recipientCount=await runTransaction(db,async tx=>{
-      const snapshot=await tx.get(group), members=snapshot.data()?.memberIds
-      if(!Array.isArray(members)||!members.includes(uid))throw Error('This group is unavailable.')
+      const snapshot=await tx.get(group), data=snapshot.data(),members=data?.memberIds
+      if(!Array.isArray(members)||!members.includes(uid)||groupAdminsOnly(data)&&(!Array.isArray(data?.adminIds)||!data.adminIds.includes(uid)))throw Error('This group is unavailable or only admins can post.')
       tx.set(message,{senderId:uid,text,forwarded:true,recipientIds:members.filter(id=>id!==uid),createdAt:serverTimestamp()})
       tx.update(group,{lastMessageText:summary,lastMessageId:message.id,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:message.id,senderId:uid},updatedAt:serverTimestamp()})
       return members.length-1

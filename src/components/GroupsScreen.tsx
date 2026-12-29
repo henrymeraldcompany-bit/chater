@@ -1,3 +1,4 @@
+import {groupAdminsOnly,hasLegacyGroupMetadata} from '../lib/groupPosting'
 import {useHiddenMessageSync,useHiddenMessageRows,hiddenStateKey,locallyHiddenMessage} from '../lib/hiddenMessageSync'
 import {fileForwardChoices} from '../lib/attachmentForwardBatch'
 import {useModalKeyboardFocus,preferredChatScroll} from '../lib/modalKeyboardFocus'
@@ -48,14 +49,14 @@ import { activeGroupTypers, groupReceipt, groupRecipientStatus, type GroupPresen
 import { firebaseApp, firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
-type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; memberEditInfo:boolean; memberPinMessages:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; memberEditInfo:boolean; memberPinMessages:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
 type Message = GroupHistoryMessage
 type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,readSummary:groupReadSummary(id,data),name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
-  adminOnly:data.adminOnly===true,memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
+  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
 function timeLabel(value:unknown) {
  const millis=timestampToMillis(value)
@@ -613,7 +614,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const changeAdmin=(id:string,makeAdmin:boolean)=>db&&execute(()=>updateDoc(doc(db,'groups',group.id),{adminIds:makeAdmin?arrayUnion(id):arrayRemove(id),updatedAt:serverTimestamp()}),makeAdmin?'Admin promoted.':'Admin removed.')
  const confirmChange=()=>{if(!db||!confirm)return;const change=confirm;void execute(async()=>{
   if(change.kind==='close'){
-   if(!group.lastMessageId)await deleteDoc(doc(db,'groups',group.id))
+   if(!group.lastMessageId&&!group.legacyMetadata)await deleteDoc(doc(db,'groups',group.id))
    else await updateDoc(doc(db,'groups',group.id),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()})
   }else if(change.kind==='transfer')await updateDoc(doc(db,'groups',group.id),{ownerId:change.member,adminIds:arrayUnion(change.member),updatedAt:serverTimestamp()})
   else await updateDoc(doc(db,'groups',group.id),{memberIds:arrayRemove(change.member),adminIds:arrayRemove(change.member),updatedAt:serverTimestamp()})

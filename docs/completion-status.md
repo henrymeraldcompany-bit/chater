@@ -2213,3 +2213,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   scoped to JPEG (not animated images, video, arbitrary crop or audio mixing).
   Physical Android/iOS camera/gallery testing remains pending. Roadmap #17
   remains partial, 46 items partial/open/QA.
+
+### R113 — repair message sending in older groups
+
+- Confirmed a pre-upgrade production group still used the historical
+  `onlyAdminsCanSend`, sender-only latest-message metadata and prior avatar
+  fields, with no canonical `adminOnly` or `lastMessageId`. The modern
+  validation rejected a legitimate message and its atomic group-summary
+  write. Other inspected group documents already used the modern shape.
+- Existing legacy metadata is retained, read-only for clients. Only existing
+  legacy groups have a compatibility update path; new groups must satisfy
+  the original strict canonical schema. The old administrator-only flag
+  remains authoritative until an administrator deliberately sets modern
+  `adminOnly`. All current member/recipient, reply, attachment, mention,
+  admin, exact new-message and server-time protections remain enforced.
+- Group composer, forwarding and other posting checks use the same effective
+  policy; an unknown/malformed setting fails closed. The first successful
+  send creates the ordinary modern latest-message pointer and origin; old
+  history and group photo metadata remain intact. Legacy groups cannot take
+  the empty-group hard-delete branch. No production messages were sent.
+- Group attachment tickets and the existing private R2 upload Worker now
+  resolve the same effective posting policy before accepting a file, including
+  legacy groups and administrator changes. No bucket, billing, storage
+  binding, or historical file is changed.

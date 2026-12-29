@@ -70,3 +70,14 @@ it('writes only explicitly bound handles with the actual recipient UID and refus
  await sendGroupMessage(db,'g','alice','Hi @bobby',undefined,file,signal(),['alice','bob'],false,mention)
  expect(f.set).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({mentionBindings:mention,attachment:file}))
 })
+
+it('sends in a pre-upgrade group without adminOnly while still honoring the original admin-only setting',async()=>{
+ const legacy=(onlyAdminsCanSend:boolean)=>({exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['bob'],onlyAdminsCanSend,photoURL:'legacy image'})})
+ f.get.mockResolvedValueOnce(legacy(false))
+ await sendGroupMessage(db,'g','alice','Repair fixture',undefined,undefined,signal())
+ expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',text:'Repair fixture',recipientIds:['bob']}))
+ f.set.mockClear();f.update.mockClear()
+ f.get.mockResolvedValueOnce(legacy(true))
+ await expect(sendGroupMessage(db,'g','alice','Denied',undefined,undefined,signal())).rejects.toThrow(/Only admins/)
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+})

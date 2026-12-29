@@ -162,7 +162,8 @@ async function uploadAttachment(request, env, url) {
     const group=await readMemberDoc(actor.token,['groups',groupId]);
     const members=group?.memberIds?.arrayValue?.values?.map(v=>v.stringValue)||[];
     const admins=group?.adminIds?.arrayValue?.values?.map(v=>v.stringValue)||[];
-    if(!group||!members.includes(actor.uid)||(group.adminOnly?.booleanValue===true&&!admins.includes(actor.uid)))return json({error:'Group access or posting permission has ended.'},403);
+    const adminsOnly=group&&Object.hasOwn(group,'adminOnly')?group.adminOnly?.booleanValue!==false:group?.onlyAdminsCanSend?.booleanValue!==false;
+    if(!group||!members.includes(actor.uid)||(adminsOnly&&!admins.includes(actor.uid)))return json({error:'Group access or posting permission has ended.'},403);
   }
   let file;
   try {file=await readBounded(request,MAX_ATTACHMENT_BYTES);}

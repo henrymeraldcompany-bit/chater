@@ -1,3 +1,4 @@
+import {groupAdminsOnly} from './groupPosting'
 import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
 import {assertNotCancelled} from './attachmentQueue'
@@ -28,7 +29,7 @@ export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,te
     throw Error('The existing attachment reference could not be verified.')
    }
   }
-  if(data?.adminOnly===true&&(!Array.isArray(data.adminIds)||!data.adminIds.includes(uid)))throw Error('Only admins can send messages in this group.')
+  if(groupAdminsOnly(data)&&(!Array.isArray(data?.adminIds)||!data.adminIds.includes(uid)))throw Error('Only admins can send messages in this group.')
   // Avoid silently sending an in-progress batch to a changed member set.
   if(expectedMembers&&(ids.length!==expectedMembers.length||!expectedMembers.every(id=>ids.includes(id))))throw Error('Group membership changed. Review the group and send remaining files again.')
   if(signal)assertNotCancelled(signal)

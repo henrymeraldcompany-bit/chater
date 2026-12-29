@@ -286,6 +286,10 @@ service cloud.firestore {
       }
 
       match /attachmentTickets/{ticketId} {
+        function canPostGroupAttachment(g) {
+          return userId in g.memberIds
+            && (g.get('adminOnly',g.get('onlyAdminsCanSend',true)) == false || userId in g.adminIds);
+        }
         allow read, delete: if verified() && request.auth.uid == userId;
         allow create: if verified() && request.auth.uid == userId
           && ticketId.matches('^[A-Za-z0-9_-]{1,160}$')
@@ -308,9 +312,7 @@ service cloud.firestore {
             || (request.resource.data.scope == 'group'
                 && request.resource.data.conversationId is string
                 && request.resource.data.conversationId == request.resource.data.targetUid
-                && userId in get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data.memberIds
-                && (!get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data.adminOnly
-                    || userId in get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data.adminIds)));
+                && canPostGroupAttachment(get(/databases/$(database)/documents/groups/$(request.resource.data.conversationId)).data)));
 
         allow update: if false;
       }
@@ -729,6 +731,15 @@ service cloud.firestore {
       function member() {
         return verified() && request.auth.uid in groupData().memberIds;
       }
+      // Groups created before the current schema have onlyAdminsCanSend,
+      // legacy avatar metadata and a sender-only preview. Keep these fields
+      // immutable; modern adminOnly overrides the legacy permission explicitly.
+      function legacyGroupFields() {
+        return ['onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'];
+      }
+      function groupAdminOnly(g) {
+        return g.get('adminOnly',g.get('onlyAdminsCanSend',true)) != false;
+      }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
           && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','lastMessageOrigin'])
@@ -741,6 +752,32 @@ service cloud.firestore {
           && g.description is string && g.description.size() <= 500
           && g.ownerId is string
           && g.adminIds is list && g.memberIds is list && g.adminOnly is bool
+          && g.memberIds.size() > 0 && g.memberIds.size() <= 256
+          && g.memberIds.toSet().size() == g.memberIds.size()
+          && g.adminIds.toSet().size() == g.adminIds.size()
+          && g.adminIds.toSet().hasOnly(g.memberIds)
+          && g.ownerId in g.adminIds
+          && g.updatedAt == request.time;
+      }
+      function validLegacyShape(g) {
+        return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','createdAt','updatedAt','lastMessageText','lastMessageAt'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','lastMessageOrigin','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
+          && 'onlyAdminsCanSend' in g
+          && g.get('adminOnly',g.get('onlyAdminsCanSend',null)) is bool
+          && g.get('onlyAdminsCanSend',false) is bool
+          && g.get('lastMessageId','') is string
+          && g.get('lastMessageSenderId','') is string
+          && g.get('photoURL','') is string
+          && (!('photoUpdatedAt' in g) || g.photoUpdatedAt is timestamp)
+          && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
+          && g.get('memberEditInfo',false) is bool
+          && g.get('memberPinMessages',false) is bool
+          && g.get('avatarKey','') is string
+          && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
+          && g.name is string && g.name.size() > 0 && g.name.size() <= 80
+          && g.description is string && g.description.size() <= 500
+          && g.ownerId is string
+          && g.adminIds is list && g.memberIds is list
           && g.memberIds.size() > 0 && g.memberIds.size() <= 256
           && g.memberIds.toSet().size() == g.memberIds.size()
           && g.adminIds.toSet().size() == g.adminIds.size()
@@ -838,6 +875,18 @@ service cloud.firestore {
           && !exists(p) && getAfter(p).data.senderId == request.auth.uid
           && getAfter(p).data.createdAt == request.time;
       }
+      function legacyAppendGroupMessage() {
+        let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(request.resource.data.lastMessageId);
+        return verified() && request.auth.uid in resource.data.memberIds
+          && (!groupAdminOnly(resource.data) || request.auth.uid in resource.data.adminIds)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText','lastMessageAt','lastMessageId','updatedAt','lastMessageOrigin'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessageOrigin'])
+              || (request.resource.data.lastMessageOrigin.id == request.resource.data.lastMessageId && request.resource.data.lastMessageOrigin.senderId == request.auth.uid))
+          && request.resource.data.lastMessageText is string && request.resource.data.lastMessageText.size() <= 180
+          && request.resource.data.lastMessageAt == request.time
+          && !exists(p) && getAfter(p).data.senderId == request.auth.uid
+          && getAfter(p).data.createdAt == request.time;
+      }
       function reviseGroupPreview() {
         let p = /databases/$(database)/documents/groups/$(groupId)/messages/$(resource.data.lastMessageId);
         let revised = getAfter(p).data;
@@ -861,6 +910,26 @@ service cloud.firestore {
         && request.resource.data.lastMessageAt == request.time;
       allow update: if verified() && validShape(request.resource.data)
         && (editInfo() || editMemberInfoPermission() || editMemberPinPermission() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview() || approveLinkJoin());
+      // Existing old-schema documents alone can use this compatibility path.
+      // Classify by changed fields to avoid evaluating unrelated membership
+      // transitions when an ordinary message is appended.
+      function validLegacyUpdate() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        return 'onlyAdminsCanSend' in resource.data
+          && verified() && validLegacyShape(request.resource.data)
+          && !changed.hasAny(legacyGroupFields())
+          && (
+            (changed.hasAny(['lastMessageId','lastMessageAt','lastMessageOrigin']) && legacyAppendGroupMessage())
+            || (changed.hasOnly(['lastMessageText','updatedAt']) && 'lastMessageId' in resource.data && reviseGroupPreview())
+            || (changed.hasAny(['memberIds']) && (removeMember() || acceptInvite() || approveLinkJoin()))
+            || (changed.hasAny(['ownerId']) && transferOwner())
+            || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
+            || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
+            || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
+            || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
+          );
+      }
+      allow update: if validLegacyUpdate();
       // A sole owner may close a group; if no messages were ever written the
       // empty document can be removed outright. Otherwise keep history sealed
       // until trusted background retention cleanup is implemented.
@@ -870,7 +939,8 @@ service cloud.firestore {
         && request.resource.data.memberIds == [] && request.resource.data.adminIds == []
         && request.resource.data.updatedAt == request.time;
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
-        && resource.data.memberIds == [request.auth.uid] && resource.data.lastMessageId == '';
+        && resource.data.memberIds == [request.auth.uid]
+        && !resource.data.keys().hasAny(legacyGroupFields()) && resource.data.lastMessageId == '';
 
       // The current link is admin-only, never exposed in the group document.
       match /inviteSettings/{settingId} {
@@ -1042,7 +1112,7 @@ service cloud.firestore {
         }
         allow get: if member();
         allow list: if member() && request.query.limit <= 20;
-        allow create: if member() && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
+        allow create: if member() && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds)
           && validPoll();
         allow update: if member() && (ownVote() || closePoll());
         allow delete: if false;
@@ -1079,7 +1149,7 @@ service cloud.firestore {
         }
         allow get: if member();
         allow list: if member() && request.query.limit <= 20;
-        allow create: if member() && (!groupData().adminOnly || request.auth.uid in groupData().adminIds) && validEvent();
+        allow create: if member() && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds) && validEvent();
         allow update: if member() && (ownRsvp() || cancelEvent());
         allow delete: if false;
       }
@@ -1114,7 +1184,7 @@ service cloud.firestore {
         }
         allow get: if member();
         allow list: if member() && request.query.limit <= 20;
-        allow create: if member() && (!groupData().adminOnly || request.auth.uid in groupData().adminIds) && validTask();
+        allow create: if member() && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds) && validTask();
         allow update: if member() && resource.data.status == 'open' && (reassign() || closeTask());
         allow delete: if false;
       }
@@ -1140,7 +1210,7 @@ service cloud.firestore {
         }
         function groupTyping() {
           return request.resource.data.typingAt == request.time
-            && (!request.resource.data.typing || !groupData().adminOnly || uid in groupData().adminIds);
+            && (!request.resource.data.typing || !groupAdminOnly(groupData()) || uid in groupData().adminIds);
         }
         allow read: if member();
         allow create: if member() && uid == request.auth.uid && validGroupPresence()
@@ -1183,7 +1253,7 @@ service cloud.firestore {
         }
         allow read: if member();
         allow create: if member()
-          && (!groupData().adminOnly || request.auth.uid in groupData().adminIds)
+          && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds)
           && request.resource.data.keys().hasOnly(['senderId','text','createdAt','replyToId','forwarded','recipientIds','attachment','mentionBindings'])
           && (!('recipientIds' in request.resource.data) ||
             (request.resource.data.recipientIds is list
@@ -1212,7 +1282,7 @@ service cloud.firestore {
             && (!(request.auth.uid in after) || after[request.auth.uid] in ['👍','❤️','😂','😮','😢','🙏','🔥','😍','🥰','😊','🤣','😁','👏','🙌','💯','🎉','💙','💚','💜','💔','😅','🤔','😎','😴','😡','😭','😬','🤯','😱','🤗','😇','🤩','🤝','👀','✅','❌','⭐','✨','💪','👎','🫶','🥳','😋','🤭','🫡','💀','🙈','😤']);
         }
         function currentGroupPreviewMatches(label) {
-          return groupData().lastMessageId != messageId ||
+          return groupData().get('lastMessageId','') != messageId ||
             (getAfter(/databases/$(database)/documents/groups/$(groupId)).data.lastMessageText == label
              && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.updatedAt == request.time);
         }

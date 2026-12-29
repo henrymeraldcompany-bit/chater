@@ -26,7 +26,7 @@ async function testToken(uid) {
 }
 const alice=await testToken('alice'), stranger=await testToken('stranger'), bob=await testToken('bob');
 const str=stringValue=>({stringValue}),int=value=>({integerValue:String(value)});
-let groupMember=true,groupDeleted=false,groupAdminOnly=false;
+let groupMember=true,groupDeleted=false,groupAdminOnly=false,legacyGroup=false,malformedPolicy=false;
 const ticketFields={scope:str('notes'),targetUid:str('alice'),name:str('test.txt'),mime:str('text/plain'),size:int(4),createdAt:{timestampValue:new Date().toISOString()}};
 const attachmentFields={ticketId:str('test-ticket'),name:str('test.txt'),mime:str('text/plain'),size:int(4)};
 globalThis.fetch=async(input,init={})=>{
@@ -38,7 +38,7 @@ globalThis.fetch=async(input,init={})=>{
    return Response.json({fields:{senderId:str('alice'),attachment:{mapValue:{fields:{...attachmentFields,ticketId:str('group-ticket')}}}}});
   }
   if(init.headers.authorization!=='Bearer '+alice)return new Response('',{status:403});
-  if(url.endsWith('/groups/test-group'))return groupMember?Response.json({fields:{memberIds:{arrayValue:{values:[str('alice'),str('bob')]}},adminIds:{arrayValue:{values:[str('bob')]}},adminOnly:{booleanValue:groupAdminOnly}}}):new Response('',{status:403});
+  if(url.endsWith('/groups/test-group'))return groupMember?Response.json({fields:{memberIds:{arrayValue:{values:[str('alice'),str('bob')]}},adminIds:{arrayValue:{values:[str('bob')]}},...(malformedPolicy?{adminOnly:{stringValue:'false'}}:legacyGroup?{onlyAdminsCanSend:{booleanValue:groupAdminOnly}}:{adminOnly:{booleanValue:groupAdminOnly}})}}):new Response('',{status:403});
   if(url.endsWith('/users/alice/attachmentTickets/group-ticket'))return Response.json({fields:{...ticketFields,scope:str('group'),targetUid:str('test-group'),conversationId:str('test-group')}});
   if(url.endsWith('/users/alice/attachmentTickets/test-ticket'))return Response.json({fields:ticketFields});
   if(url.endsWith('/users/alice/notes/test-ticket'))return objects.has('users/alice/attachments/test-ticket.txt')?Response.json({fields:{text:str('note'),attachment:{mapValue:{fields:attachmentFields}}}}):new Response('',{status:404});
@@ -74,6 +74,13 @@ groupAdminOnly=true;
 assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
 groupAdminOnly=false;
 assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,200);
+legacyGroup=true;groupAdminOnly=true;
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
+groupAdminOnly=false;
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,200);
+malformedPolicy=true;
+assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);
+legacyGroup=false;malformedPolicy=false;
 assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',stranger),env)).status,404);
 const groupFile=await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env);
 assert.equal(groupFile.status,200);assert.equal(await groupFile.text(),'test');

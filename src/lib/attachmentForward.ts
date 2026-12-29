@@ -1,3 +1,4 @@
+import {groupAdminsOnly} from './groupPosting'
 import {doc,getDocFromServer,type Firestore} from 'firebase/firestore'
 import {ATTACHMENT_LIMIT,fetchPrivateAttachment,supportedAttachmentName,uploadPrivateAttachment} from './attachments'
 import {assertNotCancelled,UPLOAD_SPACING_MS,waitForUploadSlot} from './attachmentQueue'
@@ -47,7 +48,7 @@ export function createAttachmentForward(db:Firestore,uid:string,source:Attachmen
    if(!Array.isArray(data?.participants)||data.participants.length!==2||!data.participants.includes(uid)||!data.participants.includes(targetPeer))throw Error('The destination is unavailable.')
   }else{
    const ids=data?.memberIds
-   if(!Array.isArray(ids)||!ids.includes(uid)||ids.length>256||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string')||data?.adminOnly===true&&(!Array.isArray(data.adminIds)||!data.adminIds.includes(uid)))throw Error('You cannot post to this group.')
+   if(!Array.isArray(ids)||!ids.includes(uid)||ids.length>256||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string')||groupAdminsOnly(data)&&(!Array.isArray(data?.adminIds)||!data.adminIds.includes(uid)))throw Error('You cannot post to this group.')
    if(memberSet.ids&&(ids.length!==memberSet.ids.length||!memberSet.ids.every(id=>ids.includes(id))))throw Error('Group membership changed. Close forwarding and review the destination.')
    memberSet.ids=[...ids]
   }

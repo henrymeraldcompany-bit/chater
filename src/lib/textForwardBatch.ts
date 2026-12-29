@@ -1,3 +1,4 @@
+import {groupAdminsOnly} from './groupPosting'
 import {collection,doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
 import {notifyMessageForAccount} from './callPush'
 import {assertNotCancelled} from './attachmentQueue'
@@ -68,7 +69,7 @@ export function createTextForwardBatch(db:Firestore,uid:string,source:TextForwar
       return {sent:true,recipients:1}
      }
      const ids=data.memberIds
-     if(!Array.isArray(ids)||!ids.includes(uid)||ids.length>256||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string')||data.adminOnly===true&&!data.adminIds?.includes(uid))throw Error('You cannot post to this group.')
+     if(!Array.isArray(ids)||!ids.includes(uid)||ids.length>256||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string')||groupAdminsOnly(data)&&(!Array.isArray(data?.adminIds)||!data.adminIds.includes(uid)))throw Error('You cannot post to this group.')
      if(expectedMembers&&(ids.length!==expectedMembers.length||!expectedMembers.every(id=>ids.includes(id))))throw Error('Group membership changed. Review the destination before forwarding again.')
      expectedMembers=[...ids]
      tx.set(ref,{senderId:uid,text,forwarded:true,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp()})

@@ -1197,7 +1197,7 @@ describe('Chater direct-message rules', () => {
 
 describe('Chater Groups', () => {
   it('shows the same Scroll to bottom in a group chat and moves only the message log to the end',async()=>{
-    const group={name:'Scroll Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
+    const group={name:'Scroll Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']}
     const meta={fromCache:false,hasPendingWrites:false}
     let notify:(s:unknown)=>void=()=>undefined
     const stamp=Date.now()
@@ -1230,7 +1230,7 @@ describe('Chater Groups', () => {
 
   it('exports only loaded group text after a fresh exact membership check, and cancels on access loss',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
-    const group={name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
+    const group={name:'Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']}
     const stamp=new Timestamp(1700000000,123456000)
     let groupWatch:(s:unknown)=>void=()=>{}
     const groupSnap=(memberIds=['owner','peer'])=>({metadata:meta,exists:()=>true,data:()=>({...group,memberIds})})
@@ -1273,9 +1273,33 @@ describe('Chater Groups', () => {
       expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
     }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
   })
+  it('keeps a pre-upgrade group composer usable and honors its original posting permission',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    let group={name:'Legacy study',ownerId:'owner',onlyAdminsCanSend:false,memberIds:['owner','peer'],adminIds:['owner'],lastMessageSenderId:'owner',photoURL:'legacy-photo'}
+    let groupList:(snapshot:unknown)=>void=()=>{}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if((ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/legacy-grp')next({metadata:meta,exists:()=>true,data:()=>group})
+      else if(key.includes('messages'))next({metadata:meta,docs:[]})
+      else if(key.includes('groups')&&key.includes('array-contains')){groupList=next;next({metadata:meta,docs:[{id:'legacy-grp',data:()=>group}]})}
+      else next({metadata:meta,docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Legacy study'}))
+    const input=await screen.findByRole('textbox',{name:'Group message'})
+    fireEvent.change(input,{target:{value:'Legacy group send'}})
+    fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+    await waitFor(()=>expect(vi.mocked(writeBatch).mock.results.some(r=>vi.mocked(r.value.set).mock.calls.some((args:unknown[])=>JSON.stringify(args[1]).includes('Legacy group send')))).toBe(true))
+    await waitFor(()=>expect(input).toHaveValue(''))
+    group={...group,onlyAdminsCanSend:true}
+    act(()=>groupList({metadata:meta,docs:[{id:'legacy-grp',data:()=>group}]}))
+    await screen.findByText('Only admins can send messages in this group.')
+    expect(screen.queryByRole('textbox',{name:'Group message'})).not.toBeInTheDocument()
+  })
   it('keeps bound historical mentions on the original UID and sends a selected current member',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
-    const group={name:'Mention Study',ownerId:'owner',memberIds:['owner','peer','other'],adminIds:['owner']}
+    const group={name:'Mention Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer','other'],adminIds:['owner']}
     const profile=(id:string)=>({uid:id,username:id==='owner'?'oldpeer':id==='peer'?'newpeer':'thirdmember',displayName:id==='owner'?'Owner member':id==='peer'?'Peer member':'Third member'})
     vi.mocked(getDoc).mockImplementation(async ref=>{
       const parts=(ref as unknown as {parts?:unknown[]}).parts
@@ -1306,7 +1330,7 @@ describe('Chater Groups', () => {
   })
   it('opens verified group date search separately and closes it on membership loss',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
-    const group={name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']}
+    const group={name:'Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']}
     const timestamp=Timestamp.fromDate(new Date(2026,11,24,12))
     let groupWatch:(s:unknown)=>void=()=>{}
     vi.mocked(onSnapshot).mockImplementation(((ref:unknown,opts:unknown,onNext?:(s:unknown)=>void)=>{
@@ -1336,7 +1360,7 @@ describe('Chater Groups', () => {
     const meta={fromCache:false,hasPendingWrites:false}
     const list={key:'key1',revision:1,name:'School',peerUids:['bob'],groupIds:[]}
     let groupList:(s:unknown)=>void=()=>{}
-    const group={id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}
+    const group={id:'grp',data:()=>({name:'Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']})}
     vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
       if(key.includes('array-contains')&&key.includes('groups')){groupList=next;next({metadata:meta,docs:[group]})}
@@ -1358,7 +1382,7 @@ describe('Chater Groups', () => {
   it('waits for server-confirmed group membership before opening a requested group and rejects removal',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
     let groupList:(s:unknown)=>void=()=>{}
-    const group={id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}
+    const group={id:'grp',data:()=>({name:'Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']})}
     vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
       if(key.includes('array-contains')&&key.includes('groups')){groupList=next;next({metadata:{...meta,fromCache:true},docs:[group]})}
@@ -1380,7 +1404,7 @@ describe('Chater Groups', () => {
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
       if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['owner', 'peer']})});return vi.fn()}
-      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}]})
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']})}]})
       return vi.fn()
     }) as never)
     const changeMute=vi.fn(async()=>{}),consume=vi.fn(),active=vi.fn()
@@ -1399,7 +1423,7 @@ describe('Chater Groups', () => {
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
       if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['owner', 'peer']})});return vi.fn()}
-      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('announcements')?[{id:'notice',data:()=>({title:'Campus notice',body:'Meeting at noon',createdBy:'owner',createdAt:1000,archived:false})}]:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',memberIds:['owner','peer'],adminIds:['owner']})}]})
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('announcements')?[{id:'notice',data:()=>({title:'Campus notice',body:'Meeting at noon',createdBy:'owner',createdAt:1000,archived:false})}]:key.includes('groupInvites')||key.includes('presence')||key.includes('messages')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']})}]})
       return vi.fn()
     }) as never)
     render(<GroupsScreen uid="peer"/>)
@@ -1420,7 +1444,7 @@ describe('Chater Groups', () => {
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
       if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['test-owner', 'peer']})});return vi.fn()}
-      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'peer',text:'Group question',createdAt:Date.now()})}]:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer'],adminIds:['test-owner']})}]})
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'peer',text:'Group question',createdAt:Date.now()})}]:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',adminOnly:false,memberIds:['test-owner','peer'],adminIds:['test-owner']})}]})
       return vi.fn()
     }) as never)
     render(<GroupsScreen uid="test-owner"/>)
@@ -1446,7 +1470,7 @@ describe('Chater Groups', () => {
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
       if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>true,data:()=>({memberIds:['test-owner', 'peer', 'peer2']})});return vi.fn()}
-      const docs=key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'test-owner',text:'Receipt fixture',recipientIds:['peer','peer2'],createdAt:stamp})}]:key.includes('presence')?[{id:'peer',data:()=>({readAt:stamp,readMessageId:'one'})},{id:'peer2',data:()=>({deliveredAt:stamp,deliveredMessageId:'one'})}]:key.includes('groupInvites')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',memberIds:['test-owner','peer','peer2'],adminIds:['test-owner']})}]
+      const docs=key.includes('messages')?[{id:'one',metadata:{hasPendingWrites:false},data:()=>({senderId:'test-owner',text:'Receipt fixture',recipientIds:['peer','peer2'],createdAt:stamp})}]:key.includes('presence')?[{id:'peer',data:()=>({readAt:stamp,readMessageId:'one'})},{id:'peer2',data:()=>({deliveredAt:stamp,deliveredMessageId:'one'})}]:key.includes('groupInvites')?[]:[{id:'grp',data:()=>({name:'Study',ownerId:'test-owner',adminOnly:false,memberIds:['test-owner','peer','peer2'],adminIds:['test-owner']})}]
       next({metadata:{fromCache:false,hasPendingWrites:false},docs});return vi.fn()
     }) as never)
     render(<GroupsScreen uid="test-owner" readReceiptsEnabled/>)
@@ -1467,7 +1491,7 @@ describe('Chater Groups', () => {
     fireEvent.change(screen.getByLabelText('Group name'),{target:{value:'Campus study group'}})
     fireEvent.change(screen.getByLabelText('Description'),{target:{value:'Study and share notes'}})
     fireEvent.click(screen.getAllByRole('button',{name:'Create group'})[1])
-    await waitFor(()=>expect(addDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({name:'Campus study group',ownerId:'test-owner',memberIds:['test-owner'],adminIds:['test-owner']})))
+    await waitFor(()=>expect(addDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({name:'Campus study group',ownerId:'test-owner',adminOnly:false,memberIds:['test-owner'],adminIds:['test-owner']})))
   })
 })
 

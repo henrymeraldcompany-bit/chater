@@ -1313,5 +1313,51 @@ try {
  await assertSucceeds(writeBatch(alice).update(bindingRow(alice,'good'),{text:'Edited @r108bob',editedAt:serverTimestamp(),mentionBindings:deleteField()}).update(bindingGroup(alice),{lastMessageText:'Message edited',updatedAt:serverTimestamp()}).commit());
  if('mentionBindings' in (await getDoc(bindingRow(bob,'good'))).data())throw Error('Edited mention metadata remained');
  console.log('Stable group mentions: current exact claims, three recipient UIDs, stale/reused handle, outsider, malformed token, forwarded and edited identity checks passed.');
+ // Exact historical group schema, with no modern adminOnly or lastMessageId.
+ // Existing legacy metadata must be preserved, not exposed to client changes.
+ const legacyRef=(db,key)=>doc(db,'groups',key);
+ const legacyMsg=(db,key,id)=>doc(db,'groups',key,'messages',id);
+ const legacyFields=(locked,memberIds=['alice','bob'])=>{
+  const {adminOnly,lastMessageId,...base}=groupFields;
+  return {...base,memberIds,onlyAdminsCanSend:locked,lastMessageText:'Older preview',lastMessageSenderId:'alice',photoURL:'https://example.invalid/legacy-photo.jpg',photoUpdatedAt:Timestamp.fromMillis(1234)};
+ };
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore(),batch=writeBatch(db);
+  batch.set(legacyRef(db,'r113-open'),legacyFields(false));
+  batch.set(legacyRef(db,'r113-locked'),legacyFields(true));
+  batch.set(legacyRef(db,'r113-closed'),legacyFields(false,['alice']));
+  batch.set(legacyMsg(db,'r113-open','old-history'),{senderId:'alice',text:'Old history',createdAt:Timestamp.fromMillis(1234)});
+  await batch.commit();
+ });
+ const legacySend=(db,key,id,sender,recipients=['alice'],extra={})=>writeBatch(db)
+  .set(legacyMsg(db,key,id),{senderId:sender,text:'Group send fixture',recipientIds:recipients,createdAt:serverTimestamp()})
+  .update(legacyRef(db,key),{lastMessageText:'Group send fixture',lastMessageId:id,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id,senderId:sender},updatedAt:serverTimestamp(),...extra}).commit();
+ await assertSucceeds(legacySend(bob,'r113-open','member-send','bob'));
+ await assertSucceeds(getDoc(legacyMsg(alice,'r113-open','member-send')));
+ const migrated=(await getDoc(legacyRef(alice,'r113-open'))).data();
+ if(migrated.lastMessageId!=='member-send'||migrated.lastMessageOrigin.senderId!=='bob'||migrated.onlyAdminsCanSend!==false||migrated.lastMessageSenderId!=='alice'||migrated.photoURL!=='https://example.invalid/legacy-photo.jpg'||migrated.photoUpdatedAt.toMillis()!==1234)throw Error('Legacy metadata was changed or preview was not committed');
+ await assertSucceeds(getDoc(legacyMsg(bob,'r113-open','old-history')));
+ await assertFails(legacySend(cathy,'r113-open','outsider-send','cathy',['alice','bob']));
+ await assertFails(legacySend(bob,'r113-open','wrong-recipients','bob',['cathy']));
+ await assertFails(legacySend(bob,'r113-open','forged-legacy','bob',['alice'],{onlyAdminsCanSend:true}));
+ await assertFails(updateDoc(legacyRef(alice,'r113-open'),{photoURL:'https://example.invalid/forged.jpg',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(legacyRef(alice,'r113-open'),{lastMessageSenderId:'bob',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(legacyRef(bob,'r113-locked'),{adminOnly:false,updatedAt:serverTimestamp()}));
+ await assertFails(legacySend(bob,'r113-locked','locked-member','bob'));
+ await assertSucceeds(legacySend(alice,'r113-locked','locked-admin','alice',['bob']));
+ await assertSucceeds(updateDoc(legacyRef(alice,'r113-locked'),{adminOnly:false,updatedAt:serverTimestamp()}));
+ await assertSucceeds(legacySend(bob,'r113-locked','unlocked-by-admin','bob'));
+ await assertSucceeds(updateDoc(legacyRef(alice,'r113-locked'),{adminOnly:true,updatedAt:serverTimestamp()}));
+ await assertFails(legacySend(bob,'r113-locked','locked-again','bob'));
+ const legacyTicket=(db,key,groupId)=>writeBatch(db).set(rate(db,'bob'),{lastAt:serverTimestamp(),ticketId:key}).set(ticket(db,'bob',key),ticketData('group',groupId,groupId)).commit();
+ await new Promise(resolve=>setTimeout(resolve,3300));
+ await assertFails(legacyTicket(bob,'r113-locked-media','r113-locked'));
+ await assertSucceeds(legacyTicket(bob,'r113-open-media','r113-open'));
+ await assertSucceeds(writeBatch(bob).set(legacyMsg(bob,'r113-open','att_r113-open-media'),{senderId:'bob',text:'',recipientIds:['alice'],attachment:{ticketId:'r113-open-media',name:'qa.txt',mime:'text/plain',size:4},createdAt:serverTimestamp()}).update(legacyRef(bob,'r113-open'),{lastMessageText:'Attachment: qa.txt',lastMessageId:'att_r113-open-media',lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:'att_r113-open-media',senderId:'bob'},updatedAt:serverTimestamp()}).commit());
+ await assertFails(setDoc(legacyRef(alice,'r113-forged-new'),legacyFields(false,['alice'])));
+ await assertFails(setDoc(legacyRef(alice,'r113-forged-new2'),{...groupFields,onlyAdminsCanSend:false}));
+ await assertFails(deleteDoc(legacyRef(alice,'r113-closed')));
+ await assertSucceeds(updateDoc(legacyRef(alice,'r113-closed'),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()}));
+ console.log('Legacy group regression: old schema sends with exact current recipients, legacy metadata intact, admin policy and outsider denial, no new legacy docs or accidental history deletion.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }
