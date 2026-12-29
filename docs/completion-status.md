@@ -2374,3 +2374,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   existing report/moderation controls. Private report history independent
   of the original available message, platform-wide reporting/moderation,
   and physical device acceptance remain.
+
+
+### R121 — explicit recent group history export
+
+- Group settings adds Export recent group history (up to 300). An explicit
+  ordered server query fetches the newest 300 message rows with a 301st
+  sentinel to detect truncation; text is written chronologically. Older
+  rows may be included without scrolling to load them. The existing
+  visible-only export remains available.
+- Both group export paths verify the current group member list and the
+  signed-in member's private hide record on the server. Current local
+  hides, queued hides, known missing rows and currently retracted or
+  pending messages are excluded. A closed settings panel, changed account,
+  lost confirmed membership/history or invalid server data cancels or
+  blocks the download. The file is a bounded confirmed snapshot, not an
+  atomic guarantee about subsequent edits.
+- Text-only local export preserves the existing anonymous label for
+  former/unknown members, a generic filename and attachment placeholders
+  without filenames, tickets, storage links, or media. No automatic history
+  scan, new access rights, storage reads of attachments, backend or security
+  rule changes. Tests cover query bounds, privacy checks, permission loss,
+  older unloaded rows and cancellation through the actual Group settings
+  entry point. Full-history export, encrypted backups and physical QA remain.

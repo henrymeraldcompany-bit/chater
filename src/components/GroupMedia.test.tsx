@@ -1,13 +1,15 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
-import {updateDoc} from 'firebase/firestore'
+import {Timestamp,updateDoc,getDocFromServer,getDocsFromServer} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
-const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,memberPinMessages:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice']}))
+const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,memberPinMessages:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice'],exportDownload:vi.fn()}))
 vi.mock('../lib/groupAvatar',()=>({isGroupAvatarKey:(v:unknown)=>typeof v==='string'&&v.length===40,fetchGroupAvatar:vi.fn(),changeGroupAvatar:vi.fn(async()=>undefined)}))
 vi.mock('./GroupInviteLinks',()=>({GroupInviteLinks:()=>null}))
-vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
+vi.mock('../lib/firebase',()=>({firestoreDb:{},firebaseApp:{}}))
+vi.mock('firebase/auth',()=>({getAuth:()=>({currentUser:{uid:'alice'}})}))
+vi.mock('../lib/chatExport',async original=>({...await original<typeof import('../lib/chatExport')>(),downloadChatText:f.exportDownload}))
 vi.mock('../lib/attachments',()=>({ATTACHMENT_LIMIT:10485760,ATTACHMENT_EXTENSIONS:['txt'],supportedAttachmentName:(name:string)=>name.endsWith('.txt'),uploadPrivateAttachment:vi.fn(async()=>({ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4})),fetchPrivateAttachment:vi.fn(),fileSizeLabel:(n:number)=>n+' B'}))
 vi.mock('firebase/firestore',async(importOriginal)=>({
  Timestamp:(await importOriginal<typeof import('firebase/firestore')>()).Timestamp,documentId:vi.fn(),startAfter:vi.fn(),endAt:vi.fn(),
@@ -18,12 +20,59 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
   if(key.includes('pins')){next({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!f.pin,data:()=>f.pin});return vi.fn()}
   next({metadata:{fromCache:false,hasPendingWrites:false},docs:key.includes('messages')?f.messages:key.includes('presence')||key.includes('groupInvites')||key.includes('polls')||key.includes('events')?[]:[{id:'test-group',data:()=>({name:'Test group',ownerId:'alice',memberIds:['alice','bob'],adminIds:f.adminIds,memberEditInfo:f.memberEditInfo,memberPinMessages:f.memberPinMessages,...f.readSummary})}]});return vi.fn()
  }),
+ getDocFromServer:vi.fn(),getDocsFromServer:vi.fn(),
  getDoc:vi.fn(async(ref:{path:unknown[]})=>({exists:()=>true,data:()=>ref.path.includes('usernames')?{uid:'cathy'}:ref.path.at(-1)==='cathy'?{displayName:'QA Cathy',username:'cathy'}:({displayName:ref.path.at(-1)==='bob'?'QA Bobby':'QA Alice',username:ref.path.at(-1)==='bob'?'bobby':'alice'})})),
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.memberPinMessages=undefined;f.readSummary={};f.adminIds=['alice']})
+ it('exports unloaded recent group text only after the explicit settings action and excludes the server-hidden row',async()=>{
+  const createdAt=Timestamp.fromMillis(Date.now()-1000),metadata={fromCache:false,hasPendingWrites:false}
+  f.messages=[{id:'loaded',data:()=>({senderId:'bob',text:'Loaded message',createdAt})}]
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata,docs:[
+   {id:'loaded',metadata,data:()=>({senderId:'bob',text:'Loaded message',createdAt})},
+   {id:'secret',metadata,data:()=>({senderId:'bob',text:'PRIVATE_HIDDEN_TEXT',createdAt:Timestamp.fromMillis(createdAt.toMillis()-1000)})},
+   {id:'earlier',metadata,data:()=>({senderId:'bob',text:'Unloaded earlier message',createdAt:Timestamp.fromMillis(createdAt.toMillis()-2000)})}
+  ]} as never)
+  vi.mocked(getDocFromServer).mockImplementation(async ref=>{
+   const path=(ref as unknown as {path:string[]}).path
+   return {metadata,exists:()=>true,data:()=>path.includes('hiddenMessageStates')?{scope:'group',threadId:'test-group',ids:['secret']}:{name:'Test group',memberIds:['alice','bob']}} as never
+  })
+  render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  await screen.findByText('Loaded message')
+  expect(getDocsFromServer).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const button=await screen.findByRole('button',{name:'Export recent group history (up to 300)'})
+  await waitFor(()=>expect(button).toBeEnabled())
+  fireEvent.click(button)
+  await waitFor(()=>expect(f.exportDownload).toHaveBeenCalledTimes(1))
+  const [text,name]=f.exportDownload.mock.calls[0]
+  expect(name).toBe('chater-recent-group-chat.txt')
+  expect(text).toContain('Unloaded earlier message')
+  expect(text).toContain('Loaded message')
+  expect(text).not.toContain('PRIVATE_HIDDEN_TEXT')
+  expect(getDocsFromServer).toHaveBeenCalledTimes(1)
+ })
+ it('does not finish a recent export after closing the group settings',async()=>{
+  const createdAt=Timestamp.fromMillis(Date.now()-1000),metadata={fromCache:false,hasPendingWrites:false}
+  f.messages=[{id:'loaded',data:()=>({senderId:'bob',text:'Loaded message',createdAt})}]
+  let finish!:(value:never)=>void
+  vi.mocked(getDocsFromServer).mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+  render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  await screen.findByText('Loaded message')
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const button=await screen.findByRole('button',{name:'Export recent group history (up to 300)'})
+  await waitFor(()=>expect(button).toBeEnabled())
+  fireEvent.click(button)
+  expect(getDocsFromServer).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  await act(async()=>finish({metadata,docs:[]} as never))
+  expect(getDocFromServer).not.toHaveBeenCalled()
+  expect(f.exportDownload).not.toHaveBeenCalled()
+ })
  it('shows a private unread badge and offers explicit group read options without touching receipts',async()=>{
   const stamp=Date.now()-1000
   f.readSummary={lastMessageId:'latest',lastMessageAt:stamp,lastMessageText:'Hi',lastMessageOrigin:{id:'latest',senderId:'bob'}}

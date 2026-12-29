@@ -1310,12 +1310,14 @@ describe('Chater Groups', () => {
     const stamp=new Timestamp(1700000000,123456000)
     let groupWatch:(s:unknown)=>void=()=>{}
     const groupSnap=(memberIds=['owner','peer'])=>({metadata:meta,exists:()=>true,data:()=>({...group,memberIds})})
+    const hiddenSnap={metadata:meta,exists:()=>true,data:()=>({scope:'group',threadId:'grp',ids:['remote-hidden']})}
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
       if((_ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/grp'){groupWatch=next as (s:unknown)=>void;groupWatch(groupSnap());return vi.fn()}
       const docs=key.includes('messages')?[
         {id:'one',metadata:meta,data:()=>({senderId:'owner',text:'Visible group text',createdAt:stamp})},
         {id:'hidden',metadata:meta,data:()=>({senderId:'owner',text:'HIDDEN_SECRET',createdAt:stamp})},
+        {id:'remote-hidden',metadata:meta,data:()=>({senderId:'owner',text:'REMOTE_HIDDEN_SECRET',createdAt:stamp})},
         {id:'pending',metadata:{hasPendingWrites:true},data:()=>({senderId:'peer',text:'PENDING_SECRET',createdAt:stamp})},
       ]:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'grp',data:()=>group}]
       next({metadata:meta,docs});return vi.fn()
@@ -1329,19 +1331,21 @@ describe('Chater Groups', () => {
       fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
       await screen.findByText('Visible group text')
       fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
-      server.mockResolvedValueOnce(groupSnap() as never)
+      server.mockResolvedValueOnce(hiddenSnap as never).mockResolvedValueOnce(groupSnap() as never)
       fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
       await waitFor(()=>expect(download).toHaveBeenCalledTimes(1))
       expect(server).toHaveBeenCalledWith(expect.objectContaining({parts:[expect.anything(),'groups','grp']}))
       expect(download.mock.calls[0][0]).toContain('Visible group text')
       expect(download.mock.calls[0][0]).not.toContain('HIDDEN_SECRET')
+      expect(download.mock.calls[0][0]).not.toContain('REMOTE_HIDDEN_SECRET')
+      expect(server).toHaveBeenCalledWith(expect.objectContaining({parts:[expect.anything(),'users','peer','hiddenMessageStates','group_grp']}))
       expect(download.mock.calls[0][0]).not.toContain('PENDING_SECRET')
-      server.mockResolvedValueOnce(groupSnap(['owner']) as never)
+      server.mockResolvedValueOnce(hiddenSnap as never).mockResolvedValueOnce(groupSnap(['owner']) as never)
       fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
-      await screen.findByText(/Could not confirm current group access/)
+      await screen.findByText(/Could not verify group access/)
       expect(download).toHaveBeenCalledTimes(1)
       let finish:(s:never)=>void=()=>{}
-      server.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+      server.mockResolvedValueOnce(hiddenSnap as never).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
       fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
       expect(screen.getByRole('button',{name:'Checking group access…'})).toBeDisabled()
       await act(async()=>{groupWatch(groupSnap(['owner']));finish(groupSnap() as never)})

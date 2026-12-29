@@ -52,9 +52,9 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
 
 /** Group history can be read by current members, including messages written
  * before joining. Never include attachment metadata or historical profile IDs. */
-export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,groupName,memberIds,memberNames,mayHaveOlder}:{
+export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,groupName,memberIds,memberNames,mayHaveOlder,recentLimit}:{
   messages:readonly GroupHistoryMessage[];hidden:ReadonlySet<string>;serverConfirmed:boolean;
-  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean
+  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean;recentLimit?:{limit:number;truncated:boolean}
 }):ChatExportResult{
   if(!serverConfirmed||!memberIds.includes(owner))return {status:'not-ready'}
   const activeMembers=new Set(memberIds)
@@ -71,10 +71,10 @@ export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,g
     return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
   })
   // A generic filename keeps private group names out of download listings.
-  return {status:'ready',count:confirmed.length,filename:'chater-group-chat.txt',text:[
-    'Chater — visible group chat: '+name,
+  return {status:'ready',count:confirmed.length,filename:recentLimit?'chater-recent-group-chat.txt':'chater-group-chat.txt',text:[
+    'Chater — '+(recentLimit?'recent group history: ':'visible group chat: ')+name,
     'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
-    (mayHaveOlder?'Partial history: older messages are not loaded. ':'')+'Only currently loaded messages; excludes locally hidden and unsynced messages. Media files, filenames and attachment links are not included.',
+    (recentLimit?(recentLimit.truncated?'Partial history: older messages beyond the newest '+recentLimit.limit+' rows are not included. ':'')+'Recent server-confirmed history (up to '+recentLimit.limit+' message rows).':(mayHaveOlder?'Partial history: older messages are not loaded. ':'')+'Only currently loaded messages.')+' Excludes hidden and unsynced messages. Media files, filenames and attachment links are not included.',
     '',...rows,''
   ].join('\n')}
 }
