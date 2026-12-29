@@ -57,3 +57,35 @@ export function explicitMentionHandles(text:string) {
  }
  return handles
 }
+
+// Selected mentions bind the sent spelling to an account, not its future handle.
+export type MentionBinding={handle:string;uid:string}
+export const MAX_MENTION_BINDINGS=3
+const validUid=/^[A-Za-z0-9_-]{1,128}$/
+export function readMentionBindings(value:unknown):MentionBinding[]{
+ if(!Array.isArray(value)||value.length>MAX_MENTION_BINDINGS)return []
+ const result:MentionBinding[]=[]
+ for(const item of value){
+  if(!item||typeof item!=='object'||typeof item.handle!=='string'||!validUsername.test(item.handle)||typeof item.uid!=='string'||!validUid.test(item.uid)||result.some(b=>b.handle===item.handle||b.uid===item.uid))return []
+  result.push({handle:item.handle,uid:item.uid})
+ }
+ return result
+}
+export function remainingMentionBindings(text:string,bindings:readonly MentionBinding[]){
+ const handles=new Set(explicitMentionHandles(text))
+ return bindings.filter(b=>handles.has(b.handle))
+}
+export function selectMentionBinding(text:string,token:MentionToken,member:MentionMember,bindings:readonly MentionBinding[]){
+ const next=insertMention(text,token,member.username)
+ if(!validUid.test(member.id)||!validUsername.test(member.username)||!explicitMentionHandles(next.text).includes(member.username)||next.text===text&&text.slice(token.start,token.end)!=='@'+member.username)return null
+ const retained=remainingMentionBindings(next.text,bindings).filter(b=>b.handle!==member.username&&b.uid!==member.id)
+ if(retained.length>=MAX_MENTION_BINDINGS)return null
+ return {...next,bindings:[...retained,{handle:member.username,uid:member.id}]}
+}
+export function boundMentionParts(text:string,bindings:unknown,memberIds:readonly string[],edited=false,forwarded=false):{text:string;memberId?:string}[]{
+ // Legacy/forwarded/edited text is never resolved against a new username
+ // owner. Old clients can edit without removing metadata; suppress it.
+ if(edited||forwarded)return [{text}]
+ const members=readMentionBindings(bindings).filter(b=>memberIds.includes(b.uid)).map(b=>({id:b.uid,name:'',username:b.handle}))
+ return mentionParts(text,members)
+}

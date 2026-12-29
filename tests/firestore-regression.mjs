@@ -922,9 +922,10 @@ try {
   const db=ctx.firestore();
   for(const uid of [qOwner,qSender,qJoin])await setDoc(doc(db,'users',uid),{uid,displayName:'synthetic'});
   await setDoc(qRef(db),{...groupFields,ownerId:qOwner,memberIds:[qOwner,qSender],adminIds:[qOwner],adminOnly:false});
+  await setDoc(doc(db,'usernames','qowner'),{uid:qOwner,username:'qowner'});
  });
  const qTicket=key=>writeBatch(qdb).set(rate(qdb,qSender),{lastAt:serverTimestamp(),ticketId:key}).set(ticket(qdb,qSender,key),ticketData('group',qGroup,qGroup)).commit();
- const qSend=(key,caption,expected,forwarded=false)=>runTransaction(qdb,async tx=>{
+ const qSend=(key,caption,expected,forwarded=false,mentionBindings=[])=>runTransaction(qdb,async tx=>{
   const ref=qMsg(qdb,key),group=await tx.get(qRef(qdb)),g=group.data();
   const prior=await tx.get(ref);
   if(prior.exists()){
@@ -932,12 +933,12 @@ try {
    throw Error('Conflicting attachment');
   }
   if(expected.length!==g.memberIds.length||!expected.every(id=>g.memberIds.includes(id)))throw Error('Group membership changed');
-  tx.set(ref,{senderId:qSender,text:caption,recipientIds:g.memberIds.filter(id=>id!==qSender),attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},...(forwarded?{forwarded:true}:{}),createdAt:serverTimestamp()});
+  tx.set(ref,{senderId:qSender,text:caption,recipientIds:g.memberIds.filter(id=>id!==qSender),attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},...(forwarded?{forwarded:true}:{}),...(mentionBindings.length?{mentionBindings}:{}),createdAt:serverTimestamp()});
   tx.update(qRef(qdb),{lastMessageText:caption||'Attachment: qa.txt',lastMessageAt:serverTimestamp(),lastMessageId:'att_'+key,...(forwarded?{lastMessageOrigin:{id:'att_'+key,senderId:qSender}}:{}),updatedAt:serverTimestamp()});
  });
  await assertSucceeds(qTicket('q-first'));
  await assertFails(qTicket('q-too-fast'));
- await assertSucceeds(qSend('q-first','First group caption',[qOwner,qSender]));
+ await assertSucceeds(qSend('q-first','First group caption @qowner',[qOwner,qSender],false,[{handle:'qowner',uid:qOwner}]));
  await new Promise(resolve=>setTimeout(resolve,3300));
  await assertSucceeds(qTicket('q-second'));
  await env.withSecurityRulesDisabled(async ctx=>updateDoc(qRef(ctx.firestore()),{memberIds:[qOwner,qSender,qJoin]}));
@@ -955,7 +956,7 @@ try {
  const first=(await assertSucceeds(getDoc(qMsg(qOwnerDb,'q-first')))).data();
  const second=(await assertSucceeds(getDoc(qMsg(qJoinDb,'q-second')))).data();
  const groupQueueDocs=await assertSucceeds(getDocs(collection(qOwnerDb,'groups',qGroup,'messages')));
- if(groupQueueDocs.docs.length!==2||first.text!=='First group caption'||second.text!==''||first.recipientIds.join(',')!==qOwner||second.recipientIds.join(',')!==qOwner+','+qJoin)throw Error('Queued group recipients, caption or message count incorrect');
+ if(groupQueueDocs.docs.length!==2||first.text!=='First group caption @qowner'||first.mentionBindings?.[0]?.uid!==qOwner||second.text!==''||first.recipientIds.join(',')!==qOwner||second.recipientIds.join(',')!==qOwner+','+qJoin)throw Error('Queued group recipients, caption or message count incorrect');
  // R104: separate paced destination-bound tickets, true forwarding markers,
  // exact retry, and no overwritten latest-row summary.
  const recipients=[qOwner,qSender,qJoin];
@@ -1244,5 +1245,38 @@ try {
  await env.withSecurityRulesDisabled(async ctx=>updateDoc(doc(ctx.firestore(),'groups','r107-group'),{memberIds:['alice']}));
  await assertFails(getDocs(allDates(bob,'groups','r107-group')));
  console.log('All-dates history: exact 60+5 equal-timestamp cursors and outsider, unverified, removed-member denial passed.');
+ // R108: chosen mentions are server-bound to the current claim and current
+ // recipient UID. A later username transfer cannot change old messages.
+ const bindingGroup=db=>doc(db,'groups','r108-mentions');
+ const bindingRow=(db,key)=>doc(db,'groups','r108-mentions','messages',key);
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const d=ctx.firestore(),batch=writeBatch(d);
+  batch.set(bindingGroup(d),{...groupFields,memberIds:['alice','bob','cathy',qOwner]});
+  batch.set(doc(d,'usernames','r108bob'),{uid:'bob',username:'r108bob'});
+  batch.set(doc(d,'usernames','r108cathy'),{uid:'cathy',username:'r108cathy'});
+  batch.set(doc(d,'usernames','r108owner'),{uid:qOwner,username:'r108owner'});
+  batch.set(doc(d,'usernames','r108outsider'),{uid:qJoin,username:'r108outsider'});
+  await batch.commit();
+ });
+ const mb=[{handle:'r108bob',uid:'bob'},{handle:'r108cathy',uid:'cathy'},{handle:'r108owner',uid:qOwner}];
+ const bindingSend=(key,text,mentionBindings,extra={})=>writeBatch(alice).set(bindingRow(alice,key),{senderId:'alice',text,recipientIds:['bob','cathy',qOwner],createdAt:serverTimestamp(),mentionBindings,...extra}).update(bindingGroup(alice),{lastMessageText:text,lastMessageId:key,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:key,senderId:'alice'},updatedAt:serverTimestamp()}).commit();
+ const mentionText='Hi (@r108bob), @R108CATHY!\n@r108owner';
+ await assertSucceeds(bindingSend('good',mentionText,mb));
+ await assertFails(bindingSend('wrong','@r108bob',[{handle:'r108bob',uid:'cathy'}]));
+ await assertFails(bindingSend('outsider','@r108outsider',[{handle:'r108outsider',uid:qJoin}]));
+ await assertFails(bindingSend('duplicate',mentionText,[mb[0],mb[0]]));
+ await assertFails(bindingSend('too-many',mentionText,[...mb,mb[0]]));
+ await assertFails(bindingSend('not-in-text','hello',mb.slice(0,1)));
+ await assertFails(bindingSend('email','mail@r108bob',mb.slice(0,1)));
+ await assertFails(bindingSend('url','https://example.com/@r108bob',mb.slice(0,1)));
+ await assertFails(bindingSend('prefix','@r108bobby',mb.slice(0,1)));
+ await assertFails(bindingSend('forward','@r108bob',mb.slice(0,1),{forwarded:true}));
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),'usernames','r108bob'),{uid:'cathy',username:'r108bob'}));
+ await assertFails(bindingSend('stale','@r108bob',mb.slice(0,1)));
+ if((await getDoc(bindingRow(bob,'good'))).data().mentionBindings[0].uid!=='bob')throw Error('Historic mention was redirected');
+ await assertFails(writeBatch(alice).update(bindingRow(alice,'good'),{text:'@r108bob',editedAt:serverTimestamp(),mentionBindings:[{handle:'r108bob',uid:'cathy'}]}).update(bindingGroup(alice),{lastMessageText:'Message edited',updatedAt:serverTimestamp()}).commit());
+ await assertSucceeds(writeBatch(alice).update(bindingRow(alice,'good'),{text:'Edited @r108bob',editedAt:serverTimestamp(),mentionBindings:deleteField()}).update(bindingGroup(alice),{lastMessageText:'Message edited',updatedAt:serverTimestamp()}).commit());
+ if('mentionBindings' in (await getDoc(bindingRow(bob,'good'))).data())throw Error('Edited mention metadata remained');
+ console.log('Stable group mentions: current exact claims, three recipient UIDs, stale/reused handle, outsider, malformed token, forwarded and edited identity checks passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

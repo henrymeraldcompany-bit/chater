@@ -59,3 +59,14 @@ it('fails closed for stale membership rejection without transaction fallback',as
  await expect(sendConfirmedGroupText(db,'g','alice','fast text',undefined,['bob'],signal())).rejects.toThrow(/unavailable/)
  expect(f.commit).toHaveBeenCalledTimes(1)
 })
+
+it('writes only explicitly bound handles with the actual recipient UID and refuses mismatched text/member',async()=>{
+ const mention=[{handle:'bobby',uid:'bob'}]
+ await sendConfirmedGroupText(db,'g','alice','Hi @bobby',undefined,['alice','bob'],signal(),mention)
+ expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({mentionBindings:mention,recipientIds:['bob']}))
+ await expect(sendConfirmedGroupText(db,'g','alice','Hi @bobby2',undefined,['alice','bob'],signal(),mention)).rejects.toThrow(/Mentioned member changed/)
+ await expect(sendConfirmedGroupText(db,'g','alice','Hi @bobby',undefined,['alice','carol'],signal(),mention)).rejects.toThrow(/Mentioned member changed/)
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing)
+ await sendGroupMessage(db,'g','alice','Hi @bobby',undefined,file,signal(),['alice','bob'],false,mention)
+ expect(f.set).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({mentionBindings:mention,attachment:file}))
+})

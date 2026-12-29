@@ -2129,3 +2129,19 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   apply; no attachment bytes, read receipts, message writes or indexing.
   Matches on skipped earlier pages may change as other devices edit them;
   restart to search the newest state. This is not global indexed search.
+
+### R108 — stable selected group mentions
+- Selecting a member from @ suggestions binds the exact sent handle to the
+  original account UID, with up to three distinct selected users per message
+  or first attachment caption. Removing the token clears the draft binding.
+  The group message write verifies the actual current member set and the
+  server checks the live username claim and standalone text token.
+- Old mentions no longer inherit somebody else's identity after a username
+  change. Confirmed stored bindings render the original spelling, with own
+  mention emphasis only for the originally selected current member. Legacy
+  unbound text, manually typed unselected handles, forwards and edits remain
+  plain text; editing removes links rather than redirecting them. Older
+  clients that edit without removing metadata are rendered unbound by R108.
+- No new notification, profile visibility, or message-read behavior; mention
+  alerts and physical cross-device verification remain pending. No historical
+  username resolution is attempted for unbound text.

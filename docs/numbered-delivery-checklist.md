@@ -119,7 +119,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 107 | Implement group message pinning. | Verified increment | R30 administrator-managed shared group pin, member visibility and actual message jump |
 | 108 | Implement group read receipts where appropriate. | Partial | R13/R60 group recipient acknowledgements, aggregation, privacy and foreground row presentation; background delivery and physical multi-device QA pending |
 | 109 | Implement group typing indicators. | Verified increment | R13 member-scoped throttled typing and expiry; isolated Firestore regression |
-| 110 | Implement group mentions (@username). | Partial | R31 current-member autocomplete, insertion at caret, exact text highlighting and own-mention emphasis; stable UID targeting and mention push pending. |
+| 110 | Implement group mentions (@username). | Partial | R31 autocomplete; R108 server-verified stable UID binding (up to three explicitly selected recipients), no retargeting historical text, forwards or edits; mention push pending. |
 | 111 | Implement message search within groups. | Partial | R3/R8 and R66 loaded-window group search; R80/R107 date or all-dates bounded keyword paging with current membership; indexed/global search pending. |
 | 112 | Implement group disappearing messages. | Open | Not yet verified as implemented. |
 | 113 | Implement group polls. | Verified increment | R32 member-only single-choice polls, live tally and voter list, changing/withdrawing own vote, creator/admin closure; latest 20 polls. |

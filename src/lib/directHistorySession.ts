@@ -1,6 +1,7 @@
 import {doc,onSnapshot,type DocumentData,type Firestore,type Query,type QuerySnapshot} from 'firebase/firestore'
 import {confirmedHistoryPage,DIRECT_HISTORY_PAGE_SIZE,discoverDirectHistoryPage,mergeDirectHistoryRanges,watchDirectHistoryRange,type HistoryCursor,type HistoryDocument,type HistoryScope} from './directHistoryPaging.ts'
 import type {ChatAttachment,ChatMessage} from './chat'
+import {readMentionBindings,type MentionBinding} from './groupMentions'
 
 export type HistoryState<T>={
  messages:T[];headMessages?:T[];membershipIds?:readonly string[];confirmed:boolean;busy:boolean;mayHaveOlder:boolean;canLoadOlder:boolean;loadingOlder:boolean;error:string;fatal:boolean;knownEmpty:boolean;missingIds:ReadonlySet<string>
@@ -30,7 +31,7 @@ const denied=(error:unknown)=>!!error&&typeof error==='object'&&'code' in error&
 export function createDirectHistorySession(db:Firestore,conversationId:string,owner:string,peer:string,update:(state:DirectHistoryState,prepend?:boolean)=>void){
  return createHistorySession(db,conversationId,'conversations',owner,item=>readMessage(item,owner,peer),update)
 }
-export type GroupHistoryMessage={id:string;senderId:string;text:string;createdAt:unknown;pending?:boolean;recipientIds?:string[];attachment?:ChatAttachment;editedAt?:unknown;deletedAt?:unknown;deletedBy?:string;forwarded?:boolean;replyToId?:string;reactions?:Record<string,string>}
+export type GroupHistoryMessage={mentionBindings?:MentionBinding[];id:string;senderId:string;text:string;createdAt:unknown;pending?:boolean;recipientIds?:string[];attachment?:ChatAttachment;editedAt?:unknown;deletedAt?:unknown;deletedBy?:string;forwarded?:boolean;replyToId?:string;reactions?:Record<string,string>}
 export const emptyGroupHistory:HistoryState<GroupHistoryMessage>={...emptyDirectHistory,messages:[]}
 export function createGroupHistorySession(db:Firestore,groupId:string,owner:string,update:(state:HistoryState<GroupHistoryMessage>,prepend?:boolean)=>void){
  return createHistorySession(db,groupId,'groups',owner,item=>{
@@ -41,6 +42,7 @@ export function createGroupHistorySession(db:Firestore,groupId:string,owner:stri
    attachment:data.attachment&&typeof data.attachment==='object'&&'ticketId' in data.attachment?data.attachment as ChatAttachment:undefined,
    editedAt:data.editedAt,deletedAt:data.deletedAt,deletedBy:typeof data.deletedBy==='string'?data.deletedBy:undefined,
    replyToId:typeof data.replyToId==='string'?data.replyToId:undefined,forwarded:data.forwarded===true,
+   mentionBindings:!data.editedAt&&!data.deletedAt&&data.forwarded!==true?readMentionBindings(data.mentionBindings):[],
    reactions:data.reactions&&typeof data.reactions==='object'?data.reactions as Record<string,string>:{}}
  },update)
 }

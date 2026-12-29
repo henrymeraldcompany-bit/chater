@@ -286,7 +286,7 @@ describe('Group media composer',()=>{
   expect(screen.getByRole('button',{name:'Unpin message'})).toBeEnabled()
  })
  it('suggests known group members, inserts at the cursor and sends a normal text message',async()=>{
-  f.messages=[{id:'one',data:()=>({senderId:'bob',text:'Hello @alice, not mail@alice',createdAt:Date.now()-5000})}]
+  f.messages=[{id:'one',data:()=>({senderId:'bob',text:'Hello @alice, not mail@alice',mentionBindings:[{handle:'alice',uid:'alice'}],createdAt:Date.now()-5000})}]
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
   await waitFor(()=>expect(screen.getByText('@alice')).toHaveClass('own-mention'))
@@ -295,7 +295,7 @@ describe('Group media composer',()=>{
   fireEvent.click(await screen.findByRole('button',{name:/QA Bobby @bobby/}))
   expect(composer).toHaveValue('Hello @bobby ')
   fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
-  await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',text:'Hello @bobby',recipientIds:['bob']})))
+  await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',text:'Hello @bobby',recipientIds:['bob'],mentionBindings:[{handle:'bobby',uid:'bob'}]})))
   expect(f.commit).toHaveBeenCalledTimes(1)
  })
  it('offers a voice recorder and binds a selected file to the group before sending',async()=>{

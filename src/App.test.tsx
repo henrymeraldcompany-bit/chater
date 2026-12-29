@@ -3,7 +3,7 @@ import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { addDoc, deleteDoc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp } from 'firebase/firestore'
+import { addDoc, deleteDoc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp, writeBatch } from 'firebase/firestore'
 import App, { MomentComposer,MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import ConversationList from './components/ConversationList'
@@ -1267,6 +1267,37 @@ describe('Chater Groups', () => {
       expect(download).toHaveBeenCalledTimes(1)
       expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
     }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
+  })
+  it('keeps bound historical mentions on the original UID and sends a selected current member',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const group={name:'Mention Study',ownerId:'owner',memberIds:['owner','peer','other'],adminIds:['owner']}
+    const profile=(id:string)=>({uid:id,username:id==='owner'?'oldpeer':id==='peer'?'newpeer':'thirdmember',displayName:id==='owner'?'Owner member':id==='peer'?'Peer member':'Third member'})
+    vi.mocked(getDoc).mockImplementation(async ref=>{
+      const parts=(ref as unknown as {parts?:unknown[]}).parts
+      return {exists:()=>true,data:()=>parts?.[1]==='users'?profile(String(parts[2])):undefined} as never
+    })
+    const stamp=Timestamp.fromMillis(Date.now()-1000)
+    const rows=[{id:'historical',metadata:meta,data:()=>({senderId:'other',text:'@oldpeer',createdAt:stamp,mentionBindings:[{handle:'oldpeer',uid:'peer'}]})},{id:'plain',metadata:meta,data:()=>({senderId:'other',text:'Legacy @oldpeer',createdAt:stamp})}]
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,opts:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof opts==='function'?opts:onNext!) as (s:unknown)=>void
+      if((ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/mention-grp')next({metadata:meta,exists:()=>true,data:()=>group})
+      else if(key.includes('messages'))next({metadata:meta,docs:rows})
+      else next({metadata:meta,docs:key.includes('groupInvites')||key.includes('presence')?[]:[{id:'mention-grp',data:()=>group}]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Mention Study'}))
+    await screen.findByText('Legacy @oldpeer')
+    const log=screen.getByRole('log',{name:'Group messages'})
+    expect(log.querySelector('.own-mention')).toHaveTextContent('@oldpeer')
+    expect(log.querySelectorAll('.group-message-mention')).toHaveLength(1)
+    const input=screen.getByRole('textbox',{name:'Group message'}) as HTMLTextAreaElement
+    fireEvent.change(input,{target:{value:'@old',selectionStart:4}})
+    fireEvent.click(await screen.findByRole('button',{name:/Owner member.*@oldpeer/}))
+    expect(input).toHaveValue('@oldpeer ')
+    expect(screen.getByText('@oldpeer · 1 selected mention')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+    await waitFor(()=>expect(vi.mocked(writeBatch).mock.results.some(result=>vi.mocked(result.value.set).mock.calls.some((args:unknown[])=>JSON.stringify(args[1]).includes('"mentionBindings":[{"handle":"oldpeer","uid":"owner"}]')))).toBe(true))
   })
   it('opens verified group date search separately and closes it on membership loss',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
