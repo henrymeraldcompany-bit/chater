@@ -1,5 +1,6 @@
 import { getApps, initializeApp } from 'firebase/app'
-import { getAuth, reload, signInWithEmailAndPassword, signOut, updateCurrentUser, type Auth, type User } from 'firebase/auth'
+import {initializeChaterAuth} from './authStartup'
+import { reload, signInWithEmailAndPassword, signOut, updateCurrentUser, type Auth, type User } from 'firebase/auth'
 
 export const MAX_CHATER_ACCOUNTS=4
 const SLOT_NAMES=['chater-account-slot-1','chater-account-slot-2','chater-account-slot-3'] as const
@@ -108,7 +109,7 @@ export function accountSlotStore(auth:Auth|null):AccountSlotStore|null {
   if(!store){
     const slots=SLOT_NAMES.map(name=>{
       const app=getApps().find(item=>item.name===name)||initializeApp(auth.app.options,name)
-      return getAuth(app)
+      return initializeChaterAuth(app)
     })
     store=createAccountSlotStore(auth,slots)
   }

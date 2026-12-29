@@ -50,6 +50,7 @@ vi.mock('firebase/auth', async (importOriginal) => {
   return {
     ...actual,
     getAuth: vi.fn(() => ({})),
+    initializeAuth:vi.fn(()=>({})),
     onAuthStateChanged: vi.fn((_auth: unknown, callback: (user: null) => void) => { callback(null); return vi.fn() }),
     createUserWithEmailAndPassword: vi.fn(),
     deleteUser: vi.fn(async () => undefined),
@@ -1614,6 +1615,27 @@ describe('Chater application shell', () => {
     await act(async()=>vi.advanceTimersByTime(1600))
     expect(screen.getByRole('heading',{name:'Connection interrupted'})).toBeInTheDocument()
     expect(screen.queryByRole('button',{name:'Sign in'})).not.toBeInTheDocument()
+  })
+  it('automatically retries two transient startup errors with bounded backoff and stays signed-out of private UI until verified',async()=>{
+    vi.useFakeTimers()
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,_cb,error)=>{if(typeof error==='function')error(new Error('temporary SDK error') as never);return vi.fn()})
+    render(<App/>)
+    await act(async()=>vi.advanceTimersByTime(1600))
+    expect(screen.getByRole('heading',{name:'Connection interrupted'})).toBeInTheDocument()
+    expect(onAuthStateChanged).toHaveBeenCalledTimes(1)
+    await act(async()=>vi.advanceTimersByTime(1400))
+    expect(onAuthStateChanged).toHaveBeenCalledTimes(2)
+    await act(async()=>vi.advanceTimersByTime(9000))
+    expect(onAuthStateChanged).toHaveBeenCalledTimes(3)
+    await act(async()=>vi.advanceTimersByTime(60000))
+    expect(onAuthStateChanged).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('button',{name:'Saved messages · Just for you'})).not.toBeInTheDocument()
+    expect(signOut).not.toHaveBeenCalled()
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb({uid:'safe-recovery',emailVerified:true,displayName:'Recovered account',photoURL:null} as never);return vi.fn()})
+    fireEvent.click(screen.getByRole('button',{name:'Retry connection'}))
+    vi.useRealTimers()
+    expect(await screen.findByRole('button',{name:'Saved messages · Just for you'})).toBeInTheDocument()
+    expect(onAuthStateChanged).toHaveBeenCalledTimes(4)
   })
   it('shows the branded splash screen on launch', () => {
     vi.useFakeTimers()

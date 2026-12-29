@@ -2268,3 +2268,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   the original. Existing Firestore creation and block rules remain authoritative.
 - Keeps the draft until confirmation; no cross-account or cross-reload send
   session or automatic background retries. Attachment sending is unchanged.
+
+### R116 — remove unnecessary mobile account startup work
+
+- Henry reported the recurring “Connecting to your account” screen on Android.
+  The installed Firebase SDK's default browser getAuth includes a popup/redirect
+  resolver that proactively opens an auth-domain iframe on mobile and Safari
+  before restoring the persisted account. Chater uses email/password, not popup
+  or redirect sign-in. Firebase documents how to avoid that unnecessary work:
+  https://firebase.google.com/docs/auth/web/custom-dependencies
+- The active app and three saved-account slots now initialize Auth with the
+  same IndexedDB, localStorage and sessionStorage persistence preference
+  order and exact app identifiers, without the unused resolver. The Firebase
+  SDK still owns session restoration, verification, token refresh and
+  invalidation. No storage clearing, password handling, synthetic identity
+  or Firestore permissions changed.
+- The existing recovery screen still truthfully locks private UI while the SDK
+  is unresolved. An actual transient error while online and visible gets at
+  most two automatic retries (3 and 9 seconds); offline reconnect/manual
+  retry remain available. A pending SDK initialization is not restarted in a
+  loop. This removes a documented avoidable mobile delay; live handset speed
+  on Henry's network still requires physical verification.

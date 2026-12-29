@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R115 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R116 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -47,7 +47,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R115 
 | 41 | Add voice-note transcription and message translation, if feasible without unnecessary cost or privacy compromise. | Open | Feasible private transcription/translation not implemented. |
 | 42 | Add multiple-language support. | Open | Multilingual UI not implemented. |
 | 43 | Improve offline access, queued actions and reliable background synchronization. | Partial | R85/R86 offline shell and recovery; R114/R115 safe explicit same-thread group/private text retry; durable queued actions and background sync remain. |
-| 44 | Optimize Android, iOS, tablet and desktop layouts, installation and app updates. | Partial | R85 install icons/help, R87 lazy loading; broader device/update QA remains. |
+| 44 | Optimize Android, iOS, tablet and desktop layouts, installation and app updates. | Partial | R85 install icons/help, R87 lazy loading, R116 removes unnecessary mobile auth iframe and adds bounded transient-error recovery; broader physical device/update QA remains. |
 | 45 | Complete accessibility, keyboard navigation and reduced-motion improvements. | Partial | R103 selected dialog focus, keyboard and reduced motion; full audit remains. |
 | 46 | Test registration, account switching, direct messaging, receipts, group permissions, invitations, media and wallpapers on real devices. | QA pending | Synthetic/browser tests do not replace physical device testing. |
 | 47 | Test calls, camera switching, speaker controls, screen sharing and closed-app notifications on supported devices. | QA pending | Direct call controls and web push require supported physical phones; continuous native-style ringing is not guaranteed. |

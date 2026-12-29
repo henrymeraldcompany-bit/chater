@@ -1,3 +1,4 @@
+import {initializeChaterAuth} from './lib/authStartup'
 import ChaterHelp,{OfflineNotice} from './components/ChaterHelp'
 import {useOnlineStatus} from './lib/networkStatus'
 import CallFavorites from './components/CallFavorites'
@@ -21,7 +22,7 @@ import AccountSwitcher from './components/AccountSwitcher'
 import { accountSlotStore } from './lib/accountSlots'
 import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/mediaDataPreference'
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
+import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import MomentReport from './components/MomentReport'
@@ -226,7 +227,7 @@ function EmptyIllustration({ icon: Icon }: { icon: LucideIcon }) {
   return <div className="empty-art"><div className="empty-orbit orbit-one"/><div className="empty-orbit orbit-two"/><div className="empty-icon"><Icon size={34} strokeWidth={1.5}/></div><span className="sparkle sparkle-a">✦</span><span className="sparkle sparkle-b">✧</span></div>
 }
 
-const firebaseAuth = firebaseApp ? getAuth(firebaseApp) : null
+const firebaseAuth = firebaseApp ? initializeChaterAuth(firebaseApp) : null
 const CHATER_ACCOUNT_DELETION_URL = 'https://chater-account-deletion.henrymeraldcompany.workers.dev'
 function ProfileAvatar({ photoURL, displayName, className = '' }: { photoURL?: string | null; displayName?: string | null; className?: string }) {
   const initial = displayName?.trim().charAt(0).toUpperCase()
@@ -241,6 +242,7 @@ export default function App() {
   const [startupDelay,setStartupDelay]=useState(false)
   const [startupFailed,setStartupFailed]=useState(false)
   const [startupAttempt,setStartupAttempt]=useState(0)
+  const automaticStartupRetries=useRef(0)
   const networkOnline=useOnlineStatus()
   const priorNetworkOnline=useRef(networkOnline)
   const showSplash=!minimumSplashDone||(!authReady&&networkOnline&&!startupDelay&&!startupFailed)
@@ -251,9 +253,31 @@ export default function App() {
     // and only while initialization is pending. Do not sign out or use a
     // cached profile as evidence of authentication.
     if(reconnected&&!authReady){
+      automaticStartupRetries.current=0
       setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)
     }
   },[authReady,networkOnline])
+  // Retry transient SDK/verification errors with bounded backoff only while
+  // the app is online and visible. An initializing SDK is already waiting
+  // for its own network response: do not churn its observer or fabricate a
+  // session. Manual retry and actual reconnect remain available.
+  useEffect(()=>{
+    if(authReady){automaticStartupRetries.current=0;return}
+    if(!startupFailed||!networkOnline||automaticStartupRetries.current>=2)return
+    let timer:number|undefined
+    const clear=()=>{if(timer!==undefined)window.clearTimeout(timer);timer=undefined}
+    const arm=()=>{
+      clear()
+      if(document.visibilityState==='hidden')return
+      timer=window.setTimeout(()=>{
+        automaticStartupRetries.current++
+        setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)
+      },automaticStartupRetries.current===0?3000:9000)
+    }
+    arm()
+    document.addEventListener('visibilitychange',arm)
+    return()=>{clear();document.removeEventListener('visibilitychange',arm)}
+  },[authReady,startupFailed,networkOnline,startupAttempt])
   const authEpoch=useRef(0)
   const profileEditVersion=useRef(0)
   const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
@@ -1732,7 +1756,7 @@ export default function App() {
   if (showSplash) return <SplashScreen />
   if (!authReady) return <main className="startup-connection-screen" aria-label="Chater account connection">
     <header><BrandLogo className="brand-logo"/><strong>Chater</strong></header>
-    <section aria-live="polite" role="status">{networkOnline?<MessageCircle size={34} aria-hidden="true"/>:<WifiOff size={34} aria-hidden="true"/>}<h1>{!networkOnline?'You’re offline':startupFailed?'Connection interrupted':'Connecting to your account'}</h1><p>{!networkOnline?'Your device reports no network. Chater will try restoring your account when connectivity returns. You do not need to sign out.':startupFailed?'An account connection could not be confirmed. Check your internet connection and retry. You do not need to sign out.':'Your chats will appear as soon as your account is restored. You do not need to sign out.'}</p><button type="button" className="primary-button" onClick={()=>{setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)}}>Retry connection</button></section>
+    <section aria-live="polite" role="status">{networkOnline?<MessageCircle size={34} aria-hidden="true"/>:<WifiOff size={34} aria-hidden="true"/>}<h1>{!networkOnline?'You’re offline':startupFailed?'Connection interrupted':'Connecting to your account'}</h1><p>{!networkOnline?'Your device reports no network. Chater will try restoring your account when connectivity returns. You do not need to sign out.':startupFailed?'An account connection could not be confirmed. Check your internet connection and retry. You do not need to sign out.':'Your chats will appear as soon as your account is restored. You do not need to sign out.'}</p><button type="button" className="primary-button" onClick={()=>{automaticStartupRetries.current=0;setStartupFailed(false);setStartupDelay(true);setStartupAttempt(n=>n+1)}}>Retry connection</button></section>
     <p className="startup-footer">from <strong>GOZIE</strong></p>
   </main>
   if(closureUser) return <main className="startup-connection-screen" aria-label="Finish account deletion">
