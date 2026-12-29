@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowLeft,ShieldCheck} from 'lucide-react'
 import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,runTransaction,serverTimestamp,startAfter,where} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {audienceEqual,defaultMomentAudience,MOMENT_AUDIENCE_MAX,readMomentAudience,type MomentAudience,type MomentAudienceMode} from '../lib/momentAudience'
 
 const PAGE=40
@@ -76,9 +77,10 @@ export default function MomentAudienceSettings({uid,onClose}:{uid:string;onClose
   }catch(error){if(alive.current)setNotice(error instanceof Error?error.message:'Could not confirm your privacy change. Try again.')}
   finally{savingRef.current=false;if(alive.current)setSaving(false)}
  }
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Close Moment privacy"]',onClose)
  const filtered=choices.filter(p=>(p.name+' '+p.username).toLowerCase().includes(search.trim().toLowerCase()))
  const unknown=draft.peerUids.filter(id=>!choices.some(p=>p.uid===id))
- return <section className="moment-audience-dialog" role="dialog" aria-modal="true" aria-label="Moment privacy">
+ return <section ref={modalRef} tabIndex={-1} className="moment-audience-dialog" role="dialog" aria-modal="true" aria-label="Moment privacy">
   <header className="moment-audience-header"><button type="button" className="icon-button" aria-label="Close Moment privacy" onClick={onClose}><ArrowLeft size={21}/></button><div><strong>Moment privacy</strong><small>Choose who can see your Moments</small></div><ShieldCheck size={22}/></header>
   <div className="moment-audience-body">
    <p className="accent-help">Only people with an existing direct chat can view your Moments. Blocking always takes priority. Changes apply to current and future Moments, but cannot retract files already downloaded or old public media links.</p>

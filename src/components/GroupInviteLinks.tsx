@@ -1,5 +1,6 @@
 import {timestampToMillis} from '../lib/chat'
 import {useEffect,useState} from 'react'
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {Copy,Link2,QrCode,RefreshCw,X} from 'lucide-react'
 import {collection,doc,getDoc,limit,onSnapshot,query,where} from 'firebase/firestore'
 import LocalQRCode from './LocalQRCode'
@@ -94,8 +95,9 @@ export function GroupJoinLink({code,uid,onClose,onSignIn,onOpen}:{code:string;ui
   catch{setNotice('Could not save your request. The link may be expired or revoked, you may already be a member, or you may need to wait before requesting again.')}
   finally{setBusy(false)}
  }
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Close group invitation"]',onClose)
  const oldRequest=status==='pending'&&!!requestCode&&requestCode!==code
- return <div className="dialog-backdrop"><section className="dialog-card" role="dialog" aria-modal="true" aria-label="Group invitation"><div className="dialog-head"><h2>Group invitation</h2><button type="button" className="icon-button" aria-label="Close group invitation" onClick={onClose}><X size={20}/></button></div>
+ return <div className="dialog-backdrop"><section ref={modalRef} tabIndex={-1} className="dialog-card" role="dialog" aria-modal="true" aria-label="Group invitation"><div className="dialog-head"><h2>Group invitation</h2><button type="button" className="icon-button" aria-label="Close group invitation" onClick={onClose}><X size={20}/></button></div>
  {!uid?<><p>Sign in to review this invitation.</p><button className="primary-button" type="button" onClick={onSignIn}>Sign in to Chater</button></>:link?<><h3>{link.groupName}</h3><p>Request to join this group. If an admin approves you, you can see group chat history.</p>{status==='pending'?<><p role="status">{oldRequest?'Your request was made using an older link and cannot be approved. Withdraw it, then separately request to join with this link.':'Your request is waiting for admin approval.'}</p><button type="button" className="secondary-button" disabled={busy||!requestReady} onClick={()=>void action(true)}>{oldRequest?'Withdraw old request':'Withdraw request'}</button></>:status==='approved'?<button type="button" className="primary-button" onClick={onOpen}>Open Groups</button>:<>{status==='declined'&&<p>Your request was declined.</p>}{coolingDown&&<p role="status">{Number.isFinite(retryAt)?'Request again after '+new Date(retryAt).toLocaleString()+'.':'Reopen the invitation to check when you can request again.'}</p>}<button type="button" className="primary-button" disabled={busy||!requestReady||coolingDown} onClick={()=>void action()}>{status==='withdrawn'&&requestCode&&requestCode!==code?'Request with this link':'Request to join'}</button></>}</>:!notice?<p>Checking invitation…</p>:null}
  {notice&&<p role="status">{notice}</p>}</section></div>
 }

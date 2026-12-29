@@ -3,6 +3,7 @@ import {ShieldCheck,Flag,X} from 'lucide-react'
 import {collection,doc,getDocFromServer,limit,onSnapshot,orderBy,query,serverTimestamp,setDoc,startAfter,updateDoc,where,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
 import {timestampToMillis} from '../lib/chat'
+import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 const reasons=['Harassment or bullying','Spam or scam','Hateful or abusive content','Inappropriate content','Other'] as const
 type Reason=typeof reasons[number]
 const isReason=(v:unknown):v is Reason=>reasons.includes(v as Reason)
@@ -11,6 +12,7 @@ export function GroupReportDialog({groupId,uid,target,onClose,onReported}:{group
  const [reason,setReason]=useState<Reason|''>('')
  const [busy,setBusy]=useState(false)
  const [notice,setNotice]=useState('')
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Report reason"]',()=>{if(!busy)onClose()})
  const save=async(event:FormEvent)=>{
   event.preventDefault()
   if(!firestoreDb||!reason||busy||target.senderId===uid)return
@@ -24,9 +26,9 @@ export function GroupReportDialog({groupId,uid,target,onClose,onReported}:{group
    setNotice('Could not submit the report. Check your connection or membership.')}
   finally{setBusy(false)}
  }
- return <div className="chat-action-overlay"><section role="dialog" aria-modal="true" aria-label="Report group message" className="chat-action-sheet">
+ return <div className="chat-action-overlay"><section ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Report group message" className="chat-action-sheet">
   <form className="group-editor" onSubmit={save}><h3><Flag size={18}/> Report message</h3><p>Current group administrators can see your report and review the message. Other group members cannot see your report.</p>
-   <label>Reason<select aria-label="Report reason" value={reason} onChange={e=>setReason(isReason(e.target.value)?e.target.value:'')} required><option value="">Choose a reason</option>{reasons.map(r=><option key={r} value={r}>{r}</option>)}</select></label>
+   <label>Reason<select aria-label="Report reason" disabled={busy} value={reason} onChange={e=>setReason(isReason(e.target.value)?e.target.value:'')} required><option value="">Choose a reason</option>{reasons.map(r=><option key={r} value={r}>{r}</option>)}</select></label>
    {notice&&<p role="status">{notice}</p>}<div className="group-row-actions"><button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="primary-button" disabled={!reason||busy}>{busy?'Submitting…':'Submit report'}</button></div>
   </form></section></div>
 }

@@ -2289,3 +2289,17 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   retry remain available. A pending SDK initialization is not restarted in a
   loop. This removes a documented avoidable mobile delay; live handset speed
   on Henry's network still requires physical verification.
+
+### R117 — keyboard access to invitation, reporting and Moment privacy
+
+- The group invitation, private group-message report and Moment privacy
+  dialogs now use the existing scoped modal focus management. Focus enters
+  the relevant control, Tab stays inside the dialog, Escape closes it
+  without submitting, and closing restores the available opener.
+- The report form retains its existing non-cancellable pending submission
+  and locks the selected reason until completion; Escape does not bypass
+  that state. Invitation and Moment privacy keep their existing close
+  behavior even during network requests. No membership, privacy or
+  reporting write is triggered by opening or closing a keyboard dialog.
+- Regression tests cover keyboard entry, forward/reverse wrapping, Escape,
+  and pending report protection. Physical assistive-technology QA remains.

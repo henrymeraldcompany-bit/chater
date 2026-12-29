@@ -85,3 +85,18 @@ it('ignores late privacy reads after closing',async()=>{
  await act(async()=>{finish(snapshot({mode:'only',peerUids:['bob']}))})
  expect(runTransaction).not.toHaveBeenCalled()
 })
+
+it('focuses and wraps the privacy dialog without saving when Escape closes it',async()=>{
+ const onClose=vi.fn()
+ render(<MomentAudienceSettings uid="alice" onClose={onClose}/>)
+ const close=screen.getByRole('button',{name:'Close Moment privacy'})
+ expect(close).toHaveFocus()
+ await screen.findByRole('radio',{name:/All my chats/})
+ fireEvent.keyDown(window,{key:'Tab',shiftKey:true})
+ expect(screen.getByRole('button',{name:'Refresh saved choice'})).toHaveFocus()
+ fireEvent.keyDown(window,{key:'Tab'})
+ expect(close).toHaveFocus()
+ fireEvent.keyDown(window,{key:'Escape'})
+ expect(onClose).toHaveBeenCalledTimes(1)
+ expect(runTransaction).not.toHaveBeenCalled()
+})
