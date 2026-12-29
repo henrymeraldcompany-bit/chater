@@ -5,7 +5,7 @@ import {createTextForwardBatch} from '../lib/textForwardBatch'
 import {createAttachmentForward} from '../lib/attachmentForward'
 import { forwardText, listForwardDestinations } from '../lib/forwarding'
 vi.mock('../lib/textForwardBatch',async(importOriginal)=>({...await importOriginal<typeof import('../lib/textForwardBatch')>(),createTextForwardBatch:vi.fn()}))
-vi.mock('../lib/attachmentForward',()=>({createAttachmentForward:vi.fn()}))
+vi.mock('../lib/attachmentForward',async original=>({...await original<typeof import('../lib/attachmentForward')>(),createAttachmentForward:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('../lib/forwarding',()=>({forwardText:vi.fn(),listForwardDestinations:vi.fn()}))
 const direct={kind:'direct' as const,id:'alice__bob',peerId:'bob',name:'Bob Tester',detail:'@bob',recent:2}
@@ -51,6 +51,26 @@ describe('Message forwarding',()=>{
     await screen.findByRole('alert')
     expect(sent).not.toHaveBeenCalled()
     expect(screen.getByRole('button',{name:'Forward to Bob Tester'})).toBeEnabled()
+  })
+  it('selects multiple files, estimates all data and retries the same locked destination without repeating confirmed files',async()=>{
+    const file=(id:string)=>({scope:'direct' as const,id:'alice__bob',messageId:id,senderId:'bob',text:'Caption '+id,attachment:{ticketId:'ticket-'+id,name:id+'.jpg',mime:'image/jpeg',size:100}})
+    const a=file('first'),b=file('second')
+    const firstSend=vi.fn().mockResolvedValue(undefined),secondSend=vi.fn().mockRejectedValueOnce(new Error('Network interrupted')).mockResolvedValueOnce(undefined)
+    vi.mocked(createAttachmentForward).mockReturnValueOnce({send:firstSend,hasPrepared:()=>false}).mockReturnValueOnce({send:secondSend,hasPrepared:()=>true})
+    const sent=vi.fn()
+    render(<ForwardMessageDialog uid="alice" text={b.text} attachmentSource={b} attachmentSelection={{scope:'direct',id:a.id,initialId:b.messageId,choices:[a,b]}} onClose={vi.fn()} onSent={sent}/>)
+    fireEvent.click(screen.getByRole('button',{name:/Select files/}))
+    fireEvent.click(screen.getByRole('checkbox',{name:/first.jpg/}))
+    expect(screen.getByText(/About 400 B|About 400 bytes/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+    expect(createAttachmentForward).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward 2 files to QA Group'}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 of 2 confirmed')
+    expect(vi.mocked(createAttachmentForward).mock.calls.map(call=>call[2].messageId)).toEqual(['first','second'])
+    expect(screen.getByRole('button',{name:/Bob Tester/})).toBeDisabled()
+    fireEvent.click(screen.getByRole('button',{name:'Forward 2 files to QA Group'}))
+    await waitFor(()=>expect(sent).toHaveBeenCalledWith('QA Group'))
+    expect(firstSend).toHaveBeenCalledOnce();expect(secondSend).toHaveBeenCalledTimes(2)
   })
   it('shows the file and caption and creates a bound transfer only on explicit Forward',async()=>{
     const send=vi.fn(async()=>undefined),sent=vi.fn()

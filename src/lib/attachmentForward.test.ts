@@ -1,3 +1,4 @@
+import {createAttachmentForwardBatch} from './attachmentForwardBatch'
 import {beforeEach,describe,expect,it,vi} from 'vitest'
 import {createAttachmentForward,type AttachmentForwardSource} from './attachmentForward'
 import {fetchPrivateAttachment,uploadPrivateAttachment} from './attachments'
@@ -163,6 +164,55 @@ describe('Private attachment forwarding',()=>{
   vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async()=>{state.members.push('new-member');return copy})
   await expect(createAttachmentForward(db,'alice',source,group).send(signal)).rejects.toThrow(/membership changed/)
   expect(sendGroupMessage).not.toHaveBeenCalled()
+ })
+ it('shares a frozen group recipient set across different file sessions and rejects local visibility loss',async()=>{
+  const members:{ids?:readonly string[]}={}
+  let visible=true
+  const signal=new AbortController().signal
+  await createAttachmentForward(db,'alice',source,group,{members,stillAvailable:()=>visible}).send(signal)
+  expect(members.ids).toEqual(['alice','cathy'])
+  state.members=['alice','new-member']
+  await expect(createAttachmentForward(db,'alice',source,group,{members,stillAvailable:()=>visible}).send(signal)).rejects.toThrow(/membership changed/)
+  expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+  state.members=['alice','cathy']
+  visible=true
+  vi.mocked(uploadPrivateAttachment).mockImplementationOnce(async()=>{visible=false;return copy})
+  await expect(createAttachmentForward(db,'alice',source,group,{members,stillAvailable:()=>visible}).send(signal)).rejects.toThrow(/no longer available/)
+  expect(sendGroupMessage).toHaveBeenCalledTimes(1)
+ })
+ it('paces and forwards distinct private copies in order, then acknowledges a lost second commit without reuploading',async()=>{
+  const second={...source,messageId:'second',text:'Second caption',attachment:{...original,ticketId:'ticket-two',name:'second.txt'}}
+  const newSecond={...second.attachment,ticketId:'new-second'}
+  let secondCommitted=false
+  vi.mocked(getDocFromServer).mockImplementation(async ref=>{
+   const path=String(ref)
+   if(path===sourcePath)return snapshot(state.source) as never
+   if(path.endsWith('/messages/second'))return snapshot({senderId:'bob',text:second.text,attachment:second.attachment}) as never
+   if(path.endsWith('/messages/att_new-second'))return snapshot(secondCommitted?{senderId:'alice',forwarded:true,attachment:newSecond}:undefined) as never
+   if(path.includes('/messages/att_'))return snapshot(undefined) as never
+   return snapshot({memberIds:['alice','cathy'],adminIds:['alice'],adminOnly:false}) as never
+  })
+  vi.mocked(uploadPrivateAttachment).mockResolvedValueOnce(copy).mockResolvedValueOnce(newSecond)
+  vi.mocked(sendGroupMessage).mockResolvedValueOnce(undefined).mockImplementationOnce(async()=>{secondCommitted=true;throw Error('Lost acknowledgement')})
+  vi.useFakeTimers()
+  try{
+   const batch=createAttachmentForwardBatch(db,'alice',{scope:'direct',id:source.id,initialId:source.messageId,choices:[source,second]},[source,second],group)
+   const progress=vi.fn(),signal=new AbortController().signal
+   const first=batch.send(signal,()=>true,progress)
+   const failed=expect(first).rejects.toThrow('Lost acknowledgement')
+   await vi.advanceTimersByTimeAsync(0)
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+   expect(progress).toHaveBeenCalledWith(1,2,'Waiting for next upload…',true)
+   await vi.advanceTimersByTimeAsync(3300);await failed
+   expect(batch.confirmedCount()).toBe(1)
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(2)
+   await batch.send(signal,()=>true,progress)
+   expect(batch.confirmedCount()).toBe(2)
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(2)
+   expect(sendGroupMessage).toHaveBeenCalledTimes(2)
+   expect(sendGroupMessage).toHaveBeenNthCalledWith(1,db,group.id,'alice',source.text,undefined,copy,signal,['alice','cathy'],true)
+   expect(sendGroupMessage).toHaveBeenNthCalledWith(2,db,group.id,'alice',second.text,undefined,newSecond,signal,['alice','cathy'],true)
+  }finally{vi.useRealTimers()}
  })
  it('rejects old source-ticket reuse and aborts after account/modal closes',async()=>{
   const signal=new AbortController().signal

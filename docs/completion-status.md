@@ -2050,3 +2050,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   under StrictMode, new focus preservation and changing OS preference.
   This is targeted accessibility work, not a full screen-reader or
   physical-device accessibility audit.
+
+### R104 — multiple private attachment forwards
+- Open Forward on a loaded direct/group attachment and choose Select files.
+  Up to five confirmed attachments are selectable in a bounded chronological
+  21-file window. Hidden/retracted/pending/incompatible items are excluded.
+  Aggregate download-plus-upload estimate is shown before explicit send;
+  each file and caption is sent in chronological order as its own private copy.
+- The picker freezes the destination and the exact group member set across
+  all selected files. Before download, after download and before commit,
+  each source row is checked against current server data and picker visibility.
+  Upload pacing uses the existing 3.3-second spacing. No old ticket, sender
+  or source message ID crosses into the destination.
+- Progress distinguishes confirmed files from current download/upload/send.
+  Stop is available before the current commit, including transfer pacing;
+  committed rows are not undone. Retry retains its exact prepared private
+  copy and checks its deterministic destination message ID after ambiguity,
+  without repeating rows already confirmed. Closing/reopening is a new
+  intentional forwarding session, not persistent retry across reload.
+- Synthetic component and transport tests exercise selection, maximum
+  window, paired copies, pacing, changed visibility/membership, precommit
+  cancellation and lost second acknowledgement. No new schema, rules,
+  paid services, or real test message. Mixed text-and-file selection and
+  real carrier device tests remain pending.

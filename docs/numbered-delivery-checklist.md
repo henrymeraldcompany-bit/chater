@@ -68,7 +68,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 57 | Implement online and last-seen preferences. | Partial | R25 real contact-only foreground presence, server last seen, account privacy, multi-session expiry; physical multi-device QA and retention pending. |
 | 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation |
 | 59 | Implement message reactions. | Verified increment | R2/R7/R8 reactions, picker and details |
-| 60 | Implement message forwarding. | Partial | R11 text and R93 single private photo/video/audio/document forwarding: explicit destination, fresh owner/destination ticket, preserved bytes/caption and retry-safe label; R94 data estimate and Stop before commit; R102 up to five loaded plain texts per ordered, retry-safe batch; mixed/multi-file forwarding and physical-device QA pending |
+| 60 | Implement message forwarding. | Partial | R11 text and R93 single private photo/video/audio/document forwarding: explicit destination, fresh owner/destination ticket, preserved bytes/caption and retry-safe label; R94 data estimate and Stop before commit; R102 up to five loaded plain texts per ordered, retry-safe batch; R104 up to five loaded attachments per ordered, independently authorized private-copy batch with paced transfer and retry; mixed text/file selection and physical-device QA pending |
 | 61 | Implement message editing. | Verified increment | R2 sender-only editing and preview update |
 | 62 | Implement message deletion. | Verified increment | R2 timed retraction and device hide |
 | 63 | Implement message pinning. | Verified increment | R30 one real shared direct-message pin, authorized pointer, jump, replacement/unpin and retraction handling |
@@ -113,7 +113,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
 | 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
-| 104 | Implement group message forwarding. | Partial | R11 text and R93 single private group/direct attachments forwarded as independently authorized copies with caption and current destination membership; R94 pre-commit cancellation; R102 bounded multi-text forwarding, fresh source and destination checks; multi-file forwarding pending |
+| 104 | Implement group message forwarding. | Partial | R11 text and R93 single private group/direct attachments forwarded as independently authorized copies with caption and current destination membership; R94 pre-commit cancellation; R102 bounded multi-text forwarding, fresh source and destination checks; R104 ordered multi-file forwarding with exact private-copy retry and group recipient freeze; mixed text/file selection and physical-device QA pending |
 | 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |
 | 106 | Implement group message deletion. | Partial | R12 sender/admin 48-hour retraction and local hide; cross-device personal deletion and physical orphan-media cleanup pending |
 | 107 | Implement group message pinning. | Verified increment | R30 administrator-managed shared group pin, member visibility and actual message jump |

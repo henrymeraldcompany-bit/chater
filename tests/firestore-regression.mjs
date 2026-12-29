@@ -913,16 +913,16 @@ try {
   await setDoc(qRef(db),{...groupFields,ownerId:qOwner,memberIds:[qOwner,qSender],adminIds:[qOwner],adminOnly:false});
  });
  const qTicket=key=>writeBatch(qdb).set(rate(qdb,qSender),{lastAt:serverTimestamp(),ticketId:key}).set(ticket(qdb,qSender,key),ticketData('group',qGroup,qGroup)).commit();
- const qSend=(key,caption,expected)=>runTransaction(qdb,async tx=>{
+ const qSend=(key,caption,expected,forwarded=false)=>runTransaction(qdb,async tx=>{
   const ref=qMsg(qdb,key),group=await tx.get(qRef(qdb)),g=group.data();
   const prior=await tx.get(ref);
   if(prior.exists()){
-   if(prior.data().senderId===qSender&&prior.data().attachment?.ticketId===key)return;
+   if(prior.data().senderId===qSender&&prior.data().attachment?.ticketId===key&&(!forwarded||prior.data().forwarded===true))return;
    throw Error('Conflicting attachment');
   }
   if(expected.length!==g.memberIds.length||!expected.every(id=>g.memberIds.includes(id)))throw Error('Group membership changed');
-  tx.set(ref,{senderId:qSender,text:caption,recipientIds:g.memberIds.filter(id=>id!==qSender),attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},createdAt:serverTimestamp()});
-  tx.update(qRef(qdb),{lastMessageText:caption||'Attachment: qa.txt',lastMessageAt:serverTimestamp(),lastMessageId:'att_'+key,updatedAt:serverTimestamp()});
+  tx.set(ref,{senderId:qSender,text:caption,recipientIds:g.memberIds.filter(id=>id!==qSender),attachment:{ticketId:key,name:'qa.txt',mime:'text/plain',size:4},...(forwarded?{forwarded:true}:{}),createdAt:serverTimestamp()});
+  tx.update(qRef(qdb),{lastMessageText:caption||'Attachment: qa.txt',lastMessageAt:serverTimestamp(),lastMessageId:'att_'+key,...(forwarded?{lastMessageOrigin:{id:'att_'+key,senderId:qSender}}:{}),updatedAt:serverTimestamp()});
  });
  await assertSucceeds(qTicket('q-first'));
  await assertFails(qTicket('q-too-fast'));
@@ -945,6 +945,22 @@ try {
  const second=(await assertSucceeds(getDoc(qMsg(qJoinDb,'q-second')))).data();
  const groupQueueDocs=await assertSucceeds(getDocs(collection(qOwnerDb,'groups',qGroup,'messages')));
  if(groupQueueDocs.docs.length!==2||first.text!=='First group caption'||second.text!==''||first.recipientIds.join(',')!==qOwner||second.recipientIds.join(',')!==qOwner+','+qJoin)throw Error('Queued group recipients, caption or message count incorrect');
+ // R104: separate paced destination-bound tickets, true forwarding markers,
+ // exact retry, and no overwritten latest-row summary.
+ const recipients=[qOwner,qSender,qJoin];
+ await new Promise(resolve=>setTimeout(resolve,3300));
+ await assertSucceeds(qTicket('forward-copy-one'));
+ await assertSucceeds(qSend('forward-copy-one','Original first caption',recipients,true));
+ await new Promise(resolve=>setTimeout(resolve,3300));
+ await assertSucceeds(qTicket('forward-copy-two'));
+ await assertSucceeds(qSend('forward-copy-two','Original second caption',recipients,true));
+ await assertSucceeds(qSend('forward-copy-one','Original first caption',recipients,true));
+ const f1=(await assertSucceeds(getDoc(qMsg(qOwnerDb,'forward-copy-one')))).data();
+ const f2=(await assertSucceeds(getDoc(qMsg(qOwnerDb,'forward-copy-two')))).data();
+ const forwardedGroup=(await getDoc(qRef(qdb))).data();
+ if(f1.forwarded!==true||f2.forwarded!==true||f1.text!=='Original first caption'||f2.text!=='Original second caption'||f1.attachment.ticketId===f2.attachment.ticketId||forwardedGroup.lastMessageOrigin.id!=='att_forward-copy-two'||(await getDocs(collection(qOwnerDb,'groups',qGroup,'messages'))).size!==4)throw Error('Multi-file forwarding duplicate or metadata mismatch');
+ await assertFails(getDoc(qMsg(bob,'forward-copy-two')));
+ console.log('Multi-file forwarding: paced distinct scoped tickets, captions, two true markers, retry and outsider denial passed.');
  await assertFails(getDoc(qMsg(bob,'q-first')));
  await assertSucceeds(updateDoc(qRef(qOwnerDb),{memberIds:arrayRemove(qSender),updatedAt:serverTimestamp()}));
  await assertFails(getDoc(qMsg(qdb,'q-first')));

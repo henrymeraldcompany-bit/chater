@@ -82,6 +82,23 @@ describe('Group media composer',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Close forwarding'}))
   expect(screen.queryByRole('dialog',{name:'Forward message'})).not.toBeInTheDocument()
  })
+ it('offers loaded group attachments from the message actions and excludes retracted files',async()=>{
+  const stamp=Date.now()-1000
+  const attachment=(name:string)=>({ticketId:'ticket-'+name,name:name+'.txt',mime:'text/plain',size:4})
+  f.messages=[{id:'file1',data:()=>({senderId:'bob',text:'First caption',attachment:attachment('first'),createdAt:stamp})},{id:'file2',data:()=>({senderId:'alice',text:'Second caption',attachment:attachment('second'),createdAt:stamp+1})},{id:'gone',data:()=>({senderId:'bob',text:'Gone caption',attachment:attachment('gone'),deletedAt:stamp,createdAt:stamp+2})}]
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.contextMenu(screen.getByText('Second caption').closest('article')!)
+  fireEvent.click(screen.getByRole('button',{name:/^Forward$/}))
+  fireEvent.click(screen.getByRole('button',{name:/1 selected · Select files/}))
+  expect(screen.getByRole('checkbox',{name:/second.txt/})).toBeChecked()
+  expect(screen.getByRole('checkbox',{name:/first.txt/})).not.toBeChecked()
+  expect(screen.queryByRole('checkbox',{name:/gone.txt/})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox',{name:/first.txt/}))
+  expect(screen.getByRole('button',{name:/2 selected/})).toBeInTheDocument()
+  expect(uploadPrivateAttachment).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Close forwarding'}))
+ })
  it('renders full-screen group chat outside the animated tab and keeps the composer within the app boundary',async()=>{
   const view=render(<main><div className="tab-slide tab-slide-forward"><GroupsScreen uid="alice"/></div><div id="chater-group-overlay-root"/><nav aria-label="Navigation"/></main>)
   const host=view.container.querySelector('#chater-group-overlay-root')!
