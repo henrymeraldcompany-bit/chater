@@ -2327,3 +2327,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   participants, retractions, pending/cached rows, cancellation and actual
   older unloaded export through the chat menu. No security rules, backend
   or production data changed. Full unbounded export and backups remain.
+
+
+### R119 — adjustable local Moment photo framing
+
+- For ordinary still JPEG photos in Moments, the existing rotation and
+  full/square/portrait crop choices now include wide 16:9 plus adjustable
+  zoom from 100% to 300% and horizontal/vertical positioning. Apply framing
+  prepares the actual cropped preview from the untouched original. Editing
+  never uploads data; changing a slider does not re-encode on every tick.
+- Unapplied adjustments prevent accidentally sharing the old frame. Apply
+  or discard them; choose Reset to restore the exact source file. Changing
+  aspect ratio or rotating recenters framing. Caption and selected preview
+  bytes are retained when sharing/retrying. While preparation is active
+  the existing cancellation and stale-result protection remain in effect.
+- Crops stay inside the rotated source, maintain the selected aspect ratio
+  to pixel rounding, do not intentionally upscale, and use the same bounded
+  JPEG decode/encode safeguards. Tests exercise edge positions, rotated
+  crop, wide aspect ratio, invalid framing, explicit apply/discard/reset
+  and keeping edits local. Video editing, arbitrary aspect ratios and
+  physical handset QA remain; no data model, storage or backend changes.
+- Interaction benchmark: [WhatsApp's Android photo/video editing guide](https://faq.whatsapp.com/812276063311533/?cms_platform=android) describes crop and rotate followed by explicit completion. Chater uses keyboard-accessible framing sliders and explicit Apply, rather than duplicating a native touch-only editor.

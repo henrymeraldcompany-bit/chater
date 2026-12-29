@@ -6,7 +6,7 @@ import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
-import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,type MomentPhotoEdit} from './lib/photoCompression'
+import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,sameMomentFraming,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -2536,6 +2536,9 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const [file,setFile]=useState<File|null>(null)
   const [originalPhoto,setOriginalPhoto]=useState<File|null>(null)
   const [photoEdit,setPhotoEdit]=useState<MomentPhotoEdit>(ORIGINAL_MOMENT_PHOTO)
+  const [framingDraft,setFramingDraft]=useState<MomentPhotoFraming>(CENTER_MOMENT_FRAMING)
+  const committedFraming=photoEdit.framing??CENTER_MOMENT_FRAMING
+  const framingDirty=!sameMomentFraming(framingDraft,committedFraming)
   const [editingPhoto,setEditingPhoto]=useState(false)
   const photoController=useRef<AbortController|null>(null)
   const [voiceFile,setVoiceFile]=useState<File|null>(null)
@@ -2584,7 +2587,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     if(editingPhoto||photoController.current)return
     selectMedia(nextFile,selected=>{
       setOriginalPhoto(canEditMomentPhoto(selected)?selected:null)
-      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFile(selected)
+      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFramingDraft(CENTER_MOMENT_FRAMING);setFile(selected)
     })
   }
   const applyPhotoEdit=async(nextEdit:MomentPhotoEdit)=>{
@@ -2594,7 +2597,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     try{
       const edited=await editMomentPhoto(originalPhoto,nextEdit,controller.signal)
       if(!composerMounted.current||controller.signal.aborted||photoController.current!==controller)return
-      setFile(edited);setPhotoEdit(nextEdit)
+      setFile(edited);setPhotoEdit(nextEdit);setFramingDraft(nextEdit.framing??CENTER_MOMENT_FRAMING)
     }catch(error){
       if(composerMounted.current&&!controller.signal.aborted)setLocalNotice(error instanceof Error?error.message:'Could not edit this photo. Previous preview retained.')
     }finally{
@@ -2611,7 +2614,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     <audio key={previewURL} src={previewURL||undefined} controls preload="metadata" aria-label="Preview audio Moment" onError={()=>setLocalNotice('This browser could not play the selected audio. Try another supported file or recording.')}/>
   </div>
   const shareFile=(nextFile:File,nextCaption=caption)=>{
-    if(!composerMounted.current||busy||photoController.current)return
+    if(!composerMounted.current||busy||photoController.current||(mode==='gallery'&&framingDirty))return
     setLocalNotice('')
     onShare(nextFile,nextCaption)
   }
@@ -2725,17 +2728,31 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
         {file.type.startsWith('video/')?<video src={previewURL||undefined} controls playsInline/>:file.type.startsWith('audio/')?renderAudioPreview(file):<img src={previewURL||undefined} alt="Selected Moment"/>}
         {originalPhoto&&<div className="moment-photo-edit" aria-label="Edit photo">
           <div className="moment-photo-toolbar">
-            <button type="button" disabled={busy||editingPhoto} onClick={()=>void applyPhotoEdit({...photoEdit,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> Rotate left</button>
-            <button type="button" disabled={busy||editingPhoto} onClick={()=>void applyPhotoEdit({...photoEdit,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> Rotate right</button>
-            <button type="button" disabled={busy||editingPhoto||(photoEdit.turns===0&&photoEdit.crop==='original')} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>Reset</button>
+            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> Rotate left</button>
+            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> Rotate right</button>
+            <button type="button" disabled={busy||editingPhoto||(!framingDirty&&isOriginalMomentPhoto(photoEdit)&&sameMomentFraming(committedFraming,CENTER_MOMENT_FRAMING))} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>Reset</button>
           </div>
           <div className="moment-photo-toolbar" aria-label="Photo crop">
-            {(['original','square','portrait'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop})}}>{crop==='original'?'Full photo':crop==='square'?'Square':'Portrait 4:5'}</button>)}
+            {(['original','square','portrait','landscape'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||framingDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':'Wide 16:9'}</button>)}
           </div>
+          <details className="moment-framing">
+            <summary>Adjust framing{framingDirty?' · unapplied':''}</summary>
+            <div className="moment-framing-controls">
+              <label>Zoom <span>{framingDraft.zoom}%</span><input aria-label="Zoom" type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
+              <label>Horizontal position <span>{framingDraft.x}%</span><input aria-label="Horizontal position" type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
+              <label>Vertical position <span>{framingDraft.y}%</span><input aria-label="Vertical position" type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
+              <div className="moment-photo-toolbar">
+                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>Apply framing</button>
+                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>{setFramingDraft(committedFraming);setLocalNotice('')}}>Discard changes</button>
+              </div>
+              <small>Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.</small>
+            </div>
+          </details>
+          {framingDirty&&!editingPhoto&&<small role="status">Apply or discard framing changes before sharing.</small>}
           {editingPhoto?<div className="moment-edit-progress"><small role="status">Preparing photo…</small><button type="button" onClick={cancelPhotoEdit}>Cancel edit</button></div>:<small>Edits stay on this device until you share.</small>}
         </div>}
         <label>Caption (optional)<textarea disabled={busy||editingPhoto} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto||framingDirty} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">

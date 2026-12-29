@@ -118,3 +118,35 @@ it('keeps animation, invalid JPEG, oversized inputs and cancelled edits untouche
  await expect(editMomentPhoto(jpegFile(),{turns:1,crop:'square'},c.signal)).rejects.toMatchObject({name:'AbortError'})
  expect(decode).not.toHaveBeenCalled()
 })
+
+it('frames a rotated image at either edge and supports wide crops without upscaling',async()=>{
+ const original=jpegFile(),source={width:4000,height:3000,close:vi.fn()}
+ const decode=vi.fn(async()=>source);vi.stubGlobal('createImageBitmap',decode)
+ const ctx={translate:vi.fn(),rotate:vi.fn(),drawImage:vi.fn()}
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
+ const sizes:number[][]=[]
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement,callback){sizes.push([this.width,this.height]);callback(new Blob(['framed'],{type:'image/jpeg'}))})
+ const signal=new AbortController().signal
+ await editMomentPhoto(original,{turns:1,crop:'square',framing:{zoom:200,x:100,y:0}},signal)
+ expect(sizes[0]).toEqual([1500,1500])
+ expect(ctx.translate).toHaveBeenNthCalledWith(1,0,2000)
+ expect(ctx.rotate).toHaveBeenNthCalledWith(1,Math.PI/2)
+ expect(ctx.drawImage).toHaveBeenNthCalledWith(1,source,-2000,-1500,4000,3000)
+ await editMomentPhoto(original,{turns:0,crop:'original',framing:{zoom:200,x:0,y:100}},signal)
+ expect(sizes[1]).toEqual([2000,1500])
+ expect(ctx.translate).toHaveBeenNthCalledWith(2,2000,0)
+ await editMomentPhoto(original,{turns:0,crop:'landscape',framing:{zoom:200,x:50,y:100}},signal)
+ expect(sizes[2]).toEqual([2000,1125])
+ expect(ctx.translate).toHaveBeenNthCalledWith(3,1000,-375)
+ expect(decode).toHaveBeenCalledTimes(3)
+ expect(source.close).toHaveBeenCalledTimes(3)
+})
+it('rejects invalid framing before decoding and keeps full-photo reset byte-exact',async()=>{
+ const original=jpegFile(),decode=vi.fn();vi.stubGlobal('createImageBitmap',decode)
+ const signal=new AbortController().signal
+ for(const framing of [{zoom:99,x:0,y:0},{zoom:301,x:50,y:50},{zoom:200,x:-1,y:50},{zoom:200,x:50,y:101},{zoom:200,x:NaN,y:50}]){
+  await expect(editMomentPhoto(original,{turns:0,crop:'original',framing},signal)).rejects.toThrow(/Invalid photo edit/)
+ }
+ expect(await editMomentPhoto(original,{turns:0,crop:'original',framing:{zoom:100,x:100,y:0}},signal)).toBe(original)
+ expect(decode).not.toHaveBeenCalled()
+})
