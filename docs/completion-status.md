@@ -2565,3 +2565,30 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Share, no new backend or rule changes, and original files unchanged.
 - #17 remains partial; 46 consolidated entries outstanding. Real handset
   photo selection/preview/upload QA and richer video editing remain.
+
+### R129 — opt-in private on-device message translation
+
+- Confirmed, visible, non-retracted text messages and media captions in
+  private/group chats have a Translate message action. Choose source and
+  target languages; explicitly check whether the browser supports that
+  pair. If a pack is required, a separate explicit download-and-translate
+  button explains data/storage use. Unsupported browsers/devices and
+  unavailable language pairs have an honest fallback notice, not a fake
+  translation or a server-based translation.
+- Uses the built-in Translator API only; no third-party HTTP requests,
+  remote AI credentials, automatic translation, persistent translation
+  storage, original edits, forwarding or message sends. Language options
+  are candidates, not a guarantee of support (including Igbo/Yoruba/Hausa).
+  Reference: https://developer.chrome.com/docs/ai/translator-api.
+- Bounded operation time, cancellable one-at-a-time request, browser quota
+  check when exposed, download progress, release of the browser translator,
+  no stale result on close, change or cancellation. Result is explicitly
+  labeled machine-generated, uses target language/direction for accessibility.
+- Actual selected text must remain exactly the same, server-confirmed and
+  visible. Retraction/edit/hide/access or account/thread loss closes the
+  modal; Android Back and keyboard focus supported; read receipts suppressed
+  while translation covers the thread. No new Firebase rules, workers or
+  data writes. Tests use synthetic translated content and API stubs; actual
+  language pack availability and real translation device QA remain.
+- #41 partial; voice-note transcription and real device/translation testing
+  remain. 46 consolidated items remain outstanding.

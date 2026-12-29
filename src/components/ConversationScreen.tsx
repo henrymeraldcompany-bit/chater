@@ -36,6 +36,9 @@ import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachmen
 import PrivateAttachment from './PrivateAttachment'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import VoiceRecorder from './VoiceRecorder'
+import {Languages} from 'lucide-react'
+import LocalTranslationDialog from './LocalTranslationDialog'
+import {translationTarget,translationStillVisible,type TranslationTarget} from '../lib/localTranslation'
 import ForwardMessageDialog from './ForwardMessageDialog'
 import { attachmentMediaMime } from '../lib/mediaPresentation'
 import {buildVisibleChatExport,downloadChatText,isLocallyVisibleMessage} from '../lib/chatExport'
@@ -146,6 +149,7 @@ export default function ConversationScreen({
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const [editMessage, setEditMessage] = useState<ChatMessage | null>(null)
   const [forwardMessage,setForwardMessage]=useState<ChatMessage|null>(null)
+  const [translateTarget,setTranslateTarget]=useState<TranslationTarget|null>(null)
   const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null)
   const actionOpener=useRef<HTMLElement|null>(null)
   const actionModal=useModalKeyboardFocus(!!actionMessage,undefined,()=>setActionMessage(null),actionOpener.current)
@@ -310,7 +314,7 @@ export default function ConversationScreen({
     const handleAndroidBack = (event: Event) => {
       let handled = true
       if(event.defaultPrevented)return
-      if(dateSearchOpen){setDateSearchOpen(false)}else if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
+      if(translateTarget){setTranslateTarget(null)}else if(dateSearchOpen){setDateSearchOpen(false)}else if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
         setMediaOpen(false)
       } else if (confirmRetract) {
         setConfirmRetract(null)
@@ -336,7 +340,7 @@ export default function ConversationScreen({
 
     window.addEventListener('chater:android-back', handleAndroidBack)
     return () => window.removeEventListener('chater:android-back', handleAndroidBack)
-  }, [voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen,dateSearchOpen])
+  }, [translateTarget,voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen,dateSearchOpen])
 
   useEffect(() => {
     setHistory(emptyDirectHistory);previousLastId.current='';previousMessageIds.current=new Set();prependAnchor.current=null
@@ -355,7 +359,7 @@ export default function ConversationScreen({
         }
       }
       if(next.fatal){
-        setActionMessage(null);setReplyTo(null);setEditMessage(null);setForwardMessage(null);setConfirmRetract(null)
+        setActionMessage(null);setReplyTo(null);setEditMessage(null);setForwardMessage(null);setTranslateTarget(null);setConfirmRetract(null)
         setMessageInfo(null);setReactionDetails(null);setMediaOpen(false);setHighlighted('')
       }
       setHistory(next)
@@ -440,7 +444,7 @@ export default function ConversationScreen({
   const readStamp=timestampToMillis(latestInbound?.createdAt)
   useReadPresentation({
     thread:scrollThread,scopeKey:currentUserId+':'+conversationId+':'+readReceiptsEnabled,messageId:latestInbound?.id||'',
-    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
+    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!translateTarget&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
     onPresented:async()=>{
       if(!firestoreDb||!latestInbound)return true
       markInboxPresented({uid:currentUserId,peerUid:target.uid,at:readStamp})
@@ -741,6 +745,8 @@ export default function ConversationScreen({
 
   const hiddenMessageSet=new Set(hiddenIds)
   const locallyVisibleMessages=messages.filter(message=>!message.deletedAt&&isLocallyVisibleMessage(message,hiddenMessageSet,clearBefore))
+  const canTranslate=translationStillVisible(translateTarget,locallyVisibleMessages,messagesConfirmed&&!history.fatal&&!isBlocked)
+  useEffect(()=>{if(translateTarget&&!canTranslate)setTranslateTarget(null)},[translateTarget,canTranslate])
   const visibleMessages=starredOnly?locallyVisibleMessages.filter(message=>starredIds.includes(message.id)):locallyVisibleMessages
   const filteredMessages = searchOpen && messageSearch.trim()
     ? visibleMessages.filter(message => (message.text+' '+(message.attachment?.name||'')).toLowerCase().includes(messageSearch.trim().toLowerCase()))
@@ -918,12 +924,14 @@ export default function ConversationScreen({
     {gallery&&<ChatAttachmentGallery key={gallery.id} items={messagesConfirmed&&!isBlocked?galleryItems(locallyVisibleMessages):[]} selection={gallery} scope="direct" id={conversationId} onClose={()=>setGallery(null)} hasOlder={history.mayHaveOlder} onLoadOlder={loadOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
+    {translateTarget&&canTranslate&&<LocalTranslationDialog key={currentUserId+':'+conversationId+':'+translateTarget.id} text={translateTarget.text} returnFocus={actionOpener.current} onClose={()=>setTranslateTarget(null)}/>}
     {forwardMessage&&<ForwardMessageDialog returnFocus={actionOpener.current} key={currentUserId+":"+forwardMessage.id} uid={currentUserId} text={forwardMessage.text} textSelection={!forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?textForwardChoices(filteredMessages,forwardMessage.id):[]}:undefined} attachmentSelection={forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?fileForwardChoices("direct",conversationId,filteredMessages,forwardMessage.id):[]}:undefined} attachmentSource={forwardMessage.attachment?{scope:"direct",id:conversationId,messageId:forwardMessage.id,senderId:forwardMessage.senderId,text:forwardMessage.text,attachment:forwardMessage.attachment}:undefined} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section ref={actionModal} tabIndex={-1} className="chat-action-sheet" role="dialog" aria-modal="true" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
       {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>Message info</button>}
       {!actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
       {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
+      {messagesConfirmed&&!history.fatal&&!isBlocked&&translationStillVisible(translationTarget(actionMessage),locallyVisibleMessages,true)&&<button type="button" onClick={()=>{setTranslateTarget(translationTarget(actionMessage));setActionMessage(null)}}><Languages size={18}/>Translate message</button>}
       {!actionMessage.deletedAt&&!actionMessage.pending&&!isBlocked&&messagesConfirmed&&(!!actionMessage.attachment||isValidChatMessage(actionMessage.text))&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>Forward</button>}
       {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both'}</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
