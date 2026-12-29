@@ -1,6 +1,6 @@
 import {doc,getDocFromServer,serverTimestamp,setDoc,type Firestore} from 'firebase/firestore'
 import {uploadChaterMedia,privateMomentParts} from './media'
-import {canMakeSmallerPhoto,makeSmallerPhoto} from './photoCompression'
+import {canMakeSmallerPhoto,makeSmallerPhoto,isEditedMomentPhoto} from './photoCompression'
 import {assertNotCancelled} from './attachmentQueue'
 
 export const MOMENT_LIMIT=50*1024*1024
@@ -15,7 +15,7 @@ export function validateMomentFile(file:File){
 export async function prepareMomentFile(file:File,signal:AbortSignal){
  validateMomentFile(file)
  assertNotCancelled(signal)
- if(!canMakeSmallerPhoto({id:'moment',file}))return file
+ if(isEditedMomentPhoto(file)||!canMakeSmallerPhoto({id:'moment',file}))return file
  try{return await makeSmallerPhoto(file,signal)}catch(error){
   assertNotCancelled(signal)
   // Motion photos, unsupported decoders or no worthwhile saving keep the original.
@@ -40,7 +40,7 @@ export function createMomentPublish(db:Firestore,user:MomentUser,file:File,capti
   guard();inFlight=true
   try{
    if(!prepared){
-    if(canMakeSmallerPhoto({id:'moment',file}))onStage('Optimizing photo…')
+    if(!isEditedMomentPhoto(file)&&canMakeSmallerPhoto({id:'moment',file}))onStage('Optimizing photo…')
     prepared=await prepareMomentFile(file,signal);guard()
    }
    if(!mediaUrl){

@@ -131,3 +131,56 @@ export async function makeSmallerPhoto(file:File,signal:AbortSignal):Promise<Fil
   throw Error('Could not make a meaningfully smaller photo. Original retained.')
  }finally{source.release();if(canvas){canvas.width=0;canvas.height=0}}
 }
+
+
+export type MomentPhotoCrop='original'|'square'|'portrait'
+export type MomentPhotoEdit={turns:0|1|2|3;crop:MomentPhotoCrop}
+export const ORIGINAL_MOMENT_PHOTO:MomentPhotoEdit={turns:0,crop:'original'}
+const editedMomentPhotos=new WeakSet<File>()
+export const isEditedMomentPhoto=(file:File)=>editedMomentPhotos.has(file)
+
+export function canEditMomentPhoto(file:File){
+ return file.type==='image/jpeg'&&file.size>0&&file.size<=ATTACHMENT_LIMIT
+}
+
+/** Always derive from the untouched source, never an already re-encoded
+ * preview. Crop is centered in the rotated orientation and all work is local. */
+export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:AbortSignal):Promise<File>{
+ assertNotCancelled(signal)
+ if(!canEditMomentPhoto(file))throw Error('Choose an ordinary JPEG up to 10 MB to edit.')
+ if(![0,1,2,3].includes(edit.turns)||!['original','square','portrait'].includes(edit.crop))throw Error('Invalid photo edit.')
+ if(edit.turns===0&&edit.crop==='original')return file
+ validateStillJpeg(new Uint8Array(await file.arrayBuffer()))
+ assertNotCancelled(signal)
+ const source=await decodePhoto(file,signal)
+ let canvas:HTMLCanvasElement|undefined
+ try{
+  assertNotCancelled(signal)
+  if(!source.width||!source.height||source.width*source.height>MAX_PIXELS)throw Error('This photo is too large to edit safely.')
+  const odd=edit.turns%2===1
+  const rotatedWidth=odd?source.height:source.width
+  const rotatedHeight=odd?source.width:source.height
+  const ratio=edit.crop==='square'?1:edit.crop==='portrait'?4/5:rotatedWidth/rotatedHeight
+  const cropWidth=Math.min(rotatedWidth,rotatedHeight*ratio)
+  const cropHeight=cropWidth/ratio
+  const scale=Math.min(1,MAX_EDGE/Math.max(cropWidth,cropHeight))
+  canvas=document.createElement('canvas')
+  canvas.width=Math.max(1,Math.round(cropWidth*scale))
+  canvas.height=Math.max(1,Math.round(cropHeight*scale))
+  const ctx=canvas.getContext('2d')
+  if(!ctx)throw Error('Photo editing is unavailable in this browser.')
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
+  ctx.translate(canvas.width/2,canvas.height/2)
+  ctx.rotate(edit.turns*Math.PI/2)
+  ctx.drawImage(source.image,-source.width*scale/2,-source.height*scale/2,source.width*scale,source.height*scale)
+  for(const quality of [.92,.88,.84]){
+   const blob=await encodeJpeg(canvas,quality,signal)
+   assertNotCancelled(signal)
+   if(blob.type!=='image/jpeg')throw Error('This browser cannot encode JPEG. Original retained.')
+   if(blob.size>0&&blob.size<=ATTACHMENT_LIMIT){
+    const result=new File([blob],file.name,{type:'image/jpeg',lastModified:file.lastModified});editedMomentPhotos.add(result);return result
+   }
+  }
+  throw Error('Edited photo is too large. Original retained.')
+ }finally{source.release();if(canvas){canvas.width=0;canvas.height=0}}
+}

@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {canMakeSmallerPhoto,makeSmallerPhoto,validateStillJpeg} from './photoCompression'
+import {canMakeSmallerPhoto,makeSmallerPhoto,validateStillJpeg,canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,isEditedMomentPhoto} from './photoCompression'
 import {queueAttachment} from './attachmentQueue'
 
 const header=(width=3000,height=4000,metadata:number[]=[])=>
@@ -79,4 +79,42 @@ it('uses high quality and accepts a useful larger-than-target result without agg
  expect(qualities).toEqual([.92,.88,.84])
  expect(draw).toHaveBeenCalledTimes(1)
  expect(draw).toHaveBeenCalledWith(source,0,0,2048,1536)
+})
+
+
+it('edits a still JPEG from the untouched original, with rotation and centered portrait crop',async()=>{
+ const original=jpegFile(),source={width:4000,height:3000,close:vi.fn()}
+ const decode=vi.fn(async()=>source);vi.stubGlobal('createImageBitmap',decode)
+ const ctx={translate:vi.fn(),rotate:vi.fn(),drawImage:vi.fn()}
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
+ const sizes:number[][]=[]
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement,callback,_type,quality){sizes.push([this.width,this.height,quality!]);callback(new Blob(['edited'],{type:'image/jpeg'}))})
+ const signal=new AbortController().signal
+ expect(canEditMomentPhoto(original)).toBe(true)
+ const rotated=await editMomentPhoto(original,{turns:1,crop:'original'},signal)
+ expect(sizes[0]).toEqual([1536,2048,.92])
+ expect(ctx.rotate).toHaveBeenCalledWith(Math.PI/2)
+ expect(ctx.drawImage).toHaveBeenCalledWith(source,-1024,-768,2048,1536)
+ expect(rotated).not.toBe(original);expect(rotated.type).toBe('image/jpeg')
+ expect(isEditedMomentPhoto(rotated)).toBe(true);expect(isEditedMomentPhoto(original)).toBe(false)
+ await editMomentPhoto(original,{turns:1,crop:'portrait'},signal)
+ expect(sizes[1]).toEqual([1638,2048,.92])
+ expect(decode).toHaveBeenNthCalledWith(2,original,{imageOrientation:'from-image'})
+ await editMomentPhoto(original,{turns:0,crop:'square'},signal)
+ expect(sizes[2]).toEqual([2048,2048,.92])
+ expect(source.close).toHaveBeenCalledTimes(3)
+ expect(await editMomentPhoto(original,ORIGINAL_MOMENT_PHOTO,signal)).toBe(original)
+ expect(decode).toHaveBeenCalledTimes(3)
+})
+it('keeps animation, invalid JPEG, oversized inputs and cancelled edits untouched',async()=>{
+ const decode=vi.fn();vi.stubGlobal('createImageBitmap',decode)
+ const notJpeg=new File(['png'],'motion.png',{type:'image/png'})
+ expect(canEditMomentPhoto(notJpeg)).toBe(false)
+ await expect(editMomentPhoto(notJpeg,{turns:1,crop:'square'},new AbortController().signal)).rejects.toThrow(/ordinary JPEG/)
+ const motion=Array.from(new TextEncoder().encode('MotionPhoto=1'))
+ const original=jpegFile(jpegBytes([255,225,0,motion.length+2,...motion]))
+ await expect(editMomentPhoto(original,{turns:1,crop:'square'},new AbortController().signal)).rejects.toThrow(/Motion photos/)
+ const c=new AbortController();c.abort()
+ await expect(editMomentPhoto(jpegFile(),{turns:1,crop:'square'},c.signal)).rejects.toMatchObject({name:'AbortError'})
+ expect(decode).not.toHaveBeenCalled()
 })

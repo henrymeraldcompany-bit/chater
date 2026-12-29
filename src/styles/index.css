@@ -2615,3 +2615,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-local-audio strong{max-width:100%;overflow-wrap:anywhere;font-size:13px;color:var(--text-strong);text-align:center}
 .moment-local-audio audio{width:100%;max-width:420px}
 .moment-audio-editor .voice-recorder{width:100%;min-width:0}
+
+.moment-photo-edit{display:grid;gap:7px}.moment-photo-toolbar{display:flex;gap:6px}.moment-photo-toolbar button{min-height:42px;flex:1;display:flex;align-items:center;justify-content:center;gap:4px;border:1px solid var(--border);border-radius:10px;background:var(--panel-raised);color:var(--text-strong);font-size:12px}.moment-photo-toolbar button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}.moment-photo-edit small{color:var(--text-muted);font-size:11px}.moment-edit-progress{display:flex;align-items:center;justify-content:space-between}.moment-edit-progress button{min-height:36px;border:0;background:transparent;color:var(--accent);font-size:12px}

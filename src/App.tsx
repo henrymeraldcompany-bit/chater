@@ -5,6 +5,7 @@ import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
+import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,type MomentPhotoEdit} from './lib/photoCompression'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -24,7 +25,7 @@ import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth,
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import MomentReport from './components/MomentReport'
-import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, type LucideIcon } from 'lucide-react'
+import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
 import DeferredSection from './components/DeferredSection'
@@ -2509,6 +2510,10 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const sharingLabel=confirming&&!online?'Sharing… waiting for connection':stage==='Waiting for confirmation…'?'Sharing… waiting for confirmation':uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
   const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'>('gallery')
   const [file,setFile]=useState<File|null>(null)
+  const [originalPhoto,setOriginalPhoto]=useState<File|null>(null)
+  const [photoEdit,setPhotoEdit]=useState<MomentPhotoEdit>(ORIGINAL_MOMENT_PHOTO)
+  const [editingPhoto,setEditingPhoto]=useState(false)
+  const photoController=useRef<AbortController|null>(null)
   const [voiceFile,setVoiceFile]=useState<File|null>(null)
   const [musicFile,setMusicFile]=useState<File|null>(null)
   const [voiceCaption,setVoiceCaption]=useState('')
@@ -2527,7 +2532,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const generatedDraft=useRef<{key:string;files?:File[];file:File}|null>(null)
   const compiling=useRef(false)
   const composerMounted=useRef(true)
-  useEffect(()=>{composerMounted.current=true;return()=>{composerMounted.current=false}},[])
+  useEffect(()=>{composerMounted.current=true;return()=>{composerMounted.current=false;photoController.current?.abort();photoController.current=null}},[])
 
   const previewFile=mode==='voice'?voiceFile:mode==='music'?musicFile:mode==='gallery'?file:null
   const previewURL=previewState?.file===previewFile?previewState.url:''
@@ -2551,13 +2556,38 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
       update(nextFile);setLocalNotice('')
     }catch(error){setLocalNotice(error instanceof Error?error.message:'Could not select this file.')}
   }
+  const selectGallery=(nextFile:File|undefined)=>{
+    if(editingPhoto||photoController.current)return
+    selectMedia(nextFile,selected=>{
+      setOriginalPhoto(canEditMomentPhoto(selected)?selected:null)
+      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFile(selected)
+    })
+  }
+  const applyPhotoEdit=async(nextEdit:MomentPhotoEdit)=>{
+    if(busy||photoController.current||!originalPhoto||!composerMounted.current)return
+    const controller=new AbortController()
+    photoController.current=controller;setEditingPhoto(true);setLocalNotice('')
+    try{
+      const edited=await editMomentPhoto(originalPhoto,nextEdit,controller.signal)
+      if(!composerMounted.current||controller.signal.aborted||photoController.current!==controller)return
+      setFile(edited);setPhotoEdit(nextEdit)
+    }catch(error){
+      if(composerMounted.current&&!controller.signal.aborted)setLocalNotice(error instanceof Error?error.message:'Could not edit this photo. Previous preview retained.')
+    }finally{
+      if(photoController.current===controller){photoController.current=null;if(composerMounted.current)setEditingPhoto(false)}
+    }
+  }
+  const cancelPhotoEdit=()=>{
+    photoController.current?.abort();photoController.current=null
+    setEditingPhoto(false);setLocalNotice('')
+  }
   const renderAudioPreview=(item:File)=><div className="moment-local-audio">
     <span className="moment-local-audio-icon"><Mic size={30}/></span>
     <strong>{item.name}</strong>
     <audio key={previewURL} src={previewURL||undefined} controls preload="metadata" aria-label="Preview audio Moment" onError={()=>setLocalNotice('This browser could not play the selected audio. Try another supported file or recording.')}/>
   </div>
   const shareFile=(nextFile:File,nextCaption=caption)=>{
-    if(!composerMounted.current||busy)return
+    if(!composerMounted.current||busy||photoController.current)return
     setLocalNotice('')
     onShare(nextFile,nextCaption)
   }
@@ -2653,24 +2683,35 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     <header className="moment-create-header">
       <button type="button" className="moment-create-close" disabled={busy} onClick={onClose} aria-label="Close"><X size={23}/></button>
       <div><strong>{mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':'Add Moments'}</strong><small>Share something from your day</small></div>
-      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy} onClick={()=>setMode('gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
+      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy||editingPhoto} onClick={()=>setMode('gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
     </header>
     {mode==='gallery' && <>
       <div className="moment-create-actions">
-        {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" disabled={busy} onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{label}</strong></button>)}
+        {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" disabled={busy||editingPhoto} onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{label}</strong></button>)}
       </div>
-      <div className="moment-gallery-heading"><strong>Recent</strong><button type="button" disabled={busy} onClick={()=>galleryInput.current?.click()}>Choose from gallery <ChevronRight size={15}/></button></div>
-      <input ref={galleryInput} className="moment-hidden-input" disabled={busy} type="file" accept="image/*,video/*,audio/*" onChange={event=>{selectMedia(event.target.files?.[0],setFile);event.currentTarget.value=''}}/>
+      <div className="moment-gallery-heading"><strong>Recent</strong><button type="button" disabled={busy||editingPhoto} onClick={()=>galleryInput.current?.click()}>Choose from gallery <ChevronRight size={15}/></button></div>
+      <input ref={galleryInput} className="moment-hidden-input" disabled={busy||editingPhoto} type="file" accept="image/*,video/*,audio/*" onChange={event=>{selectGallery(event.target.files?.[0]);event.currentTarget.value=''}}/>
       <div className="moment-gallery-grid">
-        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy} onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>Gallery</strong><small>Select a photo or video</small></button>
-        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy} onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>Camera</strong><small>Take a new photo</small></button>
-        {file && <button type="button" className="moment-gallery-tile moment-selected-tile" onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:file.type.startsWith('audio/')?<Mic size={30}/>:<img src={previewURL||undefined} alt="Selected Moment"/>}<strong>Selected</strong></button>}
+        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy||editingPhoto} onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>Gallery</strong><small>Select a photo or video</small></button>
+        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy||editingPhoto} onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>Camera</strong><small>Take a new photo</small></button>
+        {file && <button type="button" className="moment-gallery-tile moment-selected-tile" disabled={busy||editingPhoto} onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:file.type.startsWith('audio/')?<Mic size={30}/>:<img src={previewURL||undefined} alt="Selected Moment"/>}<strong>Selected</strong></button>}
       </div>
-      <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy} type="file" accept="image/*" capture="environment" onChange={event=>{selectMedia(event.target.files?.[0],setFile);event.currentTarget.value=''}}/>
+      <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy||editingPhoto} type="file" accept="image/*" capture="environment" onChange={event=>{selectGallery(event.target.files?.[0]);event.currentTarget.value=''}}/>
       {file && <div className="moment-selected-preview">
         {file.type.startsWith('video/')?<video src={previewURL||undefined} controls playsInline/>:file.type.startsWith('audio/')?renderAudioPreview(file):<img src={previewURL||undefined} alt="Selected Moment"/>}
-        <label>Caption (optional)<textarea disabled={busy} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        {originalPhoto&&<div className="moment-photo-edit" aria-label="Edit photo">
+          <div className="moment-photo-toolbar">
+            <button type="button" disabled={busy||editingPhoto} onClick={()=>void applyPhotoEdit({...photoEdit,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> Rotate left</button>
+            <button type="button" disabled={busy||editingPhoto} onClick={()=>void applyPhotoEdit({...photoEdit,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> Rotate right</button>
+            <button type="button" disabled={busy||editingPhoto||(photoEdit.turns===0&&photoEdit.crop==='original')} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>Reset</button>
+          </div>
+          <div className="moment-photo-toolbar" aria-label="Photo crop">
+            {(['original','square','portrait'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop})}}>{crop==='original'?'Full photo':crop==='square'?'Square':'Portrait 4:5'}</button>)}
+          </div>
+          {editingPhoto?<div className="moment-edit-progress"><small role="status">Preparing photo…</small><button type="button" onClick={cancelPhotoEdit}>Cancel edit</button></div>:<small>Edits stay on this device until you share.</small>}
+        </div>}
+        <label>Caption (optional)<textarea disabled={busy||editingPhoto} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
+        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">

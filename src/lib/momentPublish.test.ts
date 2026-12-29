@@ -3,10 +3,10 @@ import type {Firestore} from 'firebase/firestore'
 import {doc,getDocFromServer,setDoc} from 'firebase/firestore'
 import {createMomentPublish,prepareMomentFile,validateMomentFile,MOMENT_LIMIT,MOMENT_CONFIRMATION_NOTICE_MS} from './momentPublish'
 import {uploadChaterMedia,privateMomentParts} from './media'
-import {canMakeSmallerPhoto,makeSmallerPhoto} from './photoCompression'
+import {canMakeSmallerPhoto,makeSmallerPhoto,isEditedMomentPhoto} from './photoCompression'
 vi.mock('./firebase',()=>({firebaseApp:null,firestoreDb:null}))
 vi.mock('firebase/firestore',()=>({doc:vi.fn((_db,_collection,id)=>({id})),getDocFromServer:vi.fn(),setDoc:vi.fn(),serverTimestamp:()=> 'SERVER_TIME'}))
-vi.mock('./photoCompression',()=>({canMakeSmallerPhoto:vi.fn(),makeSmallerPhoto:vi.fn()}))
+vi.mock('./photoCompression',()=>({canMakeSmallerPhoto:vi.fn(),makeSmallerPhoto:vi.fn(),isEditedMomentPhoto:vi.fn(()=>false)}))
 vi.mock('./media',()=>({uploadChaterMedia:vi.fn(),privateMomentParts:vi.fn()}))
 const db={} as Firestore
 const user={uid:'alice',displayName:'Alice',getIdToken:vi.fn(async()=> 'TOKEN')}
@@ -21,6 +21,7 @@ beforeEach(()=>{
  vi.mocked(doc).mockImplementation(((_db:unknown,_collection:string,id:string)=>({id})) as never)
  vi.mocked(canMakeSmallerPhoto).mockImplementation(item=>item.file.type==='image/jpeg')
  vi.mocked(makeSmallerPhoto).mockResolvedValue(compact)
+ vi.mocked(isEditedMomentPhoto).mockReturnValue(false)
  vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false} as never)
  vi.mocked(setDoc).mockResolvedValue(undefined)
  vi.mocked(uploadChaterMedia).mockImplementation(async(_user,_file,opts)=>{
@@ -171,4 +172,13 @@ it('publishes an audio Moment with unmodified bytes, correct media type and same
  await session.publish(signal(),active,status)
  expect(uploadChaterMedia).toHaveBeenCalledTimes(1)
  expect(setDoc).toHaveBeenNthCalledWith(2,...vi.mocked(setDoc).mock.calls[0])
+})
+
+it('uploads the exact already edited preview without a second lossy conversion',async()=>{
+ vi.mocked(isEditedMomentPhoto).mockImplementation(file=>file===compact)
+ expect(await prepareMomentFile(compact,signal())).toBe(compact)
+ await createMomentPublish(db,user,compact,'edited').publish(signal(),active,status)
+ expect(makeSmallerPhoto).not.toHaveBeenCalled()
+ expect(uploadChaterMedia).toHaveBeenCalledWith(user,compact,expect.anything())
+ expect(status.mock.calls.flat()).toEqual(['Uploading to storage…','Confirming Moment…'])
 })

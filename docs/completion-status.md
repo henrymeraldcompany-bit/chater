@@ -2193,3 +2193,23 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Older service workers still display a generic message alert; the new
   service worker distinguishes a mention and opens Chater neutrally. Actual
   Android/iOS closed-app delivery remains physical-device QA.
+
+
+### R112 — local photo editing for Moments
+
+- In the existing gallery/camera draft, ordinary still JPEGs up to 10 MiB
+  get rotate-left/right, full image, centered square, centered portrait 4:5
+  and reset controls. Only edits requested by the user create a new JPEG.
+  The original stays untouched; each edit uses the original rather than a
+  previously encoded preview, with bounded source dimensions and high-quality
+  output up to 2048 pixels on the long edge. The edited preview represents
+  actual encoded bytes, and no additional lossy conversion occurs at publish.
+- Existing photo optimization remains for unedited images. Unsupported or
+  motion JPEGs fail locally rather than flattening embedded content; cancel,
+  errors, replacement and account changes preserve the previous draft or
+  dispose of it safely. No upload until Share Moment; the existing private
+  R2, audience and expiry flow and retry identity are unchanged.
+- Caption is retained, one Sharing indicator remains. Photo editing stays
+  scoped to JPEG (not animated images, video, arbitrary crop or audio mixing).
+  Physical Android/iOS camera/gallery testing remains pending. Roadmap #17
+  remains partial, 46 items partial/open/QA.
