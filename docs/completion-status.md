@@ -2236,3 +2236,20 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   resolve the same effective posting policy before accepting a file, including
   legacy groups and administrator changes. No bucket, billing, storage
   binding, or historical file is changed.
+
+### R114 — safe retry for group text messages
+
+- Keep one stable, in-memory group-text send reference per exact draft, reply,
+  selected mention bindings and original member set. The normal confirmed
+  group send is still one atomic batch without a preliminary read.
+- After an interrupted confirmation, explicitly pressing Send again checks the
+  original reference in a server transaction. If committed, acknowledge it
+  without writing either message or preview again. If absent, only create it
+  at the same ID with the same current recipient set and posting permission.
+  A conflicting row, changed membership, removal, revoked posting permission
+  or cancellation fails closed. Edited/retracted committed copies are never
+  resurrected. Best-effort push continues using the same committed ID.
+- The draft remains until actual confirmation. The retry guarantee is scoped
+  to the same open group thread; no message text or send session is persisted
+  across browser reload or account switches. No automatic offline/background
+  sending or production test messages. No rule or Worker changes.

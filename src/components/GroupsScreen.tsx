@@ -18,7 +18,7 @@ import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparatio
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
 import {createGroupHistorySession,emptyGroupHistory,type GroupHistoryMessage} from '../lib/directHistorySession'
-import {sendGroupMessage,sendConfirmedGroupText} from '../lib/groupMessageSend'
+import {sendGroupMessage,createGroupTextSend} from '../lib/groupMessageSend'
 import {commitReadReceipt,useReadPresentation} from '../lib/readPresentation'
 import {canManageGroupPin,changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import {createGroupProfileDirectory,emptyGroupDirectory,type GroupProfileDirectory} from '../lib/groupProfileDirectory'
@@ -251,6 +251,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const [reportsOpen,setReportsOpen]=useState(false)
  const [reportTarget,setReportTarget]=useState<Message|null>(null)
  const [draft,setDraft]=useState('')
+ const textSendSession=useRef<ReturnType<typeof createGroupTextSend>|null>(null)
  const [mentionBindings,setMentionBindings]=useState<MentionBinding[]>([])
  const composerRef=useRef<HTMLTextAreaElement|null>(null)
  const [mentionCaret,setMentionCaret]=useState<number|null>(null)
@@ -519,7 +520,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   sendInFlight.current=true;setBusy(true);setAttachmentSending(!!items.length);setNotice('')
   const controller=new AbortController();uploadAbort.current=controller
   let sentCount=0
-  const resetCaption=()=>{setDraft('');setMentionBindings([]);setMentionCaret(null);setReplyTo(null);signalTyping('')}
+  const resetCaption=()=>{textSendSession.current=null;setDraft('');setMentionBindings([]);setMentionCaret(null);setReplyTo(null);signalTyping('')}
   try{
    if(items.length){
     if(recording)setAttachmentQueue(items)
@@ -546,12 +547,13 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
      }
     })
    }else{
-    if(authorized&&history.confirmed&&authorizedMembers.length===expectedMembers.length&&expectedMembers.every(id=>authorizedMembers.includes(id)))await sendConfirmedGroupText(db,group.id,uid,text,replyTo?.id,expectedMembers,controller.signal,selectedMentions)
-    else await sendGroupMessage(db,group.id,uid,text,replyTo?.id,undefined,controller.signal,undefined,false,selectedMentions)
+    const fast=authorized&&history.confirmed&&authorizedMembers.length===expectedMembers.length&&expectedMembers.every(id=>authorizedMembers.includes(id))
+    if(!textSendSession.current?.matches(text,replyTo?.id,selectedMentions))textSendSession.current=createGroupTextSend(db,group.id,uid,text,replyTo?.id,expectedMembers,selectedMentions)
+    await textSendSession.current.send(controller.signal,fast)
     if(attachmentMounted.current)resetCaption()
    }
   }catch(error){
-   if(attachmentMounted.current)setNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+(controller.signal.aborted?'Stopped sending. Tap Send to retry remaining files.':error instanceof Error?error.message+(selectedMentions.length&&('code' in error)&&error.code==='permission-denied'?' Check the selected mentions and choose them again if a username changed.':''):'Could not send the message. Check your connection and permissions.'))
+   if(attachmentMounted.current)setNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+(controller.signal.aborted?(items.length?'Stopped sending. Tap Send to retry remaining files.':'Sending interrupted. Tap Send to check or retry this message.'):error instanceof Error?error.message+(selectedMentions.length&&('code' in error)&&error.code==='permission-denied'?' Check the selected mentions and choose them again if a username changed.':''):'Could not send the message. Check your connection and permissions.'))
   }finally{
    if(uploadAbort.current===controller)uploadAbort.current=null
    sendInFlight.current=false

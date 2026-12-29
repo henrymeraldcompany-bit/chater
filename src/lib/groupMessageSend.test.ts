@@ -1,6 +1,6 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import type {Firestore} from 'firebase/firestore'
-import {sendGroupMessage,sendConfirmedGroupText} from './groupMessageSend'
+import {sendGroupMessage,sendConfirmedGroupText,createGroupTextSend} from './groupMessageSend'
 const f=vi.hoisted(()=>({get:vi.fn(),set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined)}))
 vi.mock('./firebase',()=>({firebaseApp:null,firestoreDb:null}))
 vi.mock('firebase/firestore',()=>({
@@ -79,5 +79,63 @@ it('sends in a pre-upgrade group without adminOnly while still honoring the orig
  f.set.mockClear();f.update.mockClear()
  f.get.mockResolvedValueOnce(legacy(true))
  await expect(sendGroupMessage(db,'g','alice','Denied',undefined,undefined,signal())).rejects.toThrow(/Only admins/)
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+})
+
+it('recovers a lost group text acknowledgement with the original reference without repeating the write or summary',async()=>{
+ const members=['alice','bob'];const session=createGroupTextSend(db,'g','alice','Retry me',undefined,members)
+ f.commit.mockRejectedValueOnce(Error('Lost acknowledgement'))
+ await expect(session.send(signal(),true)).rejects.toThrow(/Lost acknowledgement/)
+ const firstRef=f.set.mock.calls[0][0]
+ f.set.mockClear();f.update.mockClear()
+ f.get.mockResolvedValueOnce(group(['alice','bob','charlie'],true,['bob'])).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',text:'Retry me',recipientIds:['bob'],createdAt:12345})})
+ await session.send(signal(),true)
+ expect(f.get).toHaveBeenNthCalledWith(2,firstRef)
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+ expect(f.commit).toHaveBeenCalledTimes(1)
+ await session.send(signal(),true)
+ expect(f.get).toHaveBeenCalledTimes(2)
+})
+it('retries a genuinely absent text at the same reference only with unchanged current membership',async()=>{
+ const mention=[{handle:'bobby',uid:'bob'}]
+ const session=createGroupTextSend(db,'g','alice','Hi @bobby','reply',['alice','bob'],mention)
+ expect(session.matches('Hi @bobby','reply',mention)).toBe(true)
+ expect(session.matches('Hi @bobby','other',mention)).toBe(false)
+ expect(session.matches('Hi @bobby','reply',[])).toBe(false)
+ f.commit.mockRejectedValueOnce(Error('Unavailable'))
+ await expect(session.send(signal(),true)).rejects.toThrow(/Unavailable/)
+ const firstRef=f.set.mock.calls[0][0]
+ f.set.mockClear();f.update.mockClear()
+ f.get.mockResolvedValueOnce(group(['alice','bob','other'])).mockResolvedValueOnce(missing)
+ await expect(session.send(signal(),true)).rejects.toThrow(/membership changed/)
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing)
+ await session.send(signal(),true)
+ expect(f.set).toHaveBeenCalledWith(firstRef,expect.objectContaining({text:'Hi @bobby',recipientIds:['bob'],replyToId:'reply',mentionBindings:mention}))
+ expect(f.update).toHaveBeenCalledTimes(1);expect(f.commit).toHaveBeenCalledTimes(1)
+})
+it('fails closed for conflicting prior text, altered recipients, permission changes, and cancellation',async()=>{
+ const session=createGroupTextSend(db,'g','alice','Retry me',undefined,['alice','bob'])
+ f.commit.mockRejectedValueOnce(Error('Unavailable'))
+ await expect(session.send(signal(),true)).rejects.toThrow()
+ f.set.mockClear();f.update.mockClear()
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'bob',text:'Retry me',recipientIds:['alice'],createdAt:12345})})
+ await expect(session.send(signal(),true)).rejects.toThrow(/could not be verified/)
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',text:'Retry me',recipientIds:['charlie'],createdAt:12345})})
+ await expect(session.send(signal(),true)).rejects.toThrow(/could not be verified/)
+ f.get.mockResolvedValueOnce(group(['alice','bob'],true,['bob'])).mockResolvedValueOnce(missing)
+ await expect(session.send(signal(),true)).rejects.toThrow(/Only admins/)
+ const controller=new AbortController()
+ f.get.mockImplementationOnce(async()=>{controller.abort();return group()}).mockResolvedValueOnce(missing)
+ await expect(session.send(controller.signal,true)).rejects.toMatchObject({name:'AbortError'})
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+})
+it('recovers an edited or deleted original by stable ID without resurrection or re-notification',async()=>{
+ const session=createGroupTextSend(db,'g','alice','Retry me',undefined,['alice','bob'])
+ f.commit.mockRejectedValueOnce(Error('Unavailable'))
+ await expect(session.send(signal(),true)).rejects.toThrow()
+ f.set.mockClear();f.update.mockClear()
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',text:'',recipientIds:['bob'],createdAt:12345,deletedAt:12346})})
+ await session.send(signal(),true)
  expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
 })

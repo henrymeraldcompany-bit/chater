@@ -1297,6 +1297,36 @@ describe('Chater Groups', () => {
     await screen.findByText('Only admins can send messages in this group.')
     expect(screen.queryByRole('textbox',{name:'Group message'})).not.toBeInTheDocument()
   })
+  it('keeps the exact group text draft after a lost acknowledgment and retries without duplicate writes',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const group={name:'Retry study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if((ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/retry-grp')next({metadata:meta,exists:()=>true,data:()=>group})
+      else if(key.includes('messages'))next({metadata:meta,docs:[]})
+      else if(key.includes('groups')&&key.includes('array-contains'))next({metadata:meta,docs:[{id:'retry-grp',data:()=>group}]})
+      else next({metadata:meta,docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Retry study'}))
+    const input=await screen.findByRole('textbox',{name:'Group message'})
+    const set=vi.fn(),update=vi.fn(),commit=vi.fn(async()=>{throw Error('Lost confirmation')})
+    vi.mocked(writeBatch).mockReturnValueOnce({set,update,commit} as never)
+    fireEvent.change(input,{target:{value:'One message only'}})
+    fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+    await screen.findByText(/Lost confirmation/)
+    expect(input).toHaveValue('One message only')
+    expect(set).toHaveBeenCalledTimes(1)
+    const originalRef=set.mock.calls[0][0],retrySet=vi.fn(),retryUpdate=vi.fn()
+    const lookup=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>group}).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'peer',text:'One message only',recipientIds:['owner'],createdAt:Timestamp.fromMillis(Date.now()-1000)})})
+    vi.mocked(runTransaction).mockImplementationOnce(async(_db,callback)=>callback({get:lookup,set:retrySet,update:retryUpdate} as never))
+    fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+    await waitFor(()=>expect(input).toHaveValue(''))
+    expect(lookup).toHaveBeenNthCalledWith(2,originalRef)
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(retrySet).not.toHaveBeenCalled();expect(retryUpdate).not.toHaveBeenCalled()
+  })
   it('keeps bound historical mentions on the original UID and sends a selected current member',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
     const group={name:'Mention Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer','other'],adminIds:['owner']}
