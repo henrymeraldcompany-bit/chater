@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDoc, onSnapshot, runTransaction } from 'firebase/firestore'
 import ConversationList from './ConversationList'
+import {checkUnreadCount} from '../lib/unreadCount'
+vi.mock('../lib/unreadCount',()=>({UNREAD_SCAN_LIMIT:100,checkUnreadCount:vi.fn()}))
 import {markInboxPresented,loadInbox} from '../lib/inboxPreferences'
 
 vi.mock('../lib/firebase', () => ({ firestoreDb: {} }))
@@ -27,6 +29,27 @@ describe('ConversationList saved contacts', () => {
     cleanup()
   })
 
+  it('checks unread details from the menu without opening or marking a chat, and closes on Android Back',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Bob',username:'bob'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      next({metadata,docs:ref.path==='conversations'?[{id:'alice__bob',data:()=>({participants:['alice','bob'],lastMessageSenderId:'alice',lastMessageAt:10})}]:[]});return vi.fn()
+    }) as never)
+    vi.mocked(checkUnreadCount).mockResolvedValue({count:2,limited:false,manualUnread:false})
+    const open=vi.fn()
+    render(<ConversationList userId="alice" search="" onOpen={open} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Chat options for Bob'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Unread details'}))
+    expect(checkUnreadCount).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Check count'}))
+    expect(await screen.findByText('2 unread messages')).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+    expect(runTransaction).not.toHaveBeenCalled()
+    const back=new Event('chater:android-back',{cancelable:true})
+    act(()=>window.dispatchEvent(back))
+    expect(back.defaultPrevented).toBe(true)
+    expect(screen.queryByRole('region',{name:'Unread message details'})).not.toBeInTheDocument()
+  })
   it('hides a synced individual message preview and unread badge without modifying a newer latest row',async()=>{
     const metadata={fromCache:false,hasPendingWrites:false}
     let hidden:(s:unknown)=>void=()=>undefined,threads:(s:unknown)=>void=()=>undefined

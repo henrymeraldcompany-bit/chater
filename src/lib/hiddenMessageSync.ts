@@ -99,6 +99,7 @@ export function useHiddenMessageRows(db:Firestore|null,uid:string){
 }
 
 export function locallyHiddenMessage(uid:string,scope:HiddenScope,id:string,messageId:string){
+ if(loadPending(pendingKey(uid,scope,id)).includes(messageId))return true
  try{
   const raw=JSON.parse(localStorage.getItem(scope==='group'?'chater:group-hidden:'+uid+':'+id:'chater:message-actions:'+uid+':'+id)||'null')
   const ids=scope==='group'?raw:raw?.hidden

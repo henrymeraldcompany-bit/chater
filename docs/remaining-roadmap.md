@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R124 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R125 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -11,7 +11,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R124 
 | 5 | Add disappearing messages in private chats and groups. | Open | Disappearing messages not verified. |
 | 6 | Add view-once photos and videos. | Open | View-once media not verified. |
 | 7 | Complete bounded date-based message search and improve remaining full-history search capabilities if necessary. | Built (scoped) | R80/R107: per-chat date or all-dates keyword search, explicit bounded 180-row scans; global indexing not implemented. |
-| 8 | Add accurate unread-message counts synced across devices. | Partial | R91/R100 synchronize direct/group read state; exact counts remain. |
+| 8 | Add accurate unread-message counts synced across devices. | Partial | R91/R100 synchronize direct/group read state; R125 adds explicit bounded unread checks using confirmed account state and incoming messages, without opening a chat or marking read. Continuous exact counts and unread-filter coverage beyond the latest summary remain. |
 | 9 | Add scheduled messages with reliable delivery and cancellation. | Open | Reliable server scheduling and cancellation not implemented. |
 | 10 | Sync personal message deletion and hidden-message preferences across devices. | Built (scoped) | R105/R106: new private direct-clear and direct/group Delete for me sync; legacy hides stay local and cap is 1,000 markers per thread. |
 | 11 | Add granular administrator and member permissions. | Partial | R92 group detail rights; R109 adds owner-controlled pin rights. Additional granular permissions remain. |

@@ -2476,3 +2476,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   stale results on peer replacement, live warning/recovery and fixed
   disconnect deadline. Actual device quality/weak-network and relay
   acceptance remain pending.
+
+### R125 — explicit private/group unread message count checks
+
+- Chats and Groups offer Unread details in conversation/read options.
+  Check count reads at most 101 records (100 plus one lookahead) once on
+  explicit request, not automatically at startup or on each inbox row.
+  Reports the number of validated inbound messages newer than the private
+  account read watermark and device-local clear/read floors, excluding
+  own, retracted and remotely/locally hidden records, including pending hides.
+  Group records must actually identify the account as a recipient; unknown
+  legacy recipients or a capped result are labeled incomplete, not exact.
+- Verify current membership/participants, private read state and hide
+  documents before and after the bounded server query; reject cached,
+  pending, changed or malformed state. Check is not a transactionally
+  consistent snapshot across concurrent changes, so label it as a check at
+  that time; allow explicit refresh. Manual mark-unread is shown separately.
+- No receipt, message, account preference or database schema is written;
+  no attachment data downloaded. No new listener or background scan.
+  Account/target changes or closing invalidate pending results.
+- Continuous exact inbox counts, complete unread filter beyond the latest
+  summary, and multi-device physical acceptance are still pending.
+  #8 remains partial, with 46 consolidated tasks partial/open/QA-pending.
