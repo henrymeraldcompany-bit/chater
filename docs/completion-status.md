@@ -2448,3 +2448,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   mention options, expired/malformed/wrong recipient records, account
   switch during lookup, and unchanged incoming call vibration request.
   Physical PWA/OS sound and cross-device QA remain.
+
+
+### R124 — local call connection quality and bounded recovery
+
+- Connected direct voice/video calls can show “Connection may be weak”
+  after consecutive local WebRTC stats samples detect sustained high RTT on
+  the selected succeeded pair (or a sole nominated succeeded pair) or
+  high interval inbound RTP packet loss. No warning from missing,
+  ambiguous, stale or tiny samples alone; two normal samples clear it.
+  This is a local heuristic, not a guarantee of quality or network speed.
+  Video callers can try the existing Low-data video control or camera off;
+  no automatic media setting changes.
+- Five-second bounded sampling, one outstanding read, only on a connected
+  active call. No content, endpoint or candidate address is stored or sent.
+  Hidden page, replaced connection, closed/ended session and stale readings
+  clear or invalidate the local warning. A browser without stats keeps
+  existing call controls. No new permissions, network requests, schema,
+  rules or Workers.
+- Passive recovery is still a maximum 15-second grace after an established
+  call disconnects. Repeated disconnected events cannot extend the same
+  deadline, an actual reconnect cancels it, and a later disconnect gets
+  its own window. Initial connection setup keeps its existing separate
+  timeout. This is not an ICE restart or a TURN relay.
+- Automated tests cover selected pair, reset/invalid counters, packet
+  loss intervals, consecutive evidence, one in-flight stats request,
+  stale results on peer replacement, live warning/recovery and fixed
+  disconnect deadline. Actual device quality/weak-network and relay
+  acceptance remain pending.

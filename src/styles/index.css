@@ -2639,3 +2639,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 @media(max-width:360px){.moment-photo-toolbar[aria-label="Photo crop"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .quiet-message-actions{display:flex;flex-wrap:wrap;gap:8px}.quiet-message-actions>.secondary-button{flex:1 1 120px;min-height:40px}
+
+.chater-call-main .chater-connection-warning{font-size:12px;text-align:center;color:var(--text);background:var(--panel);border:1px solid var(--border);padding:8px 12px;border-radius:10px;max-width:320px}

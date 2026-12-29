@@ -1,6 +1,7 @@
 import {resolveChaterMedia} from '../lib/media'
 import CallAudioOutput from './CallAudioOutput'
 import CallVideoDataSaver from './CallVideoDataSaver'
+import {useCallConnectionQuality} from '../lib/callConnectionQuality'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {SwitchCamera,RefreshCw,MonitorUp,MonitorOff,Mic,MicOff,Phone,PhoneOff,Video,VideoOff,X} from 'lucide-react'
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
@@ -37,6 +38,8 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const accepting=useRef(false)
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null)
  const generation=useRef(0)
+ const disconnectDeadline=useRef(0)
+ const connectionWeak=useCallConnectionQuality(peer,session?.id||'',session?.phase==='connected')
  const [connectedAt,setConnectedAt]=useState(0)
  const [now,setNow]=useState(Date.now())
  const [muted,setMuted]=useState(false)
@@ -80,7 +83,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  },[changeCameraState])
  const clearTimer=useCallback(()=>{if(timer.current!==null){clearTimeout(timer.current);timer.current=null}},[])
  const stopMedia=useCallback(()=>{
-  clearTimer();unsubscribe.current?.();unsubscribe.current=null
+  clearTimer();disconnectDeadline.current=0;unsubscribe.current?.();unsubscribe.current=null
   if(cameraChannel.current){cameraChannel.current.onopen=null;cameraChannel.current.onmessage=null;cameraChannel.current.onclose=null;cameraChannel.current.close();cameraChannel.current=null}
   unwatchVideo.current?.();unwatchVideo.current=null
   if(peer.current){peer.current.ontrack=null;peer.current.ondatachannel=null;peer.current.onconnectionstatechange=null;peer.current.close();peer.current=null}
@@ -176,12 +179,17 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    if(event.track.kind==='video')watchRemoteVideo(event.track,epoch)
    setMediaVersion(v=>v+1)
   }
+  let everConnected=false
   pc.onconnectionstatechange=()=>{
    if(epoch!==generation.current)return
-   if(pc.connectionState==='connected'){clearTimer();patch({phase:'connected',notice:undefined});setConnectedAt(previous=>previous||Date.now());setNow(Date.now());confirmConnection()}
+   if(pc.connectionState==='connected'){everConnected=true;disconnectDeadline.current=0;clearTimer();patch({phase:'connected',notice:undefined});setConnectedAt(previous=>previous||Date.now());setNow(Date.now());confirmConnection()}
    else if(pc.connectionState==='closed')finish('Connection closed.','ended')
    else if(pc.connectionState==='failed')finish('Connection failed. Try another network; some networks require a relay.','ended')
-   else if(pc.connectionState==='disconnected'){patch({phase:'connecting',notice:'Reconnecting…'});arm(15000,'Connection lost.')}
+   else if(pc.connectionState==='disconnected'){
+    // Repeated disconnected/connecting events cannot extend recovery forever.
+    // This is passive WebRTC recovery, not an ICE restart.
+    if(everConnected&&!disconnectDeadline.current){disconnectDeadline.current=Date.now()+15000;patch({phase:'connecting',notice:'Reconnecting…'});arm(15000,'Connection lost.')}
+   }
   }
   return pc
  },[arm,clearTimer,finish,patch,confirmConnection,changeCameraState,observeLocalCamera,installCameraChannel,watchRemoteVideo])
@@ -355,7 +363,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const status=session.notice||({incoming:'Incoming '+session.kind+' call',preparing:'Preparing call…',ringing:'Calling…',connecting:'Connecting…',connected:Math.floor(duration/60)+':'+String(duration%60).padStart(2,'0'),ended:'Call ended.'}[session.phase])
  return <section className="chater-call-overlay" role="dialog" aria-modal="true" aria-label={session.kind+' call'}>
   <div className="chater-call-main">{session.kind==='video'&&session.phase!=='incoming'&&session.phase!=='ended'?<div className="chater-call-video"><video className={remoteCameraOff===true||!remoteVideoReady?'chater-call-remote hidden-picture':'chater-call-remote'} ref={el=>{remoteMedia.current=el}} autoPlay playsInline/>{(remoteCameraOff===true||!remoteVideoReady)&&<div className="chater-call-remote-placeholder" aria-label={remoteCameraOff===true?'Remote camera off':'Waiting for remote video'}><span className="chater-call-avatar">{session.photo?<img src={resolveChaterMedia(session.photo)} alt=""/>:session.name.slice(0,1)}</span><small>{remoteCameraOff===true?'Camera off':'Waiting for video'}</small></div>}{remoteSharing&&remoteVideoReady&&remoteCameraOff!==true&&<span className="chater-screen-label remote" role="status">Sharing screen</span>}<div className="chater-call-self-tile"><video className={!sharing&&cameraFacing==='user'?'mirror':''} ref={localVideo} autoPlay playsInline muted style={{visibility:cameraOff?'hidden':'visible'}}/>{sharing&&<span className="chater-screen-label local">Your screen</span>}{cameraOff&&<div className="chater-call-self-placeholder" aria-label="Your camera is off">{selfPhoto?<img src={resolveChaterMedia(selfPhoto)} alt=""/>:selfName.slice(0,1)}<VideoOff size={14}/></div>}</div></div>:<><span className="chater-call-avatar">{session.photo?<img src={resolveChaterMedia(session.photo)} alt=""/>:session.name.slice(0,1)}</span>{session.kind==='voice'&&<audio ref={el=>{remoteMedia.current=el}} autoPlay/>}</>}
-   <h2>{session.name}</h2><p role="status">{status}</p>{sharing&&session.phase!=='ended'&&<p className="chater-sharing-indicator" role="status">You are sharing your screen</p>}{cameraNotice&&session.phase!=='ended'&&<p className="chater-camera-notice" role="alert">{cameraNotice}</p>}
+   <h2>{session.name}</h2><p role="status">{status}</p>{connectionWeak&&session.phase==='connected'&&<p className="chater-connection-warning" role="status">Connection may be weak. {session.kind==='video'?'Try Low-data video or turn off your camera.':'Try a stronger network if audio breaks up.'}</p>}{sharing&&session.phase!=='ended'&&<p className="chater-sharing-indicator" role="status">You are sharing your screen</p>}{cameraNotice&&session.phase!=='ended'&&<p className="chater-camera-notice" role="alert">{cameraNotice}</p>}
    {session.phase==='connected'&&<button className="text-button" type="button" onClick={()=>void remoteMedia.current?.play().catch(()=>patch({notice:'Audio playback was blocked by this browser.'}))}>Enable audio playback</button>}
   </div>
   {session.phase!=='incoming'&&session.phase!=='ended'&&<CallAudioOutput mediaRef={remoteMedia} enabled={session.phase==='connected'}/>}
