@@ -1,0 +1,46 @@
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {fetchGroupAdminActivity,type AdminActivityResult} from '../lib/groupAdminActivity'
+import GroupAdminActivity from './GroupAdminActivity'
+vi.mock('../lib/groupAdminActivity',()=>({fetchGroupAdminActivity:vi.fn()}))
+const props={db:{} as never,uid:'owner',groupId:'grp',memberName:(id:string)=>({owner:'You',peer:'Peer'}[id]||'Chater member')}
+const activity:AdminActivityResult={rows:[{key:'1',kind:'joinApproved',actorId:'owner',subjectId:'peer',at:1000},{key:'2',kind:'reportDismissed',actorId:'',at:500}],possiblyMore:true}
+beforeEach(()=>vi.clearAllMocks());afterEach(cleanup)
+describe('private admin activity panel',()=>{
+ it('queries only on explicit request, displays safe names and explains limited history',async()=>{
+  vi.mocked(fetchGroupAdminActivity).mockResolvedValue(activity)
+  render(<GroupAdminActivity {...props}/>)
+  expect(fetchGroupAdminActivity).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+  expect(await screen.findByText('Join request approved')).toBeInTheDocument()
+  expect(screen.getByText('Member: Peer')).toBeInTheDocument()
+  expect(screen.getByText(/Former or unavailable member/)).toBeInTheDocument()
+  expect(screen.getByText(/older or replaced records/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Hide activity'}))
+  expect(screen.queryByText('Join request approved')).not.toBeInTheDocument()
+ })
+ it('cancels on unmount, rejects late display and supports explicit retries',async()=>{
+  let active:(()=>boolean)|undefined,finish:((r:AdminActivityResult)=>void)|undefined
+  vi.mocked(fetchGroupAdminActivity).mockImplementationOnce((_db,_uid,_group,a)=>{active=a;return new Promise(r=>finish=r)}).mockRejectedValueOnce(Error('offline'))
+  const view=render(<GroupAdminActivity key="owner" {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+  expect(screen.getByRole('button',{name:'Loading activity…'})).toBeDisabled()
+  view.rerender(<GroupAdminActivity key="other" {...props} uid="other"/>)
+  expect(active?.()).toBe(false)
+  await act(async()=>finish?.(activity))
+  expect(screen.queryByText('Join request approved')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Could not confirm'))
+  expect(screen.getByRole('button',{name:'Refresh activity'})).toBeEnabled()
+ })
+ it('renders at most 20 entries initially and expands remaining locally',async()=>{
+  vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:Array.from({length:22},(_,i)=>({key:String(i),kind:'reportReviewed',actorId:'owner',at:1000+i})),possiblyMore:false})
+  render(<GroupAdminActivity {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+  await screen.findByRole('button',{name:'Show more (2)'})
+  expect(screen.getAllByText('Message report reviewed')).toHaveLength(20)
+  fireEvent.click(screen.getByRole('button',{name:'Show more (2)'}))
+  expect(screen.getAllByText('Message report reviewed')).toHaveLength(22)
+  expect(fetchGroupAdminActivity).toHaveBeenCalledTimes(1)
+ })
+})

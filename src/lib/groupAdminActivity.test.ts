@@ -1,0 +1,70 @@
+import {beforeEach,describe,expect,it,vi} from 'vitest'
+import {getDocFromServer,getDocsFromServer,Timestamp} from 'firebase/firestore'
+import {fetchGroupAdminActivity} from './groupAdminActivity'
+vi.mock('firebase/firestore',async original=>({
+ Timestamp:(await original<typeof import('firebase/firestore')>()).Timestamp,
+ collection:vi.fn((...parts:unknown[])=>parts),doc:vi.fn((...parts:unknown[])=>parts),
+ query:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),limit:vi.fn(n=>['limit',n]),
+ getDocFromServer:vi.fn(),getDocsFromServer:vi.fn()
+}))
+const db={} as never,metadata={fromCache:false,hasPendingWrites:false}
+const snap=(data:unknown,meta=metadata)=>({metadata:meta,exists:()=>true,data:()=>data}) as never
+const row=(id:string,data:unknown,meta=metadata)=>({id,metadata:meta,data:()=>data})
+const rows=(docs:unknown[],meta=metadata)=>({docs,metadata:meta}) as never
+const stamp=(ms:number)=>Timestamp.fromMillis(ms)
+let memberIds=['owner','admin','peer'],adminIds=['owner','admin']
+beforeEach(()=>{
+ vi.clearAllMocks();memberIds=['owner','admin','peer'];adminIds=['owner','admin']
+ vi.mocked(getDocFromServer).mockImplementation(async()=>snap({memberIds,adminIds}))
+ vi.mocked(getDocsFromServer).mockResolvedValue(rows([]))
+})
+describe('group admin activity from existing records',()=>{
+ it('merges actual server-stamped actions and excludes content, codes, withdrawn requests and former identities',async()=>{
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([
+   row('peer',{status:'approved',requesterId:'peer',respondedAt:stamp(5000),respondedBy:'admin',code:'SECRET_CODE'}),
+   row('stranger',{status:'declined',requesterId:'stranger',respondedAt:stamp(3000),respondedBy:'former'}),
+   row('another',{status:'withdrawn',requesterId:'another',respondedAt:stamp(6000),respondedBy:'another'})
+  ])).mockResolvedValueOnce(rows([
+   row('m__reporter',{status:'reviewed',reviewedAt:stamp(4000),reviewedBy:'owner',reason:'PRIVATE_REASON',reporterUid:'reporter',messageId:'PRIVATE_MESSAGE'}),
+   row('m2__reporter',{status:'dismissed',reviewedAt:stamp(2000),reviewedBy:'admin'})
+  ])).mockResolvedValueOnce(rows([row('a',{createdAt:stamp(1000),createdBy:'owner',title:'PRIVATE_TITLE',body:'PRIVATE_BODY'})]))
+  .mockResolvedValueOnce(rows([row('a',{archived:true,archivedAt:stamp(7000),archivedBy:'admin',body:'PRIVATE_BODY'})]))
+  const result=await fetchGroupAdminActivity(db,'admin','grp',()=>true)
+  expect(result.rows.map(r=>r.kind)).toEqual(['announcementArchived','joinApproved','reportReviewed','joinDeclined','reportDismissed','announcementPublished'])
+  expect(result.rows.find(r=>r.kind==='joinApproved')).toMatchObject({actorId:'admin',subjectId:'peer',at:5000})
+  expect(result.rows.find(r=>r.kind==='joinDeclined')).toMatchObject({actorId:''})
+  expect(result.rows.find(r=>r.kind==='joinDeclined')).not.toHaveProperty('subjectId')
+  expect(JSON.stringify(result)).not.toMatch(/SECRET_CODE|PRIVATE_REASON|PRIVATE_MESSAGE|PRIVATE_TITLE|PRIVATE_BODY|stranger|former/)
+  expect(result.possiblyMore).toBe(false)
+  expect(getDocFromServer).toHaveBeenCalledTimes(2)
+  expect(getDocsFromServer).toHaveBeenCalledTimes(4)
+  expect(getDocsFromServer).toHaveBeenNthCalledWith(1,[[db,'groups','grp','joinRequests'],['respondedAt','desc'],['limit',20]])
+  expect(getDocsFromServer).toHaveBeenNthCalledWith(2,[[db,'groups','grp','reports'],['reviewedAt','desc'],['limit',20]])
+  expect(getDocsFromServer).toHaveBeenNthCalledWith(3,[[db,'groups','grp','announcements'],['createdAt','desc'],['limit',20]])
+  expect(getDocsFromServer).toHaveBeenNthCalledWith(4,[[db,'groups','grp','announcements'],['archivedAt','desc'],['limit',20]])
+ })
+ it('reports possible additional records when any capped collection has 20 rows',async()=>{
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows(Array.from({length:20},(_,i)=>row('m'+i,{status:'withdrawn'}))))
+  expect(await fetchGroupAdminActivity(db,'owner','grp',()=>true)).toEqual({rows:[],possiblyMore:true})
+ })
+ it('rejects nonadmins before querying and role loss during read',async()=>{
+  await expect(fetchGroupAdminActivity(db,'peer','grp',()=>true)).rejects.toThrow('Administrator')
+  expect(getDocsFromServer).not.toHaveBeenCalled()
+  vi.mocked(getDocsFromServer).mockImplementationOnce(async()=>{adminIds=['owner'];return rows([])})
+  await expect(fetchGroupAdminActivity(db,'admin','grp',()=>true)).rejects.toThrow('Administrator')
+ })
+ it('rejects cached or pending results and invalid decision records',async()=>{
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([],{...metadata,fromCache:true}))
+  await expect(fetchGroupAdminActivity(db,'admin','grp',()=>true)).rejects.toThrow('not confirmed')
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([row('peer',{status:'approved',requesterId:'peer',respondedAt:1000,respondedBy:'admin'})]))
+  await expect(fetchGroupAdminActivity(db,'admin','grp',()=>true)).rejects.toThrow('invalid')
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([row('peer',{status:'approved',requesterId:'different',respondedAt:stamp(1000),respondedBy:'admin'})]))
+  await expect(fetchGroupAdminActivity(db,'admin','grp',()=>true)).rejects.toThrow('invalid')
+ })
+ it('does not perform further confirmation after the panel or account changes',async()=>{
+  let active=true
+  vi.mocked(getDocsFromServer).mockImplementationOnce(async()=>{active=false;return rows([])})
+  await expect(fetchGroupAdminActivity(db,'admin','grp',()=>active)).rejects.toThrow('cancelled')
+  expect(getDocFromServer).toHaveBeenCalledTimes(1)
+ })
+})

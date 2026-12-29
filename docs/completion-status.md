@@ -2518,3 +2518,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   leave/account switch; no analytics added and no private history read.
   Actual physical network/device end-to-end QA and automated monitoring
   remain; #40 partial and 46 consolidated entries remain outstanding.
+
+### R127 — recent group administrator activity
+
+- In Group settings, current confirmed administrators can explicitly Load
+  recent activity: recent approved/declined link-join decisions, reviewed/
+  dismissed reports, published announcements and archived announcements.
+  Existing rule-authorized documents provide real server-stamped actor and
+  time. Four bounded collection queries, maximum 20 source records each,
+  no polling, additional indexes or schema/rules/Worker changes.
+- Server-confirm current group membership and admin role before and after
+  the queries; reject cache, pending, invalid or unauthorized records and
+  hide results when the group list/history confirmation or admin role is
+  lost, on account/group change or close. No report content/reasons,
+  invitation codes, private tokens or announcement bodies displayed or
+  retained by the view. Current member names come from existing directory;
+  former/unavailable members and applicants are anonymized, without extra
+  user profile requests.
+- The merged timeline is a bounded snapshot, not a permanent audit ledger.
+  A join request may be replaced by the requester after the permitted
+  cooldown, older rows may be omitted, and ownership, role, removal and
+  permission changes are not independently logged yet. No action taken on
+  real groups during tests; #12 remains partial, 46 items outstanding.
+- Local isolated Firestore emulator regression used the unchanged production
+  rules: real rule-accepted decline, report review, announcement creation
+  and archive; all four exact ordered queries with limit 20 succeeded for
+  current admin. Rule checks denied limit 21, outsiders, unverified and
+  unauthenticated users; ordinary members and demoted admins could not list
+  private join decisions or reports. No production rule publication needed.

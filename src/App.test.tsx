@@ -1510,6 +1510,33 @@ describe('Chater Groups', () => {
     expect(consume).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
   })
+  it('offers verified admin activity only to a current confirmed administrator and clears it on demotion',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    let groupList:(s:unknown)=>void=()=>{}
+    const group={name:'Study',ownerId:'owner',adminOnly:false,memberIds:['admin','owner','peer'],adminIds:['owner','admin']}
+    const docRow=(value=group)=>({id:'grp',metadata:meta,data:()=>value})
+    vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const ref=(_ref as {parts?:unknown[]}).parts?.slice(1).join('/'),key=JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
+      if(key.includes('array-contains')&&key.includes('groups')){groupList=next as (s:unknown)=>void;next({metadata:meta,docs:[docRow()]});return vi.fn()}
+      if(ref==='groups/grp'){next({metadata:meta,exists:()=>true,data:()=>group});return vi.fn()}
+      if(ref?.includes('inviteSettings')||ref?.includes('pins/')||ref?.includes('hiddenMessageStates/')){next({metadata:meta,exists:()=>false,data:()=>undefined});return vi.fn()}
+      next({metadata:meta,docs:[]});return vi.fn()
+    }) as never)
+    const snapshot={metadata:meta,exists:()=>true,data:()=>group} as never
+    vi.mocked(getDocFromServer).mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot)
+    for(let i=0;i<4;i++)vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[]} as never)
+    render(<GroupsScreen uid="admin"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
+    fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+    const button=await screen.findByRole('button',{name:'Load recent activity'})
+    expect(getDocsFromServer).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(await screen.findByText('No recorded decisions in these recent results.')).toBeInTheDocument()
+    expect(getDocsFromServer).toHaveBeenCalledTimes(4)
+    act(()=>groupList({metadata:meta,docs:[docRow({...group,adminIds:['owner']})]}))
+    expect(screen.queryByRole('region',{name:'Group administration activity'})).not.toBeInTheDocument()
+    expect(screen.queryByText('No recorded decisions in these recent results.')).not.toBeInTheDocument()
+  })
   it('opens an alerted group and offers private mute settings without changing membership',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
       const key =JSON.stringify(_ref),next=typeof options==='function'?options:onNext!
