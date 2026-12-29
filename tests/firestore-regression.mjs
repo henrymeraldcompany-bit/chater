@@ -38,6 +38,17 @@ try {
  await assertFails(getDoc(organization(bob,'alice','bob')));
  await assertSucceeds(setDoc(organization(alice,'alice','bob'),{readAt:102.5,forceUnread:false,updatedAt:serverTimestamp()},{merge:true}));
 
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{clearedThrough:serverTimestamp(),updatedAt:serverTimestamp()},{merge:true}));
+ const clearedThrough=(await getDoc(organization(alice,'alice','bob'))).data().clearedThrough;
+ await assertSucceeds(setDoc(organization(alice,'alice','bob'),{pinned:false,updatedAt:serverTimestamp()},{merge:true}));
+ if(!(await getDoc(organization(alice,'alice','bob'))).data().clearedThrough.isEqual(clearedThrough))throw Error('Unrelated option erased clear cutoff');
+ await assertFails(setDoc(organization(alice,'alice','bob'),{clearedThrough:Timestamp.fromMillis(1),updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(updateDoc(organization(alice,'alice','bob'),{clearedThrough:deleteField(),updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(organization(bob,'alice','bob'),{clearedThrough:serverTimestamp(),updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(getDoc(organization(bob,'alice','bob')));
+ await assertSucceeds(setDoc(organization(bob,'bob','alice'),{clearedThrough:serverTimestamp(),updatedAt:serverTimestamp()},{merge:true}));
+ await assertFails(getDoc(organization(alice,'bob','alice')));
+ console.log('Private clear cutoff: server timestamp, owner scope, preserved organization and anti-rewind passed.');
  await assertSucceeds(deleteDoc(organization(alice,'alice','bob')));
  console.log('Owner-only cross-device inbox flags: merge, privacy, receipt isolation and cleanup passed.');
  await assertSucceeds(setDoc(organization(alice,'alice','bob'),{favorite:true,pinned:true,updatedAt:serverTimestamp()}));

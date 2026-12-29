@@ -2073,3 +2073,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   cancellation and lost second acknowledgement. No new schema, rules,
   paid services, or real test message. Mixed text-and-file selection and
   real carrier device tests remain pending.
+
+### R105 — private direct-chat clear sync
+- Clear chat explicitly confirms an account-wide private view cutoff. A
+  server transaction updates only the existing owner-private inbox preference;
+  the authoritative server time is confirmed before reporting success. No
+  shared conversation, message, attachment, or peer receipt is deleted or
+  altered. Offline failures do not queue an unexpected later clear.
+- A connected conversation listens to its private cutoff; the existing
+  inbox preference listener hides stale previews and unread dots without
+  reloading the entire inbox. Newer messages remain visible. Search,
+  export, gallery, replies and action selections respect the clear floor.
+- Newly confirmed local caches include the owner ID, preventing a clear
+  action from affecting the other saved account on the same device. Legacy
+  device-wide cutoffs cannot be attributed safely; retain their existing
+  local visibility floor but never sync them to either account. Confirmed
+  remote cutoffs never rewind the cached local floor.
+- Firestore rules restrict the cutoff to the verified owner, require server
+  time for changes and preserve it on unrelated inbox preference updates.
+  Synthetic tests cover local account isolation, offline failure, live
+  confirmed preview removal, new messages and exact owner-only rules.
+  Connected synchronization is not instantaneous when another device is
+  offline; individual Delete for me markers still need cross-device sync.

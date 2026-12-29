@@ -27,6 +27,30 @@ describe('ConversationList saved contacts', () => {
     cleanup()
   })
 
+  it('hides a confirmed remotely cleared preview immediately, ignores pending clear and shows newer messages',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    let prefs:(s:unknown)=>void=()=>undefined,threads:(s:unknown)=>void=()=>undefined
+    const row=(text:string,stamp:number)=>({id:'alice__bob',data:()=>({participants:['alice','bob'],lastMessageSenderId:'bob',lastMessageText:text,lastMessageAt:stamp})})
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Bob',username:'bob'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(ref.path.endsWith('inboxPreferences')){prefs=next;next({metadata,docs:[]})}
+      else if(ref.path==='conversations'){threads=next;next({metadata,docs:[row('Old message',10)]})}
+      else next({metadata,docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<ConversationList userId="alice" search="" onOpen={vi.fn()} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/>)
+    const button=await screen.findByRole('button',{name:'Open conversation with Bob'})
+    expect(button).toHaveTextContent('Old message')
+    const doc={id:'bob',data:()=>({clearedThrough:{toMillis:()=>20},forceUnread:true,readAt:0})}
+    act(()=>prefs({metadata:{...metadata,hasPendingWrites:true},docs:[doc]}))
+    expect(button).toHaveTextContent('Old message')
+    act(()=>prefs({metadata,docs:[doc]}))
+    expect(button).not.toHaveTextContent('Old message')
+    expect(button.querySelector('[aria-label="Unread"]')).toBeNull()
+    act(()=>threads({metadata,docs:[row('New message',21)]}))
+    expect(button).toHaveTextContent('New message')
+    expect(button.querySelector('[aria-label="Unread"]')).not.toBeNull()
+  })
   it('opens the per-chat list panel from a row menu, retaining group and other peer memberships',async()=>{
     const metadata={fromCache:false,hasPendingWrites:false}
     const list={key:'k1',revision:1,name:'School',peerUids:['other'],groupIds:['g1']}

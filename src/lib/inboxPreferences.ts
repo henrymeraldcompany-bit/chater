@@ -1,6 +1,7 @@
+import {clearStamp} from './chatClearState'
 import {doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore'
 export type Organization = {favorite?:boolean;pinned?:boolean;archived?:boolean}
-export type InboxPreference = Organization & {readAt?:number;forceUnread?:boolean}
+export type InboxPreference = Organization & {readAt?:number;forceUnread?:boolean;clearedThrough?:number}
 export type InboxPreferences = Record<string,InboxPreference>
 export const organizationFields=['favorite','pinned','archived'] as const
 export function organization(value:unknown):Organization {
@@ -23,7 +24,8 @@ export function mergeOrganization(local:InboxPreference|undefined,remote:unknown
  // A confirmed remote action at the same position can toggle unread; a
  // lower position never erases newer local presentation evidence.
  const read=synced&&synced.readAt>=(readAt||0)?synced:{readAt,forceUnread}
- return {...read,...organization(remote)}
+ const clearedThrough=Math.max(local?.clearedThrough||0,clearStamp((remote as {clearedThrough?:unknown}|null)?.clearedThrough))
+ return {...read,...organization(remote),...(clearedThrough?{clearedThrough}:{})}
 }
 const pendingReadSync=new Map<string,Promise<unknown>>()
 /** Owner-private state, independent of the other participant's receipts.
@@ -49,7 +51,7 @@ export function loadInbox(uid:string|null):InboxPreferences {
  try {
   const value:unknown=JSON.parse(localStorage.getItem('chater:inbox:'+uid)||'{}')
   if(!value||typeof value!=='object'||Array.isArray(value))return {}
-  return Object.fromEntries(Object.entries(value).filter(([id,v])=>id!==uid&&id.length>0&&id.length<=128&&!id.includes('/')&&v&&typeof v==='object').map(([id,v])=>[id,{...organization(v),...((typeof v.readAt==='number'&&Number.isFinite(v.readAt))?{readAt:v.readAt}:{}),...(typeof v.forceUnread==='boolean'?{forceUnread:v.forceUnread}:{})}]))
+  return Object.fromEntries(Object.entries(value).filter(([id,v])=>id!==uid&&id.length>0&&id.length<=128&&!id.includes('/')&&v&&typeof v==='object').map(([id,v])=>[id,{...organization(v),...((typeof v.readAt==='number'&&Number.isFinite(v.readAt))?{readAt:v.readAt}:{}),...(typeof v.forceUnread==='boolean'?{forceUnread:v.forceUnread}:{}),...(clearStamp(v.clearedThrough)?{clearedThrough:clearStamp(v.clearedThrough)}:{})}]))
  }catch{return {}}
 }
 export function saveInbox(uid:string|null,prefs:InboxPreferences){

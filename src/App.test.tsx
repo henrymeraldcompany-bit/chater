@@ -587,7 +587,12 @@ describe('Chater direct-message rules', () => {
         {id:'pending',metadata:{hasPendingWrites:true},data:()=>({senderId:'signed-in-user',recipientId:'other-user',text:'Pending message',createdAt:now})}
       ]});return vi.fn()
     }) as never)
-    vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,next:(s:unknown)=>void)=>{presence=next;return vi.fn()}) as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(s:unknown)=>void)=>{
+      const cb=(typeof options==='function'?options:next) as (s:unknown)=>void
+      if(JSON.stringify(ref).includes('"presence"'))presence=cb
+      else cb({exists:()=>false,data:()=>({}),docs:[],metadata:{fromCache:false,hasPendingWrites:false}})
+      return vi.fn()
+    }) as never)
     render(<ConversationScreen currentUserId="signed-in-user" target={{uid:'other-user',username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
     await screen.findByText('Read message')
     act(()=>presence({data:()=>({readAt:now-3000,readMessageId:'read',deliveredAt:now-2000,deliveredMessageId:'delivered'})}))
@@ -1139,7 +1144,29 @@ describe('Chater direct-message rules', () => {
     expect(screen.queryByRole('menu', { name: 'Chat options menu' })).not.toBeInTheDocument()
   })
 
-  it('clears chat only from this device without deleting the shared conversation', async () => {
+  it('applies a confirmed remote clear to an open conversation but ignores a pending cutoff',async()=>{
+    const stamp=Date.now(),uid='signed-in-user',peer='other-user'
+    let cutoff:(s:unknown)=>void=()=>undefined
+    const meta={fromCache:false,hasPendingWrites:false}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,opts:unknown,next?:(s:unknown)=>void)=>{
+      const cb=(typeof opts==='function'?opts:next) as (s:unknown)=>void
+      const key=JSON.stringify(ref)
+      if(key.includes('"inboxPreferences"')){cutoff=cb;cb({exists:()=>false,metadata:meta})}
+      else if(key.includes('"messages"'))cb({metadata:meta,docs:[{id:'new',data:()=>({senderId:peer,recipientId:uid,text:'New stays',createdAt:stamp+1})},{id:'old',data:()=>({senderId:peer,recipientId:uid,text:'Old cleared',createdAt:stamp})}]})
+      else cb({exists:()=>false,metadata:meta,data:()=>({}),docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:'other_user',displayName:'Other User',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await screen.findByText('Old cleared')
+    act(()=>cutoff({exists:()=>true,metadata:{...meta,hasPendingWrites:true},data:()=>({clearedThrough:Timestamp.fromMillis(stamp)})}))
+    expect(screen.getByText('Old cleared')).toBeInTheDocument()
+    act(()=>cutoff({exists:()=>true,metadata:meta,data:()=>({clearedThrough:Timestamp.fromMillis(stamp)})}))
+    expect(screen.queryByText('Old cleared')).not.toBeInTheDocument()
+    expect(screen.getByText('New stays')).toBeInTheDocument()
+  })
+  it('clears chat for the signed-in account only after server confirmation without deleting shared conversation', async () => {
+    const stamp=Date.now()
+    vi.mocked(getDocFromServer).mockResolvedValueOnce({exists:()=>true,data:()=>({clearedThrough:Timestamp.fromMillis(stamp)}),metadata:{fromCache:false,hasPendingWrites:false}} as never)
     const target = { uid: 'other-user', username: 'other_user', displayName: 'Other User', photoURL: '' }
     render(<ConversationScreen
       currentUserId="signed-in-user"
@@ -1156,8 +1183,10 @@ describe('Chater direct-message rules', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Clear chat' }))
     expect(screen.getByText(/other participant keeps their copy/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear chat' }))
-    expect(window.localStorage.getItem('chater:chat-cleared-at:' + createConversationId('signed-in-user', 'other-user'))).toMatch(/^\d+$/)
-    expect(screen.getByRole('status')).toHaveTextContent('Chat cleared on this device')
+    await waitFor(()=>expect(window.localStorage.getItem('chater:chat-cleared-at:signed-in-user:' + createConversationId('signed-in-user', 'other-user'))).toBe(String(stamp)))
+    expect(window.localStorage.getItem('chater:chat-cleared-at:' + createConversationId('signed-in-user', 'other-user'))).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Chat cleared for your account')
+    expect(deleteDoc).not.toHaveBeenCalled()
   })
 })
 

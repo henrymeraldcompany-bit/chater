@@ -1,3 +1,4 @@
+import {readChatClearBefore,rememberChatClear,clearStamp} from '../lib/chatClearState'
 import {groupIsUnread,type GroupReadControls} from '../lib/groupReadState'
 import type {DirectNotificationControls} from '../lib/directNotifications'
 import {resolveChaterMedia} from '../lib/media'
@@ -50,15 +51,6 @@ function formatConversationTime(value: unknown): string {
     return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
   }
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
-}
-
-function readChatClearBefore(conversationId: string): number {
-  try {
-    const stored = Number(window.localStorage.getItem('chater:chat-cleared-at:' + conversationId) || 0)
-    return Number.isFinite(stored) && stored > 0 ? stored : 0
-  } catch {
-    return 0
-  }
 }
 
 function ConversationAvatar({ user }: { user: ChatUser }) {
@@ -126,7 +118,7 @@ export default function ConversationList({ userId, search, filter='All', customL
       if(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites){confirmed=false;setOrganizationReady(false);return}
       confirmed=true
       const remote=Object.fromEntries(snapshot.docs.map(item=>[item.id,item.data()]))
-      for(const id of Object.keys(remote)){knownRemote.add(id);attempted.add(id)}
+      for(const id of Object.keys(remote)){knownRemote.add(id);attempted.add(id);const stamp=clearStamp(remote[id].clearedThrough);if(stamp)rememberChatClear(userId,id,stamp)}
       setPrefs(current=>{
         const next={...current}
         for(const id of knownRemote)next[id]=mergeOrganization(current[id],remote[id])
@@ -207,12 +199,10 @@ export default function ConversationList({ userId, search, filter='All', customL
         const participants=Array.isArray(data.participants)?data.participants.filter((value):value is string=>typeof value==='string'):[]
         const other=participants.find(id=>id!==userId)
         if(!other||participants.length!==2||!participants.includes(userId))continue
-        const clearedBefore=readChatClearBefore(createConversationId(userId,other))
-        const isCleared=clearedBefore>0&&timestampToMillis(data.lastMessageAt)<=clearedBefore
         rows.push({id:item.id,user:profileCache.peek(other)||emptyInboxProfile(other),
-          lastMessageText:isCleared?'':typeof data.lastMessageText==='string'?data.lastMessageText:'',
-          lastMessageSenderId:isCleared?'':typeof data.lastMessageSenderId==='string'?data.lastMessageSenderId:'',
-          lastMessageAt:isCleared?null:data.lastMessageAt})
+          lastMessageText:typeof data.lastMessageText==='string'?data.lastMessageText:'',
+          lastMessageSenderId:typeof data.lastMessageSenderId==='string'?data.lastMessageSenderId:'',
+          lastMessageAt:data.lastMessageAt})
       }
       // Server-authorized conversation rows render now, not after every public
       // profile network request finishes. Existing names arrive from the cache.
@@ -253,6 +243,10 @@ export default function ConversationList({ userId, search, filter='All', customL
     return()=>{active=false;stop()}
   },[userId,profileCache])
 
+  const visibleConversations=conversations.map(item=>{
+    const cutoff=userId?Math.max(readChatClearBefore(userId,createConversationId(userId,item.user.uid)),prefs[item.user.uid]?.clearedThrough||0):0
+    return cutoff>0&&timestampToMillis(item.lastMessageAt)<=cutoff?{...item,lastMessageText:'',lastMessageSenderId:'',lastMessageAt:null}:item
+  })
   const conversationUserIds = new Set(conversations.map(item => item.user.uid))
   const contactOnlyItems: InboxItem[] = contacts
     .filter(contact => !conversationUserIds.has(contact.uid))
@@ -263,26 +257,30 @@ export default function ConversationList({ userId, search, filter='All', customL
       lastMessageSenderId: '',
       lastMessageAt: null
     }))
-  const inboxItems = [...conversations, ...contactOnlyItems].sort((left, right) => {
+  const inboxItems = [...visibleConversations, ...contactOnlyItems].sort((left, right) => {
     const pinDifference=Number(!!prefs[right.user.uid]?.pinned)-Number(!!prefs[left.user.uid]?.pinned)
     if(pinDifference)return pinDifference
     const recentDifference = timestampToMillis(right.lastMessageAt) - timestampToMillis(left.lastMessageAt)
     return recentDifference || left.user.displayName.localeCompare(right.user.displayName)
   })
 
-  const isUnread=(item:InboxItem)=>!!prefs[item.user.uid]?.forceUnread || (item.lastMessageSenderId!==userId && timestampToMillis(item.lastMessageAt)>(prefs[item.user.uid]?.readAt||0))
-  const filteredItems = useMemo(() => {
+  const isUnread=(item:InboxItem)=>{
+    const clear=userId?Math.max(readChatClearBefore(userId,createConversationId(userId,item.user.uid)),prefs[item.user.uid]?.clearedThrough||0):0
+    const stamp=timestampToMillis(item.lastMessageAt)
+    return !(clear>0&&stamp<=clear)&&(!!prefs[item.user.uid]?.forceUnread||(item.lastMessageSenderId!==userId&&stamp>(prefs[item.user.uid]?.readAt||0)))
+  }
+  const filteredItems = (() => {
     const term = search.trim().replace(/^@/, '').toLowerCase()
     return inboxItems.filter(item=>{
       const preference=prefs[item.user.uid]||{}
       if(customListId&&(!organizationReady||!activeList||!activeList.peerUids.includes(item.user.uid)))return false
       if(filter==='Archived'?!preference.archived:preference.archived)return false
       if(filter==='Favorites'&&!preference.favorite)return false
-      if(filter==='Unread'&&!preference.forceUnread&&!(item.lastMessageSenderId!==userId && timestampToMillis(item.lastMessageAt)>(preference.readAt||0)))return false
+      if(filter==='Unread'&&!isUnread(item))return false
       if(filter==='Groups')return false
       return !term||item.user.displayName.toLowerCase().includes(term)||item.user.username.toLowerCase().includes(term)||item.lastMessageText.toLowerCase().includes(term)
     })
-  }, [inboxItems, search, prefs, filter,userId,customListId,activeList,organizationReady])
+  })()
 
   const listedGroups=groupsReady&&onOpenGroup?memberGroups.filter(g=>(customListId?!!activeList?.groupIds?.includes(g.id):filter==='Unread'&&!!groupReads?.ready&&groupIsUnread(userId||'',g,groupReads.rows[g.id]))&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
   const verifiedTarget=listTarget?.kind==='group'?(groupsReady?memberGroups.find(g=>g.id===listTarget.id):undefined):inboxItems.find(item=>item.user.uid===listTarget?.id)

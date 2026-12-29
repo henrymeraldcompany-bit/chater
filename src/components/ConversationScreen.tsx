@@ -1,3 +1,4 @@
+import {clearKey,clearStamp,readChatClearBefore,rememberChatClear,clearChatForAccount} from '../lib/chatClearState'
 import {fileForwardChoices} from '../lib/attachmentForwardBatch'
 import {useModalKeyboardFocus,preferredChatScroll} from '../lib/modalKeyboardFocus'
 import {textForwardChoices} from '../lib/textForwardBatch'
@@ -92,15 +93,6 @@ function readChatThemeImage(userId: string, conversationId: string): string {
     return isStoredWallpaper(stored) ? resolveChaterMedia(stored) : ''
   } catch {
     return ''
-  }
-}
-
-function readChatClearBefore(conversationId: string): number {
-  try {
-    const stored = Number(window.localStorage.getItem('chater:chat-cleared-at:' + conversationId) || 0)
-    return Number.isFinite(stored) && stored > 0 ? stored : 0
-  } catch {
-    return 0
   }
 }
 
@@ -216,7 +208,7 @@ export default function ConversationScreen({
     return version
   }
   const muted=directMutes?.isMuted(target.uid)??legacyDirectMute(currentUserId,target.uid)
-  const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(createConversationId(currentUserId, target.uid)))
+  const [clearBefore, setClearBefore] = useState(() => readChatClearBefore(currentUserId,createConversationId(currentUserId, target.uid)))
   const messageEndRef = useRef<HTMLDivElement | null>(null)
   const goToEnd=()=>{nearEnd.current=scrollThreadToLatest(scrollThread.current);setAtLatest(nearEnd.current);if(nearEnd.current)clearNewMessages()}
   const jumpToMessage=(id:string)=>{
@@ -235,6 +227,8 @@ export default function ConversationScreen({
   const chatWallpaperInputRef = useRef<HTMLInputElement | null>(null)
   const conversationId = createConversationId(currentUserId, target.uid)
 
+  const clearOwner=useRef(currentUserId+':'+conversationId)
+  useLayoutEffect(()=>{clearOwner.current=currentUserId+':'+conversationId;return()=>{clearOwner.current=''}},[currentUserId,conversationId])
   // Layout cleanup invalidates work synchronously on an account/thread change
   // or close, even if fetch ignores abort or a promise has already resolved.
   // The prepared, owner/thread-scoped preview remains available for retry.
@@ -255,7 +249,7 @@ export default function ConversationScreen({
     const theme = readChatTheme(currentUserId, conversationId)
     setChatTheme(localPending?'custom':theme)
     setChatThemeImageUrl(image)
-    setClearBefore(readChatClearBefore(conversationId))
+
     if (!firestoreDb) return
     let active = true
     void getDoc(doc(firestoreDb, 'users', currentUserId, 'chatPreferences', conversationId)).then(snapshot => {
@@ -360,6 +354,20 @@ export default function ConversationScreen({
     historySession.current=session
     return()=>{session.dispose();if(historySession.current===session)historySession.current=null}
   },[conversationId,currentUserId,target.uid,historyRetry])
+  useEffect(()=>{
+    const owner=currentUserId+':'+conversationId
+    setClearBefore(readChatClearBefore(currentUserId,conversationId))
+    const local=()=>{if(clearOwner.current===owner)setClearBefore(old=>Math.max(old,readChatClearBefore(currentUserId,conversationId)))}
+    window.addEventListener('storage',local)
+    if(!firestoreDb)return()=>window.removeEventListener('storage',local)
+    const stop=onSnapshot(doc(firestoreDb,'users',currentUserId,'inboxPreferences',target.uid),{includeMetadataChanges:true},snap=>{
+      if(clearOwner.current!==owner||snap.metadata?.fromCache!==false||snap.metadata.hasPendingWrites||!snap.exists?.())return
+      const stamp=clearStamp(snap.data()?.clearedThrough)
+      if(stamp){rememberChatClear(currentUserId,target.uid,stamp);setClearBefore(old=>Math.max(old,stamp))}
+    },()=>{/* Preserve confirmed local clear floor; reconnect resumes listener. */})
+    return()=>{stop();window.removeEventListener('storage',local)}
+  },[currentUserId,conversationId,target.uid])
+
 
   useLayoutEffect(()=>{
     const anchor=prependAnchor.current,thread=scrollThread.current
@@ -390,13 +398,16 @@ export default function ConversationScreen({
 
   useEffect(()=>{
     if(!messagesConfirmed)return
-    const current=(id:string)=>messages.find(m=>m.id===id)
+    const current=(id:string)=>messages.find(m=>m.id===id&&(!clearBefore||timestampToMillis(m.createdAt)>clearBefore)&&!hiddenIds.includes(m.id))
     if(actionMessage){const row=current(actionMessage.id);if(!row||row.deletedAt&&!actionMessage.deletedAt)setActionMessage(null);else if(row&&row.text!==actionMessage.text)setActionMessage(row)}
+    if(forwardMessage&&!current(forwardMessage.id))setForwardMessage(null)
+    if(replyTo&&!current(replyTo.id))setReplyTo(null)
+    if(editMessage&&!current(editMessage.id)){setEditMessage(null);setMessageDraft('')}
     if(forwardMessage?.attachment){const row=current(forwardMessage.id);if(!row||row.deletedAt||row.text!==forwardMessage.text||!sameAttachment(row.attachment,forwardMessage.attachment))setForwardMessage(null)}
     if(confirmRetract&&!current(confirmRetract.id))setConfirmRetract(null)
     if(messageInfo&&!current(messageInfo))setMessageInfo(null)
     if(reactionDetails&&!current(reactionDetails))setReactionDetails(null)
-  },[messages,messagesConfirmed,actionMessage,forwardMessage,confirmRetract,messageInfo,reactionDetails])
+  },[messages,messagesConfirmed,actionMessage,forwardMessage,confirmRetract,messageInfo,reactionDetails,clearBefore,hiddenIds,replyTo,editMessage])
 
   const hasThread=messages.length>0
   useEffect(()=>{
@@ -581,15 +592,15 @@ export default function ConversationScreen({
     setClearBusy(true)
     setMessageNotice('')
     try {
-      // Clear only this member's local view. Never delete the shared message
-      // documents or erase the other participant's copy of the conversation.
-      const clearedAt = Date.now()
-      window.localStorage.setItem('chater:chat-cleared-at:' + conversationId, String(clearedAt))
-      setClearBefore(clearedAt)
+      if(!firestoreDb)throw Error('Connect to Chater first.')
+      const owner=currentUserId+':'+conversationId
+      const stamp=await clearChatForAccount(firestoreDb,currentUserId,target.uid)
+      if(clearOwner.current!==owner)return
+      setClearBefore(old=>Math.max(old,stamp))
       setClearConfirmOpen(false)
-      setMessageNotice('Chat cleared on this device. The other participant keeps their copy.')
+      setMessageNotice('Chat cleared for your account. The other participant keeps their copy.')
     } catch {
-      setMessageNotice('This device could not save the cleared-chat preference. Check your browser storage and try again.')
+      if(clearOwner.current===currentUserId+':'+conversationId)setMessageNotice('Could not confirm the clear action. Check your connection and retry.')
     } finally {
       setClearBusy(false)
     }
@@ -799,7 +810,7 @@ export default function ConversationScreen({
     </div>}
 
     {clearConfirmOpen && <div className="conversation-block-confirm" role="group" aria-label="Confirm clear chat">
-      <div><strong>Clear this chat?</strong><p>This clears the messages from your view on this device only. The other participant keeps their copy, and new messages will appear here.</p></div>
+      <div><strong>Clear this chat?</strong><p>This clears older messages from your account on connected devices. The other participant keeps their copy, and new messages will appear here.</p></div>
       <div className="conversation-block-actions">
         <button type="button" className="secondary-button" disabled={clearBusy} onClick={() => setClearConfirmOpen(false)}>Cancel</button>
         <button type="button" className="primary-button" disabled={clearBusy} onClick={() => void handleClearChat()}>{clearBusy ? 'Clearing…' : 'Clear chat'}</button>
@@ -863,7 +874,7 @@ export default function ConversationScreen({
       <div ref={messageEndRef}/>
     </div>
     <ChatJumpLatest away={!atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!history.fatal} newMessageCount={newMessageCount} onClick={goToEnd}/>
-    {dateSearchOpen&&firestoreDb&&!isBlocked&&messagesConfirmed&&!history.fatal&&<ChatDateSearch key={currentUserId+':'+conversationId} db={firestoreDb} scope="conversations" id={conversationId} uid={currentUserId} allowed={!isBlocked&&messagesConfirmed&&!history.fatal} hiddenIds={hiddenIds} hiddenKey={localMessageKey} clearBefore={clearBefore} clearKey={'chater:chat-cleared-at:'+conversationId} senderName={()=>target.displayName} onClose={()=>setDateSearchOpen(false)}/>}
+    {dateSearchOpen&&firestoreDb&&!isBlocked&&messagesConfirmed&&!history.fatal&&<ChatDateSearch key={currentUserId+':'+conversationId} db={firestoreDb} scope="conversations" id={conversationId} uid={currentUserId} allowed={!isBlocked&&messagesConfirmed&&!history.fatal} hiddenIds={hiddenIds} hiddenKey={localMessageKey} clearBefore={clearBefore} clearKey={clearKey(currentUserId,conversationId)} senderName={()=>target.displayName} onClose={()=>setDateSearchOpen(false)}/>}
     {reactionDetails&&<div className="chat-action-overlay" onClick={event=>{if(event.target===event.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message reactions"><div className="groups-heading"><h3>Reactions</h3><button className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(item=>item.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([uid,emoji])=><div className="chat-reaction-detail" key={uid}><span>{uid===currentUserId?'You':target.displayName}</span><span>{emoji}</span>{uid===currentUserId&&!isBlocked&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(item=>item.id===reactionDetails);if(msg)void reactTo(msg,emoji);setReactionDetails(null)}}>Remove</button>}</div>)}</section></div>}
     {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg||msg.deletedAt)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
 

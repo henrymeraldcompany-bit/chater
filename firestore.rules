@@ -429,9 +429,9 @@ service cloud.firestore {
         allow read, delete: if verified() && request.auth.uid == userId;
         allow create, update: if verified() && request.auth.uid == userId
           && peerUid != userId && peerUid.size() <= 128
-          && request.resource.data.keys().hasOnly(['favorite','pinned','archived','readAt','forceUnread','updatedAt'])
+          && request.resource.data.keys().hasOnly(['favorite','pinned','archived','readAt','forceUnread','clearedThrough','updatedAt'])
           && request.resource.data.updatedAt == request.time
-          && request.resource.data.keys().hasAny(['favorite','pinned','archived','readAt'])
+          && request.resource.data.keys().hasAny(['favorite','pinned','archived','readAt','clearedThrough'])
           && ((!request.resource.data.keys().hasAny(['readAt','forceUnread'])
                && (resource == null || !('readAt' in resource.data)))
             || (request.resource.data.keys().hasAll(['readAt','forceUnread'])
@@ -441,6 +441,12 @@ service cloud.firestore {
               && request.resource.data.forceUnread is bool
               && exists(/databases/$(database)/documents/users/$(userId))
               && (resource == null || !('readAt' in resource.data) || request.resource.data.readAt >= resource.data.readAt)))
+          && ((!( 'clearedThrough' in request.resource.data) && (resource == null || !('clearedThrough' in resource.data)))
+            || ('clearedThrough' in request.resource.data
+              && request.resource.data.clearedThrough is timestamp
+              && exists(/databases/$(database)/documents/users/$(userId))
+              && ((resource != null && 'clearedThrough' in resource.data && request.resource.data.clearedThrough == resource.data.clearedThrough)
+                || request.resource.data.clearedThrough == request.time)))
           && (!('favorite' in request.resource.data) || request.resource.data.favorite is bool)
           && (!('pinned' in request.resource.data) || request.resource.data.pinned is bool)
           && (!('archived' in request.resource.data) || request.resource.data.archived is bool);
