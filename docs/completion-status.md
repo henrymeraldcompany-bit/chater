@@ -2253,3 +2253,18 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   to the same open group thread; no message text or send session is persisted
   across browser reload or account switches. No automatic offline/background
   sending or production test messages. No rule or Worker changes.
+
+### R115 — safe retry for private text messages
+
+- Retains one exact in-memory send reference for the open direct thread,
+  sender, recipient, text and reply target. Established first sends retain the
+  read-free atomic batch; the first new conversation still uses an atomic
+  transaction with no prohibited read of a child under a missing parent.
+- An explicit retry checks the original server reference once the parent
+  exists. A matching committed message is acknowledged without writing it or
+  replacing a newer preview; if absent, the retry writes the same reference.
+  A missing previously observed parent, wrong participants, conflicting
+  reference, edit/retraction or cancellation cannot resurrect or duplicate
+  the original. Existing Firestore creation and block rules remain authoritative.
+- Keeps the draft until confirmation; no cross-account or cross-reload send
+  session or automatic background retries. Attachment sending is unchanged.

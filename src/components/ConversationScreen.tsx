@@ -12,7 +12,7 @@ import ChatDateSearch from './ChatDateSearch'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {assertNotCancelled,MAX_QUEUED_ATTACHMENTS,prepareAttachmentSelection,queueAttachment,sendAttachmentQueue,UPLOAD_SPACING_MS,waitForUploadSlot,type QueuedAttachment} from '../lib/attachmentQueue'
-import {sendDirectMessage,sendEstablishedDirectText} from '../lib/directMessageSend'
+import {sendDirectMessage,createDirectTextSend} from '../lib/directMessageSend'
 import {legacyDirectMute,type DirectNotificationControls} from '../lib/directNotifications'
 import {changeSharedPin,useSharedPin,visiblePinnedMessage} from '../lib/sharedPin'
 import PinnedMessageBanner from './PinnedMessageBanner'
@@ -130,6 +130,7 @@ export default function ConversationScreen({
   const [voiceRecorderOpen,setVoiceRecorderOpen]=useState(false)
   const [attachmentStage,setAttachmentStage]=useState('')
   const sendInFlight=useRef(false)
+  const textSend=useRef<ReturnType<typeof createDirectTextSend>|null>(null)
   const nextUploadAt=useRef(0)
   const attachmentMounted=useRef(true)
   const [uploadProgress,setUploadProgress]=useState<number|null>(null)
@@ -137,7 +138,7 @@ export default function ConversationScreen({
   const [gallery,setGallery]=useState<GallerySelection|null>(null)
   const attachmentInputRef=useRef<HTMLInputElement|null>(null)
   const uploadAbortRef=useRef<AbortController|null>(null)
-  useEffect(()=>{attachmentMounted.current=true;return()=>{attachmentMounted.current=false;uploadAbortRef.current?.abort()}},[])
+  useEffect(()=>{attachmentMounted.current=true;return()=>{attachmentMounted.current=false;uploadAbortRef.current?.abort();textSend.current=null}},[])
   useEffect(()=>{if(isBlocked)uploadAbortRef.current?.abort()},[isBlocked])
   const [messageDraft, setMessageDraft] = useState(() => { try { return localStorage.getItem(draftKey) || '' } catch { return '' } })
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
@@ -472,15 +473,17 @@ export default function ConversationScreen({
     const controller=new AbortController()
     uploadAbortRef.current=controller
     let sentCount=0
-    const resetCaption=()=>{setMessageDraft('');setReplyTo(null);signalTyping('')}
+    const resetCaption=()=>{textSend.current=null;setMessageDraft('');setReplyTo(null);signalTyping('')}
     try {
       if (editMessage) {
+        textSend.current=null
         await changeOwnMessage(editMessage, text)
         setEditMessage(null)
         try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}
         return
       }
       if(items.length){
+        textSend.current=null
         if(recording)setAttachmentQueue(items)
         await sendAttachmentQueue(items,controller.signal,{
           upload:async file=>{
@@ -504,14 +507,14 @@ export default function ConversationScreen({
           }
         })
       }else{
-        if(messagesConfirmed&&messages.some(m=>!m.pending))await sendEstablishedDirectText(db,conversationId,currentUserId,target.uid,text,replyTo?.id,controller.signal)
-        else await sendDirectMessage(db,conversationId,currentUserId,target.uid,text,replyTo?.id,undefined,controller.signal)
+        if(!textSend.current?.matches(conversationId,currentUserId,target.uid,text,replyTo?.id))textSend.current=createDirectTextSend(db,conversationId,currentUserId,target.uid,text,replyTo?.id)
+        await textSend.current.send(controller.signal,messagesConfirmed&&messages.some(m=>!m.pending))
         if(attachmentMounted.current)resetCaption()
       }
     } catch (error) {
       if(!attachmentMounted.current)return
       const code=typeof error==='object'&&error!==null&&'code' in error?String(error.code||''):''
-      const explanation=controller.signal.aborted?'Stopped sending. Tap Send to retry remaining files.':code==='permission-denied'
+      const explanation=controller.signal.aborted?(items.length?'Stopped sending. Tap Send to retry remaining files.':'Stopped sending. Tap Send to retry this draft.'):code==='permission-denied'
         ? 'This message could not be confirmed. Check your connection and the recipient’s permissions.'
         : error instanceof Error?error.message:'Your message could not be sent. Check your connection and try again.'
       setMessageNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+explanation)

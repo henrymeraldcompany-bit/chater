@@ -370,6 +370,34 @@ describe('Chater direct-message rules', () => {
     expect(isValidChatMessage('x'.repeat(4001))).toBe(false)
   })
 
+  it('retains a direct text draft after lost confirmation and acknowledges the same committed row',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const uid='direct-retry-owner',peer='direct-retry-peer',stamp=Timestamp.fromMillis(Date.now()-1000)
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if(key.includes('messages'))next({metadata:meta,docs:[{id:'old',metadata:meta,data:()=>({senderId:uid,recipientId:peer,text:'Older message',createdAt:stamp})}]})
+      else next({metadata:meta,docs:[],data:()=>({})})
+      return vi.fn()
+    }) as never)
+    render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Retry Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await screen.findByText('Older message')
+    const input=screen.getByRole('textbox',{name:'Message'}),set=vi.fn(),update=vi.fn(),commit=vi.fn(async()=>{throw Error('Lost direct confirmation')})
+    vi.mocked(writeBatch).mockReturnValueOnce({set,update,commit} as never)
+    fireEvent.change(input,{target:{value:'Exactly one message'}})
+    fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+    await screen.findByText(/Lost direct confirmation/)
+    expect(input).toHaveValue('Exactly one message')
+    expect(set).toHaveBeenCalledTimes(1)
+    const originalRef=set.mock.calls[0][0],retrySet=vi.fn(),retryUpdate=vi.fn()
+    const lookup=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>({participants:[uid,peer]})}).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:uid,recipientId:peer,text:'Exactly one message',createdAt:stamp})})
+    vi.mocked(runTransaction).mockImplementationOnce(async(_db,callback)=>callback({get:lookup,set:retrySet,update:retryUpdate} as never))
+    fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+    await waitFor(()=>expect(input).toHaveValue(''))
+    expect(lookup).toHaveBeenNthCalledWith(2,originalRef)
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(retrySet).not.toHaveBeenCalled();expect(retryUpdate).not.toHaveBeenCalled()
+  })
+
   it('sends selected direct files separately, keeps a partially failed queue, and uses the caption only once',async()=>{
     const file=(name:string)=>new File(['test'],name,{type:'text/plain'})
     const upload=vi.spyOn(attachmentApi,'uploadPrivateAttachment')

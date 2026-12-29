@@ -1,6 +1,6 @@
 import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
-import type {ChatAttachment} from './chat'
+import {timestampToMillis,type ChatAttachment} from './chat'
 import {voiceName} from './mediaPresentation'
 import {assertNotCancelled} from './attachmentQueue'
 
@@ -36,19 +36,79 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
  notifyMessageForAccount(senderId,'direct',conversationId,messageRef.id)
 }
 
-/** Existing, server-confirmed conversation only. Firestore rules still
- * enforce the two current participants, blocks, profiles, reply target,
- * and the atomic new-message/summary pair. No separate read round trip. */
-export async function sendEstablishedDirectText(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId: string|undefined,signal:AbortSignal){
- assertNotCancelled(signal)
- if(!text.trim()||text.length>4000||senderId===recipientId||[senderId,recipientId].sort().join('__')!==conversationId)throw Error('This conversation or message is unavailable.')
- if(typeof navigator!=='undefined'&&navigator.onLine===false)throw Error('You are offline. Connect and try sending again.')
+/** Stable, in-memory text-send identity for an exact open private thread.
+ * A committed server row is acknowledged without writing it or replacing a
+ * newer preview. First conversation creation still uses one atomic
+ * transaction; on an established thread the first attempt stays read-free. */
+export function createDirectTextSend(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId:string|undefined){
+ if(!text.trim()||text.length>4000||!senderId||!recipientId||senderId===recipientId||[senderId,recipientId].sort().join('__')!==conversationId)throw Error('This conversation or message is unavailable.')
+ const participants=[senderId,recipientId].sort()
  const thread=doc(db,'conversations',conversationId)
  const message=doc(collection(db,'conversations',conversationId,'messages'))
- const batch=writeBatch(db)
- batch.update(thread,{lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:message.id,lastMessageSenderId:senderId,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
- batch.set(message,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
+ const payload=()=>({senderId,recipientId,text,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
+ const latest=()=>({lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:message.id,lastMessageSenderId:senderId,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
+ let attempted=false,inFlight=false,confirmed=false,sawThread=false
+ const matches=(nextConversation:string,nextSender:string,nextRecipient:string,nextText:string,nextReply:string|undefined)=>conversationId===nextConversation&&senderId===nextSender&&recipientId===nextRecipient&&text===nextText&&replyToId===nextReply
+ const send=async(signal:AbortSignal,fast:boolean)=>{
+  assertNotCancelled(signal)
+  if(confirmed)return
+  if(inFlight)throw Error('This message is already being sent.')
+  if(typeof navigator!=='undefined'&&navigator.onLine===false)throw Error('You are offline. Connect and try sending again.')
+  inFlight=true
+  try{
+   let notify=true
+   if(fast&&!attempted){
+    const batch=writeBatch(db)
+    batch.update(thread,latest());batch.set(message,payload())
+    assertNotCancelled(signal)
+    sawThread=true;attempted=true
+    await batch.commit()
+   }else{
+    const retry=attempted
+    attempted=true
+    notify=await runTransaction(db,async tx=>{
+     assertNotCancelled(signal)
+     const snap=await tx.get(thread)
+     assertNotCancelled(signal)
+     if(snap.exists()){
+      const ids=snap.data()?.participants
+      if(!Array.isArray(ids)||ids.length!==2||!participants.every(uid=>ids.includes(uid)))throw Error('This conversation is not available for these accounts.')
+      sawThread=true
+      if(retry){
+       const prior=await tx.get(message)
+       assertNotCancelled(signal)
+       if(prior.exists()){
+        const d=prior.data(),changed=!!d?.editedAt||!!d?.deletedAt
+        if(d?.senderId!==senderId||d.recipientId!==recipientId||d.forwarded===true||!!d.attachment||!!d.momentReplyId||timestampToMillis(d.createdAt)<=0||
+          (d.replyToId||undefined)!==replyToId||(!changed&&d.text!==text))throw Error('The previous message could not be verified. No new message was sent.')
+        return !changed
+       }
+      }
+      assertNotCancelled(signal)
+      tx.update(thread,latest())
+     }else{
+      // Shared threads cannot be physically deleted by clients. A missing
+      // parent from the first attempt is valid; a previously observed
+      // parent disappearing is not. Do not read a child of a missing
+      // thread: Firestore rules deliberately disallow that read.
+      if(sawThread)throw Error('This conversation is no longer available. No new message was sent.')
+      assertNotCancelled(signal)
+      tx.set(thread,{participants,createdAt:serverTimestamp(),...latest()})
+     }
+     tx.set(message,payload())
+     return true
+    })
+   }
+   confirmed=true
+   if(notify)notifyMessageForAccount(senderId,'direct',conversationId,message.id)
+  }finally{inFlight=false}
+ }
+ return {matches,send,messageId:message.id}
+}
+
+/** Compatibility helper for a single established read-free send. The
+ * composer retains the session itself for explicit same-draft retries. */
+export async function sendEstablishedDirectText(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId: string|undefined,signal:AbortSignal){
  assertNotCancelled(signal)
- await batch.commit()
- notifyMessageForAccount(senderId,'direct',conversationId,message.id)
+ await createDirectTextSend(db,conversationId,senderId,recipientId,text,replyToId).send(signal,true)
 }

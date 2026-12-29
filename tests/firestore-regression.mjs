@@ -442,6 +442,44 @@ try {
  await assertFails(getDoc(doc(cathy,'conversations',qaConversation,'messages','att_queued-a')));
  console.log('Queued direct attachments: real first conversation, rate guard, two exact messages, one caption, idempotent retry and outsider denial passed.');
 
+ // Private text retry: new parent creation may read only the deterministic
+ // parent; established retry reads an exact immutable committed child.
+ const retrySender='qa-retry-alice',retryPeer='qa-retry-bob',retryCid=retrySender+'__'+retryPeer;
+ const retryDb=env.authenticatedContext(retrySender,{email_verified:true}).firestore(),retryOther=env.authenticatedContext(retryPeer,{email_verified:true}).firestore();
+ await env.withSecurityRulesDisabled(async ctx=>{
+  for(const uid of [retrySender,retryPeer])await setDoc(doc(ctx.firestore(),'users',uid),{uid,displayName:'Synthetic retry'});
+ });
+ const retryThread=db=>doc(db,'conversations',retryCid),retryMessage=(db,id)=>doc(db,'conversations',retryCid,'messages',id);
+ const retryPayload=(text)=>({senderId:retrySender,recipientId:retryPeer,text,createdAt:serverTimestamp()});
+ const retrySend=(id,text,retry)=>runTransaction(retryDb,async tx=>{
+  const parent=await tx.get(retryThread(retryDb));
+  if(parent.exists()){
+   if(retry){
+    const old=await tx.get(retryMessage(retryDb,id));
+    if(old.exists()){
+     const row=old.data();
+     if(row.senderId!==retrySender||row.recipientId!==retryPeer||(!row.editedAt&&!row.deletedAt&&row.text!==text))throw Error('Reference mismatch');
+     return;
+    }
+   }
+   tx.update(retryThread(retryDb),summary(retrySender,text,id));
+  }else tx.set(retryThread(retryDb),{participants:[retrySender,retryPeer],createdAt:serverTimestamp(),...summary(retrySender,text,id)});
+  tx.set(retryMessage(retryDb,id),retryPayload(text));
+ });
+ await assertFails(getDoc(retryMessage(retryDb,'first')));
+ await assertSucceeds(retrySend('first','Original first',false));
+ const beforeRetry=(await getDoc(retryMessage(retryOther,'first'))).data();
+ await assertSucceeds(writeBatch(retryDb).update(retryThread(retryDb),summary(retrySender,'Newer message','newer')).set(retryMessage(retryDb,'newer'),retryPayload('Newer message')).commit());
+ const beforePreview=(await getDoc(retryThread(retryDb))).data();
+ await assertSucceeds(retrySend('first','Original first',true));
+ const afterPreview=(await getDoc(retryThread(retryDb))).data(),afterRetry=(await getDoc(retryMessage(retryOther,'first'))).data();
+ if(afterPreview.lastMessageId!=='newer'||!beforePreview.lastMessageAt.isEqual(afterPreview.lastMessageAt)||!beforeRetry.createdAt.isEqual(afterRetry.createdAt))throw Error('Text retry overwrote committed message or latest preview');
+ await assertFails(writeBatch(retryDb).update(retryThread(retryDb),summary(retrySender,'Original first','first')).set(retryMessage(retryDb,'first'),retryPayload('Original first')).commit());
+ await assertFails(getDoc(retryMessage(cathy,'first')));
+ await assertSucceeds(retrySend('uncommitted','Retry absent row',true));
+ if((await getDocs(collection(retryOther,'conversations',retryCid,'messages'))).size!==3)throw Error('Direct text retry created duplicate rows');
+ console.log('Direct text retry: first parent, original ID, newer preview, denied duplicate and outsider, absent retry passed.');
+
  // Group membership is invitation-only, admins control membership and
  // posting permissions, and a removed member loses access immediately.
  const linkGroup=db=>doc(db,'groups','link-group');
