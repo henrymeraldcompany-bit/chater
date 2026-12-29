@@ -1465,6 +1465,7 @@ export default function App() {
       await accountSlotStore(firebaseAuth)?.forget(user.uid).catch(()=>undefined)
       clearInboxProfileCache(user.uid);clearAccountPendingWallpapers(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
       window.localStorage.removeItem(`chater:inbox:${user.uid}`)
+      for(const key of Object.keys(window.localStorage))if(key.startsWith('chater:hidden-pending:'+user.uid+':'))window.localStorage.removeItem(key)
       window.localStorage.removeItem(`chater:profile:username:${user.uid}`)
       window.localStorage.removeItem(`${ACCENT_STORAGE_KEY}:${user.uid}`)
     } catch { /* Account deletion remains complete even if local cleanup is unavailable. */ }
@@ -1541,7 +1542,7 @@ export default function App() {
     await deleteChatLists(db,authUser.uid)
     // Firestore does not cascade deletes into subcollections. Remove private
     // contact and block links before deleting the profile document.
-    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, groupReadSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot] = await Promise.all([
+    const [contactSnapshot, blockedSnapshot, chatPreferencesSnapshot, inboxPreferencesSnapshot, mutedMomentSnapshot, groupMuteSnapshot, groupReadSnapshot, hiddenMessageSnapshot, directMuteSnapshot, noteSnapshot, ticketSnapshot] = await Promise.all([
       getDocs(collection(db, 'users', authUser.uid, 'contacts')),
       getDocs(collection(db, 'users', authUser.uid, 'blocked')),
       getDocs(collection(db, 'users', authUser.uid, 'chatPreferences')),
@@ -1549,6 +1550,7 @@ export default function App() {
       getDocs(collection(db, 'users', authUser.uid, 'mutedMoments')),
       getDocs(collection(db, 'users', authUser.uid, 'groupMutes')),
       getDocs(collection(db, 'users', authUser.uid, 'groupReadStates')),
+      getDocs(collection(db, 'users', authUser.uid, 'hiddenMessageStates')),
       getDocs(collection(db, 'users', authUser.uid, 'directMutes')),
       getDocs(collection(db, 'users', authUser.uid, 'notes')),
       getDocs(collection(db, 'users', authUser.uid, 'attachmentTickets'))
@@ -1561,6 +1563,7 @@ export default function App() {
       ...mutedMomentSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'mutedMoments', preference.id))),
       ...groupMuteSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'groupMutes', preference.id))),
       ...groupReadSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'groupReadStates', preference.id))),
+      ...hiddenMessageSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'hiddenMessageStates', preference.id))),
       ...directMuteSnapshot.docs.map(preference => deleteDoc(doc(db, 'users', authUser.uid, 'directMutes', preference.id))),
       ...noteSnapshot.docs.map(note => deleteDoc(doc(db,'users',authUser.uid,'notes',note.id))),
       ...ticketSnapshot.docs.map(ticket => deleteDoc(doc(db,'users',authUser.uid,'attachmentTickets',ticket.id)))

@@ -1,5 +1,6 @@
+import {useHiddenMessageRows,hiddenStateKey,locallyHiddenMessage} from '../lib/hiddenMessageSync'
 import {readChatClearBefore,rememberChatClear,clearStamp} from '../lib/chatClearState'
-import {groupIsUnread,type GroupReadControls} from '../lib/groupReadState'
+import {groupIsUnread,type GroupReadControls,type GroupReadSummary} from '../lib/groupReadState'
 import type {DirectNotificationControls} from '../lib/directNotifications'
 import {resolveChaterMedia} from '../lib/media'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -40,6 +41,7 @@ type InboxItem = {
   lastMessageText: string
   lastMessageSenderId: string
   lastMessageAt: unknown
+  lastMessageId?:string
 }
 
 function formatConversationTime(value: unknown): string {
@@ -202,7 +204,7 @@ export default function ConversationList({ userId, search, filter='All', customL
         rows.push({id:item.id,user:profileCache.peek(other)||emptyInboxProfile(other),
           lastMessageText:typeof data.lastMessageText==='string'?data.lastMessageText:'',
           lastMessageSenderId:typeof data.lastMessageSenderId==='string'?data.lastMessageSenderId:'',
-          lastMessageAt:data.lastMessageAt})
+          lastMessageAt:data.lastMessageAt,lastMessageId:typeof data.lastMessageId==='string'?data.lastMessageId:undefined})
       }
       // Server-authorized conversation rows render now, not after every public
       // profile network request finishes. Existing names arrive from the cache.
@@ -243,9 +245,12 @@ export default function ConversationList({ userId, search, filter='All', customL
     return()=>{active=false;stop()}
   },[userId,profileCache])
 
+  const hiddenRows=useHiddenMessageRows(firestoreDb,userId||'')
+  const directLatestHidden=(item:ChatConversation)=>!!(userId&&item.lastMessageId&&(hiddenRows[hiddenStateKey('direct',item.id)]?.includes(item.lastMessageId)||locallyHiddenMessage(userId,'direct',item.id,item.lastMessageId)))
+  const groupLatestHidden=(item:GroupReadSummary)=>!!(userId&&item.messageId&&(hiddenRows[hiddenStateKey('group',item.id)]?.includes(item.messageId)||locallyHiddenMessage(userId,'group',item.id,item.messageId)))
   const visibleConversations=conversations.map(item=>{
     const cutoff=userId?Math.max(readChatClearBefore(userId,createConversationId(userId,item.user.uid)),prefs[item.user.uid]?.clearedThrough||0):0
-    return cutoff>0&&timestampToMillis(item.lastMessageAt)<=cutoff?{...item,lastMessageText:'',lastMessageSenderId:'',lastMessageAt:null}:item
+    return directLatestHidden(item)||cutoff>0&&timestampToMillis(item.lastMessageAt)<=cutoff?{...item,lastMessageText:'',lastMessageSenderId:'',lastMessageAt:null}:item
   })
   const conversationUserIds = new Set(conversations.map(item => item.user.uid))
   const contactOnlyItems: InboxItem[] = contacts
@@ -267,7 +272,7 @@ export default function ConversationList({ userId, search, filter='All', customL
   const isUnread=(item:InboxItem)=>{
     const clear=userId?Math.max(readChatClearBefore(userId,createConversationId(userId,item.user.uid)),prefs[item.user.uid]?.clearedThrough||0):0
     const stamp=timestampToMillis(item.lastMessageAt)
-    return !(clear>0&&stamp<=clear)&&(!!prefs[item.user.uid]?.forceUnread||(item.lastMessageSenderId!==userId&&stamp>(prefs[item.user.uid]?.readAt||0)))
+    return !directLatestHidden(item)&&!(clear>0&&stamp<=clear)&&(!!prefs[item.user.uid]?.forceUnread||(item.lastMessageSenderId!==userId&&stamp>(prefs[item.user.uid]?.readAt||0)))
   }
   const filteredItems = (() => {
     const term = search.trim().replace(/^@/, '').toLowerCase()
@@ -282,7 +287,7 @@ export default function ConversationList({ userId, search, filter='All', customL
     })
   })()
 
-  const listedGroups=groupsReady&&onOpenGroup?memberGroups.filter(g=>(customListId?!!activeList?.groupIds?.includes(g.id):filter==='Unread'&&!!groupReads?.ready&&groupIsUnread(userId||'',g,groupReads.rows[g.id]))&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
+  const listedGroups=groupsReady&&onOpenGroup?memberGroups.filter(g=>(customListId?!!activeList?.groupIds?.includes(g.id):filter==='Unread'&&!groupLatestHidden(g)&&groupReads?.ready&&groupIsUnread(userId||'',g,groupReads.rows[g.id]))&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
   const verifiedTarget=listTarget?.kind==='group'?(groupsReady?memberGroups.find(g=>g.id===listTarget.id):undefined):inboxItems.find(item=>item.user.uid===listTarget?.id)
   const waitingGroups=!!customListId&&!!activeList?.groupIds?.length&&!groupsReady
   useEffect(()=>{if(listTarget&&!verifiedTarget)setListTarget(null)},[listTarget,verifiedTarget])
@@ -319,7 +324,7 @@ export default function ConversationList({ userId, search, filter='All', customL
     {!busy && !contactsBusy && (customListId||inboxItems.length > 0) && filteredItems.length === 0 && !listedGroups.length && !waitingGroups && (!customListId||chatLists.ready&&organizationReady) && <p className="conversation-list-loading">No chats match this selection.</p>}
     {waitingGroups&&<p role="status" className="conversation-list-notice">Connect to verify groups in this list.</p>}
     <div className="conversation-list">
-      {listedGroups.map(group=><div className="inbox-row" key={'group:'+group.id}><button type="button" className="conversation-list-item" onClick={()=>onOpenGroup?.(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span>Group chat</span></span><time>{formatConversationTime(group.stamp)}{groupReads?.ready&&groupIsUnread(userId||'',group,groupReads.rows[group.id])&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time></button><button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>{setMenuId(null);setListTarget({kind:'group',id:group.id,name:group.name})}}><ListPlus size={18}/></button></div>)}
+      {listedGroups.map(group=><div className="inbox-row" key={'group:'+group.id}><button type="button" className="conversation-list-item" onClick={()=>onOpenGroup?.(group.id)} aria-label={'Open group '+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span>Group chat</span></span><time>{formatConversationTime(groupLatestHidden(group)?0:group.stamp)}{!groupLatestHidden(group)&&groupReads?.ready&&groupIsUnread(userId||'',group,groupReads.rows[group.id])&&<span className="inbox-unread-dot" aria-label="Unread"/>}</time></button><button type="button" className="inbox-action-button" aria-label={'Lists for group '+group.name} onClick={()=>{setMenuId(null);setListTarget({kind:'group',id:group.id,name:group.name})}}><ListPlus size={18}/></button></div>)}
       {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"
         className="conversation-list-item"

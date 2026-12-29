@@ -2095,3 +2095,21 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   confirmed preview removal, new messages and exact owner-only rules.
   Connected synchronization is not instantaneous when another device is
   offline; individual Delete for me markers still need cross-device sync.
+
+### R106 — account-private individual Delete for me sync
+- New Delete for me actions in direct and group chats hide immediately on
+  this device. A verified server transaction appends exactly one existing
+  message ID to an owner-only thread record, independently of peer history,
+  delivery/read receipts, or shared deletion. Multiple devices merge IDs
+  without dropping existing markers. A failed write keeps the local hide
+  and an explicit retry option; no automatic bulk migration of legacy hides.
+- Server rules verify current membership, actual message existence and
+  exact append-only updates. Each thread stores up to 1,000 private marker
+  IDs; beyond that, hiding remains device-local and the sync limit is shown.
+  Account cleanup deletes the owner's flat marker records and pending
+  local sync requests without touching any shared history.
+- Connected open conversations, date search, export, attachment browsing
+  and message action selections respect confirmed markers. The inbox/group
+  list suppresses a hidden latest-message preview and unread marker, rather
+  than loading older messages to replace it. Later messages still appear.
+  Physical multi-device QA and legacy local hide migration remain separate.

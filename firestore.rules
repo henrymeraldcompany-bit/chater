@@ -241,6 +241,39 @@ service cloud.firestore {
         allow update: if false;
       }
 
+      // Individual Delete for me markers. One bounded append-only private
+      // view record per direct/group thread; shared content is never changed.
+      match /hiddenMessageStates/{stateId} {
+        function validHiddenState() {
+          let d = request.resource.data;
+          let thread = d.scope == 'direct'
+            ? /databases/$(database)/documents/conversations/$(d.threadId)
+            : /databases/$(database)/documents/groups/$(d.threadId);
+          let row = d.scope == 'direct'
+            ? /databases/$(database)/documents/conversations/$(d.threadId)/messages/$(d.lastHiddenId)
+            : /databases/$(database)/documents/groups/$(d.threadId)/messages/$(d.lastHiddenId);
+          return d.keys().hasOnly(['scope','threadId','ids','lastHiddenId','updatedAt'])
+            && d.keys().hasAll(['scope','threadId','ids','lastHiddenId','updatedAt'])
+            && d.scope in ['direct','group']
+            && d.threadId is string && d.threadId.matches('^[A-Za-z0-9_-]{1,160}$')
+            && stateId == d.scope + '_' + d.threadId
+            && d.lastHiddenId is string && d.lastHiddenId.matches('^[A-Za-z0-9_-]{1,160}$')
+            && d.ids is list && d.ids.size() > 0 && d.ids.size() <= 1000
+            && d.updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId))
+            && exists(thread) && exists(row)
+            && (d.scope == 'direct' ? userId in get(thread).data.participants : userId in get(thread).data.memberIds);
+        }
+        allow read, delete: if verified() && request.auth.uid == userId;
+        allow create: if verified() && request.auth.uid == userId && validHiddenState()
+          && request.resource.data.ids == [request.resource.data.lastHiddenId];
+        allow update: if verified() && request.auth.uid == userId && validHiddenState()
+          && request.resource.data.scope == resource.data.scope
+          && request.resource.data.threadId == resource.data.threadId
+          && !(request.resource.data.lastHiddenId in resource.data.ids)
+          && request.resource.data.ids == resource.data.ids.concat([request.resource.data.lastHiddenId]);
+      }
+
       match /settings/uploadRate {
         allow read: if verified() && request.auth.uid == userId;
         allow create: if verified() && request.auth.uid == userId

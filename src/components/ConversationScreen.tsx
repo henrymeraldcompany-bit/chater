@@ -1,3 +1,4 @@
+import {useHiddenMessageSync} from '../lib/hiddenMessageSync'
 import {clearKey,clearStamp,readChatClearBefore,rememberChatClear,clearChatForAccount} from '../lib/chatClearState'
 import {fileForwardChoices} from '../lib/attachmentForwardBatch'
 import {useModalKeyboardFocus,preferredChatScroll} from '../lib/modalKeyboardFocus'
@@ -369,6 +370,7 @@ export default function ConversationScreen({
   },[currentUserId,conversationId,target.uid])
 
 
+  const hiddenSync=useHiddenMessageSync(firestoreDb,currentUserId,"direct",conversationId,messagesConfirmed&&!history.fatal,setHiddenIds)
   useLayoutEffect(()=>{
     const anchor=prependAnchor.current,thread=scrollThread.current
     if(!anchor||!thread)return
@@ -892,13 +894,14 @@ export default function ConversationScreen({
       {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both'}</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue.length && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
-      <button type="button" onClick={()=>{setHiddenIds(ids=>[...ids,actionMessage.id]);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>
+      <button type="button" onClick={()=>{hiddenSync.hide(actionMessage.id,messagesConfirmed&&!actionMessage.pending);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<2*86400000 && <button type="button" onClick={()=>{setConfirmRetract(actionMessage);setActionMessage(null)}}><Trash2 size={18}/>Delete for everyone</button>}
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
     </section></div>}
     {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
     <AttachmentQueuePanel photo={photoPreparation} items={attachmentQueue} busy={messageSending} progress={uploadProgress} stage={attachmentStage} onStop={()=>uploadAbortRef.current?.abort()} onRemove={(entry,index)=>{if(index===0&&entry.attachment){setMessageDraft('');setReplyTo(null);setMessageNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}/>
     {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" disabled={messageSending||!!attachmentQueue[0]?.attachment} onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
+    {hiddenSync.notice&&<p className="conversation-message-notice" role="status">{hiddenSync.notice}</p>}{hiddenSync.pending.length>0&&<button type="button" className="text-button" disabled={hiddenSync.busy} onClick={()=>void hiddenSync.retry()}>{hiddenSync.busy?"Syncing hidden messages…":"Retry hidden-message sync"}</button>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
     {isBlocked

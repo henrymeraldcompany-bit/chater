@@ -1191,5 +1191,35 @@ try {
  if(multiResult.size!==2||(await getDoc(multiDest(alice))).data().lastMessageOrigin.id!=='stable-b')throw Error('Duplicate forwarded row or stale preview');
  await assertFails(multiForward(cathy,'cathy','a','outsider','First'));
  console.log('Multi-text forwarding: sequential exact IDs, replay without duplicate, correct preview origin and outsider denial passed.');
+ // R106: owner-only individual view markers; independent of the actual messages.
+ const hidden=(db,owner,scope,thread)=>doc(db,'users',owner,'hiddenMessageStates',scope+'_'+thread);
+ const marker=(scope,thread,ids,last)=>({scope,threadId:thread,ids,lastHiddenId:last,updatedAt:serverTimestamp()});
+ const h=hidden(alice,'alice','group','r102-source');
+ await assertFails(setDoc(hidden(bob,'alice','group','r102-source'),marker('group','r102-source',['a'],'a')));
+ await assertFails(setDoc(h,marker('group','r102-source',['missing'],'missing')));
+ await assertFails(setDoc(h,marker('group','r102-source',['a','b'],'b')));
+ await assertSucceeds(setDoc(h,marker('group','r102-source',['a'],'a')));
+ await assertFails(setDoc(h,marker('group','r102-source',['a','a'],'a')));
+ await assertFails(setDoc(h,marker('group','r102-source',['b'],'b')));
+ await assertSucceeds(setDoc(h,marker('group','r102-source',['a','b'],'b')));
+ await assertFails(getDoc(hidden(bob,'alice','group','r102-source')));
+ await assertFails(getDocs(collection(bob,'users','alice','hiddenMessageStates')));
+ await assertFails(setDoc(hidden(cathy,'cathy','group','r102-source'),marker('group','r102-source',['a'],'a')));
+ const shared=(await getDoc(multiRow(alice,'r102-source','a'))).data();
+ if(shared.text!=='First'||(await getDoc(h)).data().ids.join(',')!=='a,b')throw Error('Hidden state changed shared history or lost an ID');
+ // The existing direct test conversation is owned by Alice and Bob;
+ // seed one synthetic row in a fresh established thread for this test.
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const d=ctx.firestore();
+  await setDoc(doc(d,'conversations','alice__bob-hidden'),{participants:['alice','bob']});
+  await setDoc(doc(d,'conversations','alice__bob-hidden','messages','x'),{senderId:'alice',recipientId:'bob',text:'Retained'});
+ });
+ const directHidden=hidden(alice,'alice','direct','alice__bob-hidden');
+ await assertSucceeds(setDoc(directHidden,marker('direct','alice__bob-hidden',['x'],'x')));
+ await assertFails(getDoc(hidden(bob,'alice','direct','alice__bob-hidden')));
+ await assertSucceeds(setDoc(hidden(bob,'bob','direct','alice__bob-hidden'),marker('direct','alice__bob-hidden',['x'],'x')));
+ await assertSucceeds(deleteDoc(directHidden));
+ if((await getDoc(doc(bob,'conversations','alice__bob-hidden','messages','x'))).data().text!=='Retained')throw Error('Private hide altered peer copy');
+ console.log('Individual hidden messages: exact append, owner scope, member checks, no shared deletion and cleanup passed.');
  console.log('Firestore regression: owner access, real initial message, reply, unrelated-account denial, scoped Moments query, verified email and two-way block passed.');
 } finally { await env.cleanup(); }

@@ -29,6 +29,7 @@ export type ChatConversation = {
   lastMessageText: string
   lastMessageSenderId: string
   lastMessageAt: unknown
+  lastMessageId?:string
 }
 
 export const MAX_CHAT_MESSAGE_LENGTH = 4000
