@@ -2641,3 +2641,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .quiet-message-actions{display:flex;flex-wrap:wrap;gap:8px}.quiet-message-actions>.secondary-button{flex:1 1 120px;min-height:40px}
 
 .chater-call-main .chater-connection-warning{font-size:12px;text-align:center;color:var(--text);background:var(--panel);border:1px solid var(--border);padding:8px 12px;border-radius:10px;max-width:320px}
+
+.service-diagnostics{display:grid;gap:9px;margin-block:10px 0}.service-diagnostics-list{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.service-diagnostics-list li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:9px 0;border-bottom:1px solid var(--line)}.service-diagnostics-list li strong{font-size:13px}.service-diagnostics-status{font-size:12px;max-width:100%;overflow-wrap:anywhere}.service-diagnostics-status.reachable{color:var(--accent)}.service-diagnostics-status.incomplete,.service-diagnostics-status.unconfirmed{font-weight:700}

@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R125 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R126 (December 29, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -43,7 +43,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R125 
 | 37 | Add administrative account-management tools. | Open | Platform account-management tools not implemented. |
 | 38 | Add private report review and resolution for users, groups and Moments. | Partial | Group admins can privately review/dismiss reports; R120 lets reporters explicitly check their own confirmed report status from the original message and hides unconfirmed admin report content. Platform-wide user/Moment review, report history and appeals remain. |
 | 39 | Add abuse-investigation tools, spam/fraud detection and proportionate account suspension/appeals. | Open | Abuse investigation, fraud detection, suspension and appeals not implemented. |
-| 40 | Add privacy-respecting service health monitoring, alerts and essential usage metrics. | Partial | CI and offline service diagnostics exist; production alerts and privacy metrics remain. |
+| 40 | Add privacy-respecting service health monitoring, alerts and essential usage metrics. | Partial | R126 on-demand connection diagnostics for account database and public media, private file and notification health endpoints; CI and offline diagnostics exist. Automated production alerts, end-to-end health and privacy metrics remain. |
 | 41 | Add voice-note transcription and message translation, if feasible without unnecessary cost or privacy compromise. | Open | Feasible private transcription/translation not implemented. |
 | 42 | Add multiple-language support. | Open | Multilingual UI not implemented. |
 | 43 | Improve offline access, queued actions and reliable background synchronization. | Partial | R85/R86 offline shell and recovery; R114/R115 safe explicit same-thread group/private text retry; durable queued actions and background sync remain. |

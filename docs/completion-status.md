@@ -2498,3 +2498,23 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Continuous exact inbox counts, complete unread filter beyond the latest
   summary, and multi-device physical acceptance are still pending.
   #8 remains partial, with 46 consolidated tasks partial/open/QA-pending.
+
+### R126 — on-demand connection diagnostics
+
+- Chat settings > Help > Connection > Check connection performs at most
+  one explicit own-profile server read for a verified account and three
+  concurrent, fixed public health GETs for R2 media/Moments, private
+  attachment service and notification Worker. No transmitted credentials
+  to public health endpoints, cookies, referrer, message or media content,
+  no writes, app startup probes, automatic loop or new backend resources.
+- Strict bounded JSON and expected service/configuration fields, eight
+  seconds maximum wait, cancellation/abort, single-flight Firebase read
+  per account (SDK read cannot itself be cancelled), no raw response or
+  errors shown. A failed check is unconfirmed, not necessarily a server
+  outage. A successful response is only basic reachability/configuration,
+  not actual file upload, realtime message/call/push delivery or OS
+  permission. Sign-in/profile check is skipped without verified identity.
+- Results are local snapshots with check time, clear on disconnect and
+  leave/account switch; no analytics added and no private history read.
+  Actual physical network/device end-to-end QA and automated monitoring
+  remain; #40 partial and 46 consolidated entries remain outstanding.
