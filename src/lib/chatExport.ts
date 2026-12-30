@@ -21,7 +21,7 @@ export type ChatExportResult={status:'not-ready'|'empty'}|{status:'ready';text:s
 
 export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfirmed,currentUserId,peerId,peerName,peerUsername,recentLimit}:{
   messages:readonly ChatMessage[];hidden:ReadonlySet<string>;clearBefore:number;serverConfirmed:boolean;
-  currentUserId:string;peerId:string;peerName:string;peerUsername:string;recentLimit?:{limit:number;truncated:boolean;range?:ExportDateRange}
+  currentUserId:string;peerId:string;peerName:string;peerUsername:string;recentLimit?:{limit:number;truncated:boolean;range?:ExportDateRange;page?:number}
 }):ChatExportResult{
   if(!serverConfirmed)return {status:'not-ready'}
   const confirmed=messages.filter(message=>{
@@ -41,8 +41,8 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
     return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
   })
   const username=peerUsername.replace(/[^a-zA-Z0-9_-]/g,'').slice(0,60)||'contact'
-  return {status:'ready',count:confirmed.length,filename:'chater-'+username+(recentLimit?.range?'-'+recentLimit.range.from+'-'+recentLimit.range.through:'')+'-chat.txt',text:[
-    'Chater — '+(recentLimit?.range?'dated chat history with ':recentLimit?'recent chat history with ':'visible chat with ')+name,
+  return {status:'ready',count:confirmed.length,filename:'chater-'+username+(recentLimit?.range?'-'+recentLimit.range.from+'-'+recentLimit.range.through:'')+(recentLimit?.page?'-part-'+recentLimit.page:'')+'-chat.txt',text:[
+    'Chater — '+(recentLimit?.page?'chat history with ':recentLimit?.range?'dated chat history with ':recentLimit?'recent chat history with ':'visible chat with ')+name,
     'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
     (recentLimit?exportScopeText(recentLimit):'Currently loaded messages;')+' Excludes cleared/hidden and unsynced messages. Media files and attachment links are not included.',
     '',
@@ -55,7 +55,7 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
  * before joining. Never include attachment metadata or historical profile IDs. */
 export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,groupName,memberIds,memberNames,mayHaveOlder,recentLimit}:{
   messages:readonly GroupHistoryMessage[];hidden:ReadonlySet<string>;serverConfirmed:boolean;
-  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean;recentLimit?:{limit:number;truncated:boolean;range?:ExportDateRange}
+  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean;recentLimit?:{limit:number;truncated:boolean;range?:ExportDateRange;page?:number}
 }):ChatExportResult{
   if(!serverConfirmed||!memberIds.includes(owner))return {status:'not-ready'}
   const activeMembers=new Set(memberIds)
@@ -72,8 +72,8 @@ export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,g
     return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
   })
   // A generic filename keeps private group names out of download listings.
-  return {status:'ready',count:confirmed.length,filename:recentLimit?.range?'chater-group-'+recentLimit.range.from+'-'+recentLimit.range.through+'.txt':recentLimit?'chater-recent-group-chat.txt':'chater-group-chat.txt',text:[
-    'Chater — '+(recentLimit?.range?'dated group history: ':recentLimit?'recent group history: ':'visible group chat: ')+name,
+  return {status:'ready',count:confirmed.length,filename:recentLimit&&!recentLimit.range&&!recentLimit.page?'chater-recent-group-chat.txt':'chater-group'+(recentLimit?.range?'-'+recentLimit.range.from+'-'+recentLimit.range.through:'-chat')+(recentLimit?.page?'-part-'+recentLimit.page:'')+'.txt',text:[
+    'Chater — '+(recentLimit?.page?'group history: ':recentLimit?.range?'dated group history: ':recentLimit?'recent group history: ':'visible group chat: ')+name,
     'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
     (recentLimit?exportScopeText(recentLimit):(mayHaveOlder?'Partial history: older messages are not loaded. ':'')+'Only currently loaded messages.')+' Excludes hidden and unsynced messages. Media files, filenames and attachment links are not included.',
     '',...rows,''

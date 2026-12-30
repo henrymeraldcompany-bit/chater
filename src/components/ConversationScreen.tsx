@@ -694,7 +694,7 @@ export default function ConversationScreen({
     const current=()=>recentExportRequest.current===operation&&auth.currentUser?.uid===currentUserId
     const active=()=>current()&&!archive?.signal.aborted&&!dateExport?.signal.aborted&&!recentExportContext.current.isBlocked&&recentExportContext.current.history.confirmed&&!recentExportContext.current.history.fatal
     try{
-      const fresh=await fetchRecentChatExport(firestoreDb,currentUserId,target.uid,active,dateExport?.range)
+      const fresh=await fetchRecentChatExport(firestoreDb,currentUserId,target.uid,active,dateExport?.range,dateExport?.page?.after)
       if(!active())return false
       const latest=recentExportContext.current
       const hidden=new Set([...latest.hiddenIds,...fresh.hiddenIds,...latest.history.missingIds])
@@ -702,8 +702,8 @@ export default function ConversationScreen({
       if(archive||dateExport){const pending=JSON.parse(localStorage.getItem('chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId))||'[]');if(!Array.isArray(pending)||((archive||dateExport)&&pending.some((id:unknown)=>typeof id!=='string')))return false;for(const id of pending)if(typeof id==='string')hidden.add(id)}
       // Live history may have confirmed a retraction after the export query.
       for(const row of latest.history.messages)if(row.deletedAt||row.pending)hidden.add(row.id)
-      const result=buildVisibleChatExport({messages:fresh.messages,hidden,clearBefore:Math.max(fresh.clearBefore,latest.clearBefore,readChatClearBefore(currentUserId,conversationId)),serverConfirmed:true,currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username,recentLimit:{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited,range:dateExport?.range}})
-      if(result.status!=='ready'){setMessageNotice('There are no confirmed visible messages to export.');return false}
+      const result=buildVisibleChatExport({messages:fresh.messages,hidden,clearBefore:Math.max(fresh.clearBefore,latest.clearBefore,readChatClearBefore(currentUserId,conversationId)),serverConfirmed:true,currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username,recentLimit:{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited,range:dateExport?.range,page:dateExport?.page?.number}})
+      if(result.status!=='ready'){if(result.status==='empty'&&dateExport?.onPage&&!archive&&active()){dateExport.onPage({next:fresh.next,count:0});return true}setMessageNotice('There are no confirmed visible messages to export.');return false}
       if(archive){
         const pendingKey='chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId)
         const hiddenAt=localStorage.getItem(localMessageKey),pendingAt=localStorage.getItem(pendingKey),clearAt=readChatClearBefore(currentUserId,conversationId)
@@ -718,6 +718,7 @@ export default function ConversationScreen({
         return true
       }
       downloadChatText(result.text,result.filename)
+      if(dateExport?.onPage){dateExport.onPage({next:fresh.next,count:result.count});setMessageNotice('History part prepared: '+result.count+' confirmed visible messages.');return true}
       setMessageNotice((dateExport?'Dated text export prepared: ':'Recent text export prepared: ')+result.count+' confirmed visible messages. '+(fresh.limited?(dateExport?'Older messages within these dates beyond the 300-row limit are not included. ':'Older messages beyond the 300-row limit are not included. '):'')+'Media not included.')
       return true
     }catch{if(current()&&!archive?.signal.aborted&&!dateExport?.signal.aborted)setMessageNotice('Could not confirm recent chat history and privacy. Reconnect and try again.');return false}

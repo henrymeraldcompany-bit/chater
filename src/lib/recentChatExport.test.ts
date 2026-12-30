@@ -7,7 +7,7 @@ vi.mock('firebase/firestore',async original=>({
  Timestamp:(await original<typeof import('firebase/firestore')>()).Timestamp,
  collection:vi.fn((...parts:unknown[])=>parts),doc:vi.fn((...parts:unknown[])=>parts),
  getDocFromServer:vi.fn(),getDocsFromServer:vi.fn(),query:vi.fn((...parts:unknown[])=>parts),
- where:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',limit:vi.fn(n=>['limit',n])
+ where:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',startAfter:vi.fn((...parts:unknown[])=>['after',...parts]),limit:vi.fn(n=>['limit',n])
 }))
 const db={} as never
 const metadata={fromCache:false,hasPendingWrites:false}
@@ -80,4 +80,21 @@ it('queries only a selected calendar range, labels its capped output and rejects
  const count=vi.mocked(getDocsFromServer).mock.calls.length
  await expect(fetchRecentChatExport(db,'a','b',()=>true,{from:'2026-01-01',through:'2026-02-01'})).rejects.toThrow('31 days')
  expect(getDocsFromServer).toHaveBeenCalledTimes(count)
+})
+
+it('continues exactly after the last scanned row with its full timestamp even if hidden or deleted',async()=>{
+ const stamp=new Timestamp(1780000000,123456789)
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows(Array.from({length:301},(_,i)=>row(300-i,{createdAt:stamp,...(i===299?{deletedAt:stamp}:{})}))))
+ const first=await fetchRecentChatExport(db,'a','b',()=>true)
+ expect(first.next).toEqual({id:'m1',stamp})
+ expect(first.messages.some(m=>m.id==='m1')).toBe(false)
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([row(0,{createdAt:stamp})]))
+ const second=await fetchRecentChatExport(db,'a','b',()=>true,undefined,first.next)
+ expect(getDocsFromServer).toHaveBeenLastCalledWith([[db,'conversations','a__b','messages'],['createdAt','desc'],['__name__','desc'],['after',stamp,'m1'],['limit',301]])
+ expect(second.next).toBeUndefined()
+ expect(second.messages.map(m=>m.id)).toEqual(['m0'])
+ expect(getDocFromServer).toHaveBeenCalledTimes(6)
+ const out=buildVisibleChatExport({messages:second.messages,hidden:new Set(),clearBefore:0,serverConfirmed:true,currentUserId:'a',peerId:'b',peerName:'B',peerUsername:'b',recentLimit:{limit:300,truncated:false,page:2}})
+ expect(out.status).toBe('ready')
+ if(out.status==='ready'){expect(out.filename).toContain('part-2');expect(out.text).toContain('History part 2');expect(out.text).toContain('All dates.')}
 })

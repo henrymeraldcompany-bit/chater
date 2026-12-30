@@ -1179,6 +1179,7 @@ describe('Chater direct-message rules', () => {
       expect(download.mock.calls[1][0]).toContain('Selected local calendar dates')
       expect(download.mock.calls[1][0]).toContain('Older unloaded')
       expect(download.mock.calls[1][0]).not.toContain('Hidden on another device')
+      fireEvent.click(within(dateDialog).getByRole('button',{name:'Close'}))
       let finish!:(value:never)=>void
       docs.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
       open();view.unmount()

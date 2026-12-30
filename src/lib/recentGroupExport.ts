@@ -1,5 +1,5 @@
-import {requireExportDateBounds,withinExportBounds,type ExportDateRange} from './exportDateRange'
-import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,where,type Firestore} from 'firebase/firestore'
+import {requireExportDateBounds,withinExportBounds,exportCursor,requireExportCursor,type ExportCursor,type ExportDateRange} from './exportDateRange'
+import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,startAfter,where,type Firestore} from 'firebase/firestore'
 import type {GroupHistoryMessage} from './directHistorySession'
 import {hiddenMessageIds,hiddenStateKey} from './hiddenMessageSync'
 import {RECENT_EXPORT_LIMIT} from './recentChatExport'
@@ -26,10 +26,11 @@ export async function fetchGroupExportPrivacy(db:Firestore,owner:string,groupId:
 
 /** Existing group rules grant current members access to shared history.
  * Explicit bounded read, then recheck membership and private visibility. */
-export async function fetchRecentGroupExport(db:Firestore,owner:string,groupId:string,active:()=>boolean,range?:ExportDateRange){
+export async function fetchRecentGroupExport(db:Firestore,owner:string,groupId:string,active:()=>boolean,range?:ExportDateRange,after?:ExportCursor){
  ensureActive(active)
  const bounds=requireExportDateBounds(range)
- const rows=await getDocsFromServer(query(collection(db,'groups',groupId,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
+ const cursor=requireExportCursor(after,bounds)
+ const rows=await getDocsFromServer(query(collection(db,'groups',groupId,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),...(cursor?[startAfter(cursor.stamp,cursor.id)]:[]),limit(RECENT_EXPORT_LIMIT+1)))
  ensureActive(active)
  if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!withinExportBounds(row.data().createdAt,bounds)))throw Error('Group history is not confirmed.')
  const privacy=await fetchGroupExportPrivacy(db,owner,groupId,active)
@@ -42,5 +43,5 @@ export async function fetchRecentGroupExport(db:Firestore,owner:string,groupId:s
   if(typeof d.senderId!=='string'||!d.senderId||typeof d.text!=='string'||(!d.text&&!attachment)||d.deletedAt)continue
   messages.push({id:row.id,senderId:d.senderId,text:d.text,createdAt:d.createdAt,attachment})
  }
- return {...privacy,messages,limited:rows.docs.length>RECENT_EXPORT_LIMIT}
+ return {...privacy,messages,limited:rows.docs.length>RECENT_EXPORT_LIMIT,next:rows.docs.length>RECENT_EXPORT_LIMIT?exportCursor(rows.docs[RECENT_EXPORT_LIMIT-1]):undefined}
 }

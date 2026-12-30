@@ -402,7 +402,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    return current()&&!archive?.signal.aborted&&!dateExport?.signal.aborted&&context.authorized&&context.groupListConfirmed&&!!latest.membershipIds?.includes(uid)&&!latest.fatal&&latest.confirmed&&!latest.busy&&!latest.loadingOlder
   }
   try{
-   const fresh=recent?await fetchRecentGroupExport(db,uid,group.id,active,dateExport?.range):null
+   const fresh=recent?await fetchRecentGroupExport(db,uid,group.id,active,dateExport?.range,dateExport?.page?.after):null
    const privacy=fresh??await fetchGroupExportPrivacy(db,uid,group.id,active)
    if(!active())return false
    const latest=latestHistory.current,context=exportContext.current
@@ -416,9 +416,9 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     groupName:privacy.groupName,memberIds:privacy.memberIds,
     memberNames:new Map(context.members.map(m=>[m.id,m.name])),
     mayHaveOlder:latest.mayHaveOlder||latest.messages.some(m=>!selectedIds.has(m.id)&&!hiddenNow.has(m.id)&&!m.pending),
-    recentLimit:fresh?{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited,range:dateExport?.range}:undefined
+    recentLimit:fresh?{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited,range:dateExport?.range,page:dateExport?.page?.number}:undefined
    })
-   if(result.status!=='ready'){setNotice(result.status==='empty'?'There are no confirmed visible messages to export.':'Group history is not ready.');return false}
+   if(result.status!=='ready'){if(result.status==='empty'&&fresh&&dateExport?.onPage&&!archive&&active()){dateExport.onPage({next:fresh.next,count:0});return true}setNotice(result.status==='empty'?'There are no confirmed visible messages to export.':'Group history is not ready.');return false}
    if(archive){
     const keys=[hiddenKey,'chater:hidden-pending:'+uid+':'+hiddenStateKey('group',group.id)]
     const hideBefore=keys.map(key=>localStorage.getItem(key))
@@ -433,6 +433,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     return true
    }
    downloadChatText(result.text,result.filename)
+   if(fresh&&dateExport?.onPage){dateExport.onPage({next:fresh.next,count:result.count});setNotice('History part prepared: '+result.count+' confirmed visible messages.');return true}
    setNotice((dateExport?'Dated text export prepared: ':recent?'Recent text export prepared: ':'Text export prepared: ')+result.count+' confirmed visible message'+(result.count===1?'':'s')+'. '+(fresh?(fresh.limited?(dateExport?'Older messages within these dates beyond the 300-row limit are not included. ':'Older messages beyond the 300-row limit are not included. '):'')+'Media not included.':'Only loaded text is included.'))
    return true
   }catch{if(current()&&!archive?.signal.aborted&&!dateExport?.signal.aborted)setNotice('Could not verify group access, history or privacy. Reconnect and try again.');return false}

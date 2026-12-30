@@ -3082,3 +3082,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Cancellation returned AbortError. No real Moment or source audio uploaded.
   Physical-device compatibility and end-to-end sharing remain pending.
 - #17 remains partial; no Firestore or Worker change.
+
+
+## R147 — Full-history text export in bounded parts
+
+- Private chat options → More → Export by date, or group settings →
+  Export by date, now support All dates or a selected inclusive 31-day range.
+  The first part scans at most 300 confirmed rows, newest first, with a
+  single lookahead row. Each explicit Download earlier part action starts
+  after the exact timestamp (including nanoseconds) and document ID of the
+  last scanned row. Hidden or retracted rows cannot stall continuation.
+- Each eligible part is downloaded locally as a separately numbered text
+  file, with the scope and whether more rows were returned. An entirely
+  hidden part produces no file but still permits continuation. Nothing is
+  fetched automatically; date selection locks while paging, and cancellation
+  or thread/account changes stop the operation. Every part rechecks current
+  access and private visibility, including pending local hides and direct
+  clear cutoffs. No media download, new storage or background listeners.
+- This is a sequence of current server-confirmed pages, not an atomic
+  historical snapshot: intervening edits may change later results and
+  previously downloaded plaintext cannot be revoked. Encrypted archives
+  retain their existing bounded scope. Remaining #34 work includes media
+  backup preferences and physical-device download verification.
+- Actual emulator regression covers same-timestamp document-ID continuation,
+  deleted cursor anchor, no gaps/duplicates for synthetic unchanged history,
+  bounded direct/date-range group queries, outsider and removed-member denial.
+  No production Firestore rules or Worker change.

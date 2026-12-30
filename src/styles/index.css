@@ -2664,6 +2664,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .translation-progress progress{width:100%;accent-color:var(--accent)}
 .archive-sheet{display:grid;gap:12px;max-height:85dvh;overflow-y:auto}
 .archive-sheet .groups-heading h3{display:flex;align-items:center;gap:6px;font-size:16px;margin:0}
+.archive-sheet .history-all-dates{display:flex;align-items:center;gap:9px;font-size:14px;color:var(--text-strong);min-height:40px}
+.archive-sheet .history-all-dates input{width:20px;height:20px;min-width:20px;accent-color:var(--accent)}
 .archive-sheet label,.archive-reader label{display:grid;gap:5px;font-size:13px;color:var(--text-muted)}
 .archive-sheet input,.archive-sheet select,.archive-reader input{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--panel-raised);color:var(--text-strong)}
 .archive-sheet p{margin:0}

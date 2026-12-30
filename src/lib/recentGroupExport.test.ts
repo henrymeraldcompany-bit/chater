@@ -7,7 +7,7 @@ vi.mock('firebase/firestore',async original=>({
  Timestamp:(await original<typeof import('firebase/firestore')>()).Timestamp,
  collection:vi.fn((...parts:unknown[])=>parts),doc:vi.fn((...parts:unknown[])=>parts),
  getDocFromServer:vi.fn(),getDocsFromServer:vi.fn(),query:vi.fn((...parts:unknown[])=>parts),
- where:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',limit:vi.fn(n=>['limit',n])
+ where:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',startAfter:vi.fn((...parts:unknown[])=>['after',...parts]),limit:vi.fn(n=>['limit',n])
 }))
 const db={} as never
 const metadata={fromCache:false,hasPendingWrites:false}
@@ -87,4 +87,16 @@ it('queries only a selected calendar range, labels its capped output and rejects
  const count=vi.mocked(getDocsFromServer).mock.calls.length
  await expect(fetchRecentGroupExport(db,'a','g',()=>true,{from:'2026-01-01',through:'2026-02-01'})).rejects.toThrow('31 days')
  expect(getDocsFromServer).toHaveBeenCalledTimes(count)
+})
+
+it('pages even if the last scanned group row is deleted and fails closed on removed membership',async()=>{
+ const stamp=new Timestamp(1780000000,123456789)
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows(Array.from({length:301},(_,i)=>row(300-i,{createdAt:stamp,deletedAt:stamp}))))
+ const first=await fetchRecentGroupExport(db,'a','g',()=>true)
+ expect(first.messages).toEqual([])
+ expect(first.next).toEqual({id:'m1',stamp})
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([row(0,{createdAt:stamp})]))
+ vi.mocked(getDocFromServer).mockImplementation(async ref=>(ref as unknown as string[]).includes('groups')?snapshot({memberIds:['b']}):snapshot())
+ await expect(fetchRecentGroupExport(db,'a','g',()=>true,undefined,first.next)).rejects.toThrow('Group access')
+ expect(getDocsFromServer).toHaveBeenLastCalledWith([[db,'groups','g','messages'],['createdAt','desc'],['__name__','desc'],['after',stamp,'m1'],['limit',301]])
 })

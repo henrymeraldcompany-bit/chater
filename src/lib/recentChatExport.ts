@@ -1,5 +1,5 @@
-import {requireExportDateBounds,withinExportBounds,type ExportDateRange} from './exportDateRange'
-import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,where,type Firestore} from 'firebase/firestore'
+import {requireExportDateBounds,withinExportBounds,exportCursor,requireExportCursor,type ExportCursor,type ExportDateRange} from './exportDateRange'
+import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,startAfter,where,type Firestore} from 'firebase/firestore'
 import {createConversationId,type ChatMessage} from './chat'
 import {clearStamp} from './chatClearState'
 import {hiddenMessageIds,hiddenStateKey} from './hiddenMessageSync'
@@ -10,12 +10,13 @@ const confirmed=(snapshot:{metadata:{fromCache:boolean;hasPendingWrites:boolean}
 /** One explicit, capped server query; never grows the live chat listeners.
  * Read private hide/clear state afterwards to avoid exporting a stale local
  * view. A caller must additionally apply its current device-local floor. */
-export async function fetchRecentChatExport(db:Firestore,owner:string,peer:string,active:()=>boolean,range?:ExportDateRange){
+export async function fetchRecentChatExport(db:Firestore,owner:string,peer:string,active:()=>boolean,range?:ExportDateRange,after?:ExportCursor){
  const id=createConversationId(owner,peer)
  const check=()=>{if(!active())throw Error('Export cancelled.')}
  check()
  const bounds=requireExportDateBounds(range)
- const rows=await getDocsFromServer(query(collection(db,'conversations',id,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
+ const cursor=requireExportCursor(after,bounds)
+ const rows=await getDocsFromServer(query(collection(db,'conversations',id,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),...(cursor?[startAfter(cursor.stamp,cursor.id)]:[]),limit(RECENT_EXPORT_LIMIT+1)))
  check()
  if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!withinExportBounds(row.data().createdAt,bounds)))throw Error('History is not confirmed.')
  const privacy=await fetchChatExportPrivacy(db,owner,peer,active)
@@ -28,7 +29,7 @@ export async function fetchRecentChatExport(db:Firestore,owner:string,peer:strin
   if(typeof d.text!=='string'||(!d.text&&!attachment)||d.deletedAt)continue
   messages.push({id:row.id,senderId:d.senderId,recipientId:d.recipientId,text:d.text,createdAt:d.createdAt,attachment})
  }
- return {messages,...privacy,limited:rows.docs.length>RECENT_EXPORT_LIMIT}
+ return {messages,...privacy,limited:rows.docs.length>RECENT_EXPORT_LIMIT,next:rows.docs.length>RECENT_EXPORT_LIMIT?exportCursor(rows.docs[RECENT_EXPORT_LIMIT-1]):undefined}
 }
 
 /** Recheck the exact current pair and the caller’s own hide/clear preferences. */
