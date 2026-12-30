@@ -3059,3 +3059,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   clear the panel. Group membership removal blocks subsequent reads.
 - #38 remains partial: platform-wide user/Moment review, Moment report
   history and appeals remain, and physical-device QA is still required.
+
+## R146 — Photo with audio Moments
+
+- Moments → Music → select audio → Add photo to audio opens a separate draft.
+  Choose a still JPG, PNG or WebP (15 MB, decoded dimensions up to 32 MP),
+  select a 1–30-second audio range, and explicitly prepare a 720×1280 video.
+  The full photo is letterboxed on a dark background, not stretched or cropped.
+  The existing audio draft and standalone photo/audio choices remain available.
+- The actual video uses canvas capture and Web Audio's media-element source
+  connected only to a MediaStream destination, with MediaRecorder. Supported
+  AVC/AAC MP4 or VP8/Opus WebM; no microphone, new provider, upload or server
+  processing of originals. Preparation is real-time. Local preview requires
+  explicit Share Moment (existing private R2 and audience/expiry path).
+  Back, cancellation, hidden tab and failure release the resources, while
+  changing the inputs invalidates a prepared file. Unsupported browsers
+  retain the standalone media path. No claim of universal iPhone support.
+- Actual isolated Chrome for Testing QA: synthetic landscape and three-tone
+  five-second audio fixture, selected seconds 1–3, produced 52,977-byte
+  VP8/Opus WebM, 720×1280, 24 video packets through 1.92 s, non-silent 440 Hz
+  peak (439.88 Hz) and preserved photo center, corner and dark letterbox pixels.
+  Cancellation returned AbortError. No real Moment or source audio uploaded.
+  Physical-device compatibility and end-to-end sharing remain pending.
+- #17 remains partial; no Firestore or Worker change.
