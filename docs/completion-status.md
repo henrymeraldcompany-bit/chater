@@ -3172,3 +3172,35 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   synthetic audio sender retained its track. The cloud browser gathered
   zero network candidates even for initial loopback negotiation, so real
   transport/RTP reconnection was not verified by this test.
+
+
+## R150 — Private sign-in activity and newer-authentication alerts
+
+- A verified, active account observes one exact private document
+  users/<UID>/settings/signInActivity. The client reads the SDK token's
+  auth_time claim and a server-confirmed snapshot, then records only a
+  distinct newer authentication through a transaction. Firestore rules
+  independently bind the time to the actual authenticated token, the
+  verified profile, server recordedAt and exact prior latest value.
+  The first observation establishes a baseline, not a suspicious alert.
+- Settings → Privacy and security → Sign-in activity shows the two latest
+  recorded times and this session's authentication. An older active session
+  receiving a confirmed newer time shows a small Review alert. Dismissal
+  only hides that exact alert in this active browser session; a later
+  authentication can show a new alert. A failing or cached check is not
+  treated as proof of no sign-ins. No polling, token-refresh logging,
+  IPs, device fingerprints, tokens, new service or paid feature.
+- Signed-in profile owners only can read/write; no collection listing,
+  arbitrary timestamps, rewind, reuse of same-second authentication
+  or private-data injection. Current account closure removes the record
+  atomically with the profile. Stale/closed accounts cannot read or recreate
+  it. Older closure clients may leave an inaccessible retained record.
+- This covers authentication observed by compatible Chater clients, not the
+  full Firebase identity audit log. An ordinary sign-in or reauthentication
+  can trigger the notice, and users on the same second are indistinguishable.
+  It is not attack detection, complete session enumeration, forced logout,
+  token revocation, or a closed-app notification. Those remain #3 partial.
+- Isolated emulator tests verify actual auth_time claims, owner-only reads,
+  prior-value enforcement, stale/forged writes, missing profile, no direct
+  deletion and current-closure cleanup. Component tests check confirmed-only
+  alert behavior, per-session dismissal, account isolation and retry.

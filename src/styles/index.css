@@ -2692,3 +2692,14 @@ body,.app-shell{background:var(--page);color:var(--text)}
 
 .group-activity-permission{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
 .group-activity-permission>div{display:grid;gap:4px;min-width:0}.group-activity-permission small{color:var(--text-muted)}.group-activity-permission .secondary-button{max-width:60%;font-size:12px;white-space:normal}
+
+.signin-activity{display:grid;gap:10px}
+.signin-activity .security-status-card{padding:11px 13px}
+.signin-activity .accent-help{margin:0}
+.signin-review-note{font-size:.85rem;line-height:1.45;color:var(--text-muted);padding:10px 12px;border:1px solid var(--accent);border-radius:12px}
+.signin-security-alert{display:flex;align-items:center;gap:9px;margin:5px 12px 8px;padding:10px 12px;border:1px solid var(--accent);border-radius:12px;background:var(--panel);color:var(--text-strong)}
+.signin-security-alert>svg{flex:none;color:var(--accent)}
+.signin-security-alert>div{display:grid;gap:3px;min-width:0;flex:1}
+.signin-security-alert small{color:var(--text-muted);font-size:.75rem;line-height:1.3}
+.signin-security-alert .secondary-button{flex:none;padding:7px 10px;font-size:.8rem}
+.signin-security-alert .icon-button{flex:none;width:28px}

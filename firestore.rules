@@ -214,6 +214,41 @@ service cloud.firestore {
         allow list: if false;
       }
 
+      // Owner-private latest two observed Firebase authentication times.
+      // The server auth_time claim, not the browser or refreshed token's
+      // issue time, is authoritative. A stale session cannot rewind it.
+      match /settings/signInActivity {
+        function activityOwner() {
+          return verified() && request.auth.uid == userId;
+        }
+        function activeProfile() {
+          return exists(/databases/$(database)/documents/users/$(userId))
+            && get(/databases/$(database)/documents/users/$(userId)).data.uid == userId
+            && !exists(/databases/$(database)/documents/accountClosures/$(userId));
+        }
+        function validActivity() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['latestAuthTime','previousAuthTime','recordedAt'])
+            && d.keys().hasAll(['latestAuthTime','previousAuthTime','recordedAt'])
+            && request.auth.token.auth_time is int
+            && d.latestAuthTime is int && d.latestAuthTime > 0
+            && d.latestAuthTime == request.auth.token.auth_time
+            && d.latestAuthTime * 1000 <= request.time.toMillis()
+            && d.previousAuthTime is int && d.previousAuthTime >= 0
+            && d.previousAuthTime < d.latestAuthTime && d.recordedAt == request.time;
+        }
+        allow get: if activityOwner() && activeProfile();
+        allow create: if activityOwner() && activeProfile() && validActivity()
+          && request.resource.data.previousAuthTime == 0;
+        allow update: if activityOwner() && activeProfile() && validActivity()
+          && resource.data.latestAuthTime < request.resource.data.latestAuthTime
+          && request.resource.data.previousAuthTime == resource.data.latestAuthTime;
+        allow delete: if activityOwner()
+          && !existsAfter(/databases/$(database)/documents/users/$(userId))
+          && existsAfter(/databases/$(database)/documents/accountClosures/$(userId));
+        allow list: if false;
+      }
+
       match /settings/callRate {
         function rateMatchesCall() {
           let p = /databases/$(database)/documents/calls/$(request.resource.data.callId);
