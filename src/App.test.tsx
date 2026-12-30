@@ -1062,7 +1062,8 @@ describe('Chater direct-message rules', () => {
   it('exports recent server-confirmed history beyond loaded rows only on explicit action, and cancels on close',async()=>{
     const uid='signed-in-user',peer='other-user',id=createConversationId(uid,peer)
     const metadata={fromCache:false,hasPendingWrites:false}
-    const row=(key:string,text:string,stamp:number)=>({id:key,metadata,data:()=>({senderId:uid,recipientId:peer,text,createdAt:Timestamp.fromMillis(stamp)})})
+    const base=new Date(2026,10,1,12).getTime()
+    const row=(key:string,text:string,stamp:number)=>({id:key,metadata,data:()=>({senderId:uid,recipientId:peer,text,createdAt:Timestamp.fromMillis(base+stamp)})})
     vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void)=>{
       const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
       callback(JSON.stringify(ref).includes('"messages"')?{docs:[row('loaded','Loaded',3000)],metadata}:{docs:[],exists:()=>false,data:()=>undefined,metadata})
@@ -1109,11 +1110,24 @@ describe('Chater direct-message rules', () => {
         expect(seal.mock.calls[0][0]).not.toContain('Hidden on another device')
         expect(download).toHaveBeenCalledTimes(1)
       }finally{available.mockRestore();seal.mockRestore();encrypted.mockRestore()}
+      fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'More'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Export by date'}))
+      const dateDialog=screen.getByRole('dialog',{name:'Export chat by date'})
+      const date=new Date(base+3000)
+      const localDay=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0')
+      fireEvent.change(within(dateDialog).getByLabelText('From date'),{target:{value:localDay}})
+      fireEvent.change(within(dateDialog).getByLabelText('Through date'),{target:{value:localDay}})
+      fireEvent.click(within(dateDialog).getByRole('button',{name:'Download text'}))
+      await waitFor(()=>expect(download).toHaveBeenCalledTimes(2))
+      expect(download.mock.calls[1][0]).toContain('Selected local calendar dates')
+      expect(download.mock.calls[1][0]).toContain('Older unloaded')
+      expect(download.mock.calls[1][0]).not.toContain('Hidden on another device')
       let finish!:(value:never)=>void
       docs.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
       open();view.unmount()
       await act(async()=>finish({docs:[row('late','Late private text',1000)],metadata} as never))
-      expect(download).toHaveBeenCalledTimes(1)
+      expect(download).toHaveBeenCalledTimes(2)
     }finally{
       download.mockRestore()
       if(priorAuth)vi.mocked(getAuth).mockImplementation(priorAuth)

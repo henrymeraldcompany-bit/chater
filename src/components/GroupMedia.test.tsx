@@ -58,13 +58,14 @@ describe('Group media composer',()=>{
   }finally{if(original)vi.mocked(doc).mockImplementation(original)}
  })
  it('exports unloaded recent group text only after the explicit settings action and excludes the server-hidden row',async()=>{
-  const createdAt=Timestamp.fromMillis(Date.now()-1000),metadata={fromCache:false,hasPendingWrites:false}
+  const createdAt=Timestamp.fromMillis(new Date(2026,10,1,12).getTime()),metadata={fromCache:false,hasPendingWrites:false}
   f.messages=[{id:'loaded',data:()=>({senderId:'bob',text:'Loaded message',createdAt})}]
-  vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata,docs:[
+  const exportRows={metadata,docs:[
    {id:'loaded',metadata,data:()=>({senderId:'bob',text:'Loaded message',createdAt})},
    {id:'secret',metadata,data:()=>({senderId:'bob',text:'PRIVATE_HIDDEN_TEXT',createdAt:Timestamp.fromMillis(createdAt.toMillis()-1000)})},
    {id:'earlier',metadata,data:()=>({senderId:'bob',text:'Unloaded earlier message',createdAt:Timestamp.fromMillis(createdAt.toMillis()-2000)})}
-  ]} as never)
+  ]} as never
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(exportRows).mockResolvedValueOnce(exportRows)
   vi.mocked(getDocFromServer).mockImplementation(async ref=>{
    const path=(ref as unknown as {path:string[]}).path
    return {metadata,exists:()=>true,data:()=>path.includes('hiddenMessageStates')?{scope:'group',threadId:'test-group',ids:['secret']}:{name:'Test group',memberIds:['alice','bob']}} as never
@@ -84,6 +85,17 @@ describe('Group media composer',()=>{
   expect(text).toContain('Loaded message')
   expect(text).not.toContain('PRIVATE_HIDDEN_TEXT')
   expect(getDocsFromServer).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button',{name:'Export by date'}))
+  const dialog=screen.getByRole('dialog',{name:'Export chat by date'})
+  const date=new Date(createdAt.toMillis()),day=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0')
+  fireEvent.change(within(dialog).getByLabelText('From date'),{target:{value:day}})
+  fireEvent.change(within(dialog).getByLabelText('Through date'),{target:{value:day}})
+  fireEvent.click(within(dialog).getByRole('button',{name:'Download text'}))
+  await waitFor(()=>expect(f.exportDownload).toHaveBeenCalledTimes(2))
+  expect(f.exportDownload.mock.calls[1][0]).toContain('Selected local calendar dates')
+  expect(f.exportDownload.mock.calls[1][0]).toContain('Unloaded earlier message')
+  expect(f.exportDownload.mock.calls[1][0]).not.toContain('PRIVATE_HIDDEN_TEXT')
+  expect(getDocsFromServer).toHaveBeenCalledTimes(2)
  })
  it('does not finish a recent export after closing the group settings',async()=>{
   const createdAt=Timestamp.fromMillis(Date.now()-1000),metadata={fromCache:false,hasPendingWrites:false}

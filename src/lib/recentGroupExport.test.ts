@@ -1,3 +1,4 @@
+import {exportDateBounds} from './exportDateRange'
 import {beforeEach,describe,expect,it,vi} from 'vitest'
 import {Timestamp,getDocFromServer,getDocsFromServer} from 'firebase/firestore'
 import {fetchRecentGroupExport,fetchGroupExportPrivacy} from './recentGroupExport'
@@ -6,7 +7,7 @@ vi.mock('firebase/firestore',async original=>({
  Timestamp:(await original<typeof import('firebase/firestore')>()).Timestamp,
  collection:vi.fn((...parts:unknown[])=>parts),doc:vi.fn((...parts:unknown[])=>parts),
  getDocFromServer:vi.fn(),getDocsFromServer:vi.fn(),query:vi.fn((...parts:unknown[])=>parts),
- orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',limit:vi.fn(n=>['limit',n])
+ where:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',limit:vi.fn(n=>['limit',n])
 }))
 const db={} as never
 const metadata={fromCache:false,hasPendingWrites:false}
@@ -68,4 +69,22 @@ describe('recent group history export',()=>{
   const result=await fetchRecentGroupExport(db,'a','g',()=>true)
   expect(result).toMatchObject({limited:false,hiddenIds:[],memberIds:['a','b']})
  })
+})
+
+it('queries only a selected calendar range, labels its capped output and rejects out-of-range rows',async()=>{
+ const range={from:'2026-11-01',through:'2026-11-02'}
+ const bounds=exportDateBounds(range)!
+ const inside=Timestamp.fromMillis(bounds.start.toMillis()+1000)
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows(Array.from({length:301},(_,i)=>row(300-i,{createdAt:inside}))))
+ const result=await fetchRecentGroupExport(db,'a','g',()=>true,range)
+ expect(getDocsFromServer).toHaveBeenCalledWith([[db,'groups','g','messages'],['createdAt','>=',bounds.start],['createdAt','<',bounds.end],['createdAt','desc'],['__name__','desc'],['limit',301]])
+ expect(result.limited).toBe(true)
+ const output=buildVisibleGroupExport({messages:result.messages,hidden:new Set(result.hiddenIds),serverConfirmed:true,owner:'a',groupName:result.groupName,memberIds:result.memberIds,memberNames:new Map(),mayHaveOlder:false,recentLimit:{limit:300,truncated:result.limited,range}})
+ expect(output.status).toBe('ready')
+ if(output.status==='ready'){expect(output.text).toContain('Partial range');expect(output.text).toContain('2026-11-01 through 2026-11-02');expect(output.filename).toContain('2026-11-01-2026-11-02')}
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([row(3,{createdAt:bounds.end})]))
+ await expect(fetchRecentGroupExport(db,'a','g',()=>true,range)).rejects.toThrow(/history is not confirmed/i)
+ const count=vi.mocked(getDocsFromServer).mock.calls.length
+ await expect(fetchRecentGroupExport(db,'a','g',()=>true,{from:'2026-01-01',through:'2026-02-01'})).rejects.toThrow('31 days')
+ expect(getDocsFromServer).toHaveBeenCalledTimes(count)
 })

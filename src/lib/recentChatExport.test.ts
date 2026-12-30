@@ -1,3 +1,4 @@
+import {exportDateBounds} from './exportDateRange'
 import {beforeEach,describe,expect,it,vi} from 'vitest'
 import {Timestamp,getDocFromServer,getDocsFromServer} from 'firebase/firestore'
 import {fetchRecentChatExport} from './recentChatExport'
@@ -6,7 +7,7 @@ vi.mock('firebase/firestore',async original=>({
  Timestamp:(await original<typeof import('firebase/firestore')>()).Timestamp,
  collection:vi.fn((...parts:unknown[])=>parts),doc:vi.fn((...parts:unknown[])=>parts),
  getDocFromServer:vi.fn(),getDocsFromServer:vi.fn(),query:vi.fn((...parts:unknown[])=>parts),
- orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',limit:vi.fn(n=>['limit',n])
+ where:vi.fn((...parts:unknown[])=>parts),orderBy:vi.fn((...parts:unknown[])=>parts),documentId:()=> '__name__',limit:vi.fn(n=>['limit',n])
 }))
 const db={} as never
 const metadata={fromCache:false,hasPendingWrites:false}
@@ -61,4 +62,22 @@ describe('recent explicit export',()=>{
   expect(file.status).toBe('ready')
   if(file.status==='ready'){expect(file.text).toContain('photo.jpg');expect(file.text).not.toMatch(/Partial history|PRIVATE_TICKET/)}
  })
+})
+
+it('queries only a selected calendar range, labels its capped output and rejects out-of-range rows',async()=>{
+ const range={from:'2026-11-01',through:'2026-11-02'}
+ const bounds=exportDateBounds(range)!
+ const inside=Timestamp.fromMillis(bounds.start.toMillis()+1000)
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows(Array.from({length:301},(_,i)=>row(300-i,{createdAt:inside}))))
+ const result=await fetchRecentChatExport(db,'a','b',()=>true,range)
+ expect(getDocsFromServer).toHaveBeenCalledWith([[db,'conversations','a__b','messages'],['createdAt','>=',bounds.start],['createdAt','<',bounds.end],['createdAt','desc'],['__name__','desc'],['limit',301]])
+ expect(result.limited).toBe(true)
+ const output=buildVisibleChatExport({messages:result.messages,hidden:new Set(result.hiddenIds),clearBefore:result.clearBefore,serverConfirmed:true,currentUserId:'a',peerId:'b',peerName:'B',peerUsername:'b',recentLimit:{limit:300,truncated:result.limited,range}})
+ expect(output.status).toBe('ready')
+ if(output.status==='ready'){expect(output.text).toContain('Partial range');expect(output.text).toContain('2026-11-01 through 2026-11-02');expect(output.filename).toContain('2026-11-01-2026-11-02')}
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(rows([row(3,{createdAt:bounds.end})]))
+ await expect(fetchRecentChatExport(db,'a','b',()=>true,range)).rejects.toThrow(/history is not confirmed/i)
+ const count=vi.mocked(getDocsFromServer).mock.calls.length
+ await expect(fetchRecentChatExport(db,'a','b',()=>true,{from:'2026-01-01',through:'2026-02-01'})).rejects.toThrow('31 days')
+ expect(getDocsFromServer).toHaveBeenCalledTimes(count)
 })

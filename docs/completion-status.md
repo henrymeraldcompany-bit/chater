@@ -2718,3 +2718,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   first-parent creation, disappeared parent refusal, journal failure,
   blocked-chat non-disclosure, discard and account/storage isolation.
   #43 partial; durable media/reply queue and background sync remain.
+
+## R134 — Bounded date-range text exports (December 30, 2026)
+
+- Private Chat options → More → Export by date and Group settings →
+  Export by date allow a specific range of at most 31 inclusive local
+  calendar days. Validate both dates, including leap days and reversed
+  ranges; derive calendar midnight bounds in the device timezone rather
+  than assuming 24-hour days. No server reads until explicit Download.
+- One bounded server query (301 rows including lookahead), exact timestamp
+  bounds, stable timestamp/document-ID descending order, up to 300 newest
+  rows in chronological output. The text file labels the chosen dates,
+  UTC timestamps and partial range when more rows exist. No media or
+  storage URLs/tickets, no live history listener expansion.
+- Preserve confirmed direct participants/current group membership, server
+  hide/clear checks and latest local pending hides/retractions; reject
+  malformed local hide state for dated exports. Reject cached/pending or
+  out-of-range result rows. Cancel on closing, Back, access or identity
+  change; never return a late download after cancellation. Read-receipt
+  presentation is disabled while the dialog covers the conversation.
+- Existing visible/recent exports and encrypted archive paths remain unchanged.
+  #34 partial: full-history/media backup preferences still remain.
+- Regression coverage: range boundaries, server query and cap, invalid
+  ranges without reads, cancellation, synthetic private/group UI export
+  and protected rows excluded. No backend/rules change.
+- Isolated Firestore emulator with byte-identical production rules verified
+  real date-bounded queries for both scopes, inclusive start/exclusive end
+  at nanosecond precision, private hide-record access, and denial for
+  outsiders/unverified users. No production data touched.

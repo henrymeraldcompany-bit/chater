@@ -1,3 +1,5 @@
+import DateExportDialog from './DateExportDialog'
+import type {DateExportRequest} from '../lib/exportDateRange'
 import {readDirectRecovery,saveDirectRecovery,clearDirectRecovery,type DirectRecovery} from '../lib/directDraftRecovery'
 import {validRecoveredMessageId} from '../lib/groupDraftRecovery'
 import {hiddenStateKey,useHiddenMessageSync} from '../lib/hiddenMessageSync'
@@ -263,6 +265,7 @@ export default function ConversationScreen({
 
   const [recentExportBusy,setRecentExportBusy]=useState(false)
   const [archiveOpen,setArchiveOpen]=useState(false)
+ const [dateExportOpen,setDateExportOpen]=useState(false)
   const recentExportRequest=useRef<object|null>(null)
   const recentExportContext=useRef({hiddenIds,clearBefore,isBlocked,history})
   recentExportContext.current={hiddenIds,clearBefore,isBlocked,history}
@@ -341,7 +344,7 @@ export default function ConversationScreen({
     const handleAndroidBack = (event: Event) => {
       let handled = true
       if(event.defaultPrevented)return
-      if(archiveOpen){setArchiveOpen(false)}else if(translateTarget){setTranslateTarget(null)}else if(dateSearchOpen){setDateSearchOpen(false)}else if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
+      if(dateExportOpen){setDateExportOpen(false)}else if(archiveOpen){setArchiveOpen(false)}else if(translateTarget){setTranslateTarget(null)}else if(dateSearchOpen){setDateSearchOpen(false)}else if (voiceRecorderOpen) { setVoiceRecorderOpen(false) } else if (reactionDetails) { setReactionDetails(null) } else if (messageInfo) { setMessageInfo(null) } else if (mediaOpen) {
         setMediaOpen(false)
       } else if (confirmRetract) {
         setConfirmRetract(null)
@@ -367,7 +370,7 @@ export default function ConversationScreen({
 
     window.addEventListener('chater:android-back', handleAndroidBack)
     return () => window.removeEventListener('chater:android-back', handleAndroidBack)
-  }, [archiveOpen,translateTarget,voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen,dateSearchOpen])
+  }, [dateExportOpen,archiveOpen,translateTarget,voiceRecorderOpen, reactionDetails, messageInfo, mediaOpen, actionMessage, confirmRetract, blockConfirmOpen, clearConfirmOpen, menuOpen, menuPage, reportOpen, searchOpen,dateSearchOpen])
 
   useEffect(() => {
     setHistory(emptyDirectHistory);previousLastId.current='';previousMessageIds.current=new Set();prependAnchor.current=null
@@ -471,7 +474,7 @@ export default function ConversationScreen({
   const readStamp=timestampToMillis(latestInbound?.createdAt)
   useReadPresentation({
     thread:scrollThread,scopeKey:currentUserId+':'+conversationId+':'+readReceiptsEnabled,messageId:latestInbound?.id||'',
-    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!translateTarget&&!archiveOpen&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
+    enabled:!!firestoreDb&&messagesConfirmed&&!isBlocked&&atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!menuOpen&&!actionMessage&&!messageInfo&&!reactionDetails&&!forwardMessage&&!translateTarget&&!archiveOpen&&!dateExportOpen&&!confirmRetract&&!reportOpen&&!clearConfirmOpen&&!blockConfirmOpen&&!editMessage&&!voiceRecorderOpen,
     onPresented:async()=>{
       if(!firestoreDb||!latestInbound)return true
       markInboxPresented({uid:currentUserId,peerUid:target.uid,at:readStamp})
@@ -680,23 +683,23 @@ export default function ConversationScreen({
     }catch{setMessageNotice('Your browser could not start the text download. Please try again.')}
   }
 
-  const exportRecentHistory=async(archive?:ArchiveRequest):Promise<boolean>=>{
-    if(recentExportRequest.current||!firestoreDb||!firebaseApp||isBlocked||!messagesConfirmed||messagesBusy||history.fatal||archive?.signal.aborted)return false
+  const exportRecentHistory=async(archive?:ArchiveRequest,dateExport?:DateExportRequest):Promise<boolean>=>{
+    if(recentExportRequest.current||!firestoreDb||!firebaseApp||isBlocked||!messagesConfirmed||messagesBusy||history.fatal||archive?.signal.aborted||dateExport?.signal.aborted)return false
     const auth=getAuth(firebaseApp),operation={}
     if(auth.currentUser?.uid!==currentUserId)return false
-    recentExportRequest.current=operation;setRecentExportBusy(true);closeMenu();setMessageNotice('Preparing recent chat history…')
+    recentExportRequest.current=operation;setRecentExportBusy(true);closeMenu();setMessageNotice(dateExport?'Preparing selected date range…':'Preparing recent chat history…')
     const current=()=>recentExportRequest.current===operation&&auth.currentUser?.uid===currentUserId
-    const active=()=>current()&&!archive?.signal.aborted&&!recentExportContext.current.isBlocked&&recentExportContext.current.history.confirmed&&!recentExportContext.current.history.fatal
+    const active=()=>current()&&!archive?.signal.aborted&&!dateExport?.signal.aborted&&!recentExportContext.current.isBlocked&&recentExportContext.current.history.confirmed&&!recentExportContext.current.history.fatal
     try{
-      const fresh=await fetchRecentChatExport(firestoreDb,currentUserId,target.uid,active)
+      const fresh=await fetchRecentChatExport(firestoreDb,currentUserId,target.uid,active,dateExport?.range)
       if(!active())return false
       const latest=recentExportContext.current
       const hidden=new Set([...latest.hiddenIds,...fresh.hiddenIds,...latest.history.missingIds])
-      try{const local=JSON.parse(localStorage.getItem(localMessageKey)||'{}').hidden;if(Array.isArray(local))for(const id of local)if(typeof id==='string')hidden.add(id)}catch{/* local state still applies */}
-      if(archive){const pending=JSON.parse(localStorage.getItem('chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId))||'[]');if(!Array.isArray(pending))return false;for(const id of pending)if(typeof id==='string')hidden.add(id)}
+      try{const local=JSON.parse(localStorage.getItem(localMessageKey)||'{}').hidden;if(dateExport&&local!==undefined&&(!Array.isArray(local)||local.some((id:unknown)=>typeof id!=='string')))return false;if(Array.isArray(local))for(const id of local)if(typeof id==='string')hidden.add(id)}catch{if(dateExport)return false}
+      if(archive||dateExport){const pending=JSON.parse(localStorage.getItem('chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId))||'[]');if(!Array.isArray(pending)||(dateExport&&pending.some((id:unknown)=>typeof id!=='string')))return false;for(const id of pending)if(typeof id==='string')hidden.add(id)}
       // Live history may have confirmed a retraction after the export query.
       for(const row of latest.history.messages)if(row.deletedAt||row.pending)hidden.add(row.id)
-      const result=buildVisibleChatExport({messages:fresh.messages,hidden,clearBefore:Math.max(fresh.clearBefore,latest.clearBefore,readChatClearBefore(currentUserId,conversationId)),serverConfirmed:true,currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username,recentLimit:{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited}})
+      const result=buildVisibleChatExport({messages:fresh.messages,hidden,clearBefore:Math.max(fresh.clearBefore,latest.clearBefore,readChatClearBefore(currentUserId,conversationId)),serverConfirmed:true,currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username,recentLimit:{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited,range:dateExport?.range}})
       if(result.status!=='ready'){setMessageNotice('There are no confirmed visible messages to export.');return false}
       if(archive){
         const pendingKey='chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId)
@@ -709,9 +712,9 @@ export default function ConversationScreen({
         return true
       }
       downloadChatText(result.text,result.filename)
-      setMessageNotice('Recent text export prepared: '+result.count+' confirmed visible messages. '+(fresh.limited?'Older messages beyond the 300-row limit are not included. ':'')+'Media not included.')
+      setMessageNotice((dateExport?'Dated text export prepared: ':'Recent text export prepared: ')+result.count+' confirmed visible messages. '+(fresh.limited?(dateExport?'Older messages within these dates beyond the 300-row limit are not included. ':'Older messages beyond the 300-row limit are not included. '):'')+'Media not included.')
       return true
-    }catch{if(current()&&!archive?.signal.aborted)setMessageNotice('Could not confirm recent chat history and privacy. Reconnect and try again.');return false}
+    }catch{if(current()&&!archive?.signal.aborted&&!dateExport?.signal.aborted)setMessageNotice('Could not confirm recent chat history and privacy. Reconnect and try again.');return false}
     finally{if(recentExportRequest.current===operation){recentExportRequest.current=null;setRecentExportBusy(false)}}
   }
 
@@ -800,7 +803,7 @@ export default function ConversationScreen({
 
   const hiddenMessageSet=new Set(hiddenIds)
   const locallyVisibleMessages=messages.filter(message=>!message.deletedAt&&isLocallyVisibleMessage(message,hiddenMessageSet,clearBefore))
-  useEffect(()=>{if(archiveOpen&&(!messagesConfirmed||history.fatal||isBlocked))setArchiveOpen(false)},[archiveOpen,messagesConfirmed,history.fatal,isBlocked])
+  useEffect(()=>{if(archiveOpen&&(!messagesConfirmed||history.fatal||isBlocked))setArchiveOpen(false);if(dateExportOpen&&(!messagesConfirmed||history.fatal||isBlocked))setDateExportOpen(false)},[archiveOpen,dateExportOpen,messagesConfirmed,history.fatal,isBlocked])
   const canTranslate=translationStillVisible(translateTarget,locallyVisibleMessages,messagesConfirmed&&!history.fatal&&!isBlocked)
   useEffect(()=>{if(translateTarget&&!canTranslate)setTranslateTarget(null)},[translateTarget,canTranslate])
   const visibleMessages=starredOnly?locallyVisibleMessages.filter(message=>starredIds.includes(message.id)):locallyVisibleMessages
@@ -871,6 +874,7 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMediaOpen(true) }}><FolderOpen size={18}/>Media, links, and docs</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setClearConfirmOpen(true) }}><Trash2 size={18}/>Clear chat</button>
             <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>Export visible chat (text only)</button>
+            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>{closeMenu();setDateExportOpen(true)}}><Download size={18}/>Export by date</button>
             <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>void exportRecentHistory()}><Download size={18}/>{recentExportBusy?'Preparing history…':'Export recent history (up to 300)'}</button>
             <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>{closeMenu();setArchiveOpen(true)}}><Download size={18}/>Export encrypted archive</button>
             <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('To add Chater to your home screen, open your browser menu and choose “Add to Home screen”. Individual chat shortcuts are not supported yet.') }}><Smartphone size={18}/>Add shortcut</button>
@@ -981,6 +985,7 @@ export default function ConversationScreen({
     {gallery&&<ChatAttachmentGallery key={gallery.id} items={messagesConfirmed&&!isBlocked?galleryItems(locallyVisibleMessages):[]} selection={gallery} scope="direct" id={conversationId} onClose={()=>setGallery(null)} hasOlder={history.mayHaveOlder} onLoadOlder={loadOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
     {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
+    {dateExportOpen&&messagesConfirmed&&!history.fatal&&!isBlocked&&<DateExportDialog key={currentUserId+":"+conversationId} onClose={()=>setDateExportOpen(false)} onExport={request=>exportRecentHistory(undefined,request)}/>}
     {archiveOpen&&messagesConfirmed&&!history.fatal&&!isBlocked&&<EncryptedArchiveDialog onClose={()=>setArchiveOpen(false)} onExport={exportRecentHistory}/>}
     {translateTarget&&canTranslate&&<LocalTranslationDialog key={currentUserId+':'+conversationId+':'+translateTarget.id} text={translateTarget.text} returnFocus={actionOpener.current} onClose={()=>setTranslateTarget(null)}/>}
     {forwardMessage&&<ForwardMessageDialog returnFocus={actionOpener.current} key={currentUserId+":"+forwardMessage.id} uid={currentUserId} text={forwardMessage.text} textSelection={!forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?textForwardChoices(filteredMessages,forwardMessage.id):[]}:undefined} attachmentSelection={forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?fileForwardChoices("direct",conversationId,filteredMessages,forwardMessage.id):[]}:undefined} attachmentSource={forwardMessage.attachment?{scope:"direct",id:conversationId,messageId:forwardMessage.id,senderId:forwardMessage.senderId,text:forwardMessage.text,attachment:forwardMessage.attachment}:undefined} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}

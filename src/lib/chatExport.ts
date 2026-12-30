@@ -1,3 +1,4 @@
+import {exportScopeText,type ExportDateRange} from './exportDateRange'
 import {timestampToMillis,type ChatMessage} from './chat'
 import type {GroupHistoryMessage} from './directHistorySession'
 
@@ -20,7 +21,7 @@ export type ChatExportResult={status:'not-ready'|'empty'}|{status:'ready';text:s
 
 export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfirmed,currentUserId,peerId,peerName,peerUsername,recentLimit}:{
   messages:readonly ChatMessage[];hidden:ReadonlySet<string>;clearBefore:number;serverConfirmed:boolean;
-  currentUserId:string;peerId:string;peerName:string;peerUsername:string;recentLimit?:{limit:number;truncated:boolean}
+  currentUserId:string;peerId:string;peerName:string;peerUsername:string;recentLimit?:{limit:number;truncated:boolean;range?:ExportDateRange}
 }):ChatExportResult{
   if(!serverConfirmed)return {status:'not-ready'}
   const confirmed=messages.filter(message=>{
@@ -40,10 +41,10 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
     return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
   })
   const username=peerUsername.replace(/[^a-zA-Z0-9_-]/g,'').slice(0,60)||'contact'
-  return {status:'ready',count:confirmed.length,filename:'chater-'+username+'-chat.txt',text:[
-    'Chater — '+(recentLimit?'recent chat history with ':'visible chat with ')+name,
+  return {status:'ready',count:confirmed.length,filename:'chater-'+username+(recentLimit?.range?'-'+recentLimit.range.from+'-'+recentLimit.range.through:'')+'-chat.txt',text:[
+    'Chater — '+(recentLimit?.range?'dated chat history with ':recentLimit?'recent chat history with ':'visible chat with ')+name,
     'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
-    (recentLimit?(recentLimit.truncated?'Partial history: older messages beyond the newest '+recentLimit.limit+' rows are not included. ':'')+'Recent server-confirmed history (up to '+recentLimit.limit+' message rows).':'Currently loaded messages;')+' Excludes cleared/hidden and unsynced messages. Media files and attachment links are not included.',
+    (recentLimit?exportScopeText(recentLimit):'Currently loaded messages;')+' Excludes cleared/hidden and unsynced messages. Media files and attachment links are not included.',
     '',
     ...rows,
     ''
@@ -54,7 +55,7 @@ export function buildVisibleChatExport({messages,hidden,clearBefore,serverConfir
  * before joining. Never include attachment metadata or historical profile IDs. */
 export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,groupName,memberIds,memberNames,mayHaveOlder,recentLimit}:{
   messages:readonly GroupHistoryMessage[];hidden:ReadonlySet<string>;serverConfirmed:boolean;
-  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean;recentLimit?:{limit:number;truncated:boolean}
+  owner:string;groupName:string;memberIds:readonly string[];memberNames:ReadonlyMap<string,string>;mayHaveOlder:boolean;recentLimit?:{limit:number;truncated:boolean;range?:ExportDateRange}
 }):ChatExportResult{
   if(!serverConfirmed||!memberIds.includes(owner))return {status:'not-ready'}
   const activeMembers=new Set(memberIds)
@@ -71,10 +72,10 @@ export function buildVisibleGroupExport({messages,hidden,serverConfirmed,owner,g
     return '['+time+'] '+sender+': '+body.replace(/\r\n?|\u2028|\u2029/g,'\n').replace(/\n/g,'\n    ')
   })
   // A generic filename keeps private group names out of download listings.
-  return {status:'ready',count:confirmed.length,filename:recentLimit?'chater-recent-group-chat.txt':'chater-group-chat.txt',text:[
-    'Chater — '+(recentLimit?'recent group history: ':'visible group chat: ')+name,
+  return {status:'ready',count:confirmed.length,filename:recentLimit?.range?'chater-group-'+recentLimit.range.from+'-'+recentLimit.range.through+'.txt':recentLimit?'chater-recent-group-chat.txt':'chater-group-chat.txt',text:[
+    'Chater — '+(recentLimit?.range?'dated group history: ':recentLimit?'recent group history: ':'visible group chat: ')+name,
     'Text only · '+confirmed.length+' confirmed message'+(confirmed.length===1?'':'s')+' · Timestamps in UTC (ISO 8601)',
-    (recentLimit?(recentLimit.truncated?'Partial history: older messages beyond the newest '+recentLimit.limit+' rows are not included. ':'')+'Recent server-confirmed history (up to '+recentLimit.limit+' message rows).':(mayHaveOlder?'Partial history: older messages are not loaded. ':'')+'Only currently loaded messages.')+' Excludes hidden and unsynced messages. Media files, filenames and attachment links are not included.',
+    (recentLimit?exportScopeText(recentLimit):(mayHaveOlder?'Partial history: older messages are not loaded. ':'')+'Only currently loaded messages.')+' Excludes hidden and unsynced messages. Media files, filenames and attachment links are not included.',
     '',...rows,''
   ].join('\n')}
 }

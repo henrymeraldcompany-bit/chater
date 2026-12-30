@@ -1,4 +1,5 @@
-import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,Timestamp,type Firestore} from 'firebase/firestore'
+import {requireExportDateBounds,withinExportBounds,type ExportDateRange} from './exportDateRange'
+import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,where,type Firestore} from 'firebase/firestore'
 import type {GroupHistoryMessage} from './directHistorySession'
 import {hiddenMessageIds,hiddenStateKey} from './hiddenMessageSync'
 import {RECENT_EXPORT_LIMIT} from './recentChatExport'
@@ -25,11 +26,12 @@ export async function fetchGroupExportPrivacy(db:Firestore,owner:string,groupId:
 
 /** Existing group rules grant current members access to shared history.
  * Explicit bounded read, then recheck membership and private visibility. */
-export async function fetchRecentGroupExport(db:Firestore,owner:string,groupId:string,active:()=>boolean){
+export async function fetchRecentGroupExport(db:Firestore,owner:string,groupId:string,active:()=>boolean,range?:ExportDateRange){
  ensureActive(active)
- const rows=await getDocsFromServer(query(collection(db,'groups',groupId,'messages'),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
+ const bounds=requireExportDateBounds(range)
+ const rows=await getDocsFromServer(query(collection(db,'groups',groupId,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
  ensureActive(active)
- if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!(row.data().createdAt instanceof Timestamp)))throw Error('Group history is not confirmed.')
+ if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!withinExportBounds(row.data().createdAt,bounds)))throw Error('Group history is not confirmed.')
  const privacy=await fetchGroupExportPrivacy(db,owner,groupId,active)
  ensureActive(active)
  const messages:GroupHistoryMessage[]=[]

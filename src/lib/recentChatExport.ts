@@ -1,4 +1,5 @@
-import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,Timestamp,type Firestore} from 'firebase/firestore'
+import {requireExportDateBounds,withinExportBounds,type ExportDateRange} from './exportDateRange'
+import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,where,type Firestore} from 'firebase/firestore'
 import {createConversationId,type ChatMessage} from './chat'
 import {clearStamp} from './chatClearState'
 import {hiddenMessageIds,hiddenStateKey} from './hiddenMessageSync'
@@ -9,13 +10,14 @@ const confirmed=(snapshot:{metadata:{fromCache:boolean;hasPendingWrites:boolean}
 /** One explicit, capped server query; never grows the live chat listeners.
  * Read private hide/clear state afterwards to avoid exporting a stale local
  * view. A caller must additionally apply its current device-local floor. */
-export async function fetchRecentChatExport(db:Firestore,owner:string,peer:string,active:()=>boolean){
+export async function fetchRecentChatExport(db:Firestore,owner:string,peer:string,active:()=>boolean,range?:ExportDateRange){
  const id=createConversationId(owner,peer)
  const check=()=>{if(!active())throw Error('Export cancelled.')}
  check()
- const rows=await getDocsFromServer(query(collection(db,'conversations',id,'messages'),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
+ const bounds=requireExportDateBounds(range)
+ const rows=await getDocsFromServer(query(collection(db,'conversations',id,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
  check()
- if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!(row.data().createdAt instanceof Timestamp)))throw Error('History is not confirmed.')
+ if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!withinExportBounds(row.data().createdAt,bounds)))throw Error('History is not confirmed.')
  const [hidden,preferences,parent]=await Promise.all([
   getDocFromServer(doc(db,'users',owner,'hiddenMessageStates',hiddenStateKey('direct',id))),
   getDocFromServer(doc(db,'users',owner,'inboxPreferences',peer)),
