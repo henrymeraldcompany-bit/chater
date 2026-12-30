@@ -1,3 +1,4 @@
+import {clearAccountDirectDrafts} from './lib/directDraftRecovery'
 import {clearAccountGroupDrafts} from './lib/groupDraftRecovery'
 import {InterfaceLanguageContext,readInterfaceLanguage,writeInterfaceLanguage,normalizeInterfaceLanguage,useInterfaceLanguage,type InterfaceLanguage,INTERFACE_LANGUAGE_KEY} from './lib/interfaceLanguage'
 import InterfaceLanguageSettings from './components/InterfaceLanguageSettings'
@@ -1507,7 +1508,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     catch { setClosureNotice('Your profile records were removed. Your sign-in account still exists. Enter your current password to finish closing it.');return }
     try {
       await accountSlotStore(firebaseAuth)?.forget(user.uid).catch(()=>undefined)
-      clearInboxProfileCache(user.uid);clearAccountGroupDrafts(user.uid);clearAccountPendingWallpapers(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
+      clearInboxProfileCache(user.uid);clearAccountGroupDrafts(user.uid);clearAccountDirectDrafts(user.uid);clearAccountPendingWallpapers(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
       window.localStorage.removeItem(`chater:inbox:${user.uid}`)
       for(const key of Object.keys(window.localStorage))if(key.startsWith('chater:hidden-pending:'+user.uid+':'))window.localStorage.removeItem(key)
       window.localStorage.removeItem(`chater:profile:username:${user.uid}`)

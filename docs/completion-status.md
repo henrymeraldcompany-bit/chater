@@ -2680,3 +2680,41 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   synthetic UI unsent draft re-entry and interrupted committed-row recovery.
   #43 partial; direct cross-reload retry, durable offline queue and background
   synchronization remain.
+
+## Release 133 — recover interrupted private plain-text messages
+
+- Existing ordinary private drafts remain device-local. Before a verified
+  private conversation's eligible plain-text send (no reply, edit or local
+  attachment), remove the old draft and record the exact generated message
+  ID, normalized text and whether the conversation parent was already seen
+  in this tab's sessionStorage. Owner/peer key, seven-day retention,
+  4,000-character limit, 40 entries per account, strict validation and
+  immutable unresolved identity. A previously observed parent cannot be
+  downgraded. Recovered data is not shown until history access is confirmed
+  or the initial no-message state is established, and not in a blocked chat.
+- On re-entry/reload, the composer locks its text, file, reply and edit
+  controls; explicitly Check or retry the exact original reference or
+  Discard recovery (local record only, no server deletion). No automatic
+  send or typing signal. The restored send always uses a transaction to
+  verify the original row before any write. An existing prior message,
+  even if now edited/retracted, is acknowledged without replacing a newer
+  preview. A missing original row can be written only at the same ID with
+  the original participants and current server permissions.
+- First-message creation still creates the parent and child atomically
+  without reading a forbidden child of a missing parent. A parent seen
+  during any attempt is recorded synchronously before a potential write;
+  if the recovery update fails, refuse the write. A previously observed
+  parent disappearing fails closed. No Firestore rule changes or weakening.
+- If storage is unavailable or a send includes a reply/file, retain existing
+  explicit in-thread retry with a keep-open notice; remove the old local
+  draft before the first message commit so it is not mistaken for a fresh
+  unsent copy after reload. A media upload that fails before any message
+  commit retains the old draft. No automatic background delivery or cross-device queue.
+  Same-tab recovery may be lost on tab closure, browser data clear or
+  expiry. Account deletion clears that account's same-tab recovery and
+  legacy local drafts, not another account's data.
+- Tests cover fresh generated ID journal present before the mock commit,
+  lost response/re-entry, existing row acknowledgement without writes,
+  first-parent creation, disappeared parent refusal, journal failure,
+  blocked-chat non-disclosure, discard and account/storage isolation.
+  #43 partial; durable media/reply queue and background sync remain.

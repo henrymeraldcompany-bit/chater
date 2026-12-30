@@ -1,3 +1,4 @@
+import {validRecoveredMessageId} from './groupDraftRecovery'
 import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
 import {timestampToMillis,type ChatAttachment} from './chat'
@@ -39,17 +40,20 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
 /** Stable, in-memory text-send identity for an exact open private thread.
  * A committed server row is acknowledged without writing it or replacing a
  * newer preview. First conversation creation still uses one atomic
- * transaction; on an established thread the first attempt stays read-free. */
-export function createDirectTextSend(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId:string|undefined){
+ * transaction; on an established thread the first attempt stays read-free.
+ * Resumed sessions always transaction-check their exact ID. An observed
+ * parent can be journaled synchronously before a new write. */
+export function createDirectTextSend(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId:string|undefined,resume?:{messageId:string;parentSeen:boolean}){
  if(!text.trim()||text.length>4000||!senderId||!recipientId||senderId===recipientId||[senderId,recipientId].sort().join('__')!==conversationId)throw Error('This conversation or message is unavailable.')
  const participants=[senderId,recipientId].sort()
  const thread=doc(db,'conversations',conversationId)
- const message=doc(collection(db,'conversations',conversationId,'messages'))
+ if(resume&&(!validRecoveredMessageId(resume.messageId)||typeof resume.parentSeen!=='boolean'||replyToId))throw Error('The saved message reference is unavailable.')
+ const message=resume?doc(db,'conversations',conversationId,'messages',resume.messageId):doc(collection(db,'conversations',conversationId,'messages'))
  const payload=()=>({senderId,recipientId,text,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
  const latest=()=>({lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:message.id,lastMessageSenderId:senderId,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
- let attempted=false,inFlight=false,confirmed=false,sawThread=false
+ let attempted=!!resume,inFlight=false,confirmed=false,sawThread=resume?.parentSeen??false
  const matches=(nextConversation:string,nextSender:string,nextRecipient:string,nextText:string,nextReply:string|undefined)=>conversationId===nextConversation&&senderId===nextSender&&recipientId===nextRecipient&&text===nextText&&replyToId===nextReply
- const send=async(signal:AbortSignal,fast:boolean)=>{
+ const send=async(signal:AbortSignal,fast:boolean,onParentObserved?:()=>void)=>{
   assertNotCancelled(signal)
   if(confirmed)return
   if(inFlight)throw Error('This message is already being sent.')
@@ -61,7 +65,7 @@ export function createDirectTextSend(db:Firestore,conversationId:string,senderId
     const batch=writeBatch(db)
     batch.update(thread,latest());batch.set(message,payload())
     assertNotCancelled(signal)
-    sawThread=true;attempted=true
+    sawThread=true;onParentObserved?.();assertNotCancelled(signal);attempted=true
     await batch.commit()
    }else{
     const retry=attempted
@@ -73,7 +77,7 @@ export function createDirectTextSend(db:Firestore,conversationId:string,senderId
      if(snap.exists()){
       const ids=snap.data()?.participants
       if(!Array.isArray(ids)||ids.length!==2||!participants.every(uid=>ids.includes(uid)))throw Error('This conversation is not available for these accounts.')
-      sawThread=true
+      sawThread=true;onParentObserved?.();assertNotCancelled(signal)
       if(retry){
        const prior=await tx.get(message)
        assertNotCancelled(signal)
@@ -103,7 +107,7 @@ export function createDirectTextSend(db:Firestore,conversationId:string,senderId
    if(notify)notifyMessageForAccount(senderId,'direct',conversationId,message.id)
   }finally{inFlight=false}
  }
- return {matches,send,messageId:message.id}
+ return {matches,send,messageId:message.id,get parentSeen(){return sawThread}}
 }
 
 /** Compatibility helper for a single established read-free send. The

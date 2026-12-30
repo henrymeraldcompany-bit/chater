@@ -144,3 +144,34 @@ it('rejects invalid participant, missing established thread, cancellation and wr
  await expect(pending.send(c.signal,true)).rejects.toMatchObject({name:'AbortError'})
  expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled();expect(f.notify).not.toHaveBeenCalled()
 })
+
+it('recovers an already committed original ID transactionally even when fast is requested',async()=>{
+ const id='Aa1234567890Bb123456'
+ const restored=createDirectTextSend(db,'alice__bob','alice','bob','hello',undefined,{messageId:id,parentSeen:true})
+ expect(restored.messageId).toBe(id)
+ f.get.mockResolvedValueOnce(thread).mockResolvedValueOnce(row())
+ await restored.send(signal(),true)
+ expect(f.get).toHaveBeenNthCalledWith(2,expect.objectContaining({id}))
+ expect(f.commit).not.toHaveBeenCalled();expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+})
+it('recovers missing first-message creation at the same ID without forbidden child read, but never recreates an observed parent',async()=>{
+ const id='Aa1234567890Bb123456'
+ const fresh=createDirectTextSend(db,'alice__bob','alice','bob','hello',undefined,{messageId:id,parentSeen:false})
+ f.get.mockResolvedValueOnce(missing)
+ await fresh.send(signal(),true)
+ expect(f.get).toHaveBeenCalledTimes(1)
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'hello'}))
+ f.set.mockClear();f.get.mockResolvedValueOnce(missing)
+ await expect(createDirectTextSend(db,'alice__bob','alice','bob','hello',undefined,{messageId:id,parentSeen:true}).send(signal(),true)).rejects.toThrow(/no longer available/)
+ expect(f.set).not.toHaveBeenCalled()
+ expect(f.commit).not.toHaveBeenCalled()
+})
+it('journals an observed parent before any network write, and fails closed on journal failure',async()=>{
+ const id='Aa1234567890Bb123456'
+ const restore=createDirectTextSend(db,'alice__bob','alice','bob','hello',undefined,{messageId:id,parentSeen:false})
+ f.get.mockResolvedValueOnce(thread)
+ const parent=vi.fn(()=>{throw Error('journal failed')})
+ await expect(restore.send(signal(),false,parent)).rejects.toThrow('journal failed')
+ expect(restore.parentSeen).toBe(true);expect(parent).toHaveBeenCalledOnce();expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+ expect(()=>createDirectTextSend(db,'alice__bob','alice','bob','hello',undefined,{messageId:'../bad',parentSeen:false})).toThrow(/reference/)
+})

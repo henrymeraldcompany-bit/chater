@@ -1,3 +1,4 @@
+import {readDirectRecovery,saveDirectRecovery} from './lib/directDraftRecovery'
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
 import {INTERFACE_LANGUAGE_KEY} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
@@ -6,7 +7,7 @@ import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
-import { addDoc, deleteDoc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp, writeBatch } from 'firebase/firestore'
+import { addDoc, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp, writeBatch } from 'firebase/firestore'
 import App, { MomentComposer,MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
 import ConversationList from './components/ConversationList'
@@ -375,6 +376,87 @@ describe('Chater direct-message rules', () => {
     expect(isValidChatMessage('x'.repeat(4001))).toBe(false)
   })
 
+  it('journals the actual generated private text ID before commit and reopens without sending',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const uid='direct-journal-owner',peer='direct-journal-peer',stamp=Timestamp.fromMillis(Date.now()-1000),id='Aa1234567890Bb123456'
+    const original=vi.mocked(doc).getMockImplementation()
+    vi.mocked(doc).mockImplementation(((...parts:unknown[])=>({parts,id:parts.length===1?id:parts.at(-1)})) as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if(key.includes('messages'))next({metadata:meta,docs:[{id:'old',metadata:meta,data:()=>({senderId:uid,recipientId:peer,text:'Older message',createdAt:stamp})}]})
+      else next({metadata:meta,docs:[],data:()=>({})})
+      return vi.fn()
+    }) as never)
+    const view=()=> <ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Recovery Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>
+    try{
+      const first=render(view());await screen.findByText('Older message')
+      const input=screen.getByRole('textbox',{name:'Message'})
+      fireEvent.change(input,{target:{value:'Recover me'}})
+      const set=vi.fn(),update=vi.fn(),commit=vi.fn(async()=>{
+        expect(readDirectRecovery(uid,peer)).toMatchObject({messageId:id,parentSeen:true,text:'Recover me'})
+        expect(localStorage.getItem('chater:draft:'+uid+':'+createConversationId(uid,peer))).toBeNull()
+        throw Error('Lost direct response')
+      })
+      vi.mocked(writeBatch).mockReturnValueOnce({set,update,commit} as never)
+      fireEvent.click(screen.getByRole('button',{name:'Send message'}));await screen.findByText(/Lost direct response/)
+      expect(input).toBeDisabled();expect(commit).toHaveBeenCalledTimes(1)
+      first.unmount();render(view())
+      await screen.findByText(/A previous send may have succeeded/)
+      expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('Recover me')
+      expect(screen.getByRole('button',{name:'Attach a file'})).toBeDisabled()
+      expect(commit).toHaveBeenCalledTimes(1)
+      const lookup=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>({participants:[uid,peer]})}).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:uid,recipientId:peer,text:'Recover me',createdAt:stamp})})
+      const retrySet=vi.fn(),retryUpdate=vi.fn()
+      vi.mocked(runTransaction).mockImplementationOnce(async(_db,cb)=>cb({get:lookup,set:retrySet,update:retryUpdate} as never))
+      fireEvent.click(screen.getByRole('button',{name:'Check or retry message'}))
+      await waitFor(()=>expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue(''))
+      expect(lookup).toHaveBeenNthCalledWith(2,expect.objectContaining({id}))
+      expect(retrySet).not.toHaveBeenCalled();expect(retryUpdate).not.toHaveBeenCalled();expect(readDirectRecovery(uid,peer)).toBeNull()
+    }finally{if(original)vi.mocked(doc).mockImplementation(original)}
+  })
+  it('records parent observation before a slow private text commit, then recovers without creating a new ID',async()=>{
+    const uid='slow-owner',peer='slow-peer',id='Aa1234567890Bb123456'
+    const original=vi.mocked(doc).getMockImplementation()
+    vi.mocked(doc).mockImplementation(((...parts:unknown[])=>({parts,id:parts.length===1?id:parts.at(-1)})) as never)
+    const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'Peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    try{
+      const first=render(<ConversationScreen {...props}/>)
+      await screen.findByText('No messages yet')
+      fireEvent.change(screen.getByRole('textbox',{name:'Message'}),{target:{value:'Slow send'}})
+      const get=vi.fn(async()=>{
+        expect(readDirectRecovery(uid,peer)).toMatchObject({messageId:id,parentSeen:false,text:'Slow send'})
+        return {exists:()=>true,data:()=>({participants:[uid,peer]})}
+      })
+      const update=vi.fn(()=>expect(readDirectRecovery(uid,peer)?.parentSeen).toBe(true)),set=vi.fn()
+      vi.mocked(runTransaction).mockImplementationOnce(async(_db,cb)=>{await cb({get,update,set} as never);throw Error('Lost slow response')})
+      fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+      await screen.findByText(/Lost slow response/)
+      expect(readDirectRecovery(uid,peer)?.parentSeen).toBe(true)
+      expect(set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'Slow send'}))
+      first.unmount();render(<ConversationScreen {...props}/>)
+      await screen.findByText(/A previous send may have succeeded/)
+      const retryGet=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>({participants:[uid,peer]})}).mockResolvedValueOnce({exists:()=>false})
+      const retrySet=vi.fn(),retryUpdate=vi.fn()
+      vi.mocked(runTransaction).mockImplementationOnce(async(_db,cb)=>cb({get:retryGet,set:retrySet,update:retryUpdate} as never))
+      fireEvent.click(screen.getByRole('button',{name:'Check or retry message'}))
+      await waitFor(()=>expect(readDirectRecovery(uid,peer)).toBeNull())
+      expect(retrySet).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'Slow send'}))
+      expect(writeBatch).not.toHaveBeenCalled()
+    }finally{if(original)vi.mocked(doc).mockImplementation(original)}
+  })
+  it('does not reveal recovery to a blocked chat and discard does not send a message',async()=>{
+    const uid='recover-owner',peer='recover-peer',id='Aa1234567890Bb123456'
+    saveDirectRecovery(uid,peer,{messageId:id,parentSeen:true,text:'private recovery',at:Date.now()})
+    const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'Peer',photoURL:''},onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    const view=render(<ConversationScreen {...props} isBlocked={true}/>)
+    expect(screen.queryByRole('textbox',{name:'Message'})).not.toBeInTheDocument()
+    expect(screen.queryByText('private recovery')).not.toBeInTheDocument()
+    view.rerender(<ConversationScreen {...props} isBlocked={false}/>)
+    await screen.findByText(/A previous send may have succeeded/)
+    fireEvent.click(screen.getByRole('button',{name:'Discard recovery'}))
+    expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('')
+    expect(readDirectRecovery(uid,peer)).toBeNull();expect(writeBatch).not.toHaveBeenCalled();expect(runTransaction).not.toHaveBeenCalled()
+  })
   it('retains a direct text draft after lost confirmation and acknowledges the same committed row',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}
     const uid='direct-retry-owner',peer='direct-retry-peer',stamp=Timestamp.fromMillis(Date.now()-1000)

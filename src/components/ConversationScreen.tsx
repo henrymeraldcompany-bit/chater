@@ -1,3 +1,5 @@
+import {readDirectRecovery,saveDirectRecovery,clearDirectRecovery,type DirectRecovery} from '../lib/directDraftRecovery'
+import {validRecoveredMessageId} from '../lib/groupDraftRecovery'
 import {hiddenStateKey,useHiddenMessageSync} from '../lib/hiddenMessageSync'
 import {clearKey,clearStamp,readChatClearBefore,rememberChatClear,clearChatForAccount} from '../lib/chatClearState'
 import {fileForwardChoices} from '../lib/attachmentForwardBatch'
@@ -147,7 +149,29 @@ export default function ConversationScreen({
   const uploadAbortRef=useRef<AbortController|null>(null)
   useEffect(()=>{attachmentMounted.current=true;return()=>{attachmentMounted.current=false;uploadAbortRef.current?.abort();textSend.current=null}},[])
   useEffect(()=>{if(isBlocked)uploadAbortRef.current?.abort()},[isBlocked])
-  const [messageDraft, setMessageDraft] = useState(() => { try { return localStorage.getItem(draftKey) || '' } catch { return '' } })
+  const [checkingRecovery,setCheckingRecovery]=useState(()=>!!readDirectRecovery(currentUserId,target.uid))
+  const [recovery,setRecovery]=useState<DirectRecovery|null>(null)
+  const [recoveryStatus,setRecoveryStatus]=useState('')
+  const suppressDraftSave=useRef(false)
+  const [messageDraft, setMessageDraft] = useState(() => { if(checkingRecovery)return '';try { return localStorage.getItem(draftKey) || '' } catch { return '' } })
+  const recoveryAccessReady=!isBlocked&&!history.fatal&&!history.busy&&(messagesConfirmed||history.knownEmpty)
+  useEffect(()=>{
+    if(!checkingRecovery||!recoveryAccessReady)return
+    const saved=readDirectRecovery(currentUserId,target.uid)
+    setCheckingRecovery(false)
+    if(saved){
+      suppressDraftSave.current=true;setRecovery(saved);setMessageDraft(saved.text)
+      setRecoveryStatus('A previous send may have succeeded. Tap Send to check or retry the same message. Nothing is sent automatically.')
+    }else{
+      try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}
+    }
+  },[checkingRecovery,recoveryAccessReady,currentUserId,target.uid,draftKey])
+  // The old local draft must not survive an attempted send as a fresh draft.
+  // If storage was inaccessible from the start, the in-memory path still works.
+  const removeLegacyDraft=()=>{
+    let existed=false
+    try{existed=localStorage.getItem(draftKey)!==null;localStorage.removeItem(draftKey);return true}catch{return !existed}
+  }
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const [editMessage, setEditMessage] = useState<ChatMessage | null>(null)
   const [forwardMessage,setForwardMessage]=useState<ChatMessage|null>(null)
@@ -251,8 +275,8 @@ export default function ConversationScreen({
   useLayoutEffect(()=>()=>{chatWallpaperVersion.current++;chatWallpaperAbort.current?.abort();chatWallpaperAbort.current=null},[currentUserId,conversationId])
 
   useEffect(() => {
-    if (!editMessage) try { localStorage.setItem(draftKey, messageDraft) } catch { /* Optional local draft */ }
-  }, [messageDraft, draftKey, editMessage])
+    if (!editMessage&&!checkingRecovery&&!recovery&&!suppressDraftSave.current) try { if(messageDraft)localStorage.setItem(draftKey, messageDraft);else localStorage.removeItem(draftKey) } catch { /* Optional local draft */ }
+  }, [messageDraft, draftKey, editMessage,checkingRecovery,recovery])
   useEffect(() => {
     try { localStorage.setItem(localMessageKey, JSON.stringify({hidden: hiddenIds, starred: starredIds})) } catch { /* Device-only preferences. */ }
   }, [hiddenIds, starredIds, localMessageKey])
@@ -481,13 +505,14 @@ export default function ConversationScreen({
     event?.preventDefault()
     const items=recording?[queueAttachment(recording)]:attachmentQueue
     const db=firestoreDb
-    if (!db || isBlocked || sendInFlight.current||photoPreparation.isPreparing() || messageSending || (!isValidChatMessage(messageDraft)&&!items.length)) return
+    if (!db || isBlocked || checkingRecovery || sendInFlight.current||photoPreparation.isPreparing() || messageSending || (!isValidChatMessage(messageDraft)&&!items.length)) return
     const text = normalizeChatMessage(messageDraft)
+    if(recovery&&(!recoveryAccessReady||items.length||replyTo||editMessage||text!==recovery.text)){setMessageNotice('Wait for confirmed chat access before checking the interrupted message.');return}
     sendInFlight.current=true;setMessageSending(true);setMessageNotice('')
     const controller=new AbortController()
     uploadAbortRef.current=controller
     let sentCount=0
-    const resetCaption=()=>{textSend.current=null;setMessageDraft('');setReplyTo(null);signalTyping('')}
+    const resetCaption=()=>{if(recovery||textSend.current)clearDirectRecovery(currentUserId,target.uid,textSend.current?.messageId||recovery?.messageId);removeLegacyDraft();suppressDraftSave.current=false;setRecovery(null);setRecoveryStatus('');textSend.current=null;setMessageDraft('');setReplyTo(null);signalTyping('')}
     try {
       if (editMessage) {
         textSend.current=null
@@ -497,7 +522,7 @@ export default function ConversationScreen({
         return
       }
       if(items.length){
-        textSend.current=null
+        textSend.current=null;setRecoveryStatus('')
         if(recording)setAttachmentQueue(items)
         await sendAttachmentQueue(items,controller.signal,{
           upload:async file=>{
@@ -510,6 +535,7 @@ export default function ConversationScreen({
           },
           ready:(item,attachment)=>{if(attachmentMounted.current)setAttachmentQueue(old=>old.map(entry=>entry.id===item.id?{...entry,attachment}:entry))},
           commit:async(attachment,first)=>{
+            if(first){if(!removeLegacyDraft())throw Error('Could not clear the saved draft. Please retry.');suppressDraftSave.current=true}
             setAttachmentStage('Confirming message…')
             await sendDirectMessage(db,conversationId,currentUserId,target.uid,first?text:'',first?replyTo?.id:undefined,attachment,controller.signal)
           },
@@ -521,8 +547,22 @@ export default function ConversationScreen({
           }
         })
       }else{
-        if(!textSend.current?.matches(conversationId,currentUserId,target.uid,text,replyTo?.id))textSend.current=createDirectTextSend(db,conversationId,currentUserId,target.uid,text,replyTo?.id)
-        await textSend.current.send(controller.signal,messagesConfirmed&&messages.some(m=>!m.pending))
+        if(!removeLegacyDraft())throw Error('Could not clear the saved draft. Please retry.');suppressDraftSave.current=true
+        const fast=messagesConfirmed&&messages.some(m=>!m.pending)
+        if(!textSend.current?.matches(conversationId,currentUserId,target.uid,text,replyTo?.id))textSend.current=createDirectTextSend(db,conversationId,currentUserId,target.uid,text,replyTo?.id,recovery??undefined)
+        let record=recovery
+        if(!record&&recoveryAccessReady&&!replyTo&&validRecoveredMessageId(textSend.current.messageId)){
+          const next:DirectRecovery={messageId:textSend.current.messageId,text,at:Date.now(),parentSeen:fast||textSend.current.parentSeen}
+          if(saveDirectRecovery(currentUserId,target.uid,next)){record=next;setRecovery(next);setRecoveryStatus('If sending is interrupted, return to this chat or reload this tab to check the same message.')}
+          else setRecoveryStatus('Recovery storage is unavailable. Keep this chat open to retry.')
+        }else if(!record)setRecoveryStatus('Keep this chat open to retry this send.')
+        await textSend.current.send(controller.signal,fast,()=>{
+          if(record&&!record.parentSeen){
+            const next={...record,parentSeen:true}
+            if(!saveDirectRecovery(currentUserId,target.uid,next))throw Error('Could not update the recovery record. No new message was sent; try again.')
+            record=next;if(attachmentMounted.current)setRecovery(next)
+          }
+        })
         if(attachmentMounted.current)resetCaption()
       }
     } catch (error) {
@@ -947,13 +987,13 @@ export default function ConversationScreen({
     {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section ref={actionModal} tabIndex={-1} className="chat-action-sheet" role="dialog" aria-modal="true" aria-label="Message actions">
       {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
       {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>Message info</button>}
-      {!actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
+      {!actionMessage.deletedAt && !isBlocked && !checkingRecovery && !recovery && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
       {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
       {messagesConfirmed&&!history.fatal&&!isBlocked&&translationStillVisible(translationTarget(actionMessage),locallyVisibleMessages,true)&&<button type="button" onClick={()=>{setTranslateTarget(translationTarget(actionMessage));setActionMessage(null)}}><Languages size={18}/>Translate message</button>}
       {!actionMessage.deletedAt&&!actionMessage.pending&&!isBlocked&&messagesConfirmed&&(!!actionMessage.attachment||isValidChatMessage(actionMessage.text))&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>Forward</button>}
       {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both'}</button>}
       <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
-      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && !messageSending && !attachmentQueue.length && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
+      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && !checkingRecovery && !recovery && !messageSending && !attachmentQueue.length && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
       <button type="button" onClick={()=>{hiddenSync.hide(actionMessage.id,messagesConfirmed&&!actionMessage.pending);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>
       {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<2*86400000 && <button type="button" onClick={()=>{setConfirmRetract(actionMessage);setActionMessage(null)}}><Trash2 size={18}/>Delete for everyone</button>}
       <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
@@ -962,23 +1002,25 @@ export default function ConversationScreen({
     <AttachmentQueuePanel photo={photoPreparation} items={attachmentQueue} busy={messageSending} progress={uploadProgress} stage={attachmentStage} onStop={()=>uploadAbortRef.current?.abort()} onRemove={(entry,index)=>{if(index===0&&entry.attachment){setMessageDraft('');setReplyTo(null);setMessageNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}/>
     {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" disabled={messageSending||!!attachmentQueue[0]?.attachment} onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
     {hiddenSync.notice&&<p className="conversation-message-notice" role="status">{hiddenSync.notice}</p>}{hiddenSync.pending.length>0&&<button type="button" className="text-button" disabled={hiddenSync.busy} onClick={()=>void hiddenSync.retry()}>{hiddenSync.busy?"Syncing hidden messages…":"Retry hidden-message sync"}</button>}
+    {checkingRecovery&&<div className="accent-help group-draft-status" role="status">Checking chat access before restoring your interrupted message…</div>}
+    {recoveryStatus&&<div className="accent-help group-draft-status" role="status">{recoveryStatus}{recovery&&<button type="button" className="text-button" disabled={messageSending} onClick={()=>{if(!clearDirectRecovery(currentUserId,target.uid,recovery.messageId)||!removeLegacyDraft()){setMessageNotice('Could not discard recovery. Please retry.');return}textSend.current=null;suppressDraftSave.current=false;setRecovery(null);setMessageDraft('');setRecoveryStatus('Recovery discarded. A message already sent is not deleted.');setMessageNotice('')}}>Discard recovery</button>}</div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
     {isBlocked
       ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
       : !voiceRecorderOpen&&<form className="conversation-entry-composer live-conversation-composer" onSubmit={event=>void handleSendMessage(event)}>
-          <input ref={attachmentInputRef} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=Array.from(event.target.files||[]);event.currentTarget.value='';if(!chosen.length||sendInFlight.current||photoPreparation.isPreparing())return;try{const selected=prepareAttachmentSelection(chosen);if(attachmentQueue.length+selected.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...selected]);setMessageNotice('')}catch(error){setMessageNotice(error instanceof Error?error.message:'Could not select files.')}}}/>
-          <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={messageSending||!!editMessage||voiceRecorderOpen||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
+          <input ref={attachmentInputRef} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=Array.from(event.target.files||[]);event.currentTarget.value='';if(!chosen.length||checkingRecovery||recovery||sendInFlight.current||photoPreparation.isPreparing())return;try{const selected=prepareAttachmentSelection(chosen);if(attachmentQueue.length+selected.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...selected]);setMessageNotice('')}catch(error){setMessageNotice(error instanceof Error?error.message:'Could not select files.')}}}/>
+          <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={checkingRecovery||!!recovery||messageSending||!!editMessage||voiceRecorderOpen||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
           <textarea
             aria-label="Message"
             placeholder="Write a message…"
             rows={1}
             maxLength={4000}
             value={messageDraft}
-            onChange={event=>{setMessageDraft(event.target.value);signalTyping(event.target.value)}}
-            disabled={messageSending||!!attachmentQueue[0]?.attachment}
+            onChange={event=>{suppressDraftSave.current=false;setRecoveryStatus('');setMessageDraft(event.target.value);signalTyping(event.target.value)}}
+            disabled={checkingRecovery||!!recovery||messageSending||!!attachmentQueue[0]?.attachment}
           />
-          {!messageDraft.trim()&&!attachmentQueue.length&&!editMessage?<button type="button" aria-label="Record voice message" disabled={messageSending||voiceRecorderOpen} onClick={()=>setVoiceRecorderOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label="Send message" disabled={messageSending||!!photoPreparation.busyId||voiceRecorderOpen || (!isValidChatMessage(messageDraft)&&!attachmentQueue.length)}><ArrowUpRight size={19}/></button>}
+          {!messageDraft.trim()&&!attachmentQueue.length&&!editMessage?<button type="button" aria-label="Record voice message" disabled={checkingRecovery||!!recovery||messageSending||voiceRecorderOpen} onClick={()=>setVoiceRecorderOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label={recovery?"Check or retry message":"Send message"} disabled={checkingRecovery||!!recovery&&!recoveryAccessReady||messageSending||!!photoPreparation.busyId||voiceRecorderOpen || (!isValidChatMessage(messageDraft)&&!attachmentQueue.length)}><ArrowUpRight size={19}/></button>}
         </form>}
   </section>
 }
