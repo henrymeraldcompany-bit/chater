@@ -3136,3 +3136,39 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   keys, and all prior upload/download/deletion flows. UI tests exercise
   explicit check, validated totals, partial label and account-switch cancel.
   No Firestore rule changes.
+
+
+## R149 — One genuine negotiated ICE restart for a connected private call
+
+- Newly created calls advertise restart capability; the accepting device opts
+  in only when the original offer did. Once both endpoints have confirmed
+  a prior connection, either caller-side loss or a receiver-side request can
+  cause one caller-led ICE restart (createOffer({iceRestart:true})), retaining
+  the existing peer, microphone/camera state, screen share and call identity.
+  A three-second passive grace period avoids immediate renegotiation on
+  transient disconnection; a failed connection can trigger immediately.
+- Existing SDP fields are reused and removed on termination, including
+  legacy-client hang-up. Only confirmed server snapshots drive the restart.
+  Firestore rules require the established unblocked contact, verified
+  participant and both recorded connection markers, enforce caller-only
+  offer and receiver-only request/answer, one-shot server timestamp markers,
+  immutable call identity, and a 40-second answer window. No new document,
+  periodic query, new device capture, TURN or paid service.
+- During negotiation the UI remains Reconnecting; recovery is bounded by a
+  45-second timer once started, and Connected is based on the actual peer
+  state, not signaling completion. Older clients retain the 15-second
+  passive path. Stale/account-switched/cancelled work cannot send late SDP.
+  A later loss after the one negotiated restart uses passive recovery.
+- Real isolated Firestore emulator tests cover capability handshake, legacy
+  compatibility, prior connection, participant roles, request/offer races,
+  duplicate/replayed writes, blocked and unverified accounts, deadline and
+  terminal SDP cleanup. Component and controller regressions exercise
+  confirmed-only signaling, bounded timers, existing tracks and cancellation.
+  Actual two-device network switching, RTP and carrier recovery remain
+  device QA; no guarantee of recovering every network without a relay.
+- Actual isolated Chromium WebRTC SDP negotiation also verified both peers'
+  ICE username fragments changed, both new descriptions reached stable
+  signaling, one request/offer/answer was processed, and the original
+  synthetic audio sender retained its track. The cloud browser gathered
+  zero network candidates even for initial loopback negotiation, so real
+  transport/RTP reconnection was not verified by this test.

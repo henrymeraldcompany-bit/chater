@@ -7,8 +7,9 @@ import {SwitchCamera,RefreshCw,MonitorUp,MonitorOff,Mic,MicOff,Phone,PhoneOff,Vi
 import {collection,doc,getDoc,getDocFromServer,onSnapshot,query,where} from 'firebase/firestore'
 import {timestampToMillis} from '../lib/chat'
 import {firestoreDb} from '../lib/firebase'
-import {acceptCallSignal,confirmCallConnected,callIsFresh,createCallSignal,endCallSignal,expireCallSignal,confirmedMissedCall,CALL_RING_MS,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
+import {acceptCallSignal,confirmCallConnected,requestCallRestart,offerCallRestart,answerCallRestart,callIsFresh,createCallSignal,endCallSignal,expireCallSignal,confirmedMissedCall,CALL_RING_MS,gatheredDescription,readCall,type CallKind,type CallRequest,type CallSignal} from '../lib/calls'
 
+import {createCallIceRecovery,ICE_RECOVERY_MS} from '../lib/callIceRecovery'
 import {dismissCallPush} from '../lib/callPush'
 import {wantsMissedCallAlerts} from '../lib/missedCallAlerts'
 import {CAMERA_CHANNEL,SCREEN_ON,cameraSelection,decodeCameraState,openCallCamera,oppositeCamera,publishCameraState,type CameraSelection} from '../lib/callCamera'
@@ -39,6 +40,9 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null)
  const generation=useRef(0)
  const disconnectDeadline=useRef(0)
+ const recovery=useRef<ReturnType<typeof createCallIceRecovery>|null>(null)
+ const recoveryGrace=useRef<ReturnType<typeof setTimeout>|null>(null)
+ const clearRecoveryGrace=useCallback(()=>{if(recoveryGrace.current!==null){clearTimeout(recoveryGrace.current);recoveryGrace.current=null}},[])
  const connectionWeak=useCallConnectionQuality(peer,session?.id||'',session?.phase==='connected')
  const [connectedAt,setConnectedAt]=useState(0)
  const [now,setNow]=useState(Date.now())
@@ -86,7 +90,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  },[changeCameraState])
  const clearTimer=useCallback(()=>{if(timer.current!==null){clearTimeout(timer.current);timer.current=null}},[])
  const stopMedia=useCallback(()=>{
-  clearTimer();disconnectDeadline.current=0;unsubscribe.current?.();unsubscribe.current=null
+  clearTimer();clearRecoveryGrace();recovery.current?.stop();recovery.current=null;disconnectDeadline.current=0;unsubscribe.current?.();unsubscribe.current=null
   if(cameraChannel.current){cameraChannel.current.onopen=null;cameraChannel.current.onmessage=null;cameraChannel.current.onclose=null;cameraChannel.current.close();cameraChannel.current=null}
   unwatchVideo.current?.();unwatchVideo.current=null
   if(peer.current){peer.current.ontrack=null;peer.current.ondatachannel=null;peer.current.onconnectionstatechange=null;peer.current.close();peer.current=null}
@@ -95,7 +99,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   screenActive.current=false
   cameraSender.current=null;cameraTrack.current=null;cameraOperation.current=false;cameraState.current=true
   local.current?.getTracks().forEach(track=>track.stop());local.current=null;remote.current=null;remoteAnswerApplied.current=false;connectionConfirmed.current=false;accepting.current=false
- },[clearTimer])
+ },[clearTimer,clearRecoveryGrace])
  const finish=useCallback((notice:string,sendState?:'ended'|'declined')=>{
   const id=active.current?.id
   generation.current++;stopMedia()
@@ -127,8 +131,9 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
   if(!db)return
   unsubscribe.current?.()
   unsubscribe.current=onSnapshot(doc(db,'calls',id),{includeMetadataChanges:true},snapshot=>{
+   if(active.current?.id!==id)return
    const call=snapshot.exists()?readCall(snapshot.id,snapshot.data()):null
-   if(!call){finish('This call is no longer available.');return}
+   if(!call||call.callerId!==(caller?uid:active.current.peerId)||call.calleeId!==(caller?active.current.peerId:uid)){finish('This call is no longer available.');return}
    if(call.state==='ended'||call.state==='declined'){
     if(call.endReason==='timeout'){
      if(snapshot.metadata?.fromCache!==false||snapshot.metadata.hasPendingWrites)return
@@ -138,6 +143,9 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
     finish(call.state==='declined'?'Call declined.':'Call ended.');return
    }
    if(!caller&&call.state==='accepted'&&!accepting.current&&active.current?.phase==='incoming'){finish('Answered on another device.');return}
+   if(call.state==='accepted'&&snapshot.metadata?.fromCache===false&&!snapshot.metadata.hasPendingWrites&&connectionConfirmed.current){
+    recovery.current?.observe(call)
+   }
    if(caller&&call.state==='accepted'&&call.answer&&peer.current&&!remoteAnswerApplied.current){
     remoteAnswerApplied.current=true
     patch({phase:'connecting'});arm(35000,'Could not connect. This network may require a call relay.')
@@ -183,19 +191,34 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    setMediaVersion(v=>v+1)
   }
   let everConnected=false
+  const currentId=()=>{const id=active.current?.id;if(!db||!id||epoch!==generation.current||peer.current!==pc)throw Error('Call cancelled.');return id}
+  if(db)recovery.current=createCallIceRecovery(pc,!active.current?.incoming,{
+   request:()=>requestCallRestart(db,currentId()),
+   offer:sdp=>offerCallRestart(db,currentId(),sdp),
+   answer:sdp=>answerCallRestart(db,currentId(),sdp)
+  },{
+   current:()=>epoch===generation.current&&peer.current===pc&&!!active.current?.id&&everConnected,
+   begin:()=>{clearRecoveryGrace();disconnectDeadline.current=Date.now()+ICE_RECOVERY_MS;patch({phase:'connecting',notice:'Reconnecting…'});arm(ICE_RECOVERY_MS,'Connection lost after a reconnection attempt.')},
+   settle:()=>{if(pc.connectionState==='connected')pc.onconnectionstatechange?.(new Event('connectionstatechange'))},
+   fail:()=>finish('Unable to reconnect. Try a stronger network.','ended')
+  })
   pc.onconnectionstatechange=()=>{
    if(epoch!==generation.current)return
-   if(pc.connectionState==='connected'){everConnected=true;disconnectDeadline.current=0;clearTimer();patch({phase:'connected',notice:undefined});setConnectedAt(previous=>previous||Date.now());setNow(Date.now());confirmConnection()}
+   if(pc.connectionState==='connected'){everConnected=true;if(recovery.current?.pending())return;disconnectDeadline.current=0;clearRecoveryGrace();clearTimer();patch({phase:'connected',notice:undefined});setConnectedAt(previous=>previous||Date.now());setNow(Date.now());confirmConnection()}
    else if(pc.connectionState==='closed')finish('Connection closed.','ended')
-   else if(pc.connectionState==='failed')finish('Connection failed. Try another network; some networks require a relay.','ended')
-   else if(pc.connectionState==='disconnected'){
-    // Repeated disconnected/connecting events cannot extend recovery forever.
-    // This is passive WebRTC recovery, not an ICE restart.
-    if(everConnected&&!disconnectDeadline.current){disconnectDeadline.current=Date.now()+15000;patch({phase:'connecting',notice:'Reconnecting…'});arm(15000,'Connection lost.')}
+   else if(pc.connectionState==='disconnected'||pc.connectionState==='failed'){
+    if(recovery.current?.pending())return
+    if(pc.connectionState==='failed'&&everConnected&&recovery.current?.start())return
+    // Legacy peers retain the bounded passive recovery. Compatible peers may
+    // negotiate once after a short grace period, using the same media tracks.
+    if(everConnected&&!disconnectDeadline.current&&pc.connectionState==='disconnected'){
+     disconnectDeadline.current=Date.now()+15000;patch({phase:'connecting',notice:'Reconnecting…'});arm(15000,'Connection lost.')
+     recoveryGrace.current=setTimeout(()=>{recoveryGrace.current=null;if(epoch===generation.current&&peer.current===pc&&['disconnected','failed'].includes(pc.connectionState))recovery.current?.start()},3000)
+    }else if(pc.connectionState==='failed'&&!disconnectDeadline.current)finish('Connection failed. Try another network; some networks require a relay.','ended')
    }
   }
   return pc
- },[arm,clearTimer,finish,patch,confirmConnection,changeCameraState,observeLocalCamera,installCameraChannel,watchRemoteVideo])
+ },[db,arm,clearTimer,clearRecoveryGrace,finish,patch,confirmConnection,changeCameraState,observeLocalCamera,installCameraChannel,watchRemoteVideo])
  const outgoing=useCallback(async(req:CallRequest)=>{
   if(!db||active.current){return}
   if(blockedRef.current.includes(req.target.uid))return
@@ -242,7 +265,8 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    await pc.setRemoteDescription({type:'offer',sdp:current.incoming.offer})
    const answer=await gatheredDescription(pc,'answer')
    if(generation.current!==epoch)return
-   await acceptCallSignal(db,current.id,answer)
+   if(current.incoming.iceRestart===true)await acceptCallSignal(db,current.id,answer,true)
+   else await acceptCallSignal(db,current.id,answer)
    accepting.current=false
    if(generation.current!==epoch)return
    if(pc.connectionState==='connected')confirmConnection()

@@ -684,19 +684,27 @@ service cloud.firestore {
           && c.callerId != c.calleeId && canMessage(c.callerId,c.calleeId);
       }
       allow get, list: if party(resource.data);
-      allow create: if verified() && request.resource.data.keys().hasOnly(['callerId','calleeId','conversationId','kind','state','offer','createdAt'])
+      function restartReady(c) {
+        return c.state == 'accepted' && c.get('iceRestart',false) == true
+          && c.get('iceRestartAccepted',false) == true
+          && c.keys().hasAll(['callerConnectedAt','calleeConnectedAt']) && established(c);
+      }
+      allow create: if verified() && request.resource.data.keys().hasOnly(['callerId','calleeId','conversationId','kind','state','offer','createdAt','iceRestart'])
         && request.resource.data.keys().hasAll(['callerId','calleeId','conversationId','kind','state','offer','createdAt'])
         && request.resource.data.callerId == request.auth.uid
         && request.resource.data.calleeId is string && request.resource.data.conversationId is string
         && established(request.resource.data) && request.resource.data.kind in ['voice','video']
         && request.resource.data.state == 'ringing' && validSdp(request.resource.data.offer)
+        && (!request.resource.data.keys().hasAny(['iceRestart']) || request.resource.data.iceRestart == true)
         && request.resource.data.createdAt == request.time
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/callRate).data.callId == callId
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/callRate).data.lastAt == request.time;
       allow update: if party(resource.data) && (
         (resource.data.state == 'ringing' && request.auth.uid == resource.data.calleeId
           && established(resource.data) && request.time <= resource.data.createdAt + duration.value(90,'s')
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','answer','answeredAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','answer','answeredAt','iceRestartAccepted'])
+          && (!request.resource.data.keys().hasAny(['iceRestartAccepted'])
+            || (resource.data.get('iceRestart',false) == true && request.resource.data.iceRestartAccepted == true))
           && request.resource.data.state == 'accepted' && validSdp(request.resource.data.answer)
           && request.resource.data.answeredAt == request.time)
         || (resource.data.state == 'accepted'
@@ -708,6 +716,27 @@ service cloud.firestore {
             && !resource.data.keys().hasAny(['calleeConnectedAt'])
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['calleeConnectedAt'])
             && request.resource.data.calleeConnectedAt == request.time)))
+        // Only one negotiated restart per accepted, previously connected call.
+        // No capability retrofit, identity changes or answer replacement by caller.
+        || (request.resource.data.diff(resource.data).affectedKeys().hasAny(['restartRequestedAt','restartOfferAt','restartAnsweredAt'])
+          && restartReady(resource.data) && (
+          (request.auth.uid == resource.data.calleeId
+            && !resource.data.keys().hasAny(['restartRequestedAt','restartOfferAt','restartAnsweredAt'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['restartRequestedAt'])
+            && request.resource.data.restartRequestedAt == request.time)
+          || (request.auth.uid == resource.data.callerId
+            && !resource.data.keys().hasAny(['restartOfferAt','restartAnsweredAt'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['offer','answer','restartOfferAt'])
+            && validSdp(request.resource.data.offer) && request.resource.data.offer != resource.data.offer
+            && !request.resource.data.keys().hasAny(['answer'])
+            && request.resource.data.restartOfferAt == request.time)
+          || (request.auth.uid == resource.data.calleeId
+            && resource.data.keys().hasAll(['restartOfferAt'])
+            && !resource.data.keys().hasAny(['restartAnsweredAt','answer'])
+            && request.time <= resource.data.restartOfferAt + duration.value(40,'s')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer','restartAnsweredAt'])
+            && validSdp(request.resource.data.answer)
+            && request.resource.data.restartAnsweredAt == request.time)))
         // A timeout is not a manual hang-up or decline. It may be recorded
         // only by a party, from a never-answered ringing call, after the
         // authoritative 90-second deadline and while both parties can message.

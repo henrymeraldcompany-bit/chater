@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R148 (December 30, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R149 (December 30, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -29,7 +29,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R148 
 | 23 | Implement group voice calls. | Open | Real group voice calling not implemented. |
 | 24 | Implement group video calls. | Open | Real group video calling not implemented. |
 | 25 | Add revocable call invitation links. | Open | Revocable call links not implemented. |
-| 26 | Improve call reliability and reconnection on weak networks. | Partial | R124 adds bounded passive recovery (duplicate disconnect events cannot extend it), local selected-transport RTT / interval packet-loss warning and practical low-data guidance. ICE restart/relay and real weak-network reconnection remain. |
+| 26 | Improve call reliability and reconnection on weak networks. | Partial | R124 adds bounded passive recovery, local transport RTT / interval packet-loss warning and low-data guidance. R149 adds one caller-led real ICE restart offer/answer on the existing peer connection, optionally requested by the receiver, after both compatible peers had confirmed a connection. Server-enforced roles, current contact/block checks, one-shot markers and bounded answer/recovery windows; older clients retain passive recovery. Carrier handover, actual two-device recovery and TURN/relay remain. |
 | 27 | Finish low-data calling options and reliable cross-network audio/video transport. | Partial | R99 opt-in video bitrate cap; carrier/audio transport QA remains. |
 | 28 | Add closed-app notifications for private messages, groups and mentions. | Built (scoped) | R84 direct/group push; R111 stable selected mention-specific alerts, opt-in/mute/block and device gating; physical delivery QA tracked in #30/#47. |
 | 29 | Add closed-app Moment notifications and missed-call alerts. | Partial | R68/R69 foreground alerts; R142 separate background missed-call opt-in on incoming-call devices, verified fresh unanswered terminal timeout, current block/access checks, deduplicated generic Web Push to active opted-in receiver. Caller must remain connected to report timeout; physical delivery and closed-app Moment alerts remain. |

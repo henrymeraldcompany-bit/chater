@@ -1,7 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import ChaterCalls from './ChaterCalls'
-import {createCallSignal,endCallSignal,expireCallSignal,acceptCallSignal,confirmCallConnected} from '../lib/calls'
+import {createCallSignal,endCallSignal,expireCallSignal,acceptCallSignal,confirmCallConnected,requestCallRestart,offerCallRestart,answerCallRestart,gatheredDescription} from '../lib/calls'
 const state=vi.hoisted(()=>({incoming:null as null|((snapshot:unknown)=>void),signal:null as null|((snapshot:unknown)=>void)}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
@@ -9,7 +9,7 @@ vi.mock('firebase/firestore',()=>({
  getDoc:vi.fn(async()=>({exists:()=>true,data:()=>({displayName:'QA member'})})),getDocFromServer:vi.fn(),
  onSnapshot:vi.fn((ref:unknown,options:unknown,next?:(s:unknown)=>void)=>{const callback=typeof options==='function'?options as (s:unknown)=>void:next!;if(JSON.stringify(ref).includes('calleeId'))state.incoming=callback;else state.signal=callback;return vi.fn()})
 }))
-vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib/calls')>(),createCallSignal:vi.fn(async()=> 'qa-call'),confirmCallConnected:vi.fn(async()=>undefined),acceptCallSignal:vi.fn(async()=>undefined),endCallSignal:vi.fn(async()=>undefined),expireCallSignal:vi.fn(async()=>true),gatheredDescription:vi.fn(async()=> 'v=0 synthetic SDP')}))
+vi.mock('../lib/calls',async original=>({...await original<typeof import('../lib/calls')>(),createCallSignal:vi.fn(async()=> 'qa-call'),confirmCallConnected:vi.fn(async()=>undefined),acceptCallSignal:vi.fn(async()=>undefined),endCallSignal:vi.fn(async()=>undefined),expireCallSignal:vi.fn(async()=>true),requestCallRestart:vi.fn(async()=>undefined),offerCallRestart:vi.fn(async()=>undefined),answerCallRestart:vi.fn(async()=>undefined),gatheredDescription:vi.fn(async()=> 'v=0 synthetic SDP')}))
 const target={uid:'peer',username:'peer',displayName:'QA peer',photoURL:''}
 const track={enabled:true,stop:vi.fn()}
 let lastPeer:FakePeer|null=null
@@ -36,7 +36,7 @@ class FakePeer{
  createDataChannel=vi.fn(()=>this.channel)
  addTrack=vi.fn((track:unknown)=>(track as {kind?:string})?.kind==='video'?this.videoSender:{})
  close=vi.fn()
- setRemoteDescription=vi.fn(async(value:unknown)=>{this.remoteDescription=value})
+ setRemoteDescription=vi.fn(async(value:unknown)=>{this.remoteDescription=value;this.signalingState=(value as {type?:string}).type==='offer'?'have-remote-offer':'stable'})
  constructor(){rememberPeer(this)}
 }
 const media=vi.fn<(_constraints:MediaStreamConstraints)=>Promise<unknown>>(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track],getVideoTracks:()=>[]}))
@@ -443,6 +443,63 @@ describe('Chater call controls',()=>{
   expect(screen.getByText('Reconnecting…')).toBeInTheDocument()
   await act(async()=>{await vi.advanceTimersByTimeAsync(100)})
   expect(screen.getByText('Connection lost.')).toBeInTheDocument()
+ })
+
+ it('negotiates a single restart only from confirmed signaling and retains the microphone',async()=>{
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:149}} consume={vi.fn()}/>)
+  await screen.findByText('Calling…')
+  const connected={...call('accepted'),callerId:'alice',calleeId:'peer',answer:'original answer',iceRestart:true,iceRestartAccepted:true,callerConnectedAt:Date.now(),calleeConnectedAt:Date.now()}
+  act(()=>state.signal?.(signal(connected)))
+  await act(async()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  vi.useFakeTimers()
+  act(()=>state.signal?.({...signal(connected),metadata:{fromCache:true,hasPendingWrites:false}}))
+  act(()=>{lastPeer!.connectionState='disconnected';lastPeer!.onconnectionstatechange?.()})
+  await act(async()=>{await vi.advanceTimersByTimeAsync(3000)})
+  expect(offerCallRestart).not.toHaveBeenCalled()
+  act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  act(()=>state.signal?.({...signal(connected),metadata:{fromCache:false,hasPendingWrites:false}}))
+  vi.mocked(gatheredDescription).mockImplementationOnce(async()=>{lastPeer!.signalingState='have-local-offer';return 'new offer'})
+  act(()=>{lastPeer!.connectionState='disconnected';lastPeer!.onconnectionstatechange?.()})
+  await act(async()=>{await vi.advanceTimersByTimeAsync(3000)})
+  expect(gatheredDescription).toHaveBeenLastCalledWith(lastPeer,'offer',8000,true)
+  expect(offerCallRestart).toHaveBeenCalledWith({},'qa-call','new offer');expect(offerCallRestart).toHaveBeenCalledTimes(1)
+  const restarted={...connected,offer:'new offer',answer:'new answer',restartOfferAt:Date.now(),restartAnsweredAt:Date.now()}
+  act(()=>state.signal?.({...signal(restarted),metadata:{fromCache:false,hasPendingWrites:true}}))
+  expect(lastPeer!.setRemoteDescription).not.toHaveBeenCalledWith({type:'answer',sdp:'new answer'})
+  await act(async()=>state.signal?.({...signal(restarted),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(lastPeer!.setRemoteDescription).toHaveBeenCalledWith({type:'answer',sdp:'new answer'})
+  expect(screen.getByText('Reconnecting…')).toBeInTheDocument()
+  act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  expect(screen.queryByText('Reconnecting…')).not.toBeInTheDocument()
+  expect(media).toHaveBeenCalledTimes(1);expect(track.stop).not.toHaveBeenCalled()
+  expect(createCallSignal).toHaveBeenCalledTimes(1)
+  act(()=>{lastPeer!.connectionState='disconnected';lastPeer!.onconnectionstatechange?.()})
+  await act(async()=>{await vi.advanceTimersByTimeAsync(15000)})
+  expect(offerCallRestart).toHaveBeenCalledTimes(1)
+  expect(screen.getByText('Connection lost.')).toBeInTheDocument()
+ })
+ it('supports a receiving-side restart request and applies a confirmed offer on the existing peer',async()=>{
+  render(<ChaterCalls uid="alice" blocked={[]} request={null} consume={vi.fn()}/>)
+  act(()=>state.incoming?.({metadata:{fromCache:false},docs:[signal({...call(),iceRestart:true})]}))
+  fireEvent.click(await screen.findByRole('button',{name:'Accept call'}))
+  await waitFor(()=>expect(acceptCallSignal).toHaveBeenCalledWith({},'qa-call','v=0 synthetic SDP',true))
+  // The mocked gathered answer leaves the fake peer in stable state.
+  lastPeer!.signalingState='stable'
+  await act(async()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  const connected={...call('accepted'),iceRestart:true,iceRestartAccepted:true,callerConnectedAt:Date.now(),calleeConnectedAt:Date.now(),answer:'original answer'}
+  act(()=>state.signal?.({...signal(connected),metadata:{fromCache:false,hasPendingWrites:false}}))
+  vi.useFakeTimers()
+  act(()=>{lastPeer!.connectionState='failed';lastPeer!.onconnectionstatechange?.()})
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0)})
+  expect(requestCallRestart).toHaveBeenCalledWith({},'qa-call');expect(requestCallRestart).toHaveBeenCalledTimes(1)
+  vi.mocked(gatheredDescription).mockImplementationOnce(async()=>{lastPeer!.signalingState='stable';return 'restart answer'})
+  await act(async()=>state.signal?.({...signal({...connected,offer:'restart offer',answer:undefined,restartOfferAt:Date.now()}),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(answerCallRestart).toHaveBeenCalledWith({},'qa-call','restart answer');expect(answerCallRestart).toHaveBeenCalledTimes(1)
+  expect(lastPeer!.setRemoteDescription).toHaveBeenCalledWith({type:'offer',sdp:'restart offer'})
+  expect(media).toHaveBeenCalledTimes(1);expect(track.stop).not.toHaveBeenCalled()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(45000)})
+  expect(screen.getByText('Connection lost after a reconnection attempt.')).toBeInTheDocument()
+  expect(track.stop).toHaveBeenCalled()
  })
 
 })
