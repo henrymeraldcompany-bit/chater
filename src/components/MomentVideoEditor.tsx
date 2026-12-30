@@ -1,0 +1,40 @@
+import {useEffect,useRef,useState} from 'react'
+import {Check,Scissors} from 'lucide-react'
+import {MAX_TRIM_SECONDS,supportedTrimMime,trimMomentVideo,validVideoTrim} from '../lib/momentVideoTrim'
+
+export default function MomentVideoEditor({file,caption,busy,sharingLabel,onShare}:{file:File;caption:string;busy:boolean;sharingLabel:string;onShare:(file:File,caption:string)=>void}){
+ const [text,setText]=useState(caption),[duration,setDuration]=useState(0),[start,setStart]=useState(0),[end,setEnd]=useState(0)
+ const [source,setSource]=useState(''),[prepared,setPrepared]=useState<File|null>(null),[preview,setPreview]=useState<{file:File;url:string}|null>(null)
+ const [progress,setProgress]=useState<number|null>(null),[notice,setNotice]=useState('')
+ const current=useRef<AbortController|null>(null)
+ const video=useRef<HTMLVideoElement|null>(null)
+ const supported=!!supportedTrimMime()
+ useEffect(()=>{const url=URL.createObjectURL(file);setSource(url);return()=>{current.current?.abort();current.current=null;URL.revokeObjectURL(url)}},[file])
+ useEffect(()=>{if(!prepared){setPreview(null);return}const url=URL.createObjectURL(prepared);setPreview({file:prepared,url});return()=>URL.revokeObjectURL(url)},[prepared])
+ const locked=busy||progress!==null
+ const invalidate=()=>{setPrepared(null);setNotice('');video.current?.pause()}
+ const prepare=async()=>{
+  if(locked||current.current||!supported||!validVideoTrim(duration,start,end))return
+  invalidate();const operation=new AbortController();current.current=operation;setProgress(0)
+  try{const result=await trimMomentVideo(file,start,end,operation.signal,value=>{if(current.current===operation&&!operation.signal.aborted)setProgress(value)});if(current.current===operation&&!operation.signal.aborted)setPrepared(result)}
+  catch(error){if(current.current===operation&&!operation.signal.aborted)setNotice(error instanceof Error?error.message:'Could not prepare the clip.')}
+  finally{if(current.current===operation){current.current=null;setProgress(null)}}
+ }
+ const cancel=()=>{current.current?.abort();current.current=null;setProgress(null);setNotice('Clip preparation cancelled. Your original is retained.')}
+ return <div className="moment-layout-editor moment-video-editor">
+  <div className="moment-layout-preview"><Scissors size={28}/><strong>Trim your video</strong><small>Choose a clip up to 30 seconds. Preparation stays on this device. Review the result and its sound before sharing.</small></div>
+  {source&&<video ref={video} className="moment-layout-final" src={source} controls={!locked} playsInline preload="metadata" aria-label="Original video" onLoadedMetadata={event=>{const seconds=event.currentTarget.duration;if(Number.isFinite(seconds)&&seconds>=1){setDuration(seconds);setEnd(Math.min(seconds,MAX_TRIM_SECONDS))}else setNotice('This video is too short or has no seekable duration.')}} onError={()=>setNotice('Could not play your original video on this device.')}/>}
+  {!supported?<p role="status">Video trimming is not supported by this browser. Go back to share the original video.</p>:<>
+   {duration>=1&&<div className="moment-framing-controls">
+    <label>Start (seconds) <span>{start.toFixed(2)}</span><input type="range" aria-label="Clip start" min={0} max={Math.max(0,duration-1)} step="0.1" value={start} disabled={locked} onChange={event=>{const next=Number(event.target.value);invalidate();setStart(next);setEnd(Math.min(duration,Math.max(next+1,Math.min(end,next+MAX_TRIM_SECONDS))));if(video.current)video.current.currentTime=next}}/></label>
+    <label>End (seconds) <span>{end.toFixed(2)}</span><input type="range" aria-label="Clip end" min={start+1} max={Math.min(duration,start+MAX_TRIM_SECONDS)} step="0.1" value={end} disabled={locked} onChange={event=>{const next=Number(event.target.value);invalidate();setEnd(next);if(video.current)video.current.currentTime=next}}/></label>
+    <small>Selected clip: {(end-start).toFixed(1)} seconds</small>
+   </div>}
+   {progress!==null&&<><p role="status">Preparing clip… {Math.round(progress*100)}%</p><progress max={1} value={progress} aria-label="Clip preparation"/><button type="button" className="secondary-button" onClick={cancel}>Cancel preparation</button></>}
+   {prepared&&preview?.file===prepared&&<><strong>Prepared clip</strong><video className="moment-layout-final" src={preview.url} controls={!busy} playsInline preload="metadata" aria-label="Prepared clip preview" onError={()=>{setPrepared(null);setNotice('The prepared clip cannot be played. Your original is retained.')}}/><small>Re-encoded on this device. Check the picture, timing and sound before sharing.</small></>}
+   <label>Caption (optional)<textarea value={text} maxLength={180} disabled={locked} onChange={event=>setText(event.target.value)} placeholder="Add a caption…"/></label>
+   {prepared?<button type="button" className="moment-publish-button" disabled={locked||preview?.file!==prepared} onClick={()=>onShare(prepared,text)}><span aria-live="polite">{busy?sharingLabel:'Share Moment'}</span>{!busy&&<Check size={17}/>}</button>:<button type="button" className="moment-publish-button" disabled={locked||!validVideoTrim(duration,start,end)} onClick={()=>void prepare()}>Prepare clip</button>}
+  </>}
+  {notice&&<p className="media-error" role="alert">{notice}</p>}
+ </div>
+}

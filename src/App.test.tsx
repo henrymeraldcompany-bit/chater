@@ -3356,6 +3356,22 @@ describe('Moment composer single sharing indicator',()=>{
    expect(screen.getByRole('button',{name:'Share Moment'})).toBeEnabled()
   }finally{cleanup();vi.unstubAllGlobals()}
  })
+ it('opens trim mode for a selected video and restores the original and caption on Back',()=>{
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:original-video');static revokeObjectURL=vi.fn()})
+  const share=vi.fn(),original=new File(['video'],'video.webm',{type:'video/webm'})
+  try{
+   const view=render(<MomentComposer {...props} onShare={share}/>)
+   fireEvent.change(view.container.querySelector('input[type="file"]')!,{target:{files:[original]}})
+   fireEvent.change(screen.getByPlaceholderText('Add a caption…'),{target:{value:'Original caption'}})
+   fireEvent.click(screen.getByRole('button',{name:'Trim video'}))
+   expect(screen.getByText('Trim your video')).toBeInTheDocument()
+   expect(share).not.toHaveBeenCalled()
+   fireEvent.click(screen.getByRole('button',{name:'Back'}))
+   expect(screen.getByPlaceholderText('Add a caption…')).toHaveValue('Original caption')
+   fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+   expect(share).toHaveBeenCalledWith(original,'Original caption')
+  }finally{cleanup();vi.unstubAllGlobals()}
+ })
  it('previews an actual edited JPEG locally, retains captions and exact retry bytes, resets to original',async()=>{
   let urls=0
   vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:edit-qa-'+(++urls));static revokeObjectURL=vi.fn()})

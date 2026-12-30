@@ -2674,3 +2674,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 /* Compact, local group draft recovery notice; never overlays the composer. */
 .group-draft-status{padding:4px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;overflow-wrap:anywhere}
 .group-draft-status .text-button{flex:0 0 auto;min-height:32px}
+
+.moment-video-editor video{width:100%;max-height:42vh;background:#000;object-fit:contain}
+.moment-video-editor progress{width:100%;accent-color:var(--accent)}
+.moment-video-editor .moment-framing-controls input{width:100%;accent-color:var(--accent)}
+.moment-video-editor small{color:var(--text-muted)}

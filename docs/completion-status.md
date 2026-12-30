@@ -2863,3 +2863,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   gates, validity checks, exact server reads, UTC and multibyte folding,
   injection resistance, no secret details, and no RSVP writes. #16
   remains partial; actual Android/iPhone import and alarm QA remain.
+
+
+## R139 — Local Moments video trimming (December 30, 2026)
+
+- A selected video in the Moments gallery offers Trim video. Choose start
+  and end, with a bounded 1–30 second range, then Prepare clip. On
+  supported browsers, the local media element seeks and captures only
+  the chosen range and its available audio tracks, re-encoding to
+  supported MP4 (AVC/AAC) or WebM. It never requests a camera or
+  microphone, uploads the source, or modifies the original.
+- The app keeps the original when Cancel, Back, unsupported browser,
+  decode/encode failure, visibility loss, invalid range, excessive size
+  or elapsed preparation timeout interrupts the edit. Media tracks,
+  object URLs and timers are released; changing the selection invalidates
+  the prepared clip. The actual encoded file must decode before it appears
+  in the preview. Explicit Share Moment uses that same local prepared
+  file and caption, with the existing verified R2 publish/retry path.
+  Re-encoding is approximate to playback/frame timing, not lossless or
+  frame-exact; codec support and playback vary by receiving browser.
+- [WhatsApp status creation](https://faq.whatsapp.com/643144237275579/?cms_platform=web&helpref=platform_switcher)
+  provides video-range trimming; [HTML media capture](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/captureStream)
+  is not available on all browsers. Original-video sharing remains
+  available instead of pretending unsupported clients can trim.
+  Real local Chromium synthetic test and component/regression tests
+  verify clip output, audio preservation and safe cancellation; real
+  phone editing/playback remains unverified. #17 remains partial.

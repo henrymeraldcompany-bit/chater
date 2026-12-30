@@ -12,6 +12,7 @@ import {usePrivateMoment} from './lib/usePrivateMoment'
 import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
 import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,sameMomentFraming,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
 import MomentLayoutEditor from './components/MomentLayoutEditor'
+import MomentVideoEditor from './components/MomentVideoEditor'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -2551,7 +2552,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const uploadPercent=stage?.match(/^Uploading to storage… (\d+)%$/)?.[1]
   const confirming=stage==='Confirming Moment…'||stage==='Waiting for confirmation…'
   const sharingLabel=confirming&&!online?'Sharing… waiting for connection':stage==='Waiting for confirmation…'?'Sharing… waiting for confirmation':uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
-  const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'>('gallery')
+  const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'|'trim'>('gallery')
   const [file,setFile]=useState<File|null>(null)
   const [originalPhoto,setOriginalPhoto]=useState<File|null>(null)
   const [photoEdit,setPhotoEdit]=useState<MomentPhotoEdit>(ORIGINAL_MOMENT_PHOTO)
@@ -2678,7 +2679,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   return <div className="moment-create-overlay" role="dialog" aria-modal="true" aria-label="Add Moments">
     <header className="moment-create-header">
       <button type="button" className="moment-create-close" disabled={busy} onClick={onClose} aria-label="Close"><X size={23}/></button>
-      <div><strong>{mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':'Add Moments'}</strong><small>Share something from your day</small></div>
+      <div><strong>{mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':mode==='trim'?'Trim video':'Add Moments'}</strong><small>Share something from your day</small></div>
       {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy||editingPhoto} onClick={()=>setMode('gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
     </header>
     {mode==='gallery' && <>
@@ -2695,6 +2696,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
       <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy||editingPhoto} type="file" accept="image/*" capture="environment" onChange={event=>{selectGallery(event.target.files?.[0]);event.currentTarget.value=''}}/>
       {file && <div className="moment-selected-preview">
         {file.type.startsWith('video/')?<video src={previewURL||undefined} controls playsInline/>:file.type.startsWith('audio/')?renderAudioPreview(file):<img src={previewURL||undefined} alt="Selected Moment"/>}
+        {file.type.startsWith('video/')&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>{setMode('trim');setLocalNotice('')}}>Trim video</button>}
         {originalPhoto&&<div className="moment-photo-edit" aria-label="Edit photo">
           <div className="moment-photo-toolbar">
             <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> Rotate left</button>
@@ -2733,6 +2735,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
         <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>
     </div>}
+    {mode==='trim'&&file&&<MomentVideoEditor key={file.name+file.lastModified} file={file} caption={caption} busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}
     {mode==='layout' && <MomentLayoutEditor busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}
     {mode==='voice' && <div className="moment-audio-editor">
       <h3>Record a Voice Moment</h3>
