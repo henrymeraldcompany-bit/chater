@@ -3038,3 +3038,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   comparison prevents a stale device overwriting another device's changes.
   Already viewed/copied data cannot be revoked; this is no claim that
   name, username or photo are hidden. #2 remains partial.
+
+## R145 — Private report receipts and group report history
+
+- Settings → Help → My user reports and Group settings → My group reports
+  provide explicit, read-only server-confirmed pages of up to 20 own reports.
+  Each page sorts its receipts by date; document-ID cursors avoid new composite
+  index requirements and do not imply overall chronological pagination.
+- Verified reporters can list only reports matching their own UID; group
+  membership is required and checked before and after the query. Existing
+  group administrators retain their prior bounded review permissions.
+  Unfiltered/cross-account queries, oversized pages, client review of personal
+  reports, and report edits/deletion remain denied.
+- Direct reports show submitted receipts, not a fictitious review result.
+  Group reports show the actual pending/reviewed/dismissed decision and date.
+  The UI excludes reported identities and message content; it fetches no
+  profiles or referenced messages. No extra stored copies, ongoing listeners,
+  writes, notification, or automatic moderation action. Cached/pending,
+  invalid or cancelled responses are withheld; closing/account changes
+  clear the panel. Group membership removal blocks subsequent reads.
+- #38 remains partial: platform-wide user/Moment review, Moment report
+  history and appeals remain, and physical-device QA is still required.

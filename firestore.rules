@@ -649,8 +649,11 @@ service cloud.firestore {
     }
 
     // Reports can be submitted by signed-in members. Report records are private:
-    // this client can create them but cannot read, update, or delete them.
+    // A verified reporter can explicitly page only their own receipts.
+    // No client can edit, delete or review these reports.
     match /reports/{reportId} {
+      allow list: if verified() && resource.data.reporterUid == request.auth.uid
+        && request.query.limit <= 20;
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly([
           'reporterUid', 'reportedUid', 'conversationId', 'reason', 'createdAt'
@@ -1119,7 +1122,8 @@ service cloud.firestore {
             && d.createdAt == request.time && d.status == 'pending';
         }
         allow get: if member() && (reportAdmin() || resource.data.reporterUid == request.auth.uid);
-        allow list: if reportAdmin() && request.query.limit <= 20;
+        allow list: if request.query.limit <= 20
+          && (reportAdmin() || (member() && resource.data.reporterUid == request.auth.uid));
         allow create: if member() && validGroupReport();
         allow update: if reportAdmin() && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt'])
