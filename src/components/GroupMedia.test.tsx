@@ -1,7 +1,8 @@
+import {readGroupDraft} from '../lib/groupDraftRecovery'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
-import {Timestamp,updateDoc,getDocFromServer,getDocsFromServer} from 'firebase/firestore'
+import {Timestamp,updateDoc,getDocFromServer,getDocsFromServer,doc} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
 const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,memberPinMessages:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice'],exportDownload:vi.fn()}))
@@ -26,7 +27,36 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
 describe('Group media composer',()=>{
- afterEach(()=>{cleanup();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.memberPinMessages=undefined;f.readSummary={};f.adminIds=['alice']})
+ afterEach(()=>{cleanup();sessionStorage.clear();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.memberPinMessages=undefined;f.readSummary={};f.adminIds=['alice']})
+ it('journals an actual generated plain-text reference before commit and preserves it across group re-entry',async()=>{
+  const id='Aa1234567890Bb123456'
+  const original=vi.mocked(doc).getMockImplementation()
+  vi.mocked(doc).mockImplementation(((...path:unknown[])=>({path,id:path.length===1?id:path.at(-1)})) as never)
+  try{
+   render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+   const input=await screen.findByRole('textbox',{name:'Group message'})
+   fireEvent.change(input,{target:{value:'Recover this'}})
+   f.commit.mockImplementationOnce(async()=>{
+    expect(readGroupDraft('alice','test-group')).toMatchObject({kind:'pending',text:'Recover this',messageId:id,members:['alice','bob']})
+    throw Error('Lost response')
+   })
+   fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+   await screen.findByText(/Lost response/)
+   expect(input).toBeDisabled()
+   expect(f.commit).toHaveBeenCalledTimes(1)
+   expect(readGroupDraft('alice','test-group')).toMatchObject({kind:'pending',messageId:id})
+   fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
+   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+   await screen.findByText(/A previous send may have succeeded/)
+   expect(f.commit).toHaveBeenCalledTimes(1)
+   expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Recover this')
+   fireEvent.click(screen.getByRole('button',{name:'Discard recovery'}))
+   expect(readGroupDraft('alice','test-group')).toBeNull()
+   expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('')
+   expect(f.commit).toHaveBeenCalledTimes(1)
+  }finally{if(original)vi.mocked(doc).mockImplementation(original)}
+ })
  it('exports unloaded recent group text only after the explicit settings action and excludes the server-hidden row',async()=>{
   const createdAt=Timestamp.fromMillis(Date.now()-1000),metadata={fromCache:false,hasPendingWrites:false}
   f.messages=[{id:'loaded',data:()=>({senderId:'bob',text:'Loaded message',createdAt})}]

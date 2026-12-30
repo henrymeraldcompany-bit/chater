@@ -2650,3 +2650,33 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   synthetic signed-in inbox preserves name and message text that matches
   dictionary labels, localized actions resolve the same stable user UID.
   #42 partial; full language packs, additional languages and physical QA remain.
+
+## Release 132 — recover group text drafts and interrupted sends after reload
+
+- A confirmed current group member's text draft is saved to this browser tab's
+  sessionStorage (not a server or other account), restored only after confirmed
+  membership and history. No typing signal or automatic send on restore.
+  Draft text only; reply targets, mention bindings and local files are not
+  restored. Group/account scope, seven-day validity, 4,000-character text limit
+  and up to 40 entries per account. Confirmed group-list removal and account
+  deletion clear the corresponding records in this tab.
+- Before an eligible plain-text send in a confirmed group, save the exact
+  generated Firestore message ID, original recipient membership snapshot and
+  normalized text, replacing the draft. On re-entry/reload, lock the recovered
+  text and attachment/reply controls until the member explicitly presses
+  Check or retry or discards the local recovery. The restored session always
+  checks the prior exact ID transactionally before writing anything; an
+  already committed row cannot be recreated or replace a newer summary.
+  A missing row is written at the same ID only with the original recipient
+  set and current posting permissions. Edited/deleted or mismatched references
+  preserve prior retry safeguards. Discard does not delete a sent message.
+- No automatic background send, no media or reply/selected-mention recovery,
+  no cross-device durable queue. Session storage may be lost on closing the
+  tab, clearing site data or expiry; storage failure leaves in-thread retry
+  with an explicit keep-open notice. Restored content never enters another
+  user's group or unconfirmed membership. Existing Firebase rules unchanged.
+- Regression tests cover validation, expiry, bounds, owner isolation,
+  membership cleanup, same-ID transaction and changed member refusal,
+  synthetic UI unsent draft re-entry and interrupted committed-row recovery.
+  #43 partial; direct cross-reload retry, durable offline queue and background
+  synchronization remain.

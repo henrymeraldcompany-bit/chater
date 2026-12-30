@@ -2670,3 +2670,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .archive-reader{display:grid;gap:10px}
 .archive-content{display:grid;gap:8px;min-width:0}
 .archive-content pre{max-height:40vh;overflow:auto;padding:12px;border-radius:10px;background:var(--panel-raised);color:var(--text-strong);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:inherit}
+
+/* Compact, local group draft recovery notice; never overlays the composer. */
+.group-draft-status{padding:4px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;overflow-wrap:anywhere}
+.group-draft-status .text-button{flex:0 0 auto;min-height:32px}

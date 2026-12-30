@@ -139,3 +139,24 @@ it('recovers an edited or deleted original by stable ID without resurrection or 
  await session.send(signal(),true)
  expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
 })
+
+it('restores a valid prior plain-text ID and verifies a committed row before any write',async()=>{
+ const id='Aa1234567890Bb123456'
+ const restored=createGroupTextSend(db,'g','alice','one message',undefined,['alice','bob'],[],id)
+ expect(restored.messageId).toBe(id)
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',recipientIds:['bob'],text:'one message',createdAt:1000})})
+ await restored.send(signal(),true)
+ expect(f.commit).not.toHaveBeenCalled();expect(f.get).toHaveBeenNthCalledWith(2,expect.objectContaining({id}))
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+})
+it('retries only that ID and refuses changed group membership or malformed IDs',async()=>{
+ const id='Aa1234567890Bb123456'
+ expect(()=>createGroupTextSend(db,'g','alice','one message',undefined,['alice','bob'],[],'../bad')).toThrow(/reference/)
+ f.get.mockResolvedValueOnce(group(['alice','bob','charlie'])).mockResolvedValueOnce(missing)
+ await expect(createGroupTextSend(db,'g','alice','one message',undefined,['alice','bob'],[],id).send(signal(),true)).rejects.toThrow(/membership changed/)
+ expect(f.set).not.toHaveBeenCalled()
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing)
+ await createGroupTextSend(db,'g','alice','one message',undefined,['alice','bob'],[],id).send(signal(),true)
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'one message',recipientIds:['bob']}))
+ expect(f.commit).not.toHaveBeenCalled()
+})

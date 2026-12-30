@@ -1,3 +1,4 @@
+import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
 import {INTERFACE_LANGUAGE_KEY} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
 import * as chatArchive from './lib/chatArchive'
@@ -80,6 +81,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   window.localStorage.clear()
+  window.sessionStorage.clear()
 })
 
 function openApp() {
@@ -1400,6 +1402,59 @@ describe('Chater Groups', () => {
       expect(download).toHaveBeenCalledTimes(1)
       expect(screen.queryByRole('dialog',{name:'Group Study'})).not.toBeInTheDocument()
     }finally{download.mockRestore();vi.mocked(getAuth).mockReturnValue({} as never)}
+  })
+  it('restores an unsent group draft only in its own tab and never sends it automatically',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const group={name:'Draft Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if((ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/draft-grp')next({metadata:meta,exists:()=>true,data:()=>group})
+      else if(key.includes('messages'))next({metadata:meta,docs:[]})
+      else if(key.includes('groups')&&key.includes('array-contains'))next({metadata:meta,docs:[{id:'draft-grp',data:()=>group}]})
+      else next({metadata:meta,docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Draft Study'}))
+    const input=await screen.findByRole('textbox',{name:'Group message'})
+    fireEvent.change(input,{target:{value:'Still writing'}})
+    expect(readGroupDraft('peer','draft-grp')).toMatchObject({kind:'draft',text:'Still writing'})
+    fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Draft Study'}))
+    await waitFor(()=>expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Still writing'))
+    expect(screen.getByText(/Restored a text draft/)).toBeInTheDocument()
+    expect(writeBatch).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:''}})
+    expect(readGroupDraft('peer','draft-grp')).toBeNull()
+  })
+  it('restores an interrupted plain-text send, checks the old reference and does not resend a committed row',async()=>{
+    const meta={fromCache:false,hasPendingWrites:false}
+    const group={name:'Recovery Study',ownerId:'owner',adminOnly:false,memberIds:['owner','peer'],adminIds:['owner']}
+    const id='Aa1234567890Bb123456'
+    expect(saveGroupDraft('peer','recover-grp',{kind:'pending',text:'One only',at:Date.now(),messageId:id,members:['owner','peer']})).toBe(true)
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const key=JSON.stringify(ref),next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      if((ref as {parts?:unknown[]}).parts?.slice(1).join('/')==='groups/recover-grp')next({metadata:meta,exists:()=>true,data:()=>group})
+      else if(key.includes('messages'))next({metadata:meta,docs:[]})
+      else if(key.includes('groups')&&key.includes('array-contains'))next({metadata:meta,docs:[{id:'recover-grp',data:()=>group}]})
+      else next({metadata:meta,docs:[]})
+      return vi.fn()
+    }) as never)
+    render(<GroupsScreen uid="peer"/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Open group Recovery Study'}))
+    await screen.findByText(/A previous send may have succeeded/)
+    const input=screen.getByRole('textbox',{name:'Group message'})
+    expect(input).toHaveValue('One only');expect(input).toBeDisabled()
+    expect(screen.getByRole('button',{name:'Attach group file'})).toBeDisabled()
+    expect(writeBatch).not.toHaveBeenCalled()
+    const lookup=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>group}).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'peer',text:'One only',recipientIds:['owner'],createdAt:Timestamp.fromMillis(Date.now()-1000)})})
+    const set=vi.fn(),update=vi.fn()
+    vi.mocked(runTransaction).mockImplementationOnce(async(_db,callback)=>callback({get:lookup,set,update} as never))
+    fireEvent.click(screen.getByRole('button',{name:'Check or retry group message'}))
+    await waitFor(()=>expect(input).toHaveValue(''))
+    expect(lookup).toHaveBeenNthCalledWith(2,expect.objectContaining({parts:expect.arrayContaining(['groups','recover-grp','messages',id])}))
+    expect(set).not.toHaveBeenCalled();expect(update).not.toHaveBeenCalled();expect(writeBatch).not.toHaveBeenCalled()
+    expect(readGroupDraft('peer','recover-grp')).toBeNull()
   })
   it('keeps a pre-upgrade group composer usable and honors its original posting permission',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}

@@ -1,3 +1,4 @@
+import {validRecoveredMessageId} from './groupDraftRecovery'
 import {groupAdminsOnly} from './groupPosting'
 import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
@@ -48,18 +49,20 @@ const sameMentions=(a:unknown,b:readonly MentionBinding[])=>JSON.stringify(readM
  * reply and selected mentions. Fast initial batch stays read-free; on a
  * deliberate retry, a transaction verifies the same message ID before a
  * potential new write. Never re-create an already committed text or overwrite
- * a newer preview. This session is kept in memory only while the thread lives. */
-export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:string,replyToId:string|undefined,expectedMembers:readonly string[],mentions:readonly MentionBinding[]=[]){
+ * a newer preview. A validated same-tab plain-text recovery ID starts in
+ * transaction-only retry mode; never uses the read-free first-send path. */
+export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:string,replyToId:string|undefined,expectedMembers:readonly string[],mentions:readonly MentionBinding[]=[],resumeMessageId?:string){
  const members=[...expectedMembers]
  if(!text.trim()||text.length>4000||!members.includes(uid)||members.length>256||new Set(members).size!==members.length||members.some(id=>typeof id!=='string'||!id))throw Error('Group or message is unavailable.')
  const bindings=readMentionBindings(mentions)
  const bindingFields=verifiedBindings(text,uid,members,mentions)
  const recipients=members.filter(id=>id!==uid)
  const groupRef=doc(db,'groups',groupId)
- const ref=doc(collection(db,'groups',groupId,'messages'))
+ if(resumeMessageId!==undefined&&(!validRecoveredMessageId(resumeMessageId)||replyToId||mentions.length))throw Error('The saved message reference is unavailable.')
+ const ref=resumeMessageId?doc(db,'groups',groupId,'messages',resumeMessageId):doc(collection(db,'groups',groupId,'messages'))
  const payload=()=>({senderId:uid,text,recipientIds:recipients,...(replyToId?{replyToId}:{}),...bindingFields,createdAt:serverTimestamp()})
  const latest=()=>({lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:ref.id,lastMessageOrigin:{id:ref.id,senderId:uid},lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
- let attempted=false,inFlight=false,confirmed=false
+ let attempted=!!resumeMessageId,inFlight=false,confirmed=false
  const matches=(nextText:string,nextReply:string|undefined,nextMentions:readonly MentionBinding[])=>text===nextText&&replyToId===nextReply&&sameMentions(nextMentions,bindings)&&nextMentions.length===bindings.length
  const send=async(signal:AbortSignal,fast:boolean)=>{
   assertNotCancelled(signal)
@@ -105,7 +108,7 @@ export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:
    if(notify&&recipients.length)notifyMessageForAccount(uid,'group',groupId,ref.id,recipients.length)
   }finally{inFlight=false}
  }
- return {matches,send,messageId:ref.id}
+ return {matches,send,messageId:ref.id,memberIds:[...members]}
 }
 
 /** Compatibility helper for a single read-free send. The composer uses the

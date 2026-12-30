@@ -1,0 +1,56 @@
+// Same-tab storage only; no background send or account synchronization.
+// Persist the exact identity before a plain-text send can reach Firestore.
+export type GroupDraftRecovery =
+ | {kind:'draft';text:string;at:number}
+ | {kind:'pending';text:string;at:number;messageId:string;members:string[]}
+const PREFIX='chater:group-draft-v1:'
+const MAX_AGE=7*24*60*60*1000
+const MAX_RECORDS=40
+const ownerPrefix=(uid:string)=>PREFIX+encodeURIComponent(uid)+':'
+const key=(uid:string,group:string)=>ownerPrefix(uid)+encodeURIComponent(group)
+export const validRecoveredMessageId=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9]{20}$/.test(value)
+function valid(row:unknown,uid:string,now:number):row is GroupDraftRecovery{
+ if(!row||typeof row!=='object')return false
+ const r=row as Partial<GroupDraftRecovery>
+ if(typeof r.text!=='string'||!r.text.trim()||r.text.length>4000||typeof r.at!=='number'||!Number.isFinite(r.at)||r.at>now+60000||now-r.at>MAX_AGE)return false
+ if(r.kind==='draft')return true
+ if(r.kind!=='pending'||!validRecoveredMessageId(r.messageId)||!Array.isArray(r.members)||r.members.length<1||r.members.length>256)return false
+ return r.members.every(id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/'))&&new Set(r.members).size===r.members.length&&r.members.includes(uid)
+}
+export function readGroupDraft(uid:string,group:string):GroupDraftRecovery|null{
+ if(!uid||!group)return null
+ try{
+  const k=key(uid,group),raw=sessionStorage.getItem(k)
+  if(!raw)return null
+  if(raw.length>45000){sessionStorage.removeItem(k);return null}
+  let row:unknown
+  try{row=JSON.parse(raw)}catch{sessionStorage.removeItem(k);return null}
+  if(valid(row,uid,Date.now()))return row
+  sessionStorage.removeItem(k)
+ }catch{/* optional local recovery */}
+ return null
+}
+export function clearGroupDraft(uid:string,group:string):boolean{
+ try{sessionStorage.removeItem(key(uid,group));return true}catch{return false}
+}
+export function saveGroupDraft(uid:string,group:string,row:GroupDraftRecovery):boolean{
+ if(!uid||!group||!valid(row,uid,Date.now()))return false
+ try{
+  const k=key(uid,group)
+  if(!sessionStorage.getItem(k)&&Object.keys(sessionStorage).filter(x=>x.startsWith(ownerPrefix(uid))).length>=MAX_RECORDS)return false
+  sessionStorage.setItem(k,JSON.stringify(row));return true
+ }catch{return false}
+}
+// Only call with a server-confirmed complete group membership list.
+export function retainGroupDrafts(uid:string,groups:ReadonlySet<string>){
+ try{
+  const prefix=ownerPrefix(uid)
+  for(const k of Object.keys(sessionStorage))if(k.startsWith(prefix)){
+   let group:string
+   try{group=decodeURIComponent(k.slice(prefix.length))}catch{sessionStorage.removeItem(k);continue}
+   if(!groups.has(group))sessionStorage.removeItem(k)
+   else readGroupDraft(uid,group) // prune expired or invalid entries
+  }
+ }catch{/* storage unavailable */}
+}
+export function clearAccountGroupDrafts(uid:string){retainGroupDrafts(uid,new Set())}
