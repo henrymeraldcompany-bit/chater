@@ -2679,3 +2679,11 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-video-editor progress{width:100%;accent-color:var(--accent)}
 .moment-video-editor .moment-framing-controls input{width:100%;accent-color:var(--accent)}
 .moment-video-editor small{color:var(--text-muted)}
+
+.unread-review-entry{margin:8px 0}.unread-review-entry>.secondary-button{width:100%}
+.unread-review-page{display:flex;justify-content:space-between;gap:8px;color:var(--text-muted);font-size:12px}
+.unread-review-rows{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.unread-review-rows li{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border:1px solid var(--border);border-radius:12px;padding:10px;background:var(--panel-raised)}
+.unread-review-rows li>div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.unread-review-rows li small{color:var(--text-muted);font-size:11px}.unread-review-result{text-align:right;flex-shrink:0;max-width:55%;font-size:12px}
+.unread-review-count{color:var(--accent);font-weight:750}.unread-review-result .text-button{min-height:36px}

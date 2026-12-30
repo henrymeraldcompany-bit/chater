@@ -77,7 +77,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 66 | Implement disappearing messages. | Open | Not yet verified as implemented. |
 | 67 | Implement view-once media. | Open | Not yet verified as implemented. |
 | 68 | Implement chat search. | Partial | R65 loaded-window search, R80 date paging, R107 all-dates keyword search in explicit batches of up to 180 rows; indexed/global search remains pending. |
-| 69 | Implement unread-message counters. | Partial | R91 private direct read/unread state synchronizes across connected devices on actual presentation or explicit mark; independent of peer receipt privacy. R100 private group read/unread sync, group row badge and Chats Unread; exact unseen counts remain pending |
+| 69 | Implement unread-message counters. | Partial | R91 private direct read/unread state synchronizes across connected devices on actual presentation or explicit mark; independent of peer receipt privacy. R100 private group read/unread sync, group row badge and Chats Unread; R125/R140 explicit verified bounded per-chat and four-chat-page review, including earlier inbound rows despite outgoing latest; continuous exact unseen counts remain pending |
 | 70 | Add smart chat folders. | Partial | R4 basic filters; R76–R78 private synced named folders for direct chats, contacts and verified groups with quick assignment; device QA pending. |
 | 71 | Add scheduled messages. | Open | Not yet verified as implemented. |
 | 72 | Add private notes and saved messages. | Verified increment | R6 private notes and attachments, R59 multi-file queue with immutable ticket confirmation; live private upload/download/delete |

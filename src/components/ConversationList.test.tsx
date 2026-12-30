@@ -136,6 +136,43 @@ describe('ConversationList saved contacts', () => {
     expect(back.defaultPrevented).toBe(true)
     expect(screen.queryByRole('region',{name:'Assign chat to lists'})).not.toBeInTheDocument()
   })
+  it('reviews earlier unread direct and group messages despite outgoing latest summaries; excludes archived/cached rows and resets on changes',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    let threads:(s:unknown)=>void=()=>undefined
+    const row=(id:string,stamp:number)=>({id:'alice__'+id,data:()=>({participants:['alice',id],lastMessageId:'m'+stamp,lastMessageSenderId:'alice',lastMessageText:'My latest reply',lastMessageAt:stamp})})
+    vi.mocked(getDoc).mockImplementation(async ref=>({exists:()=>true,data:()=>({displayName:(ref as unknown as {path:string}).path.split('/').at(-1),username:'member'})}) as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(ref.path==='conversations'){threads=next;next({metadata:{...metadata,fromCache:true},docs:[row('bob',20),row('archived',30)]})}
+      else if(ref.path.endsWith('inboxPreferences'))next({metadata,docs:[{id:'archived',data:()=>({archived:true,readAt:0,forceUnread:false})}]})
+      else next({metadata,docs:[]})
+      return vi.fn()
+    }) as never)
+    vi.mocked(checkUnreadCount).mockResolvedValue({count:2,limited:false,manualUnread:false})
+    const props={userId:'alice',search:'',filter:'Unread' as const,onOpen:vi.fn(),onOpenGroup:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn(),groupsReady:true,memberGroups:[{id:'g1',name:'Class group',messageId:'gmsg',stamp:10,senderId:'alice'}],groupReads:{ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}}
+    const view=render(<ConversationList {...props}/>)
+    expect(screen.getByRole('button',{name:'Review unread counts'})).toBeDisabled()
+    act(()=>threads({metadata,docs:[row('bob',20),row('archived',30)]}))
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Review unread counts'})).toBeEnabled())
+    expect(screen.queryByRole('button',{name:'Open conversation with bob'})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Review unread counts'}))
+    const panel=screen.getByRole('region',{name:'Unread review'})
+    expect(panel).toHaveTextContent('bob')
+    expect(panel).toHaveTextContent('Class group')
+    expect(panel.querySelector('li')?.textContent).not.toContain('archived')
+    expect(checkUnreadCount).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Check this page'}))
+    await waitFor(()=>expect(screen.getAllByText('2 unread messages')).toHaveLength(2))
+    expect(vi.mocked(checkUnreadCount).mock.calls.map(call=>[call[2].scope,call[2].id])).toEqual([['direct','bob'],['group','g1']])
+    expect(props.onOpen).not.toHaveBeenCalled();expect(props.onOpenGroup).not.toHaveBeenCalled()
+    act(()=>threads({metadata,docs:[row('bob',21),row('archived',30)]}))
+    expect(screen.queryByText('2 unread messages')).not.toBeInTheDocument()
+    expect(checkUnreadCount).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button',{name:'Check this page'}))
+    await waitFor(()=>expect(screen.getAllByText('2 unread messages')).toHaveLength(2))
+    view.rerender(<ConversationList {...props} groupsReady={false}/>)
+    expect(screen.queryByRole('region',{name:'Unread review'})).not.toBeInTheDocument()
+    expect(screen.queryByText('2 unread messages')).not.toBeInTheDocument()
+  })
   it('includes only confirmed unread groups in Chats Unread without reading each group',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({metadata:{fromCache:false,hasPendingWrites:false},docs:[]});return vi.fn()}) as never)
     const props={userId:'alice',search:'',filter:'Unread' as const,onOpen:vi.fn(),onOpenGroup:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn(),groupsReady:true,memberGroups:[{id:'g1',name:'New group activity',messageId:'m',stamp:1000,senderId:'bob'},{id:'g2',name:'My own group message',messageId:'m2',stamp:1000,senderId:'alice'}],groupReads:{ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}}

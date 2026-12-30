@@ -11,6 +11,8 @@ import { firestoreDb } from '../lib/firebase'
 import {loadInbox,saveInbox,organization,mergeOrganization,commitInboxReadState,INBOX_PRESENTED_EVENT,applyInboxPresentation,type InboxPreferences,type InboxPreference,type Organization} from '../lib/inboxPreferences'
 import ChatListsPanel from './ChatListsPanel'
 import UnreadCountPanel from './UnreadCountPanel'
+import UnreadReviewPanel from './UnreadReviewPanel'
+import {orderedUnreadReviewTargets,type UnreadReviewTarget} from '../lib/unreadReview'
 import type {UnreadCountTarget} from '../lib/unreadCount'
 import QuickChatLists,{type ListTarget} from './QuickChatLists'
 import type {GroupSummary} from '../lib/groupNotifications'
@@ -76,6 +78,8 @@ export default function ConversationList({ userId, search, filter='All', customL
   },[customListId,chatLists.ready,activeList,onCustomListChange])
   const [prefs,setPrefs]=useState<InboxPreferences>(()=>loadInbox(userId))
   const [menuId,setMenuId]=useState<string|null>(null)
+  const [reviewOpen,setReviewOpen]=useState(false)
+  const [conversationsConfirmedUid,setConversationsConfirmedUid]=useState<string|null>(null)
   const [unreadTarget,setUnreadTarget]=useState<(UnreadCountTarget&{uid:string})|null>(null)
   const [organizationReady,setOrganizationReady]=useState(false)
   const [organizationBusy,setOrganizationBusy]=useState(false)
@@ -86,7 +90,7 @@ export default function ConversationList({ userId, search, filter='All', customL
     setPrefs(current=>{const next={...current,[id]:{...current[id],...patch,...(patch.readAt!==undefined?{readAt:Math.max(current[id]?.readAt||0,patch.readAt)}:{})}};saveInbox(userId,next);return next})
   }
   useEffect(()=>{
-    owner.current=userId;setUnreadTarget(null);setListTarget(null);setPrefs(loadInbox(userId));setMenuId(null);setOrganizationReady(false);setOrganizationBusy(false);saving.current=false;setOrganizationNotice('')
+    owner.current=userId;setUnreadTarget(null);setReviewOpen(false);setListTarget(null);setPrefs(loadInbox(userId));setMenuId(null);setOrganizationReady(false);setOrganizationBusy(false);saving.current=false;setOrganizationNotice('')
     const db=firestoreDb
     if(!db||!userId)return
     let active=true
@@ -161,6 +165,8 @@ export default function ConversationList({ userId, search, filter='All', customL
     })
   }
 
+  useEffect(()=>{if(filter!=='Unread'||customListId)setReviewOpen(false)},[filter,customListId])
+
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [contacts, setContacts] = useState<ChatUser[]>([])
   const [busy, setBusy] = useState(false)
@@ -192,13 +198,16 @@ export default function ConversationList({ userId, search, filter='All', customL
 
 
   useEffect(() => {
+    setConversationsConfirmedUid(null)
     if (!userId || !firestoreDb || !profileCache) {setConversations([]);setBusy(false);return}
     const db=firestoreDb
     let active=true,revision=0
     setBusy(true);setNotice('')
     const q=firestoreQuery(collection(db,'conversations'),where('participants','array-contains',userId))
     const unsubscribe=onSnapshot(q,{includeMetadataChanges:true},snapshot=>{
-      if(!active||snapshot.metadata?.fromCache&&snapshot.empty)return
+      if(!active)return
+      setConversationsConfirmedUid(snapshot.metadata?.fromCache===false&&!snapshot.metadata.hasPendingWrites?userId:null)
+      if(snapshot.metadata?.fromCache&&snapshot.empty)return
       const stamp=++revision
       const rows:ChatConversation[]=[]
       for(const item of snapshot.docs){
@@ -220,7 +229,7 @@ export default function ConversationList({ userId, search, filter='All', customL
         if(active&&stamp===revision&&user)setConversations(current=>current.map(item=>item.id===row.id?{...item,user}:item))
       })
     },()=>{
-      if(active){setBusy(false);setNotice('Your conversations could not be loaded. Check your connection and try again.')}
+      if(active){setConversationsConfirmedUid(null);setBusy(false);setNotice('Your conversations could not be loaded. Check your connection and try again.')}
     })
     return()=>{active=false;unsubscribe()}
   },[userId,profileCache])
@@ -293,6 +302,32 @@ export default function ConversationList({ userId, search, filter='All', customL
   })()
 
   const listedGroups=groupsReady&&onOpenGroup?memberGroups.filter(g=>(customListId?!!activeList?.groupIds?.includes(g.id):filter==='Unread'&&!groupLatestHidden(g)&&groupReads?.ready&&groupIsUnread(userId||'',g,groupReads.rows[g.id]))&&g.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>b.stamp-a.stamp):[]
+  // Review includes actual non-archived conversations even if the latest
+  // summary is outgoing/hidden; no history scan happens until requested.
+  const canReview=!!userId&&conversationsConfirmedUid===userId&&organizationReady&&(!onOpenGroup||groupsReady&&groupReads?.ready&&groupReads.pendingIds.length===0)
+  const reviewTargets:UnreadReviewTarget[]=reviewOpen&&canReview?orderedUnreadReviewTargets([
+    ...conversations.filter(row=>!prefs[row.user.uid]?.archived).map(row=>({scope:'direct' as const,id:row.user.uid,name:row.user.displayName,stamp:timestampToMillis(row.lastMessageAt)})),
+    ...(onOpenGroup?memberGroups.map(group=>({scope:'group' as const,id:group.id,name:group.name,stamp:group.stamp})):[])
+  ]):[]
+  // Invalidate all snapshots when confirmed membership, latest messages,
+  // personal read/clear/hide state changes. Names/messages stay unmodified.
+  const reviewDirectRows=reviewOpen&&canReview?new Map(conversations.map(row=>[row.user.uid,row])):null
+  const reviewGroupRows=reviewOpen&&canReview?new Map(memberGroups.map(row=>[row.id,row])):null
+  const reviewRevision=reviewOpen&&canReview?JSON.stringify(reviewTargets.map(target=>{
+    if(target.scope==='group'){
+      const g=reviewGroupRows?.get(target.id),p=groupReads?.rows[target.id]
+      return [target.scope,target.id,target.stamp,g?.messageId,g?.senderId,g?.retracted,p?.readAt,p?.forceUnread,hiddenRows[hiddenStateKey('group',target.id)]]
+    }
+    const c=reviewDirectRows?.get(target.id),p=prefs[target.id]
+    return [target.scope,target.id,target.stamp,c?.lastMessageId,c?.lastMessageSenderId,p?.readAt,p?.forceUnread,p?.clearedThrough,hiddenRows[hiddenStateKey('direct',c?.id||'')]]
+  })):''
+  const openReviewed=(target:UnreadReviewTarget)=>{
+    if(!canReview||!reviewTargets.some(row=>row.scope===target.scope&&row.id===target.id))return
+    setReviewOpen(false)
+    if(target.scope==='group'){onOpenGroup?.(target.id);return}
+    const match=conversations.find(row=>row.user.uid===target.id)
+    if(match)onOpen(match.user)
+  }
   const verifiedTarget=listTarget?.kind==='group'?(groupsReady?memberGroups.find(g=>g.id===listTarget.id):undefined):inboxItems.find(item=>item.user.uid===listTarget?.id)
   const waitingGroups=!!customListId&&!!activeList?.groupIds?.length&&!groupsReady
   useEffect(()=>{if(listTarget&&!verifiedTarget)setListTarget(null)},[listTarget,verifiedTarget])
@@ -314,6 +349,9 @@ export default function ConversationList({ userId, search, filter='All', customL
     <h1 className="a11y-heading"><span lang={language}>{t('Chats')}</span></h1>
     {onCustomListChange&&firestoreDb&&<ChatListsPanel key={userId} db={firestoreDb} uid={userId} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} selected={customListId} onSelect={onCustomListChange} peers={inboxItems.map(item=>({uid:item.user.uid,name:item.user.displayName,username:item.user.username,archived:!!prefs[item.user.uid]?.archived}))} groups={memberGroups} groupsReady={groupsReady} hideStrip={!!sharedLists} managerOpen={listManagerOpen} onManagerOpenChange={onListManagerOpenChange} onRetry={onSharedListRetry??(()=>setListRetry(i=>i+1))}/>}
     {listTarget&&verifiedTarget&&firestoreDb&&<QuickChatLists key={userId+':'+listTarget.kind+':'+listTarget.id} db={firestoreDb} uid={userId} target={listTarget} available={true} lists={chatLists.lists} ready={chatLists.ready} notice={chatLists.notice} onRetry={onSharedListRetry??(()=>setListRetry(i=>i+1))} onClose={()=>setListTarget(null)}/>}
+    {filter==='Unread'&&!customListId&&firestoreDb&&<div className="unread-review-entry">
+      {!reviewOpen?<><button type="button" className="secondary-button" disabled={!canReview} onClick={()=>{setUnreadTarget(null);setMenuId(null);setListTarget(null);setReviewOpen(true)}}>{t('Review unread counts')}</button>{!canReview&&<small className="accent-help">{t('Connect to confirm your chats before checking counts.')}</small>}</>:canReview?<UnreadReviewPanel key={userId+':'+reviewRevision} db={firestoreDb} uid={userId} targets={reviewTargets} onClose={()=>setReviewOpen(false)} onOpen={openReviewed}/>:<><p role="status" className="accent-help">{t('Connect to confirm your chats before checking counts.')}</p><button type="button" className="secondary-button" onClick={()=>setReviewOpen(false)}>{t('Close unread review')}</button></>}
+    </div>}
     {unreadTarget?.uid===userId&&firestoreDb&&((unreadTarget.scope==='direct'&&conversations.some(c=>c.user.uid===unreadTarget.id))||(unreadTarget.scope==='group'&&groupsReady&&memberGroups.some(g=>g.id===unreadTarget.id)))&&<UnreadCountPanel key={userId+':'+unreadTarget.scope+':'+unreadTarget.id} db={firestoreDb} uid={userId} target={unreadTarget} onClose={()=>setUnreadTarget(null)}/>}
     {notice && <p className="conversation-list-notice" role="status">{notice}</p>}
     {customListId&&chatLists.ready&&!organizationReady&&!organizationNotice&&<p role="status" className="conversation-list-notice"><span lang={language}>{t('Syncing chat organization…')}</span></p>}
@@ -330,11 +368,11 @@ export default function ConversationList({ userId, search, filter='All', customL
     {!busy && !contactsBusy && (customListId||inboxItems.length > 0) && filteredItems.length === 0 && !listedGroups.length && !waitingGroups && (!customListId||chatLists.ready&&organizationReady) && <p className="conversation-list-loading"><span lang={language}>{t('No chats match this selection.')}</span></p>}
     {waitingGroups&&<p role="status" className="conversation-list-notice"><span lang={language}>{t('Connect to verify groups in this list.')}</span></p>}
     <div className="conversation-list">
-      {listedGroups.map(group=><div className="inbox-row" key={'group:'+group.id}><button type="button" className="conversation-list-item" onClick={()=>{setUnreadTarget(null);onOpenGroup?.(group.id)}} aria-label={t('Open group ')+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span lang={language}>{t('Group chat')}</span></span><time>{formatConversationTime(groupLatestHidden(group)?0:group.stamp,language)}{!groupLatestHidden(group)&&groupReads?.ready&&groupIsUnread(userId||'',group,groupReads.rows[group.id])&&<span className="inbox-unread-dot" aria-label={t('Unread')}/>}</time></button><button type="button" className="inbox-action-button" aria-label={t('Lists for group ')+group.name} onClick={()=>{setMenuId(null);setListTarget({kind:'group',id:group.id,name:group.name})}}><ListPlus size={18}/></button><button type="button" className="inbox-action-button" aria-label={t('Unread details for ')+group.name} onClick={()=>setUnreadTarget({scope:'group',id:group.id,name:group.name,uid:userId})}><MessageCircle size={18}/></button></div>)}
+      {listedGroups.map(group=><div className="inbox-row" key={'group:'+group.id}><button type="button" className="conversation-list-item" onClick={()=>{setReviewOpen(false);setUnreadTarget(null);onOpenGroup?.(group.id)}} aria-label={t('Open group ')+group.name}><span className="profile-avatar conversation-list-avatar">{group.name.trim().charAt(0).toUpperCase()}</span><span className="conversation-list-copy"><strong>{group.name}</strong><span lang={language}>{t('Group chat')}</span></span><time>{formatConversationTime(groupLatestHidden(group)?0:group.stamp,language)}{!groupLatestHidden(group)&&groupReads?.ready&&groupIsUnread(userId||'',group,groupReads.rows[group.id])&&<span className="inbox-unread-dot" aria-label={t('Unread')}/>}</time></button><button type="button" className="inbox-action-button" aria-label={t('Lists for group ')+group.name} onClick={()=>{setReviewOpen(false);setMenuId(null);setListTarget({kind:'group',id:group.id,name:group.name})}}><ListPlus size={18}/></button><button type="button" className="inbox-action-button" aria-label={t('Unread details for ')+group.name} onClick={()=>{setReviewOpen(false);setUnreadTarget({scope:'group',id:group.id,name:group.name,uid:userId})}}><MessageCircle size={18}/></button></div>)}
       {filteredItems.map(item => <div className="inbox-row" key={item.id}><button
         type="button"
         className="conversation-list-item"
-        onClick={() => {setUnreadTarget(null);onOpen(item.user)}}
+        onClick={() => {setReviewOpen(false);setUnreadTarget(null);onOpen(item.user)}}
         aria-label={t('Open conversation with ') + item.user.displayName}
       >
         <ConversationAvatar user={item.user}/>
@@ -343,8 +381,8 @@ export default function ConversationList({ userId, search, filter='All', customL
           <span>{item.lastMessageSenderId === userId ? language==='en'?'You: ':<span lang={language}>{t('You: ')}</span> : ''}{item.lastMessageText || <span lang={language}>{t('Start chatting')}</span>}</span>
         </span>
         <time>{formatConversationTime(item.lastMessageAt,language)}{isUnread(item)&&<span className="inbox-unread-dot" aria-label={t('Unread')}/>}</time>
-      </button><button type="button" className="inbox-action-button" aria-label={t('Chat options for ')+item.user.displayName} onClick={()=>setMenuId(menuId===item.user.uid?null:item.user.uid)}><MoreVertical size={18}/></button>
-      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label={t('Inbox chat options')}><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned})}><Pin size={16}/>{prefs[item.user.uid]?.pinned?t('Unpin'):t('Pin chat')}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite})}><Star size={16}/>{prefs[item.user.uid]?.favorite?t('Remove from favorites'):t('Add to favorites')}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{archived:!prefs[item.user.uid]?.archived})}><Archive size={16}/>{prefs[item.user.uid]?.archived?t('Unarchive'):t('Archive chat')}</button><button type="button" role="menuitem" onClick={()=>changeReadState(item,!isUnread(item))}>{isUnread(item)?t('Mark as read'):t('Mark as unread')}</button>{conversations.some(c=>c.user.uid===item.user.uid)&&<button type="button" role="menuitem" onClick={()=>{setMenuId(null);setUnreadTarget({scope:'direct',id:item.user.uid,name:item.user.displayName,uid:userId})}}><span lang={language}>{t('Unread details')}</span></button>}{onCustomListChange&&<button type="button" role="menuitem" onClick={()=>{setMenuId(null);setListTarget({kind:'peer',id:item.user.uid,name:item.user.displayName})}}><ListPlus size={16}/><span lang={language}>{t('Add to lists')}</span></button>}<button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/><span lang={language}>{t('Close')}</span></button>{!organizationReady&&<small><span lang={language}>{t('Connect to sync chat organization.')}</span></small>}</div>}
+      </button><button type="button" className="inbox-action-button" aria-label={t('Chat options for ')+item.user.displayName} onClick={()=>(setReviewOpen(false),setMenuId(menuId===item.user.uid?null:item.user.uid))}><MoreVertical size={18}/></button>
+      {menuId===item.user.uid&&<div className="inbox-actions" role="menu" aria-label={t('Inbox chat options')}><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{pinned:!prefs[item.user.uid]?.pinned})}><Pin size={16}/>{prefs[item.user.uid]?.pinned?t('Unpin'):t('Pin chat')}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{favorite:!prefs[item.user.uid]?.favorite})}><Star size={16}/>{prefs[item.user.uid]?.favorite?t('Remove from favorites'):t('Add to favorites')}</button><button type="button" role="menuitem" disabled={!organizationReady||organizationBusy} onClick={()=>void changeOrganization(item.user.uid,{archived:!prefs[item.user.uid]?.archived})}><Archive size={16}/>{prefs[item.user.uid]?.archived?t('Unarchive'):t('Archive chat')}</button><button type="button" role="menuitem" onClick={()=>changeReadState(item,!isUnread(item))}>{isUnread(item)?t('Mark as read'):t('Mark as unread')}</button>{conversations.some(c=>c.user.uid===item.user.uid)&&<button type="button" role="menuitem" onClick={()=>{setReviewOpen(false);setMenuId(null);setUnreadTarget({scope:'direct',id:item.user.uid,name:item.user.displayName,uid:userId})}}><span lang={language}>{t('Unread details')}</span></button>}{onCustomListChange&&<button type="button" role="menuitem" onClick={()=>{setMenuId(null);setListTarget({kind:'peer',id:item.user.uid,name:item.user.displayName})}}><ListPlus size={16}/><span lang={language}>{t('Add to lists')}</span></button>}<button type="button" role="menuitem" onClick={()=>setMenuId(null)}><X size={16}/><span lang={language}>{t('Close')}</span></button>{!organizationReady&&<small><span lang={language}>{t('Connect to sync chat organization.')}</span></small>}</div>}
       </div>)}
 
     </div>

@@ -2889,3 +2889,38 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   Real local Chromium synthetic test and component/regression tests
   verify clip output, audio preservation and safe cancellation; real
   phone editing/playback remains unverified. #17 remains partial.
+
+
+## R140 — Bounded unread inbox review (December 30, 2026)
+
+- Chats → Unread → Review unread counts lets a signed-in member inspect
+  current non-archived direct conversations and confirmed group membership,
+  independent of whether the latest summary was outgoing, hidden or
+  marked unread. No queries run merely by opening the review or changing
+  page; explicitly Check this page checks at most four chats, each using
+  the previous 100-row bounded exact server check (101 with lookahead).
+  Saved contacts without chats and archived direct chats are excluded;
+  both membership and inbox preference snapshots must be confirmed.
+- Each result shows a confirmed count, incomplete lower bound, manual
+  unread marker or an unavailable result, not a fabricated zero.
+  The check never opens a chat, moves a read position or sends a receipt.
+  Opening a reviewed chat requires a separate explicit action. A new
+  confirmed membership, message summary, read, clear or hide state resets
+  the review; closing, leaving the filter, switching accounts or cancelling
+  stops the remaining reads and ignores any late result. The per-chat
+  checker also rejects changes to verified remote hide IDs during a scan.
+- Counts are point-in-time, not continuously exact counters; every page
+  requires a separate explicit check and incomplete history is labeled.
+  No new database listener, rules, indexes, writes, paid services or media
+  reads. The new review uses English/French UI labels and accessible
+  status/cancellation. [WhatsApp unread list](https://faq.whatsapp.com/1470216183498937/?helpref=faq_content)
+  covers unread and manually marked chats; Chater's additional bounded
+  review helps with older inbound rows obscured by a latest outgoing
+  summary. #8 remains partial; no claim of automatic global unread totals.
+- Isolated Firestore emulator using the exact unchanged rules and real
+  checker verifies outgoing-latest direct/group counts, hidden, deleted,
+  older and historical non-recipient exclusions, a manual unread mark,
+  legacy-recipient lower bound, unchanged read state, and denied guest,
+  unverified, outsider and removed-member checks. Component tests cover
+  page bounds, no read on open/page change, unavailable data, cancellation,
+  account/list revision invalidation and explicit navigation.

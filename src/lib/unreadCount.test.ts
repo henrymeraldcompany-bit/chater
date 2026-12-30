@@ -59,6 +59,9 @@ describe('bounded explicit unread check',()=>{
   await expect(checkUnreadCount(db,'a',direct,()=>true)).rejects.toThrow('not confirmed')
   vi.mocked(getDocsFromServer).mockImplementationOnce(async()=>{pref={readAt:3000,forceUnread:false};return rows([])})
   await expect(checkUnreadCount(db,'a',direct,()=>true)).rejects.toThrow('changed')
+  pref={readAt:1000,forceUnread:false}
+  vi.mocked(getDocsFromServer).mockImplementationOnce(async()=>{hide={scope:'direct',threadId:'a__b',ids:['m']};return rows([])})
+  await expect(checkUnreadCount(db,'a',direct,()=>true)).rejects.toThrow('changed')
   hide={scope:'direct',threadId:'wrong',ids:['m']}
   await expect(checkUnreadCount(db,'a',direct,()=>true)).rejects.toThrow('Hidden history')
  })

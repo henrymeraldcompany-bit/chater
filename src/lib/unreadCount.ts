@@ -39,7 +39,7 @@ export async function checkUnreadCount(db:Firestore,uid:string,target:UnreadCoun
   const readAt=Math.max(read?.readAt??0,localRead)
   const manualUnread=localRead>(read?.readAt??0)?local?.forceUnread===true:read?.forceUnread===true
   const floor=Math.max(readAt,remoteClear,direct?readChatClearBefore(uid,id):0,local?.clearedThrough??0)
-  const revision=JSON.stringify([readAt,manualUnread,floor,typeof data?.lastMessageId==='string'?data.lastMessageId:'',timestampToMillis(data?.lastMessageAt),members])
+  const revision=JSON.stringify([readAt,manualUnread,floor,typeof data?.lastMessageId==='string'?data.lastMessageId:'',timestampToMillis(data?.lastMessageAt),members,[...hidden].sort()])
   return {floor,manualUnread,hidden,revision}
  }
  const before=await readState()
