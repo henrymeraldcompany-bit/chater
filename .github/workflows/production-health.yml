@@ -1,0 +1,38 @@
+name: Chater production health
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/production-health.yml'
+      - 'tools/production-health.mjs'
+      - 'tests/production-health.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chater-public-health
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    # Standard GitHub-hosted runners are free for public repositories.
+    # Prevent new scheduled runner usage if visibility changes to private.
+    if: github.repository == 'henrymeraldcompany-bit/chater' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify probe logic
+        run: node --test tests/production-health.mjs
+      - name: Check public production services
+        run: node tools/production-health.mjs

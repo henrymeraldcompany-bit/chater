@@ -2746,3 +2746,38 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   real date-bounded queries for both scopes, inclusive start/exclusive end
   at nanosecond precision, private hide-record access, and denial for
   outsiders/unverified users. No production data touched.
+
+## R135 — Automated public production health monitoring (December 30, 2026)
+
+- A separate read-only GitHub Actions "Chater production health" workflow
+  runs on the default branch every six hours (minute 17 UTC), on manual
+  dispatch and on changes to its implementation. It runs only for the
+  original public repository on the standard Ubuntu runner, with read-only
+  contents permission, no persisted checkout credential, no dependency
+  installation, no new paid service and a three-minute job limit. A private
+  repository or fork skips the monitoring job.
+- Bounded unauthenticated checks: fixed production HTML (Chater title,
+  root and manifest link), HEAD of same-origin generated JS/CSS, service
+  worker and two install icons, actual standalone manifest data, and
+  three existing public Worker health endpoints for R2 media, private/group
+  attachments, and message/mention notification configuration. No customer
+  data, account tokens, media downloads, writes, Firebase reads, pushes or
+  calls. Redirects refused; only exact expected Vite asset paths permitted.
+- Each request has an eight-second timeout; bodies capped at 4 KiB. Only
+  failed probes retry once after five seconds. Results distinguish healthy,
+  recovered on retry and unconfirmed; any unconfirmed probe makes the
+  Actions run fail, with a concise summary. No raw response bodies/errors,
+  tokens, metrics about users or artifacts. GitHub notifications depend on
+  account configuration; the workflow run itself is the authoritative alert.
+- This is a public availability/configuration check, not authenticated end-
+  to-end messaging/calling, latency SLO or actual handset delivery. Schedules
+  may be delayed and can be disabled after 60 days of repository inactivity
+  ([GitHub schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)).
+  Standard public-repository runner usage is free
+  ([GitHub billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions)).
+- Six synthetic Node tests exercise the exact endpoint/method allowlist,
+  successful check, bounded retry/recovery, flags/identity, cross-origin
+  rejection, HTML fallback/invalid manifest, oversized/invalid response and
+  sanitized failure output. Checks run in normal CI plus the monitor itself.
+  #40 partial: authenticated service operations, independent physical-device
+  delivery/availability and privacy-respecting operational metrics remain.
