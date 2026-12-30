@@ -2,8 +2,10 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupEvents from './GroupEvents'
 import {query} from 'firebase/firestore'
-const f=vi.hoisted(()=>({create:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),next:null as null|((snapshot:unknown)=>void),events:[] as Array<{id:string;data:()=>unknown}>}))
-vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
+const f=vi.hoisted(()=>({prepare:vi.fn(),download:vi.fn(),create:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),next:null as null|((snapshot:unknown)=>void),events:[] as Array<{id:string;data:()=>unknown}>}))
+vi.mock('../lib/firebase',()=>({firestoreDb:{},firebaseApp:{}}))
+vi.mock('firebase/auth',()=>({getAuth:()=>({currentUser:{uid:'bob',emailVerified:true}})}))
+vi.mock('../lib/groupEventCalendar',async original=>({...await original<typeof import('../lib/groupEventCalendar')>(),prepareVerifiedEventCalendar:f.prepare,downloadEventCalendar:f.download}))
 vi.mock('firebase/firestore',()=>({
  addDoc:f.create,updateDoc:f.update,collection:vi.fn((...path:unknown[])=>path),doc:vi.fn((...path:unknown[])=>path),query:vi.fn((...args:unknown[])=>args),orderBy:vi.fn((...args:unknown[])=>['orderBy',...args]),where:vi.fn((...args:unknown[])=>['where',...args]),limit:vi.fn((n:number)=>['limit',n]),startAfter:vi.fn((doc:unknown)=>['startAfter',doc]),serverTimestamp:()=> 'SERVER_TIME',deleteField:()=> 'DELETE',
  FieldPath:class {segments:string[];constructor(...segments:string[]){this.segments=segments}},
@@ -80,6 +82,42 @@ describe('group event board',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Remove reminder'}))
   await waitFor(()=>expect(remove).toHaveBeenCalledWith(row))
   expect(f.update).not.toHaveBeenCalled()
+ })
+ it('downloads a calendar reminder only after explicit selection and verification, without changing the event',async()=>{
+  const startAt=Date.now()+3600000
+  f.events=event({},false,startAt)
+  f.prepare.mockResolvedValueOnce('BEGIN:VCALENDAR')
+  render(<GroupEvents {...props} confirmed/>)
+  fireEvent.click(screen.getByRole('button',{name:'Calendar reminder'}))
+  expect(screen.getByText(/calendar may sync the title/i)).toBeInTheDocument()
+  expect(f.prepare).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Calendar reminder time'),{target:{value:'30'}})
+  fireEvent.click(screen.getByRole('button',{name:'Download calendar file'}))
+  await waitFor(()=>expect(f.download).toHaveBeenCalledWith('BEGIN:VCALENDAR'))
+  expect(f.prepare).toHaveBeenCalledWith(expect.anything(),'bob','g',expect.objectContaining({id:'e',title:'Picnic',startAt}),30,expect.any(Function))
+  expect(f.update).not.toHaveBeenCalled()
+  expect(screen.getByText(/Calendar file prepared/)).toBeInTheDocument()
+ })
+ it('cancels late calendar output when closed, membership is lost, or the snapshot becomes unconfirmed',async()=>{
+  f.events=event({},false,Date.now()+3600000)
+  const view=render(<GroupEvents {...props} confirmed/>)
+  let complete!:(value:string)=>void
+  const pending=()=>f.prepare.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+  const submit=()=>{fireEvent.click(screen.getByRole('button',{name:'Calendar reminder'}));pending();fireEvent.click(screen.getByRole('button',{name:'Download calendar file'}))}
+  submit()
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+  await act(async()=>complete('LATE'))
+  expect(f.download).not.toHaveBeenCalled()
+  submit()
+  view.rerender(<GroupEvents {...props} confirmed={false}/>)
+  await act(async()=>complete('LATE'))
+  expect(f.download).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button',{name:'Calendar reminder'})).not.toBeInTheDocument()
+  view.rerender(<GroupEvents {...props} confirmed/>)
+  submit()
+  act(()=>f.next?.({docs:f.events,metadata:{fromCache:true,hasPendingWrites:false}}))
+  await act(async()=>complete('LATE'))
+  expect(f.download).not.toHaveBeenCalled()
  })
  it('admin-only mode still allows members to RSVP but not create',()=>{
   f.events=event()

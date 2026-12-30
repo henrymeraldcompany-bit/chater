@@ -1,14 +1,16 @@
-import {useEffect,useState,type FormEvent} from 'react'
-import {CalendarDays,MapPin,Plus,X,Bell} from 'lucide-react'
+import {useEffect,useLayoutEffect,useRef,useState,type FormEvent} from 'react'
+import {CalendarDays,MapPin,Plus,X,Bell,Download} from 'lucide-react'
 import {addDoc,collection,deleteField,doc,FieldPath,limit,onSnapshot,orderBy,query,serverTimestamp,updateDoc,where,startAfter,type QueryDocumentSnapshot,type DocumentData} from 'firebase/firestore'
-import {firestoreDb} from '../lib/firebase'
+import {firebaseApp,firestoreDb} from '../lib/firebase'
+import {getAuth} from 'firebase/auth'
+import {CALENDAR_LEADS,calendarLeadAvailable,downloadEventCalendar,prepareVerifiedEventCalendar,type CalendarLead} from '../lib/groupEventCalendar'
 import type {ReminderController} from '../lib/groupEventReminders'
 import {prepareReminder} from '../lib/groupReminderStore'
 import {EVENT_RSVPS,eventAttendees,prepareGroupEvent,readGroupEvent,type EventRsvp,type GroupEvent} from '../lib/groupEvents'
 const labels={going:'Going',maybe:'Maybe',declined:"Can't go"}
 type EventView='upcoming'|'past'|'cancelled'
-type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void;reminders?:ReminderController}
-export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose,reminders}:Props){
+type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void;reminders?:ReminderController;confirmed?:boolean}
+export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose,reminders,confirmed=false}:Props){
  const db=firestoreDb
  const [events,setEvents]=useState<GroupEvent[]>([])
  const [ready,setReady]=useState(false)
@@ -21,6 +23,8 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  const [date,setDate]=useState('')
  const [busy,setBusy]=useState(false)
  const [reminderBusy,setReminderBusy]=useState('')
+ const [calendarId,setCalendarId]=useState(''),[calendarLead,setCalendarLead]=useState<CalendarLead>(15),[calendarBusy,setCalendarBusy]=useState(false)
+ const calendarRequest=useRef<object|null>(null)
  const [confirmCancel,setConfirmCancel]=useState('')
  const [showAttendees,setShowAttendees]=useState('')
  const [now,setNow]=useState(Date.now())
@@ -29,6 +33,10 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  const [pages,setPages]=useState<QueryDocumentSnapshot<DocumentData>[]>([])
  const [last,setLast]=useState<QueryDocumentSnapshot<DocumentData>|null>(null)
  const [hasMore,setHasMore]=useState(false)
+ const latestCalendar=useRef({uid,groupId,confirmed,ready,view,events,memberIds,calendarId});latestCalendar.current={uid,groupId,confirmed,ready,view,events,memberIds,calendarId}
+ useLayoutEffect(()=>{calendarRequest.current=null;setCalendarBusy(false);setCalendarId('');return()=>{calendarRequest.current=null}},[uid,groupId])
+ useEffect(()=>{if(calendarId&&(!confirmed||!memberIds.includes(uid)||view!=='upcoming'||!ready||!events.some(event=>event.id===calendarId&&!event.cancelled&&event.startAt>now))){calendarRequest.current=null;setCalendarId('');setCalendarBusy(false)}},[calendarId,confirmed,memberIds,uid,view,ready,events,now])
+ const closeCalendar=()=>{calendarRequest.current=null;setCalendarId('');setCalendarBusy(false)}
  const isAdmin=adminIds.includes(uid)
  const canCreate=memberIds.includes(uid)&&(!adminOnly||isAdmin)
  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(timer)},[])
@@ -39,6 +47,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  },[view,events,now])
  const changeView=(next:EventView)=>{
   if(next===view)return
+  closeCalendar()
   const current=Date.now();setNow(current);setView(next);setCutoff(current);setPages([]);setEvents([]);setReady(false);setLoading(true);setNotice('');setShowAttendees('');setConfirmCancel('');setCreating(false)
  }
  useEffect(()=>{
@@ -85,13 +94,32 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   }catch(error){setNotice(error instanceof Error?error.message:'Could not save this reminder.')}
   finally{setReminderBusy('')}
  }
+ const saveCalendar=async(event:GroupEvent)=>{
+  if(!db||!firebaseApp||calendarRequest.current||!confirmed||!ready||calendarId!==event.id||!calendarLeadAvailable(calendarLead,event.startAt))return
+  const auth=getAuth(firebaseApp),operation={}
+  const active=()=>{
+   const l=latestCalendar.current,u=auth.currentUser
+   return calendarRequest.current===operation&&u?.uid===uid&&u.emailVerified&&l.uid===uid&&l.groupId===groupId&&l.confirmed&&l.ready&&l.view==='upcoming'&&l.memberIds.includes(uid)&&l.calendarId===event.id&&l.events.some(row=>row.id===event.id&&!row.cancelled&&row.startAt===event.startAt&&row.title===event.title)&&calendarLeadAvailable(calendarLead,event.startAt)
+  }
+  calendarRequest.current=operation;setCalendarBusy(true);setNotice('')
+  try{
+   const file=await prepareVerifiedEventCalendar(db,uid,groupId,event,calendarLead,active)
+   if(!active())return
+   downloadEventCalendar(file)
+   setNotice('Calendar file prepared. Open it in your calendar app and confirm the reminder. Event changes do not sync to the downloaded file.')
+   closeCalendar()
+  }catch{if(calendarRequest.current===operation)setNotice('Could not confirm or download this event. Check your connection and try again.')}
+  finally{if(calendarRequest.current===operation){calendarRequest.current=null;setCalendarBusy(false)}}
+ }
  const sorted=events.filter(event=>view==='upcoming'?!event.cancelled&&event.startAt>now:view==='past'?event.startAt<=cutoff:event.cancelled)
  const nextPage=()=>{
   if(!ready||!last||!hasMore)return
+  closeCalendar()
   setPages(previous=>[...previous,last]);setReady(false);setLoading(true);setEvents([]);setShowAttendees('');setConfirmCancel('')
  }
  const previousPage=()=>{
   if(!ready||!pages.length)return
+  closeCalendar()
   setPages(previous=>previous.slice(0,-1));setReady(false);setLoading(true);setEvents([]);setShowAttendees('');setConfirmCancel('')
  }
  return <section className="group-polls group-events" role="region" aria-label="Group events">
@@ -124,10 +152,12 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
     <div className="group-event-rsvps">{EVENT_RSVPS.map(choice=><button key={choice} type="button" className="secondary-button" aria-pressed={mine===choice} disabled={!ready||busy||closed} onClick={()=>respond(event,choice)}>{labels[choice]} <strong>{eventAttendees(event,memberIds,choice).length}</strong></button>)}</div>
     <div className="group-row-actions">
     {reminders&&(existingReminder||(!closed&&planned))&&<button type="button" className="text-button" disabled={!ready||!reminders.ready||!!reminderBusy} onClick={()=>void changeReminder(event)}><Bell size={15}/>{existingReminder?'Remove reminder':'Remind me '+Math.round((planned!.startAt-planned!.remindAt)/60000)+' min before'}</button>}
+    {!closed&&confirmed&&memberIds.includes(uid)&&<button type="button" className="text-button" disabled={!ready||calendarBusy} onClick={()=>{closeCalendar();setCalendarId(event.id);setCalendarLead(CALENDAR_LEADS.slice().reverse().find(lead=>lead<=15&&calendarLeadAvailable(lead,event.startAt))??0)}}><Download size={15}/>Calendar reminder</button>}
     {!closed&&mine&&<button type="button" className="text-button" disabled={!ready||busy} onClick={()=>respond(event,null)}>Remove response</button>}
     <button type="button" className="text-button" onClick={()=>setShowAttendees(showAttendees===event.id?'':event.id)}>{showAttendees===event.id?'Hide attendance':'View attendance'}</button>
     {!closed&&(isAdmin||event.createdBy===uid)&&<button type="button" className="text-button" disabled={!ready||busy} onClick={()=>setConfirmCancel(event.id)}>Cancel event</button>}
     </div>
+    {calendarId===event.id&&!closed&&confirmed&&memberIds.includes(uid)&&<div className="group-editor"><strong>Save to your calendar</strong><p className="accent-help">Download an .ics file with only the event title, time, and your chosen reminder. Import it into your calendar app to receive its alerts, if supported. Your calendar may sync the title to its provider. The file will not update if the event changes or is cancelled in Chater.</p><label>Calendar reminder time<select value={calendarLead} disabled={calendarBusy} onChange={e=>{const lead=Number(e.target.value) as CalendarLead;if(CALENDAR_LEADS.includes(lead))setCalendarLead(lead)}}>{CALENDAR_LEADS.map(lead=><option key={lead} value={lead} disabled={!calendarLeadAvailable(lead,event.startAt,now)}>{lead===0?'No reminder':lead===1440?'1 day before':lead===60?'1 hour before':lead+' min before'}</option>)}</select></label><div className="group-row-actions"><button type="button" className="secondary-button" onClick={closeCalendar}>{calendarBusy?'Cancel':'Close'}</button><button type="button" className="primary-button" disabled={calendarBusy||!ready||!calendarLeadAvailable(calendarLead,event.startAt,now)} onClick={()=>void saveCalendar(event)}>{calendarBusy?'Checking event…':'Download calendar file'}</button></div></div>}
     {showAttendees===event.id&&<div className="group-poll-voters">{EVENT_RSVPS.map(choice=><div key={choice}><strong>{labels[choice]}</strong><p>{eventAttendees(event,memberIds,choice).map(memberName).join(', ')||'No responses'}</p></div>)}</div>}
     {confirmCancel===event.id&&!closed&&(isAdmin||event.createdBy===uid)&&<div className="group-editor"><strong>Cancel this event for everyone?</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmCancel('')}>Keep event</button><button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>cancel(event)}>Confirm cancellation</button></div></div>}
    </article>

@@ -2832,3 +2832,34 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   access or changed hide state during encryption. A real WebCrypto
   round trip checks that range and message text are encrypted. #33
   remains partial: full backup, media and live-chat restoration remain.
+
+## R138 — Personal calendar reminders for upcoming group events (December 30, 2026)
+
+- Confirmed current group members can choose Calendar reminder for a
+  selected upcoming event. The member chooses no reminder, 1/5/15/30
+  minutes, one hour or one day before the start; elapsed lead times are
+  disabled. Explicit Download calendar file checks the signed-in verified
+  identity, current confirmed group/event server documents and selected
+  still-current title/start, active panel and membership. Close, switched
+  account, lost access, cached state, event cancellation or expired lead
+  aborts output. No write, scheduling service, external request or RSVP.
+- Produces one RFC 5545 local .ics event with UTC start, opaque stable UID,
+  private classification, title and selectable DISPLAY alarm, without
+  inventing an end time. No description, location, RSVP, attendees, raw
+  account/group/event IDs, contact addresses or private links are exported.
+  Escapes text property delimiters and newlines; UTF-8 line folding at
+  75 octets. [iCalendar standard](https://www.rfc-editor.org/rfc/rfc5545.html).
+- Calendar import remains an explicit user action. The selected calendar
+  app may sync the event title to its own provider, and its OS alert
+  behavior depends on app permissions/support. An imported static file
+  does not automatically update for Chater changes or cancellation.
+  The existing browser-only private reminder is unchanged. This is not
+  Chater-native background push or a synchronized task reminder.
+- [WhatsApp events](https://faq.whatsapp.com/1482432896760587/?cms_platform=android)
+  provides configurable reminder times and event-change notifications;
+  the calendar export is an additional manual option, not parity with
+  native background event notifications. Synthetic UI and serialization
+  tests cover explicit selection/download, cancellation/identity/access
+  gates, validity checks, exact server reads, UTC and multibyte folding,
+  injection resistance, no secret details, and no RSVP writes. #16
+  remains partial; actual Android/iPhone import and alarm QA remain.
