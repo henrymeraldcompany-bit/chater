@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import {readGroupDraft} from '../lib/groupDraftRecovery'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
@@ -56,6 +57,28 @@ describe('Group media composer',()=>{
    expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('')
    expect(f.commit).toHaveBeenCalledTimes(1)
   }finally{if(original)vi.mocked(doc).mockImplementation(original)}
+ })
+ it('localizes group list and thread actions without changing group names or message text',async()=>{
+  f.messages=[{id:'fr-group',data:()=>({senderId:'bob',text:'Read by all',createdAt:Timestamp.fromMillis(Date.now()-1000)})}]
+  const view=render(<InterfaceLanguageContext.Provider value="fr"><GroupsScreen uid="alice" readReceiptsEnabled={false}/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('button',{name:'Créer un groupe'})).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button',{name:'Ouvrir le groupe Test group'}))
+  await screen.findByText('Read by all',{exact:true})
+  expect(screen.getByRole('dialog',{name:'Groupe Test group'})).toBeInTheDocument()
+  expect(screen.getByRole('log',{name:'Messages du groupe'})).toHaveTextContent('Read by all')
+  const input=screen.getByRole('textbox',{name:'Message de groupe'})
+  fireEvent.change(input,{target:{value:'My original draft'}})
+  expect(screen.getByRole('button',{name:'Envoyer le message de groupe'})).toBeInTheDocument()
+  const actions=screen.getByRole('button',{name:'Actions du message de groupe'})
+  actions.focus();fireEvent.click(actions)
+  const dialog=screen.getByRole('dialog',{name:'Actions du message de groupe'})
+  expect(within(dialog).getByRole('button',{name:'Répondre'})).toBeInTheDocument()
+  expect(within(dialog).getByRole('button',{name:'Supprimer pour moi'})).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button',{name:'Annuler'}))
+  await waitFor(()=>expect(actions).toHaveFocus())
+  view.rerender(<InterfaceLanguageContext.Provider value="en"><GroupsScreen uid="alice" readReceiptsEnabled={false}/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('My original draft')
+  expect(screen.getByRole('log',{name:'Group messages'})).toHaveTextContent('Read by all')
  })
  it('exports unloaded recent group text only after the explicit settings action and excludes the server-hidden row',async()=>{
   const createdAt=Timestamp.fromMillis(new Date(2026,10,1,12).getTime()),metadata={fromCache:false,hasPendingWrites:false}

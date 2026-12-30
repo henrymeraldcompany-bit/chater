@@ -1,6 +1,6 @@
 import {readDirectRecovery,saveDirectRecovery} from './lib/directDraftRecovery'
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
-import {INTERFACE_LANGUAGE_KEY} from './lib/interfaceLanguage'
+import {INTERFACE_LANGUAGE_KEY,InterfaceLanguageContext} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
 import * as chatArchive from './lib/chatArchive'
 import * as chatExport from './lib/chatExport'
@@ -1057,6 +1057,40 @@ describe('Chater direct-message rules', () => {
       expect(download).toHaveBeenCalledTimes(2)
       expect(screen.getByText(/no confirmed visible messages to export/)).toBeInTheDocument()
     }finally{download.mockRestore()}
+  })
+
+  it('localizes private chat controls and receipt labels while preserving raw message and draft content and focus',async()=>{
+    const uid='signed-in-user',peer='other-user',metadata={fromCache:false,hasPendingWrites:false}
+    const row={id:'fr-fixture',metadata,data:()=>({senderId:uid,recipientId:peer,text:'Delete for me',createdAt:Timestamp.fromMillis(Date.now()-1000)})}
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,next?:(snapshot:unknown)=>void)=>{
+      const callback=(typeof options==='function'?options:next) as (snapshot:unknown)=>void
+      callback(JSON.stringify(ref).includes('"messages"')?{docs:[row],metadata}:{docs:[],exists:()=>false,data:()=>undefined,metadata})
+      return vi.fn()
+    }) as never)
+    const chat=<ConversationScreen currentUserId={uid} target={{uid:peer,username:'actual-user',displayName:'Read',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>
+    const view=render(<InterfaceLanguageContext.Provider value="fr">{chat}</InterfaceLanguageContext.Provider>)
+    await screen.findByText('Delete for me',{exact:true})
+    expect(screen.getByRole('dialog',{name:'Discussion avec Read'})).toBeInTheDocument()
+    expect(screen.getByLabelText('Envoyé')).toHaveAttribute('data-receipt','sent')
+    const composer=screen.getByRole('textbox',{name:'Message'})
+    expect(composer).toHaveAttribute('placeholder','Écrire un message…')
+    fireEvent.change(composer,{target:{value:'Do not translate this draft'}})
+    expect(screen.getByRole('button',{name:'Envoyer le message'})).toBeInTheDocument()
+    const actions=screen.getByRole('button',{name:'Actions du message'})
+    actions.focus()
+    fireEvent.click(actions)
+    const sheet=screen.getByRole('dialog',{name:'Actions du message'})
+    expect(within(sheet).getByRole('button',{name:'Supprimer pour moi'})).toBeInTheDocument()
+    expect(within(sheet).getByRole('button',{name:'Répondre'})).toBeInTheDocument()
+    fireEvent.click(within(sheet).getByRole('button',{name:'Annuler'}))
+    await waitFor(()=>expect(actions).toHaveFocus())
+    fireEvent.click(screen.getByRole('button',{name:'Options de discussion'}))
+    fireEvent.click(screen.getByRole('menuitem',{name:'Plus'}))
+    expect(screen.getByRole('menuitem',{name:'Exporter par date'})).toBeInTheDocument()
+    view.rerender(<InterfaceLanguageContext.Provider value="en">{chat}</InterfaceLanguageContext.Provider>)
+    expect(screen.getByRole('button',{name:'Chat options'})).toBeInTheDocument()
+    expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('Do not translate this draft')
+    expect(screen.getByText('Delete for me',{exact:true})).toBeInTheDocument()
   })
 
   it('exports recent server-confirmed history beyond loaded rows only on explicit action, and cancels on close',async()=>{

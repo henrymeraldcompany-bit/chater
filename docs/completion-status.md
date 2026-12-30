@@ -2781,3 +2781,28 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   sanitized failure output. Checks run in normal CI plus the monitor itself.
   #40 partial: authenticated service operations, independent physical-device
   delivery/availability and privacy-respecting operational metrics remain.
+
+## R136 — French core private and group chat interface (December 30, 2026)
+
+- Extend the existing device-local English/French preference with typed
+  translations for private chat headers, availability, composer and retry
+  controls, search/history labels, message receipts, quote/reaction/long-press
+  actions, group list/creation/invitation controls, group thread and common
+  group settings buttons, shared pin and jump-to-latest, and date-export
+  dialog. French calendar day/time and last-seen wording use French Intl
+  formatting while preserving the same timestamps and online-state logic.
+- User-authored content, usernames, group names, message drafts, file names,
+  message/receipt IDs, permissions, Firestore calls and stored settings are
+  not translated or modified. English remains the default; switching the
+  interface does not recreate the active conversation or send any message.
+  Message-action focus uses a stable data attribute, not translated labels;
+  date-export modal uses a stable close selector. No changes to rules,
+  notifications, bubble branding or data structures.
+- The Settings language explanation explicitly says that some advanced
+  panels and notices remain English. Call/Moments screens, full advanced
+  chat settings, comprehensive error localization and physical device QA
+  are separate follow-up work. #42 partial.
+- Synthetic tests verify French direct and group controls, unchanged
+  message body and draft after changing back to English, receipt labels,
+  keyboard focus return, translated date-export labels with exact original
+  calendar values and localized presence. Existing English tests remain.

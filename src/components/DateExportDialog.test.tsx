@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import {render,screen,fireEvent,waitFor,act,cleanup} from '@testing-library/react'
 import {describe,it,expect,vi,afterEach} from 'vitest'
 import DateExportDialog from './DateExportDialog'
@@ -25,4 +26,14 @@ describe('explicit date export dialog',()=>{
   await act(async()=>done(true))
   expect(onClose).toHaveBeenCalledTimes(1)
  })
+})
+
+it('keeps French date export consistent and sends identical raw calendar dates',async()=>{
+ const onExport=vi.fn(async()=>true),onClose=vi.fn()
+ render(<InterfaceLanguageContext.Provider value="fr"><DateExportDialog onClose={onClose} onExport={onExport}/></InterfaceLanguageContext.Provider>)
+ fireEvent.change(screen.getByLabelText('Date de début'),{target:{value:'2026-11-01'}})
+ fireEvent.change(screen.getByLabelText('Date de fin'),{target:{value:'2026-11-03'}})
+ fireEvent.click(screen.getByRole('button',{name:'Télécharger le texte'}))
+ await waitFor(()=>expect(onClose).toHaveBeenCalledTimes(1))
+ expect(onExport).toHaveBeenCalledWith({range:{from:'2026-11-01',through:'2026-11-03'},signal:expect.any(AbortSignal)})
 })

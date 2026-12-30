@@ -20,11 +20,15 @@ export function availabilityStatus(signals:AvailabilitySignal[],now=Date.now()):
  }
  return lastSeen?{online,lastSeen}:null
 }
-export function formatAvailability(status:AvailabilityStatus|null,now=Date.now()){
+export function formatAvailability(status:AvailabilityStatus|null,now=Date.now(),language:"en"|"fr"="en"){
  if(!status)return ''
- if(status.online)return 'online'
+ if(status.online)return language==='fr'?'en ligne':'online'
  const day=new Date(status.lastSeen),today=new Date(now),yesterday=new Date(now);yesterday.setDate(today.getDate()-1)
- const time=new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(day)
+ const time=new Intl.DateTimeFormat(language==='fr'?'fr':undefined,{hour:'numeric',minute:'2-digit'}).format(day)
+ if(language==='fr'){
+  const label=day.toDateString()===today.toDateString()?'aujourd’hui':day.toDateString()===yesterday.toDateString()?'hier':day.toLocaleDateString('fr',{month:'short',day:'numeric',...(day.getFullYear()!==today.getFullYear()?{year:'numeric'}:{})})
+  return 'vu '+label+' à '+time
+ }
  const label=day.toDateString()===today.toDateString()?'today':day.toDateString()===yesterday.toDateString()?'yesterday':day.toLocaleDateString(undefined,{month:'short',day:'numeric',...(day.getFullYear()!==today.getFullYear()?{year:'numeric'}:{})})
  return 'last seen '+label+' at '+time
 }

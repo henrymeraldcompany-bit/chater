@@ -1,3 +1,4 @@
+import {useInterfaceLanguage,type InterfaceLanguage} from '../lib/interfaceLanguage'
 import DateExportDialog from './DateExportDialog'
 import type {DateExportRequest} from '../lib/exportDateRange'
 import {readDirectRecovery,saveDirectRecovery,clearDirectRecovery,type DirectRecovery} from '../lib/directDraftRecovery'
@@ -80,10 +81,10 @@ const chatThemes: { id: ChatTheme; label: string }[] = [
   { id: 'custom', label: 'Custom image' }
 ]
 
-function formatMessageTime(value: unknown): string {
+function formatMessageTime(value: unknown,language:InterfaceLanguage="en"): string {
   const millis = timestampToMillis(value)
   if (!millis) return ''
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(millis))
+  return new Intl.DateTimeFormat(language==='fr'?'fr':undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(millis))
 }
 
 function chatPreferenceKey(userId: string, conversationId: string): string {
@@ -124,6 +125,7 @@ export default function ConversationScreen({
   generalWallpaperImageUrl = '',
   onWallpaperUpload
 }: ConversationScreenProps) {
+  const {language,t}=useInterfaceLanguage()
   const [history,setHistory]=useState(emptyDirectHistory)
   const messages=history.messages
   const messagesConfirmed=history.confirmed
@@ -208,7 +210,7 @@ export default function ConversationScreen({
   const pressRef=useRef<{timer:number;x:number;y:number}|null>(null)
   const stopPress=()=>{if(pressRef.current){window.clearTimeout(pressRef.current.timer);pressRef.current=null}}
   const openActions=(message:ChatMessage, element:HTMLElement)=>{
-   actionOpener.current=element.querySelector<HTMLElement>('button[aria-label="Message actions"],button[aria-label="Group message actions"]')
+   actionOpener.current=element.querySelector<HTMLElement>('button[data-message-action]')
     stopPress()
     const rect=element.getBoundingClientRect()
     const width=Math.min(340,window.innerWidth-24)
@@ -814,7 +816,7 @@ export default function ConversationScreen({
   const sharedPin=useSharedPin('direct',conversationId,!isBlocked&&messages.some(m=>!m.pending))
   const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>isLocallyVisibleMessage(m,hiddenMessageSet,clearBefore))
   const unloadedPin=!!(sharedPin.pin&&history.mayHaveOlder&&!clearBefore&&!history.missingIds.has(sharedPin.pin.messageId)&&!hiddenMessageSet.has(sharedPin.pin.messageId)&&!messages.some(m=>m.id===sharedPin.pin?.messageId))
-  const olderControl=<button type="button" className="secondary-button history-older-button" disabled={!history.canLoadOlder&&!history.loadingOlder} onClick={history.loadingOlder?cancelOlder:loadOlder} aria-label={history.loadingOlder?'Cancel loading older messages':undefined}>{history.loadingOlder?'Loading… tap to cancel':history.canLoadOlder?'Load older messages':'Connect to load older messages'}</button>
+  const olderControl=<button type="button" className="secondary-button history-older-button" disabled={!history.canLoadOlder&&!history.loadingOlder} onClick={history.loadingOlder?cancelOlder:loadOlder} aria-label={history.loadingOlder?t('Cancel loading older messages'):undefined}>{t(history.loadingOlder?'Loading… tap to cancel':history.canLoadOlder?'Load older messages':'Connect to load older messages')}</button>
   const [pinBusy,setPinBusy]=useState(false)
   const changePin=async(messageId:string|null)=>{
     if(!firestoreDb||!sharedPin.ready||isBlocked||pinBusy)return
@@ -829,55 +831,55 @@ export default function ConversationScreen({
     if(messageInfo&&messages.some(m=>m.id===messageInfo&&m.deletedAt))setMessageInfo(null)
   },[messages,actionMessage,messageInfo])
   const peerAvailability=usePeerAvailability(target.uid,canCheckAvailability,currentUserId)
-  const peerAvailabilityLabel=formatAvailability(peerAvailability)
+  const peerAvailabilityLabel=formatAvailability(peerAvailability,Date.now(),language)
   const activeWallpaperImage = pendingChatWallpaper?.dataUrl||chatThemeImageUrl || (chatTheme === 'default' ? generalWallpaperImageUrl : '')
   const conversationThreadStyle = activeWallpaperImage
     ? { backgroundImage: `linear-gradient(#0005,#0005), url("${activeWallpaperImage}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : undefined
 
-  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen" role="dialog" aria-modal="true" aria-label={'Conversation with ' + target.displayName} data-chat-theme={chatTheme} data-general-wallpaper={generalWallpaper}>
+  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen" role="dialog" aria-modal="true" aria-label={t('Conversation with ')+target.displayName} data-chat-theme={chatTheme} data-general-wallpaper={generalWallpaper}>
     <header className="public-profile-toolbar conversation-entry-toolbar">
-      <button type="button" className="icon-button" aria-label="Back to chats" onClick={onClose}><ArrowLeft size={21}/></button>
-      <span className="profile-avatar conversation-entry-avatar" aria-label={target.displayName + ' profile picture'}>
+      <button type="button" className="icon-button" lang={language} aria-label={t("Back to chats")} onClick={onClose}><ArrowLeft size={21}/></button>
+      <span className="profile-avatar conversation-entry-avatar" aria-label={target.displayName+t(' profile picture')}>
         {target.photoURL ? <img src={resolveChaterMedia(target.photoURL)} alt="" /> : target.displayName.trim().charAt(0).toUpperCase()}
       </span>
-      <div className="conversation-contact-identity"><strong>{target.displayName}</strong><span className={'contact-availability'+(!peerTyping&&peerAvailability?.online?' peer-online-status':'')} aria-label="Contact online and last seen">{peerTyping&&!isBlocked?'typing…':peerAvailabilityLabel||(!isBlocked&&hasThread?'last seen unavailable':'@'+target.username)}</span></div>
-      {onCall&&!isBlocked&&messages.some(m=>!m.pending)&&<span className="conversation-call-buttons"><button type="button" className="icon-button" aria-label="Voice call" onClick={()=>onCall('voice')}><Phone size={19}/></button><button type="button" className="icon-button" aria-label="Video call" onClick={()=>onCall('video')}><Video size={21}/></button></span>}
+      <div className="conversation-contact-identity"><strong>{target.displayName}</strong><span className={'contact-availability'+(!peerTyping&&peerAvailability?.online?' peer-online-status':'')} lang={language} aria-label={t("Contact online and last seen")}>{peerTyping&&!isBlocked?t('typing…'):peerAvailabilityLabel||(!isBlocked&&hasThread?t('last seen unavailable'):'@'+target.username)}</span></div>
+      {onCall&&!isBlocked&&messages.some(m=>!m.pending)&&<span className="conversation-call-buttons"><button type="button" className="icon-button" lang={language} aria-label={t("Voice call")} onClick={()=>onCall('voice')}><Phone size={19}/></button><button type="button" className="icon-button" lang={language} aria-label={t("Video call")} onClick={()=>onCall('video')}><Video size={21}/></button></span>}
       <div className="conversation-menu-anchor" ref={menuRef}>
         <button
           type="button"
           className="conversation-menu-trigger"
-          aria-label="Chat options"
+          lang={language} aria-label={t("Chat options")}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={() => { setMenuOpen(open => !open); setMenuPage('main') }}
         ><MoreVertical size={22}/></button>
-        {menuOpen && <div className="conversation-dropdown" role="menu" aria-label="Chat options menu">
+        {menuOpen && <div className="conversation-dropdown" role="menu" lang={language} aria-label={t("Chat options menu")}>
           {menuPage === 'main' && <>
-            <button type="button" role="menuitem" onClick={() => { closeMenu(); onViewContact?.() }}><UserRound size={18}/>View contact</button>
-            <button type="button" role="menuitem" onClick={() => { setSearchOpen(true); setMessageSearch(''); closeMenu() }}><Search size={18}/>Search</button>
-            <button type="button" role="menuitem" onClick={() => {setStarredOnly(value=>!value);closeMenu()}}><Star size={18}/>{starredOnly ? 'Show all messages' : 'Starred messages'}</button>
-            <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>Report</button>
-            <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {isBlocked ? 'Unblock' : 'Block'}</button>
-            <button type="button" role="menuitem" disabled={!directMutes?.ready||!!directMutes.pendingPeer} title={!directMutes?.ready?'Connect to sync your alert settings':undefined} onClick={()=>void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {muted ? 'Unmute notifications' : 'Mute notifications'}</button>
-            <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>Chat theme</button>
-            <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>More <ChevronRight className="conversation-menu-chevron" size={17}/></button>
+            <button type="button" role="menuitem" onClick={() => { closeMenu(); onViewContact?.() }}><UserRound size={18}/>{t("View contact")}</button>
+            <button type="button" role="menuitem" onClick={() => { setSearchOpen(true); setMessageSearch(''); closeMenu() }}><Search size={18}/>{t("Search")}</button>
+            <button type="button" role="menuitem" onClick={() => {setStarredOnly(value=>!value);closeMenu()}}><Star size={18}/>{t(starredOnly?'Show all messages':'Starred messages')}</button>
+            <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>{t("Report")}</button>
+            <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {t(isBlocked?'Unblock':'Block')}</button>
+            <button type="button" role="menuitem" disabled={!directMutes?.ready||!!directMutes.pendingPeer} title={!directMutes?.ready?t('Connect to sync your alert settings'):undefined} onClick={()=>void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {t(muted?'Unmute notifications':'Mute notifications')}</button>
+            <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>{t("Chat theme")}</button>
+            <button type="button" role="menuitem" onClick={() => setMenuPage('more')}><FolderOpen size={18}/>{t("More")+" "}<ChevronRight className="conversation-menu-chevron" size={17}/></button>
           </>}
           {menuPage === 'theme' && <>
-            <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
+            <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>{t("Back")}</button>
             {chatThemes.filter(theme => theme.id !== 'custom').map(theme => <button type="button" role="menuitemradio" aria-checked={chatTheme === theme.id && !chatThemeImageUrl&&!pendingChatWallpaper} key={theme.id} onClick={() => void handleThemeChange(theme.id)}><span className={'conversation-theme-dot theme-' + theme.id}/>{theme.label}{chatTheme === theme.id && !chatThemeImageUrl&&!pendingChatWallpaper && <Check size={17}/>}</button>)}
-            <button type="button" role="menuitem" disabled={wallpaperUploadBusy || !onWallpaperUpload} onClick={() => chatWallpaperInputRef.current?.click()}><ImagePlus size={18}/>{wallpaperUploadBusy ? 'Uploading image…' : (chatThemeImageUrl||pendingChatWallpaper) ? 'Change wallpaper image' : 'Add image as chat theme'}</button>
-            {pendingChatWallpaper&&!wallpaperUploadBusy&&<button type="button" role="menuitem" onClick={()=>void retryChatWallpaper()}>Retry wallpaper sync</button>}{(chatThemeImageUrl||pendingChatWallpaper) && <button type="button" role="menuitem" onClick={() => void handleRemoveChatWallpaper()}><X size={18}/>Remove personal image</button>}
+            <button type="button" role="menuitem" disabled={wallpaperUploadBusy || !onWallpaperUpload} onClick={() => chatWallpaperInputRef.current?.click()}><ImagePlus size={18}/>{t(wallpaperUploadBusy?'Uploading image…':(chatThemeImageUrl||pendingChatWallpaper)?'Change wallpaper image':'Add image as chat theme')}</button>
+            {pendingChatWallpaper&&!wallpaperUploadBusy&&<button type="button" role="menuitem" onClick={()=>void retryChatWallpaper()}>{t("Retry wallpaper sync")}</button>}{(chatThemeImageUrl||pendingChatWallpaper) && <button type="button" role="menuitem" onClick={() => void handleRemoveChatWallpaper()}><X size={18}/>{t("Remove personal image")}</button>}
           </>}
           {menuPage === 'more' && <>
-            <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>Back</button>
-            <button type="button" role="menuitem" onClick={() => { closeMenu(); setMediaOpen(true) }}><FolderOpen size={18}/>Media, links, and docs</button>
-            <button type="button" role="menuitem" onClick={() => { closeMenu(); setClearConfirmOpen(true) }}><Trash2 size={18}/>Clear chat</button>
-            <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>Export visible chat (text only)</button>
-            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>{closeMenu();setDateExportOpen(true)}}><Download size={18}/>Export by date</button>
-            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>void exportRecentHistory()}><Download size={18}/>{recentExportBusy?'Preparing history…':'Export recent history (up to 300)'}</button>
-            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>{closeMenu();setArchiveOpen(true)}}><Download size={18}/>Export encrypted archive</button>
-            <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('To add Chater to your home screen, open your browser menu and choose “Add to Home screen”. Individual chat shortcuts are not supported yet.') }}><Smartphone size={18}/>Add shortcut</button>
+            <button type="button" className="conversation-menu-back" onClick={() => setMenuPage('main')}><ChevronLeft size={18}/>{t("Back")}</button>
+            <button type="button" role="menuitem" onClick={() => { closeMenu(); setMediaOpen(true) }}><FolderOpen size={18}/>{t("Media, links, and docs")}</button>
+            <button type="button" role="menuitem" onClick={() => { closeMenu(); setClearConfirmOpen(true) }}><Trash2 size={18}/>{t("Clear chat")}</button>
+            <button type="button" role="menuitem" onClick={handleExportChat}><Download size={18}/>{t("Export visible chat (text only)")}</button>
+            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>{closeMenu();setDateExportOpen(true)}}><Download size={18}/>{t("Export by date")}</button>
+            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>void exportRecentHistory()}><Download size={18}/>{t(recentExportBusy?'Preparing history…':'Export recent history (up to 300)')}</button>
+            <button type="button" role="menuitem" disabled={recentExportBusy||isBlocked||!messagesConfirmed||messagesBusy||history.fatal} onClick={()=>{closeMenu();setArchiveOpen(true)}}><Download size={18}/>{t("Export encrypted archive")}</button>
+            <button type="button" role="menuitem" onClick={() => { closeMenu(); setMessageNotice('To add Chater to your home screen, open your browser menu and choose “Add to Home screen”. Individual chat shortcuts are not supported yet.') }}><Smartphone size={18}/>{t("Add shortcut")}</button>
           </>}
         </div>}
       </div>
@@ -887,7 +889,7 @@ export default function ConversationScreen({
       className="wallpaper-hidden-input"
       type="file"
       accept="image/*"
-      aria-label="Choose this chat wallpaper image"
+      lang={language} aria-label={t("Choose this chat wallpaper image")}
       disabled={wallpaperUploadBusy}
       onChange={event => {
         const file = event.target.files?.[0]
@@ -898,134 +900,134 @@ export default function ConversationScreen({
 
     {searchOpen && <div className="conversation-search-bar">
       <Search size={18}/>
-      <input autoFocus aria-label="Search messages" placeholder="Search in this chat" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
-      <span>{messageSearch.trim() ? filteredMessages.length + (history.mayHaveOlder?' found in loaded messages':' found') : ''}</span>
-      <button type="button" disabled={isBlocked||!messagesConfirmed||!firestoreDb} className="date-search-trigger" aria-label="Search message history" onClick={()=>setDateSearchOpen(true)}>History</button>
-      <button type="button" aria-label="Close message search" onClick={() => { setSearchOpen(false); setMessageSearch('') }}><X size={18}/></button>
+      <input autoFocus lang={language} aria-label={t("Search messages")} placeholder={t("Search in this chat")} value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>
+      <span>{messageSearch.trim() ? filteredMessages.length+t(history.mayHaveOlder?' found in loaded messages':' found') : ''}</span>
+      <button type="button" disabled={isBlocked||!messagesConfirmed||!firestoreDb} className="date-search-trigger" lang={language} aria-label={t("Search message history")} onClick={()=>setDateSearchOpen(true)}>{t("History")}</button>
+      <button type="button" lang={language} aria-label={t("Close message search")} onClick={() => { setSearchOpen(false); setMessageSearch('') }}><X size={18}/></button>
     </div>}
 
-    {blockConfirmOpen && <div className="conversation-block-confirm" role="group" aria-label={isBlocked ? 'Confirm unblock' : 'Confirm block'}>
-      <div><strong>{isBlocked ? 'Allow this account to contact you?' : 'Block this account?'}</strong><p>{isBlocked ? '@' + target.username + ' will be able to send you messages again.' : '@' + target.username + ' will no longer be able to send you messages. You can unblock them later.'}</p></div>
+    {blockConfirmOpen && <div className="conversation-block-confirm" role="group" lang={language} aria-label={t(isBlocked?'Confirm unblock':'Confirm block')}>
+      <div><strong>{t(isBlocked?'Allow this account to contact you?':'Block this account?')}</strong><p>{'@'+target.username+t(isBlocked?' will be able to send you messages again.':' will no longer be able to send you messages. You can unblock them later.')}</p></div>
       <div className="conversation-block-actions">
-        <button type="button" className="secondary-button" disabled={blockBusy} onClick={() => setBlockConfirmOpen(false)}>Cancel</button>
-        <button type="button" className="primary-button" disabled={blockBusy} onClick={()=>void handleBlockAction()}>{blockBusy ? 'Saving…' : isBlocked ? 'Unblock account' : 'Block account'}</button>
+        <button type="button" className="secondary-button" disabled={blockBusy} onClick={() => setBlockConfirmOpen(false)}>{t("Cancel")}</button>
+        <button type="button" className="primary-button" disabled={blockBusy} onClick={()=>void handleBlockAction()}>{t(blockBusy?'Saving…':isBlocked?'Unblock account':'Block account')}</button>
       </div>
     </div>}
 
-    {clearConfirmOpen && <div className="conversation-block-confirm" role="group" aria-label="Confirm clear chat">
-      <div><strong>Clear this chat?</strong><p>This clears older messages from your account on connected devices. The other participant keeps their copy, and new messages will appear here.</p></div>
+    {clearConfirmOpen && <div className="conversation-block-confirm" role="group" lang={language} aria-label={t("Confirm clear chat")}>
+      <div><strong>{t("Clear this chat?")}</strong><p>{t("This clears older messages from your account on connected devices. The other participant keeps their copy, and new messages will appear here.")}</p></div>
       <div className="conversation-block-actions">
-        <button type="button" className="secondary-button" disabled={clearBusy} onClick={() => setClearConfirmOpen(false)}>Cancel</button>
-        <button type="button" className="primary-button" disabled={clearBusy} onClick={() => void handleClearChat()}>{clearBusy ? 'Clearing…' : 'Clear chat'}</button>
+        <button type="button" className="secondary-button" disabled={clearBusy} onClick={() => setClearConfirmOpen(false)}>{t("Cancel")}</button>
+        <button type="button" className="primary-button" disabled={clearBusy} onClick={() => void handleClearChat()}>{t(clearBusy?'Clearing…':'Clear chat')}</button>
       </div>
     </div>}
 
-    {reportOpen && <form className="conversation-block-confirm conversation-report-form" onSubmit={handleReport} aria-label="Report this account">
-      <div><strong>Report @{target.username}</strong><p>Choose the reason that best describes your report. Our team can review the account and conversation.</p></div>
-      <label htmlFor="conversation-report-reason">Reason</label>
+    {reportOpen && <form className="conversation-block-confirm conversation-report-form" onSubmit={handleReport} lang={language} aria-label={t("Report this account")}>
+      <div><strong>{t('Report @')}{target.username}</strong><p>{t("Choose the reason that best describes your report. Our team can review the account and conversation.")}</p></div>
+      <label htmlFor="conversation-report-reason">{t("Reason")}</label>
       <select id="conversation-report-reason" value={reportReason} onChange={event => setReportReason(event.target.value)}>
-        <option value="spam">Spam</option>
-        <option value="harassment">Harassment or bullying</option>
-        <option value="impersonation">Impersonation</option>
-        <option value="inappropriate">Inappropriate content</option>
-        <option value="other">Something else</option>
+        <option value="spam">{t("Spam")}</option>
+        <option value="harassment">{t("Harassment or bullying")}</option>
+        <option value="impersonation">{t("Impersonation")}</option>
+        <option value="inappropriate">{t("Inappropriate content")}</option>
+        <option value="other">{t("Something else")}</option>
       </select>
       <div className="conversation-block-actions">
-        <button type="button" className="secondary-button" disabled={reportBusy} onClick={() => setReportOpen(false)}>Cancel</button>
-        <button type="submit" className="primary-button" disabled={reportBusy}>{reportBusy ? 'Submitting…' : 'Submit report'}</button>
+        <button type="button" className="secondary-button" disabled={reportBusy} onClick={() => setReportOpen(false)}>{t("Cancel")}</button>
+        <button type="submit" className="primary-button" disabled={reportBusy}>{t(reportBusy?'Submitting…':'Submit report')}</button>
       </div>
     </form>}
 
-    {unloadedPin&&<div className="history-pin-placeholder"><Pin size={18}/><span>Pinned message may be in older history.</span><button className="text-button" type="button" disabled={!history.canLoadOlder} onClick={loadOlder}>Load older</button></div>}
-    {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={sharedPin.pin.pinnedBy===currentUserId?'you':target.displayName} onJump={()=>jumpToMessage(pinnedMessage.id)} onUnpin={()=>void changePin(null)} busy={pinBusy}/>}
-    <div ref={scrollThread} className="conversation-thread" role="log" aria-label="Messages" aria-live="polite" style={conversationThreadStyle} onScroll={event=>{const el=event.currentTarget;nearEnd.current=isThreadNearLatest(el);setAtLatest(nearEnd.current);if(nearEnd.current)clearNewMessages()}}>
-      {messagesBusy && <p className="conversation-thread-notice" role="status">Loading messages…</p>}
-      {history.error&&<div className="history-status" role="status">{history.error}{(history.fatal||!history.canLoadOlder)&&<button className="text-button" type="button" onClick={()=>setHistoryRetry(n=>n+1)}>Retry history</button>}</div>}
-      {history.mayHaveOlder&&!history.fatal&&<div className="history-status">{(searchOpen||starredOnly)&&<span>Showing loaded messages only. Load older messages to expand results.</span>}{olderControl}</div>}
-      {!messagesBusy && !history.fatal && (history.knownEmpty||messagesConfirmed) && messages.length === 0 && <div className="conversation-start-note"><strong>No messages yet</strong><p>Start the conversation. There are no message requests or approval steps on Chater.</p></div>}
-      {!messagesBusy&&!history.fatal&&!history.knownEmpty&&!messagesConfirmed&&!messages.length&&<p className="conversation-thread-notice" role="status">Waiting for chat history to sync…</p>}
-      {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">{history.mayHaveOlder?'No matches in loaded messages.':'No matching messages found.'}</p>}
+    {unloadedPin&&<div className="history-pin-placeholder"><Pin size={18}/><span>{t("Pinned message may be in older history.")}</span><button className="text-button" type="button" disabled={!history.canLoadOlder} onClick={loadOlder}>{t("Load older")}</button></div>}
+    {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={sharedPin.pin.pinnedBy===currentUserId?t('you'):target.displayName} onJump={()=>jumpToMessage(pinnedMessage.id)} onUnpin={()=>void changePin(null)} busy={pinBusy}/>}
+    <div ref={scrollThread} className="conversation-thread" role="log" aria-label={t("Messages")} aria-live="polite" style={conversationThreadStyle} onScroll={event=>{const el=event.currentTarget;nearEnd.current=isThreadNearLatest(el);setAtLatest(nearEnd.current);if(nearEnd.current)clearNewMessages()}}>
+      {messagesBusy && <p className="conversation-thread-notice" role="status">{t("Loading messages…")}</p>}
+      {history.error&&<div className="history-status" role="status">{history.error}{(history.fatal||!history.canLoadOlder)&&<button className="text-button" type="button" onClick={()=>setHistoryRetry(n=>n+1)}>{t("Retry history")}</button>}</div>}
+      {history.mayHaveOlder&&!history.fatal&&<div className="history-status">{(searchOpen||starredOnly)&&<span>{t("Showing loaded messages only. Load older messages to expand results.")}</span>}{olderControl}</div>}
+      {!messagesBusy && !history.fatal && (history.knownEmpty||messagesConfirmed) && messages.length === 0 && <div className="conversation-start-note"><strong>{t("No messages yet")}</strong><p>{t("Start the conversation. There are no message requests or approval steps on Chater.")}</p></div>}
+      {!messagesBusy&&!history.fatal&&!history.knownEmpty&&!messagesConfirmed&&!messages.length&&<p className="conversation-thread-notice" role="status">{t("Waiting for chat history to sync…")}</p>}
+      {searchOpen && messageSearch.trim() && filteredMessages.length === 0 && <p className="conversation-thread-notice" role="status">{t(history.mayHaveOlder?'No matches in loaded messages.':'No matching messages found.')}</p>}
       {filteredMessages.map((message,index) => {
         const sent = message.senderId === currentUserId
         const receipt=messageReceipt(message,peerDeliveredAt,peerReadAt,readReceiptsEnabled)
         const counts=Object.values(message.reactions||{}).filter(emoji=>REACTION_EMOJIS.includes(emoji)).reduce<Record<string,number>>((out,emoji)=>{out[emoji]=(out[emoji]||0)+1;return out},{})
         const hasReactions=!message.deletedAt&&Object.keys(counts).length>0
-        const day=chatDayLabel(message.createdAt)
+        const day=chatDayLabel(message.createdAt,language)
         const mediaType=message.attachment?attachmentMediaMime(message.attachment):''
         const mediaOnly=!message.text&&!message.deletedAt&&(mediaType.startsWith('image/')||mediaType.startsWith('video/'))
-        return <Fragment key={message.id}>{day&&(index===0||chatDayLabel(filteredMessages[index-1].createdAt)!==day)&&<span className="chat-date-divider">{day}</span>}
+        return <Fragment key={message.id}>{day&&(index===0||chatDayLabel(filteredMessages[index-1].createdAt,language)!==day)&&<span className="chat-date-divider" lang={language}>{day}</span>}
           <article data-message-id={message.id} className={'chat-message direct-chat-bubble '+(sent?'chat-message-sent':'chat-message-received')+(hasReactions?' has-reactions':'')+(mediaOnly?' media-only-bubble':'')+(highlighted===message.id?' chat-message-highlight':'')}
           onContextMenu={event=>{event.preventDefault();openActions(message,event.currentTarget)}}
           onPointerDown={event=>{if(event.button!==0||(event.target as HTMLElement).closest('button,a,input'))return;const element=event.currentTarget;stopPress();pressRef.current={x:event.clientX,y:event.clientY,timer:window.setTimeout(()=>openActions(message,element),450)}}}
           onPointerMove={event=>{const press=pressRef.current;if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>10)stopPress()}}
           onPointerUp={stopPress} onPointerCancel={stopPress} onPointerLeave={stopPress}>
-          {message.forwarded&&!message.deletedAt&&<small className="chat-forward-label"><Forward size={13}/>Forwarded</small>}
+          {message.forwarded&&!message.deletedAt&&<small className="chat-forward-label"><Forward size={13}/>{t("Forwarded")}</small>}
           {message.replyToId && !message.deletedAt && (() => {
             const source=messages.find(item=>item.id===message.replyToId)
             const available=source&&!source.deletedAt&&!hiddenIds.includes(source.id)&&(!clearBefore||timestampToMillis(source.createdAt)>clearBefore)
             const unloaded=!source&&history.mayHaveOlder&&!history.missingIds.has(message.replyToId!)&&!hiddenIds.includes(message.replyToId!)&&!clearBefore
-            if(unloaded)return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!history.canLoadOlder} onClick={loadOlder}><strong>Original message not loaded</strong><span>Load older messages</span></button>
-            return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!available} onClick={()=>jumpToMessage(message.replyToId!)}><strong>{available?(source.senderId===currentUserId?'You':target.displayName):'Original message unavailable'}</strong>{available&&<span>{source.text||source.attachment?.name||'Message'}</span>}</button>
+            if(unloaded)return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!history.canLoadOlder} onClick={loadOlder}><strong>{t("Original message not loaded")}</strong><span>{t("Load older messages")}</span></button>
+            return <button type="button" className="chat-reply-quote chat-quote-jump" disabled={!available} onClick={()=>jumpToMessage(message.replyToId!)}><strong>{available?(source.senderId===currentUserId?t('You'):target.displayName):t('Original message unavailable')}</strong>{available&&<span>{source.text||source.attachment?.name||t('Message')}</span>}</button>
           })()}
-          {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">Reply to a Moment</blockquote>}
+          {message.momentReplyId && !message.deletedAt && <blockquote className="chat-reply-quote">{t("Reply to a Moment")}</blockquote>}
           {message.attachment&&!message.deletedAt&&<PrivateAttachment attachment={message.attachment} scope="direct" id={conversationId} message={message.id} senderPhoto={sent?currentUserPhoto:target.photoURL} sent={sent} onOpenGallery={messagesConfirmed&&!isBlocked&&!message.pending?blob=>setGallery({id:message.id,blob}):undefined}/>}
           <div className="chat-bubble-body">{!!message.text&&<p>{message.text}</p>}
-          <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? 'Edited · ' : ''}{formatMessageTime(message.createdAt)}</time>{sent&&<span className="chat-receipt" data-receipt={receipt} aria-label={receipt==='pending'?'Sending':receipt==='sent'?'Sent':receipt==='delivered'?'Delivered':'Read'}>{receipt==='pending'?<Clock size={14}/>:receipt==='sent'?<Check size={16}/>:<CheckCheck size={17}/>}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" aria-label="Message actions" onClick={event=>openActions(message,event.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
-          {hasReactions&&<button type="button" className="chat-reactions" aria-label="Message reactions" onClick={()=>setReactionDetails(message.id)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}
+          <div className="chat-message-meta"><time>{message.editedAt && !message.deletedAt ? t('Edited · ') : ''}{formatMessageTime(message.createdAt,language)}</time>{sent&&<span className="chat-receipt" data-receipt={receipt} lang={language} aria-label={t(receipt==='pending'?'Sending':receipt==='sent'?'Sent':receipt==='delivered'?'Delivered':'Read')}>{receipt==='pending'?<Clock size={14}/>:receipt==='sent'?<Check size={16}/>:<CheckCheck size={17}/>}</span>}{starredIds.includes(message.id)&&<Star size={12}/>}<button type="button" data-message-action lang={language} aria-label={t("Message actions")} onClick={event=>openActions(message,event.currentTarget.closest('article')!)}><MoreVertical size={14}/></button></div></div>
+          {hasReactions&&<button type="button" className="chat-reactions" lang={language} aria-label={t("Message reactions")} onClick={()=>setReactionDetails(message.id)}>{Object.entries(counts).map(([emoji,count])=><span key={emoji}>{emoji}{count>1&&<small>{count}</small>}</span>)}</button>}
         </article></Fragment>
       })}
       <div ref={messageEndRef}/>
     </div>
     <ChatJumpLatest away={!atLatest&&!searchOpen&&!dateSearchOpen&&!starredOnly&&!mediaOpen&&!gallery&&!history.fatal} newMessageCount={newMessageCount} onClick={goToEnd}/>
     {dateSearchOpen&&firestoreDb&&!isBlocked&&messagesConfirmed&&!history.fatal&&<ChatDateSearch key={currentUserId+':'+conversationId} db={firestoreDb} scope="conversations" id={conversationId} uid={currentUserId} allowed={!isBlocked&&messagesConfirmed&&!history.fatal} hiddenIds={hiddenIds} hiddenKey={localMessageKey} clearBefore={clearBefore} clearKey={clearKey(currentUserId,conversationId)} senderName={()=>target.displayName} onClose={()=>setDateSearchOpen(false)}/>}
-    {reactionDetails&&<div className="chat-action-overlay" onClick={event=>{if(event.target===event.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message reactions"><div className="groups-heading"><h3>Reactions</h3><button className="icon-button" aria-label="Close reactions" onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(item=>item.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([uid,emoji])=><div className="chat-reaction-detail" key={uid}><span>{uid===currentUserId?'You':target.displayName}</span><span>{emoji}</span>{uid===currentUserId&&!isBlocked&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(item=>item.id===reactionDetails);if(msg)void reactTo(msg,emoji);setReactionDetails(null)}}>Remove</button>}</div>)}</section></div>}
-    {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg||msg.deletedAt)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label="Message info"><div className="groups-heading"><h3>Message info</h3><button className="icon-button" aria-label="Close message info" onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.text||msg.attachment?.name}</p><p>Sent: {formatMessageTime(msg.createdAt)||'Pending'}</p><p>Delivered: {state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet'}</p><p>Read: {state==='read'?'Confirmed':'Not confirmed'}</p></section></div>})()}
+    {reactionDetails&&<div className="chat-action-overlay" onClick={event=>{if(event.target===event.currentTarget)setReactionDetails(null)}}><section className="chat-action-sheet" role="dialog" aria-label={t("Message reactions")}><div className="groups-heading"><h3>{t("Reactions")}</h3><button className="icon-button" lang={language} aria-label={t("Close reactions")} onClick={()=>setReactionDetails(null)}><X size={18}/></button></div>{Object.entries(messages.find(item=>item.id===reactionDetails)?.reactions||{}).filter(([,emoji])=>REACTION_EMOJIS.includes(emoji)).map(([uid,emoji])=><div className="chat-reaction-detail" key={uid}><span>{uid===currentUserId?t('You'):target.displayName}</span><span>{emoji}</span>{uid===currentUserId&&!isBlocked&&<button type="button" className="text-button" onClick={()=>{const msg=messages.find(item=>item.id===reactionDetails);if(msg)void reactTo(msg,emoji);setReactionDetails(null)}}>{t("Remove")}</button>}</div>)}</section></div>}
+    {messageInfo&&(()=>{const msg=messages.find(item=>item.id===messageInfo);if(!msg||msg.deletedAt)return null;const state=messageReceipt(msg,peerDeliveredAt,peerReadAt,readReceiptsEnabled);return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)setMessageInfo(null)}}><section className="chat-action-sheet" role="dialog" aria-label={t("Message info")}><div className="groups-heading"><h3>{t("Message info")}</h3><button className="icon-button" lang={language} aria-label={t("Close message info")} onClick={()=>setMessageInfo(null)}><X size={18}/></button></div><p>{msg.text||msg.attachment?.name}</p><p>{t('Sent: ')}{formatMessageTime(msg.createdAt,language)||t('Pending')}</p><p>{t('Delivered: ')}{t(state==='delivered'||state==='read'?'Confirmed':'Not confirmed yet')}</p><p>{t('Read: ')}{t(state==='read'?'Confirmed':'Not confirmed')}</p></section></div>})()}
 
 
     {gallery&&<ChatAttachmentGallery key={gallery.id} items={messagesConfirmed&&!isBlocked?galleryItems(locallyVisibleMessages):[]} selection={gallery} scope="direct" id={conversationId} onClose={()=>setGallery(null)} hasOlder={history.mayHaveOlder} onLoadOlder={loadOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
-    {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?'You':target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
-    {starredOnly && <div className="conversation-message-notice">Starred messages on this device <button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>Show all</button></div>}
+    {mediaOpen&&<ChatMediaBrowser messages={locallyVisibleMessages} scope="direct" id={conversationId} memberName={uid=>uid===currentUserId?t('You'):target.displayName} onClose={()=>setMediaOpen(false)} onJump={id=>{setMediaOpen(false);jumpToMessage(id)}} historyPartial={history.mayHaveOlder} onLoadOlder={loadOlder} onCancelOlder={cancelOlder} loadingOlder={history.loadingOlder} canLoadOlder={history.canLoadOlder}/>}
+    {starredOnly && <div className="conversation-message-notice">{t("Starred messages on this device ")}<button type="button" className="text-button" onClick={()=>setStarredOnly(false)}>{t("Show all")}</button></div>}
     {dateExportOpen&&messagesConfirmed&&!history.fatal&&!isBlocked&&<DateExportDialog key={currentUserId+":"+conversationId} onClose={()=>setDateExportOpen(false)} onExport={request=>exportRecentHistory(undefined,request)}/>}
     {archiveOpen&&messagesConfirmed&&!history.fatal&&!isBlocked&&<EncryptedArchiveDialog onClose={()=>setArchiveOpen(false)} onExport={exportRecentHistory}/>}
     {translateTarget&&canTranslate&&<LocalTranslationDialog key={currentUserId+':'+conversationId+':'+translateTarget.id} text={translateTarget.text} returnFocus={actionOpener.current} onClose={()=>setTranslateTarget(null)}/>}
     {forwardMessage&&<ForwardMessageDialog returnFocus={actionOpener.current} key={currentUserId+":"+forwardMessage.id} uid={currentUserId} text={forwardMessage.text} textSelection={!forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?textForwardChoices(filteredMessages,forwardMessage.id):[]}:undefined} attachmentSelection={forwardMessage.attachment?{scope:"direct",id:conversationId,initialId:forwardMessage.id,choices:messagesConfirmed&&!isBlocked?fileForwardChoices("direct",conversationId,filteredMessages,forwardMessage.id):[]}:undefined} attachmentSource={forwardMessage.attachment?{scope:"direct",id:conversationId,messageId:forwardMessage.id,senderId:forwardMessage.senderId,text:forwardMessage.text,attachment:forwardMessage.attachment}:undefined} onClose={()=>setForwardMessage(null)} onSent={name=>{setForwardMessage(null);setMessageNotice('Forwarded to '+name+'.')}}/>}
-    {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section ref={actionModal} tabIndex={-1} className="chat-action-sheet" role="dialog" aria-modal="true" aria-label="Message actions">
-      {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} aria-label={'React '+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" aria-label={allReactions?'Fewer reactions':'More reactions'} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
-      {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>Message info</button>}
-      {!actionMessage.deletedAt && !isBlocked && !checkingRecovery && !recovery && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>Reply</button>}
-      {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>Copy</button>}
-      {messagesConfirmed&&!history.fatal&&!isBlocked&&translationStillVisible(translationTarget(actionMessage),locallyVisibleMessages,true)&&<button type="button" onClick={()=>{setTranslateTarget(translationTarget(actionMessage));setActionMessage(null)}}><Languages size={18}/>Translate message</button>}
-      {!actionMessage.deletedAt&&!actionMessage.pending&&!isBlocked&&messagesConfirmed&&(!!actionMessage.attachment||isValidChatMessage(actionMessage.text))&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>Forward</button>}
-      {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both'}</button>}
-      <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{starredIds.includes(actionMessage.id)?'Unstar':'Star'} message</button>
-      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && !checkingRecovery && !recovery && !messageSending && !attachmentQueue.length && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>Edit message</button>}
-      <button type="button" onClick={()=>{hiddenSync.hide(actionMessage.id,messagesConfirmed&&!actionMessage.pending);setActionMessage(null)}}><Trash2 size={18}/>Delete for me</button>
-      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<2*86400000 && <button type="button" onClick={()=>{setConfirmRetract(actionMessage);setActionMessage(null)}}><Trash2 size={18}/>Delete for everyone</button>}
-      <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>Cancel</button>
+    {actionMessage && <div className="chat-action-overlay" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setActionMessage(null)}}><section ref={actionModal} tabIndex={-1} className="chat-action-sheet" role="dialog" aria-modal="true" aria-label={t("Message actions")}>
+      {!actionMessage.deletedAt && !isBlocked && <div className={'chat-reaction-picker floating-reactions'+(allReactions?' expanded':'')} style={reactionAnchor}>{(allReactions?REACTION_EMOJIS:REACTION_EMOJIS.slice(0,6)).map(emoji=><button type="button" aria-pressed={actionMessage.reactions?.[currentUserId]===emoji} lang={language} aria-label={t('React ')+emoji} key={emoji} onClick={()=>void reactTo(actionMessage,emoji)}>{emoji}</button>)}<button type="button" lang={language} aria-label={t(allReactions?'Fewer reactions':'More reactions')} onClick={()=>setAllReactions(value=>!value)}>{allReactions?<X size={19}/>:<Plus size={19}/>}</button></div>}
+      {actionMessage.senderId===currentUserId&&<button type="button" onClick={()=>{setMessageInfo(actionMessage.id);setActionMessage(null)}}><CheckCheck size={18}/>{t("Message info")}</button>}
+      {!actionMessage.deletedAt && !isBlocked && !checkingRecovery && !recovery && !messageSending && !attachmentQueue[0]?.attachment && <button type="button" onClick={()=>{setReplyTo(actionMessage);setEditMessage(null);setActionMessage(null)}}><Reply size={18}/>{t("Reply")}</button>}
+      {!actionMessage.deletedAt && <button type="button" onClick={()=>{if(!navigator.clipboard){setMessageNotice('Clipboard access is not available here.');setActionMessage(null);return}void navigator.clipboard.writeText(actionMessage.text).then(()=>setMessageNotice('Message copied.')).catch(()=>setMessageNotice('Could not copy the message.'));setActionMessage(null)}}><Copy size={18}/>{t("Copy")}</button>}
+      {messagesConfirmed&&!history.fatal&&!isBlocked&&translationStillVisible(translationTarget(actionMessage),locallyVisibleMessages,true)&&<button type="button" onClick={()=>{setTranslateTarget(translationTarget(actionMessage));setActionMessage(null)}}><Languages size={18}/>{t("Translate message")}</button>}
+      {!actionMessage.deletedAt&&!actionMessage.pending&&!isBlocked&&messagesConfirmed&&(!!actionMessage.attachment||isValidChatMessage(actionMessage.text))&&<button type="button" onClick={()=>{setForwardMessage(actionMessage);setActionMessage(null)}}><Forward size={18}/>{t("Forward")}</button>}
+      {!isBlocked&&sharedPin.ready&&!actionMessage.pending&&(!actionMessage.deletedAt||sharedPin.pin?.messageId===actionMessage.id)&&<button type="button" disabled={pinBusy} onClick={()=>void changePin(sharedPin.pin?.messageId===actionMessage.id?null:actionMessage.id)}><Pin size={18}/>{t(sharedPin.pin?.messageId===actionMessage.id?'Unpin message':sharedPin.pin?'Replace pinned message':'Pin for both')}</button>}
+      <button type="button" onClick={()=>{const id=actionMessage.id;setStarredIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);setActionMessage(null)}}><Star size={18}/>{t(starredIds.includes(actionMessage.id)?'Unstar message':'Star message')}</button>
+      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && !checkingRecovery && !recovery && !messageSending && !attachmentQueue.length && Date.now()-timestampToMillis(actionMessage.createdAt)<15*60000 && <button type="button" onClick={()=>{setEditMessage(actionMessage);setMessageDraft(actionMessage.text);setReplyTo(null);setActionMessage(null)}}><Pencil size={18}/>{t("Edit message")}</button>}
+      <button type="button" onClick={()=>{hiddenSync.hide(actionMessage.id,messagesConfirmed&&!actionMessage.pending);setActionMessage(null)}}><Trash2 size={18}/>{t("Delete for me")}</button>
+      {actionMessage.senderId===currentUserId && !actionMessage.deletedAt && !isBlocked && Date.now()-timestampToMillis(actionMessage.createdAt)<2*86400000 && <button type="button" onClick={()=>{setConfirmRetract(actionMessage);setActionMessage(null)}}><Trash2 size={18}/>{t("Delete for everyone")}</button>}
+      <button type="button" onClick={()=>setActionMessage(null)}><X size={18}/>{t("Cancel")}</button>
     </section></div>}
-    {confirmRetract&&<div className="conversation-block-confirm" role="group" aria-label="Confirm delete for everyone"><strong>Delete this message for everyone?</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>Cancel</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>Delete message</button></div></div>}
+    {confirmRetract&&<div className="conversation-block-confirm" role="group" lang={language} aria-label={t("Confirm delete for everyone")}><strong>{t("Delete this message for everyone?")}</strong><div className="conversation-block-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmRetract(null)}>{t("Cancel")}</button><button type="button" className="primary-button" disabled={messageSending} onClick={()=>void retract()}>{t("Delete message")}</button></div></div>}
     <AttachmentQueuePanel photo={photoPreparation} items={attachmentQueue} busy={messageSending} progress={uploadProgress} stage={attachmentStage} onStop={()=>uploadAbortRef.current?.abort()} onRemove={(entry,index)=>{if(index===0&&entry.attachment){setMessageDraft('');setReplyTo(null);setMessageNotice('Removed from queue. Any message already sent stays in the chat.')}setAttachmentQueue(old=>old.filter(item=>item.id!==entry.id))}}/>
-    {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage ? 'Editing message' : 'Replying to ' + (replyTo?.senderId === currentUserId ? 'yourself' : target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" aria-label="Cancel reply or edit" disabled={messageSending||!!attachmentQueue[0]?.attachment} onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
-    {hiddenSync.notice&&<p className="conversation-message-notice" role="status">{hiddenSync.notice}</p>}{hiddenSync.pending.length>0&&<button type="button" className="text-button" disabled={hiddenSync.busy} onClick={()=>void hiddenSync.retry()}>{hiddenSync.busy?"Syncing hidden messages…":"Retry hidden-message sync"}</button>}
-    {checkingRecovery&&<div className="accent-help group-draft-status" role="status">Checking chat access before restoring your interrupted message…</div>}
-    {recoveryStatus&&<div className="accent-help group-draft-status" role="status">{recoveryStatus}{recovery&&<button type="button" className="text-button" disabled={messageSending} onClick={()=>{if(!clearDirectRecovery(currentUserId,target.uid,recovery.messageId)||!removeLegacyDraft()){setMessageNotice('Could not discard recovery. Please retry.');return}textSend.current=null;suppressDraftSave.current=false;setRecovery(null);setMessageDraft('');setRecoveryStatus('Recovery discarded. A message already sent is not deleted.');setMessageNotice('')}}>Discard recovery</button>}</div>}
+    {(replyTo || editMessage) && <div className="chat-composer-context"><span>{editMessage?t('Editing message'):t('Replying to ')+(replyTo?.senderId===currentUserId?t('yourself'):target.displayName)}<small>{(editMessage||replyTo)?.text}</small></span><button type="button" lang={language} aria-label={t("Cancel reply or edit")} disabled={messageSending||!!attachmentQueue[0]?.attachment} onClick={()=>{if(editMessage){try{setMessageDraft(localStorage.getItem(draftKey)||'')}catch{setMessageDraft('')}};setReplyTo(null);setEditMessage(null)}}><X size={18}/></button></div>}
+    {hiddenSync.notice&&<p className="conversation-message-notice" role="status">{hiddenSync.notice}</p>}{hiddenSync.pending.length>0&&<button type="button" className="text-button" disabled={hiddenSync.busy} onClick={()=>void hiddenSync.retry()}>{t(hiddenSync.busy?'Syncing hidden messages…':'Retry hidden-message sync')}</button>}
+    {checkingRecovery&&<div className="accent-help group-draft-status" role="status">{t("Checking chat access before restoring your interrupted message…")}</div>}
+    {recoveryStatus&&<div className="accent-help group-draft-status" role="status">{recoveryStatus}{recovery&&<button type="button" className="text-button" disabled={messageSending} onClick={()=>{if(!clearDirectRecovery(currentUserId,target.uid,recovery.messageId)||!removeLegacyDraft()){setMessageNotice('Could not discard recovery. Please retry.');return}textSend.current=null;suppressDraftSave.current=false;setRecovery(null);setMessageDraft('');setRecoveryStatus('Recovery discarded. A message already sent is not deleted.');setMessageNotice('')}}>{t("Discard recovery")}</button>}</div>}
     {messageNotice && <p className="conversation-message-notice" role="status">{messageNotice}</p>}
     {voiceRecorderOpen&&!isBlocked&&<VoiceRecorder autoStart onReady={recording=>{setVoiceRecorderOpen(false);setMessageNotice('');void handleSendMessage(undefined,recording)}} onCancel={()=>setVoiceRecorderOpen(false)}/>}
     {isBlocked
-      ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>You blocked this account. Unblock them to send messages again.</p></div>
+      ? <div className="conversation-blocked-state"><ShieldBan size={19}/><p>{t("You blocked this account. Unblock them to send messages again.")}</p></div>
       : !voiceRecorderOpen&&<form className="conversation-entry-composer live-conversation-composer" onSubmit={event=>void handleSendMessage(event)}>
-          <input ref={attachmentInputRef} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} aria-label="Choose private attachment" onChange={event=>{const chosen=Array.from(event.target.files||[]);event.currentTarget.value='';if(!chosen.length||checkingRecovery||recovery||sendInFlight.current||photoPreparation.isPreparing())return;try{const selected=prepareAttachmentSelection(chosen);if(attachmentQueue.length+selected.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...selected]);setMessageNotice('')}catch(error){setMessageNotice(error instanceof Error?error.message:'Could not select files.')}}}/>
-          <button type="button" className="chat-attach-button" aria-label="Attach a file" disabled={checkingRecovery||!!recovery||messageSending||!!editMessage||voiceRecorderOpen||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
+          <input ref={attachmentInputRef} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>"."+ext).join(",")} lang={language} aria-label={t("Choose private attachment")} onChange={event=>{const chosen=Array.from(event.target.files||[]);event.currentTarget.value='';if(!chosen.length||checkingRecovery||recovery||sendInFlight.current||photoPreparation.isPreparing())return;try{const selected=prepareAttachmentSelection(chosen);if(attachmentQueue.length+selected.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...selected]);setMessageNotice('')}catch(error){setMessageNotice(error instanceof Error?error.message:'Could not select files.')}}}/>
+          <button type="button" className="chat-attach-button" lang={language} aria-label={t("Attach a file")} disabled={checkingRecovery||!!recovery||messageSending||!!editMessage||voiceRecorderOpen||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInputRef.current?.click()}><Paperclip size={21}/></button>
           <textarea
-            aria-label="Message"
-            placeholder="Write a message…"
+            lang={language} aria-label={t("Message")}
+            placeholder={t("Write a message…")}
             rows={1}
             maxLength={4000}
             value={messageDraft}
             onChange={event=>{suppressDraftSave.current=false;setRecoveryStatus('');setMessageDraft(event.target.value);signalTyping(event.target.value)}}
             disabled={checkingRecovery||!!recovery||messageSending||!!attachmentQueue[0]?.attachment}
           />
-          {!messageDraft.trim()&&!attachmentQueue.length&&!editMessage?<button type="button" aria-label="Record voice message" disabled={checkingRecovery||!!recovery||messageSending||voiceRecorderOpen} onClick={()=>setVoiceRecorderOpen(true)}><Mic size={21}/></button>:<button type="submit" aria-label={recovery?"Check or retry message":"Send message"} disabled={checkingRecovery||!!recovery&&!recoveryAccessReady||messageSending||!!photoPreparation.busyId||voiceRecorderOpen || (!isValidChatMessage(messageDraft)&&!attachmentQueue.length)}><ArrowUpRight size={19}/></button>}
+          {!messageDraft.trim()&&!attachmentQueue.length&&!editMessage?<button type="button" lang={language} aria-label={t("Record voice message")} disabled={checkingRecovery||!!recovery||messageSending||voiceRecorderOpen} onClick={()=>setVoiceRecorderOpen(true)}><Mic size={21}/></button>:<button type="submit" lang={language} aria-label={t(recovery?'Check or retry message':'Send message')} disabled={checkingRecovery||!!recovery&&!recoveryAccessReady||messageSending||!!photoPreparation.busyId||voiceRecorderOpen || (!isValidChatMessage(messageDraft)&&!attachmentQueue.length)}><ArrowUpRight size={19}/></button>}
         </form>}
   </section>
 }

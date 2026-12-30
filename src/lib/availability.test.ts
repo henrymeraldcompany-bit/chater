@@ -36,3 +36,10 @@ describe('verified availability presentation and foreground publisher',()=>{
   vi.advanceTimersByTime(HEARTBEAT_MS*2);stop();expect(write).not.toHaveBeenCalled()
  })
 })
+
+it('formats French presence without changing online status or timestamps',()=>{
+ const now=new Date(2026,11,30,12).getTime(),lastSeen=new Date(2026,11,29,10).getTime()
+ expect(formatAvailability({online:true,lastSeen},now,'fr')).toBe('en ligne')
+ expect(formatAvailability({online:false,lastSeen},now,'fr')).toMatch(/^vu hier à /)
+ expect(formatAvailability(null,now,'fr')).toBe('')
+})
