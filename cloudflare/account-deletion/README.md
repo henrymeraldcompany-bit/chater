@@ -9,6 +9,11 @@ No unauthenticated delivery route serves these attachment keys.
   Group uploads also check current membership and posting permissions.
 - GET /attachment-download resolves the actual message/note using the
   requesting member's Firebase token and streams the R2 object.
+- GET /storage-usage returns only account-prefix object counts and byte totals
+  by category, with the verified current user profile checked before and
+  after one bounded R2 metadata-only list (up to 1,000 objects). No object
+  names, cursor, object contents or other accounts' data are returned.
+  A truncated result is labeled partial, not a quota or billing estimate.
 - POST /attachment-delete-note removes only the authenticated owner's note file.
 - POST /delete-media requires verified recent authentication and deletes
   only that account's media; failure stops account deletion.

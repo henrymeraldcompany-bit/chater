@@ -3108,3 +3108,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   deleted cursor anchor, no gaps/duplicates for synthetic unchanged history,
   bounded direct/date-range group queries, outsider and removed-member denial.
   No production Firestore rules or Worker change.
+
+
+## R148 — Account storage usage from real R2 metadata
+
+- Chat settings → Help → Account storage → Check storage usage explicitly
+  requests a single bounded metadata-only R2 list of up to 1,000 objects under
+  the currently verified account's exact users/<UID>/ prefix. No automatic
+  checks, new writes, new storage or file downloads. The Worker validates
+  the Firebase ID token and confirms the account profile both before and
+  after listing. No caller-supplied user or object parameter is accepted.
+- Returns only object counts and byte sums for attachments, current/legacy
+  Moments, profile photos, wallpapers, uploaded group images and other
+  owner-prefix media. No filenames, object keys, cursor, media contents,
+  identity or authorization token in results. Duplicate/foreign keys and
+  malformed metadata fail closed. UI validates totals and clears on
+  cancellation, connection or account change; truncated lists explicitly
+  display lower bounds, not a complete total.
+- The totals are stored bytes, including retained and unreferenced objects;
+  other members' files and shared group-owned storage outside the prefix are
+  excluded. No claim of phone disk usage, live message count, billing,
+  quota or deletion eligibility. Quotas, larger-account totals and authorized
+  retention cleanup remain #21 partial.
+- Synthetic signed-token Worker regression exercises own-prefix counts,
+  namespace separation, no accidental mutation, unauthenticated and invalid
+  requests, removed profile, truncated results, malformed duplicate/foreign
+  keys, and all prior upload/download/deletion flows. UI tests exercise
+  explicit check, validated totals, partial label and account-switch cancel.
+  No Firestore rule changes.

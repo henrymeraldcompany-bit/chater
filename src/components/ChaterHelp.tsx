@@ -4,6 +4,7 @@ import {Download,Wifi,WifiOff} from 'lucide-react'
 import {ChatArchiveReader} from './ChatArchiveDialogs'
 import ServiceDiagnostics from './ServiceDiagnostics'
 import MyReports from './MyReports'
+import AccountStorageUsage from './AccountStorageUsage'
 import type {Firestore} from 'firebase/firestore'
 import {useOnlineStatus} from '../lib/networkStatus'
 import {getInstallState,installInstructions,requestInstall,subscribeInstallState} from '../lib/pwaInstall'
@@ -40,6 +41,7 @@ export default function ChaterHelp({onNotifications,onBack,db=null,uid=''}:{onNo
    <p className="accent-help">If sending, syncing, or calling stalls, check your connection and try again. The installed app can reopen its cached interface offline; live messages, media and calls still need internet.</p>
    <ServiceDiagnostics key={uid} db={db} uid={uid} online={online}/>
   </section>
+  {uid&&<AccountStorageUsage key={uid} uid={uid} online={online}/>}
   <ChatArchiveReader key={uid}/>
   {db&&uid&&<MyReports db={db} uid={uid}/>}
   <section className="theme-settings" aria-labelledby="chater-help-alerts">

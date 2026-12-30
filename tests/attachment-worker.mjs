@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import Worker,{validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
 import {REPORT_FORMAT,reportAttachmentStorage} from '../tools/attachment-storage-report.mjs';
 const objects=new Map();
+let listCalls=[],listOverride=null,profileExists=true,profileReads=0,closeAfterList=false;
 const env={MEDIA:{
  async put(key,body,options){if(objects.has(key)&&options?.onlyIf)return null;const blob=body instanceof Blob?body:await new Response(body).blob();const object={size:blob.size,blob,customMetadata:options?.customMetadata};objects.set(key,object);return object;},
  async head(key){return objects.get(key)||null;},
  async get(key){const object=objects.get(key);return object?{...object,body:object.blob.stream()}:null;},
  async delete(key){for(const k of Array.isArray(key)?key:[key])objects.delete(k);},
- async list({prefix}){return {objects:[...objects.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key})),truncated:false}}
+ async list(options){listCalls.push(options);if(closeAfterList)profileExists=false;if(listOverride)return listOverride;return {objects:[...objects.entries()].filter(([key])=>key.startsWith(options.prefix)).map(([key,object])=>({key,size:object.size})),truncated:false}}
 }};
 
 assert.equal(validAttachment({ticketId:'id',name:'test.txt',mime:'text/plain',size:4}),true);
@@ -37,6 +38,8 @@ globalThis.fetch=async(input,init={})=>{
    if(!groupMember||init.headers.authorization!=='Bearer '+bob||groupDeleted)return new Response('',{status:403});
    return Response.json({fields:{senderId:str('alice'),attachment:{mapValue:{fields:{...attachmentFields,ticketId:str('group-ticket')}}}}});
   }
+  if(url.endsWith('/documents/users/alice')&&init.headers.authorization==='Bearer '+alice){profileReads++;return profileExists?Response.json({fields:{uid:str('alice')}}):new Response('',{status:404});}
+  if(url.endsWith('/documents/users/bob')&&init.headers.authorization==='Bearer '+bob)return Response.json({fields:{uid:str('bob')}});
   if(init.headers.authorization!=='Bearer '+alice)return new Response('',{status:403});
   if(url.endsWith('/groups/test-group'))return groupMember?Response.json({fields:{memberIds:{arrayValue:{values:[str('alice'),str('bob')]}},adminIds:{arrayValue:{values:[str('bob')]}},...(malformedPolicy?{adminOnly:{stringValue:'false'}}:legacyGroup?{onlyAdminsCanSend:{booleanValue:groupAdminOnly}}:{adminOnly:{booleanValue:groupAdminOnly}})}}):new Response('',{status:403});
   if(url.endsWith('/users/alice/attachmentTickets/group-ticket'))return Response.json({fields:{...ticketFields,scope:str('group'),targetUid:str('test-group'),conversationId:str('test-group')}});
@@ -91,6 +94,36 @@ groupMember=true;groupDeleted=true;
 assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env)).status,404);
 await env.MEDIA.put('users/alice/profile/photo.png',new Blob(['photo']),{});
 await env.MEDIA.put('users/bob/profile/photo.png',new Blob(['other']),{});
+// Real signed synthetic tokens and metadata-only prefix listing; no filenames or raw keys returned.
+await env.MEDIA.put('users/alice/private-moments/fixture/clip.mp4',new Blob(['123456']),{});
+await env.MEDIA.put('users/alice/wallpapers/general/fixture.jpg',new Blob(['12']),{});
+await env.MEDIA.put('users/alice/unknown/fixture.bin',new Blob(['x']),{});
+await env.MEDIA.put('users/alice-other/attachments/private.txt',new Blob(['not mine']),{});
+const beforeUsage=[...objects.keys()];
+let response=await Worker.fetch(request('/storage-usage',null),env);assert.equal(response.status,401);
+assert.equal(listCalls.length,0);
+response=await Worker.fetch(request('/storage-usage?uid=bob',alice),env);assert.equal(response.status,400);assert.equal(listCalls.length,0);
+response=await Worker.fetch(request('/storage-usage',alice),env);assert.equal(response.status,200);
+assert.equal(response.headers.get('cache-control'),'no-store');
+const usage=await response.json();
+assert.deepEqual(listCalls,[{prefix:'users/alice/',limit:1000,include:[]}]);
+assert.equal(profileReads,2);assert.equal(usage.scope,'account-r2-prefix');assert.equal(usage.partial,false);
+assert.equal(usage.count,5);assert.equal(usage.bytes,18);
+assert.deepEqual(usage.categories,{attachments:{count:1,bytes:4},moments:{count:1,bytes:6},profile:{count:1,bytes:5},wallpapers:{count:1,bytes:2},groupAvatars:{count:0,bytes:0},other:{count:1,bytes:1}});
+assert.ok(!JSON.stringify(usage).includes('fixture')&&!JSON.stringify(usage).includes('alice'));
+assert.deepEqual([...objects.keys()],beforeUsage);
+response=await Worker.fetch(request('/storage-usage',bob),env);assert.equal(response.status,200);assert.equal((await response.json()).bytes,5);
+response=await Worker.fetch(request('/storage-usage',stranger),env);assert.equal(response.status,403);
+listOverride={objects:[{key:'users/alice/attachments/one',size:10}],truncated:true,cursor:'PRIVATE_CURSOR'};
+response=await Worker.fetch(request('/storage-usage',alice),env);assert.equal(response.status,200);const partial=await response.json();assert.equal(partial.partial,true);assert.equal(partial.count,1);assert.ok(!JSON.stringify(partial).includes('PRIVATE_CURSOR'));
+listOverride={objects:[{key:'users/bob/attachments/one',size:10}],truncated:false};
+assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,502);
+listOverride={objects:[{key:'users/alice/attachments/one',size:10},{key:'users/alice/attachments/one',size:10}],truncated:false};
+assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,502);
+listOverride=null;closeAfterList=true;
+assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,403);
+closeAfterList=false;profileExists=true;
+assert.deepEqual([...objects.keys()],beforeUsage);
 assert.equal((await Worker.fetch(request('/delete-media',null,'POST'),env)).status,401);
 const cleaned=await Worker.fetch(request('/delete-media',alice,'POST'),env);
 assert.equal(cleaned.status,200);
