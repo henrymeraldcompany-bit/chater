@@ -16,7 +16,7 @@ import {CAMERA_CHANNEL,SCREEN_ON,cameraSelection,decodeCameraState,openCallCamer
 const trackEnded=(track:MediaStreamTrack)=>track.readyState==='ended'
 type Phase='incoming'|'preparing'|'ringing'|'connecting'|'connected'|'ended'
 type Session={id:string|null;peerId:string;name:string;photo:string;kind:CallKind;phase:Phase;incoming?:CallSignal;notice?:string}
-export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',selfName='You',notifyCall}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[];selfPhoto?:string;selfName?:string;notifyCall?:(id:string)=>void}){
+export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',selfName='You',notifyCall,notifyMissed}:{uid:string;request:CallRequest|null;consume:()=>void;blocked:string[];selfPhoto?:string;selfName?:string;notifyCall?:(id:string)=>void;notifyMissed?:(id:string)=>void}){
  const db=firestoreDb
  const [session,setSession]=useState<Session|null>(null)
  const active=useRef<Session|null>(null)
@@ -58,6 +58,9 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
  const blockedRef=useRef(blocked);blockedRef.current=blocked
  const consumeRef=useRef(consume);consumeRef.current=consume
  const notifyRef=useRef(notifyCall);notifyRef.current=notifyCall
+ const missedNotifyRef=useRef(notifyMissed);missedNotifyRef.current=notifyMissed
+ const notifiedTimeout=useRef(new Set<string>())
+ const notifyConfirmedTimeout=useCallback((id:string)=>{if(notifiedTimeout.current.has(id))return;notifiedTimeout.current.add(id);missedNotifyRef.current?.(id)},[])
  const update=useCallback((value:Session|null)=>{active.current=value;setSession(value)},[])
  const patch=useCallback((data:Partial<Session>)=>{if(active.current)update({...active.current,...data})},[update])
  const changeCameraState=useCallback((off:boolean)=>{
@@ -111,14 +114,14 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
     // The confirmed timeout closes a callee's ringing overlay; the separate
     // opt-in foreground alert can then show the actual missed call.
     if(call.incoming){if(wantsMissedCallAlerts(uid)){void dismissCallPush(id);close()}else finish('Missed call.')}
-    else finish('No answer.')
+    else {notifyConfirmedTimeout(id);finish('No answer.')}
    }
    // Another participant may have answered or ended first; track() owns
    // that result. Never turn a lost timeout race into a generic end write.
   }).catch(()=>{
    if(epoch===generation.current&&active.current?.id===id&&['ringing','incoming'].includes(active.current.phase))finish('Call expired or could not be confirmed.')
   })
- },[db,uid,close,finish])
+ },[db,uid,close,finish,notifyConfirmedTimeout])
  const arm=useCallback((ms:number,message:string)=>{clearTimer();timer.current=setTimeout(()=>finish(message,'ended'),ms)},[clearTimer,finish])
  const track=useCallback((id:string,caller:boolean)=>{
   if(!db)return
@@ -130,7 +133,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
     if(call.endReason==='timeout'){
      if(snapshot.metadata?.fromCache!==false||snapshot.metadata.hasPendingWrites)return
      if(!caller&&confirmedMissedCall(call,uid)){if(wantsMissedCallAlerts(uid)){void dismissCallPush(id);close()}else finish('Missed call.');return}
-     if(caller){finish('No answer.');return}
+     if(caller&&confirmedMissedCall(call,call.calleeId)){notifyConfirmedTimeout(id);finish('No answer.');return}
     }
     finish(call.state==='declined'?'Call declined.':'Call ended.');return
    }
@@ -142,7 +145,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
     void current.setRemoteDescription({type:'answer',sdp:call.answer}).catch(()=>finish('Unable to connect to the other device.','ended'))
    }
   },()=>finish('Call signaling lost. Check your connection.'))
- },[db,uid,finish,patch,arm,close])
+ },[db,uid,finish,patch,arm,close,notifyConfirmedTimeout])
  const confirmConnection=useCallback(()=>{
   const current=active.current
   if(!db||!current?.id||connectionConfirmed.current||accepting.current||peer.current?.connectionState!=='connected')return

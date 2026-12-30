@@ -24,6 +24,21 @@ self.addEventListener('push',event=>{
    });
    return
   }
+  if(payload.type==='missed-call'){
+   if(state.enabled!==true||state.missedEnabled!==true||!safePushId(payload.callId)||!safePushId(payload.sender)||payload.sender===state.uid||!['voice','video'].includes(payload.kind)||state.messagePrefs?.blocked?.includes(payload.sender))return;
+   const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+   if(clients.some(client=>client.url.startsWith(CHATER_CALL_SCOPE)&&client.visibilityState==='visible'))return;
+   const latestResponse=await cache.match(CHATER_CALL_STATE),latest=latestResponse?await latestResponse.json().catch(()=>null):null;
+   if(payload.expiresAt<=Date.now()||latest?.uid!==payload.recipient||latest.enabled!==true||latest.missedEnabled!==true||latest.messagePrefs?.blocked?.includes(payload.sender))return;
+   try{const ringing=await self.registration.getNotifications?.({tag:'chater-call-'+payload.callId});ringing?.forEach(note=>note.close())}catch{/* best-effort stale card cleanup */}
+   const currentResponse=await cache.match(CHATER_CALL_STATE),current=currentResponse?await currentResponse.json().catch(()=>null):null;
+   if(payload.expiresAt<=Date.now()||current?.uid!==payload.recipient||current.enabled!==true||current.missedEnabled!==true||current.messagePrefs?.blocked?.includes(payload.sender))return;
+   await self.registration.showNotification('Missed Chater '+payload.kind+' call',{
+    body:'Open Chater to review your call history.',
+    icon:new URL('icons/chater.svg',CHATER_CALL_SCOPE).href,
+    tag:'chater-missed-'+payload.callId,data:{recipient:payload.recipient,expiresAt:payload.expiresAt},timestamp:Date.now(),silent:false,vibrate:[150,70,150]
+   });return
+  }
   if(payload.type!=='incoming-message'||state.messageEnabled!==true||state.messageReady!==true||!safePushId(payload.id)||!safePushId(payload.sender)||payload.sender===state.uid||!['direct','group'].includes(payload.scope)||typeof payload.messageKey!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.messageKey))return;
   const prefs=state.messagePrefs;
   if(!Array.isArray(prefs?.mutedDirect)||!Array.isArray(prefs?.mutedGroups)||!Array.isArray(prefs?.blocked)||prefs.blocked.includes(payload.sender)||(payload.scope==='direct'?prefs.mutedDirect.includes(payload.sender):prefs.mutedGroups.includes(payload.id)))return;
@@ -55,8 +70,8 @@ self.addEventListener('push',event=>{
  })());
 });
 self.addEventListener('notificationclick',event=>{
- const call=event.notification.tag?.startsWith('chater-call-'),message=event.notification.tag?.startsWith('chater-message-');
- if(!call&&!message)return;
+ const call=event.notification.tag?.startsWith('chater-call-'),message=event.notification.tag?.startsWith('chater-message-'),missed=event.notification.tag?.startsWith('chater-missed-');
+ if(!call&&!message&&!missed)return;
  event.notification.close();
  event.waitUntil((async()=>{
   const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});

@@ -19,7 +19,7 @@ import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
 import {useForegroundAvailability} from './lib/availability'
 import {prepareWallpaper,clearAccountPendingWallpapers,fileFromWallpaperData,readPendingWallpaper,storePendingWallpaper,type PendingWallpaper} from './lib/wallpaperUpload'
 import CallNotificationSettings from './components/CallNotificationSettings'
-import {reconcileCallPush,deactivateCallPush,notifyIncomingCall,syncMessagePushPreferences,notifyMessageForAccount} from './lib/callPush'
+import {reconcileCallPush,deactivateCallPush,notifyIncomingCall,notifyMissedCall,syncMessagePushPreferences,notifyMessageForAccount} from './lib/callPush'
 import MessageNotificationSettings from './components/MessageNotificationSettings'
 import {useMessageQuiet} from './lib/messageQuiet'
 import ChaterCalls from './components/ChaterCalls'
@@ -2102,7 +2102,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       onViewContact={()=>void openPublicProfile(conversationTarget, true)}
       onCall={kind=>setCallRequest({target:conversationTarget as ChatUser,kind,requestId:Date.now()})}
     /></DeferredSection>}
-    {authUser&&<ChaterCalls key={'calls:'+authUser.uid} uid={authUser.uid} selfPhoto={profilePhotoUrl||authUser.photoURL||''} selfName={authUser.displayName||profileUsername||'You'} notifyCall={id=>void notifyIncomingCall(authUser,id)} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
+    {authUser&&<ChaterCalls key={'calls:'+authUser.uid} uid={authUser.uid} selfPhoto={profilePhotoUrl||authUser.photoURL||''} selfName={authUser.displayName||profileUsername||'You'} notifyCall={id=>void notifyIncomingCall(authUser,id)} notifyMissed={id=>void notifyMissedCall(authUser,id)} request={callRequest} consume={()=>setCallRequest(null)} blocked={blockedUserIds}/>}
     {qrDisplayOpen && authUser && profileUsername && <section className="chater-qr-overlay" role="dialog" aria-modal="true" aria-label="Your Chater QR code">
       <div className="chater-qr-card">
         <header><strong>My Chater QR code</strong><button type="button" className="icon-button" aria-label="Close QR code" onClick={()=>setQrDisplayOpen(false)}><X size={20}/></button></header>

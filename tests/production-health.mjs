@@ -21,7 +21,7 @@ const defaults={
  [root+'manifest.webmanifest']:()=>json(manifest,'application/manifest+json'),
  [media]:()=>json({ok:true,storage:'cloudflare-r2',bucketConfigured:true}),
  [files]:()=>json({ok:true,service:'chater-account-deletion',storage:'cloudflare-r2',privateAttachments:true,groupAttachments:true}),
- [notifications]:()=>json({ok:true,service:'chater-call-push',messagePush:true,mentionPush:true})
+ [notifications]:()=>json({ok:true,service:'chater-call-push',messagePush:true,mentionPush:true,missedCallPush:true})
 }
 function fixture(overrides={}){
  const calls=[],waits=[]

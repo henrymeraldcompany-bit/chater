@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS devices (
  updated_at INTEGER NOT NULL,
  expires_at INTEGER NOT NULL,
  call_enabled INTEGER NOT NULL DEFAULT 1 CHECK(call_enabled IN (0,1)),
- message_enabled INTEGER NOT NULL DEFAULT 0 CHECK(message_enabled IN (0,1))
+ message_enabled INTEGER NOT NULL DEFAULT 0 CHECK(message_enabled IN (0,1)),
+ missed_enabled INTEGER NOT NULL DEFAULT 0 CHECK(missed_enabled IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS devices_uid_active ON devices(uid,expires_at);
 CREATE TABLE IF NOT EXISTS sent_calls(call_id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);

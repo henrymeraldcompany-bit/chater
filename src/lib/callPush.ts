@@ -7,11 +7,12 @@ const REGISTRATION='chater:call-push:registered'
 const SEQUENCE='chater:call-push:sequence'
 const preference=(uid:string)=>'chater:call-push:enabled:'+uid
 const messagePreference=(uid:string)=>'chater:message-push:enabled:'+uid
-type Purpose='call'|'message'
-type Flags={callEnabled:boolean;messageEnabled:boolean}
+const missedPreference=(uid:string)=>'chater:missed-push:enabled:'+uid
+type Purpose='call'|'message'|'missed'
+type Flags={callEnabled:boolean;messageEnabled:boolean;missedEnabled:boolean}
 type MessagePrefs={mutedDirect:string[];mutedGroups:string[];blocked:string[]}
 const stateURL=()=>new URL(import.meta.env.BASE_URL+'__call_push_state__',window.location.origin).href
-type Registration={uid:string;at:number;fingerprint?:string;callEnabled?:boolean;messageEnabled?:boolean}
+type Registration={uid:string;at:number;fingerprint?:string;callEnabled?:boolean;messageEnabled?:boolean;missedEnabled?:boolean}
 export type CallPushStatus='off'|'repair'|'on'
 const REGISTRATION_MAX_AGE=7*24*60*60*1000
 let epoch=0,activeUid:string|null=null
@@ -24,9 +25,10 @@ const localRemove=(key:string)=>{try{localStorage.removeItem(key)}catch{/* optio
 const registration=():Registration|null=>{try{return JSON.parse(localGet(REGISTRATION)||'null')}catch{return null}}
 export const wantsCallPush=(uid:string)=>localGet(preference(uid))==='true'
 export const wantsMessagePush=(uid:string)=>localGet(messagePreference(uid))==='true'
-const desired=(uid:string):Flags=>({callEnabled:wantsCallPush(uid),messageEnabled:wantsMessagePush(uid)})
-const flagsEqual=(prior:Partial<Flags>|null,flags:Flags)=>(prior?.callEnabled!==false)===flags.callEnabled&&(prior?.messageEnabled===true)===flags.messageEnabled
-const prefKey=(uid:string,purpose:Purpose)=>purpose==='call'?preference(uid):messagePreference(uid)
+export const wantsMissedCallPush=(uid:string)=>localGet(missedPreference(uid))==='true'
+const desired=(uid:string):Flags=>({callEnabled:wantsCallPush(uid),messageEnabled:wantsMessagePush(uid),missedEnabled:wantsCallPush(uid)&&wantsMissedCallPush(uid)})
+const flagsEqual=(prior:Partial<Flags>|null,flags:Flags)=>(prior?.callEnabled!==false)===flags.callEnabled&&(prior?.messageEnabled===true)===flags.messageEnabled&&(prior?.missedEnabled===true)===flags.missedEnabled
+const prefKey=(uid:string,purpose:Purpose)=>purpose==='call'?preference(uid):purpose==='message'?messagePreference(uid):missedPreference(uid)
 function nextSequence(){
  const random=crypto.getRandomValues(new Uint16Array(1))[0]!%1000
  const seq=Math.max(Number(localGet(SEQUENCE)||0)+1,Date.now()*1000+random)
@@ -43,14 +45,14 @@ function fromBase64Url(value:string){
  const padded=value.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-value.length%4)%4)
  return Uint8Array.from(atob(padded),c=>c.charCodeAt(0))
 }
-export async function setCallPushWorkerState(uid:string|null,enabled:boolean,sequence=nextSequence(),messageEnabled=false){
+export async function setCallPushWorkerState(uid:string|null,enabled:boolean,sequence=nextSequence(),messageEnabled=false,missedEnabled=false){
  if(!('caches'in window))return false
  const write=async()=>{
   const cache=await caches.open(CACHE)
   const existing=await cache.match(stateURL())
   const prior=existing?await existing.json().catch(()=>null):null
   if(prior?.sequence>sequence)return false
-  await cache.put(stateURL(),new Response(JSON.stringify({uid,enabled,sequence,messageEnabled,...(prior?.uid===uid&&prior.messageReady?{messageReady:true,messagePrefs:prior.messagePrefs}:{})}),{headers:{'content-type':'application/json'}}))
+  await cache.put(stateURL(),new Response(JSON.stringify({uid,enabled,sequence,messageEnabled,missedEnabled:enabled&&missedEnabled,...(prior?.uid===uid&&prior.messageReady?{messageReady:true,messagePrefs:prior.messagePrefs}:{})}),{headers:{'content-type':'application/json'}}))
   return true
  }
  if(navigator.locks)return navigator.locks.request('chater-call-push-state',write)
@@ -80,7 +82,7 @@ async function markerIsEnabled(uid:string,flags:Flags){
  if(!await caches.has(CACHE))return false
  const state=await (await caches.open(CACHE)).match(stateURL())
  const marker=state?await state.json().catch(()=>null):null
- return marker?.uid===uid&&(marker.enabled===true)===flags.callEnabled&&(marker.messageEnabled===true)===flags.messageEnabled&&Number.isSafeInteger(marker.sequence)&&marker.sequence>0
+ return marker?.uid===uid&&(marker.enabled===true)===flags.callEnabled&&(marker.messageEnabled===true)===flags.messageEnabled&&(marker.missedEnabled===true)===flags.missedEnabled&&Number.isSafeInteger(marker.sequence)&&marker.sequence>0
 }
 function registeredRecently(previous:Registration|null,uid:string,fingerprint:string){
  return previous?.uid===uid&&previous.fingerprint===fingerprint&&Number.isFinite(previous.at)&&previous.at<=Date.now()&&Date.now()-previous.at<=REGISTRATION_MAX_AGE
@@ -100,7 +102,7 @@ async function publicKey(){
  return fromBase64Url(body.publicKey)
 }
 async function getPushStatus(uid:string,purpose:Purpose):Promise<CallPushStatus>{
- if(localGet(prefKey(uid,purpose))!=='true')return 'off'
+ if(localGet(prefKey(uid,purpose))!=='true'||purpose==='missed'&&!wantsCallPush(uid))return 'off'
  try{
   if(!callPushSupported()||Notification.permission!=='granted'||!localGet(DEVICE))return 'repair'
   const reg=await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
@@ -115,11 +117,13 @@ async function getPushStatus(uid:string,purpose:Purpose):Promise<CallPushStatus>
 }
 export const getCallPushStatus=(uid:string)=>getPushStatus(uid,'call')
 export const getMessagePushStatus=(uid:string)=>getPushStatus(uid,'message')
+export const getMissedCallPushStatus=(uid:string)=>getPushStatus(uid,'missed')
 export async function getCallPushEnabled(uid:string){return (await getCallPushStatus(uid))==='on'}
 async function enablePush(user:User,purpose:Purpose){
  if(!callPushSupported())throw Error('This browser does not support background notifications. On iPhone, open Chater from your Home Screen.')
+ if(purpose==='missed'&&!wantsCallPush(user.uid))throw Error('Enable incoming-call notifications first.')
  const attempt=++epoch;activeUid=user.uid
- const key=deviceKey(),sequence=nextSequence(),flags={...desired(user.uid),[purpose==='call'?'callEnabled':'messageEnabled']:true}
+ const key=deviceKey(),sequence=nextSequence(),flags={...desired(user.uid),[purpose==='call'?'callEnabled':purpose==='message'?'messageEnabled':'missedEnabled']:true}
  const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission()
  if(permission!=='granted')throw Error('Notifications are not allowed. Enable them in your browser or phone settings.')
  const [reg,appKey]=await Promise.all([readyRegistration(),publicKey()])
@@ -134,7 +138,7 @@ async function enablePush(user:User,purpose:Purpose){
   if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
   await register(user,subscription,key,sequence,flags)
   if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
-  if(!await setCallPushWorkerState(user.uid,flags.callEnabled,sequence,flags.messageEnabled))throw Error('Notification setup changed. Try again.')
+  if(!await setCallPushWorkerState(user.uid,flags.callEnabled,sequence,flags.messageEnabled,flags.missedEnabled))throw Error('Notification setup changed. Try again.')
   if(attempt!==epoch||activeUid!==user.uid)throw Error('Account changed. Try again.')
   localSet(REGISTRATION,JSON.stringify({uid:user.uid,at:Date.now(),fingerprint,...flags}))
   localSet(prefKey(user.uid,purpose),'true');changed()
@@ -142,18 +146,19 @@ async function enablePush(user:User,purpose:Purpose){
 }
 export const enableCallPush=(user:User)=>enablePush(user,'call')
 export const enableMessagePush=(user:User)=>enablePush(user,'message')
+export const enableMissedCallPush=(user:User)=>enablePush(user,'missed')
 async function clearDisplayedPush(purpose?:Purpose){
  try{
   const reg=await navigator.serviceWorker?.getRegistration(import.meta.env.BASE_URL)
   const notes=await reg?.getNotifications?.()
   notes?.forEach(note=>{
-   const call=note.tag.startsWith('chater-call-'),message=note.tag.startsWith('chater-message-')
-   if((call&&purpose!=='message')||(message&&purpose!=='call'))note.close()
+   const call=note.tag.startsWith('chater-call-'),message=note.tag.startsWith('chater-message-'),missed=note.tag.startsWith('chater-missed-')
+   if((call&&(!purpose||purpose==='call'))||(message&&(!purpose||purpose==='message'))||(missed&&(!purpose||purpose==='call'||purpose==='missed')))note.close()
   })
  }catch{/* Generic stale cards also check current owner and call expiry on tap. */}
 }
 async function disablePush(user:User,purpose:Purpose){
- epoch++;const sequence=nextSequence();localRemove(prefKey(user.uid,purpose));localRemove(REGISTRATION)
+ epoch++;const sequence=nextSequence();localRemove(prefKey(user.uid,purpose));if(purpose==='call')localRemove(missedPreference(user.uid));localRemove(REGISTRATION)
  await setCallPushWorkerState(user.uid,false,sequence).catch(()=>undefined)
  await clearDisplayedPush(purpose)
  const flags=desired(user.uid),key=localGet(DEVICE)
@@ -163,6 +168,7 @@ async function disablePush(user:User,purpose:Purpose){
 }
 export const disableCallPush=(user:User)=>disablePush(user,'call')
 export const disableMessagePush=(user:User)=>disablePush(user,'message')
+export const disableMissedCallPush=(user:User)=>disablePush(user,'missed')
 /** Do not keep a previous account's notifications enabled on an account switch
  * or sign-out. The service worker checks this local owner even while closed. */
 export async function deactivateCallPush(user?:User|null){
@@ -204,7 +210,7 @@ export async function reconcileCallPush(user:User){
    if(attempt!==epoch||activeUid!==user.uid)return
    await register(user,sub,key,sequence,flags)
    if(attempt!==epoch||activeUid!==user.uid||!flagsEqual(flags,desired(user.uid)))return
-   if(!await setCallPushWorkerState(user.uid,flags.callEnabled,sequence,flags.messageEnabled))return
+   if(!await setCallPushWorkerState(user.uid,flags.callEnabled,sequence,flags.messageEnabled,flags.missedEnabled))return
    if(attempt!==epoch||activeUid!==user.uid)return
    localSet(REGISTRATION,JSON.stringify({uid:user.uid,at:Date.now(),fingerprint,...flags}))
   }
@@ -213,6 +219,9 @@ export async function reconcileCallPush(user:User){
 }
 export async function notifyIncomingCall(user:User,callId:string){
  try{await request(user,'/notify',{callId})}catch{/* foreground signaling remains independent */}
+}
+export async function notifyMissedCall(user:User,callId:string){
+ try{await request(user,'/notify-missed',{callId})}catch{/* confirmed Firestore call history remains independent */}
 }
 export async function dismissCallPush(callId:string){
  if(!callPushSupported())return

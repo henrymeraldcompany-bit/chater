@@ -27,3 +27,6 @@ R111: the Worker derives mention targets exclusively from committed, selected
 group bindings; only current recipients get the generic mention flag. It never
 overrides mute/block, device opt-in, or message deduplication. Deploy only the
 script content, preserving the existing secret, compatibility and D1 binding.
+
+## R142 missed-call alerts
+Apply migrate-missed-push.sql once after PRAGMA table_info(devices); old installations default off. POST /notify-missed accepts only the verified caller and fresh never-answered committed timeout with current unblocked conversation access; rate and dedupe, generic Web Push to explicitly opted-in call devices. Caller must remain connected. No new paid service or secret.

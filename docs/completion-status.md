@@ -2954,3 +2954,40 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   approved links, invites, legacy messages/media and group role changes),
   existing group-task suite and new committed group-activity-permissions
   emulator test. The initial candidate was never published.
+
+
+## R142 — Opt-in closed-app missed-call alerts (December 30, 2026)
+
+- Chat settings → Notifications → Missed calls when Chater is closed
+  is an explicit per-installation, per-account opt-in, available after
+  incoming-call notifications are registered. Old devices stay opted
+  out. Turning off missed alerts keeps incoming calls and messages
+  unchanged; turning off incoming calls clears the missed opt-in.
+- The caller's still-connected app can request a notification when the
+  original call is confirmed as an unanswered 90-second timeout.
+  The Worker accepts only a call ID and verified caller token, fetches
+  the committed terminal record, rejects answered/declined/manual,
+  stale, late-expiration or malformed calls, and checks current
+  conversation access and two-way blocks via a bounded presence query.
+  No presence fields are used. A per-caller rate bound and distinct
+  dedupe key prevent repeated alert delivery; the recipient's active
+  opted-in D1 devices alone are selected. No names, text, SDP or
+  subscription details are exposed to the caller.
+- The encrypted generic service-worker payload rechecks account and
+  opt-in, suppresses a visible app, removes obsolete ringing cards and
+  opens Chater without entering a ringing call. It expires after five
+  minutes. The foreground missed-call preference remains independent.
+  An additive D1 Boolean column defaults to false on old installations;
+  no secret, binding, billing plan, or Firestore rule changes.
+- Best effort, not a server scheduler: if neither device confirms the
+  timeout, or the caller's app disconnects before submission, closed-app
+  push is not guaranteed. Existing call history is independent. Real
+  handset delivery, OS sound/permissions and closed-app Moment
+  notifications remain. #29 remains partial. The public health probe
+  now checks the Worker missed-call capability flag as well.
+- Actual local Firestore emulator with the unchanged R141 rules and
+  synthetic caller tokens verified the exact REST name-only presence
+  query for an empty and existing collection; outsider, unverified
+  and both directions of block denied. Worker SQLite tests exercised
+  additive migration, default opt-out, rate/dedupe, verified timeout,
+  device filtering and service-worker display/click. No live call was sent.

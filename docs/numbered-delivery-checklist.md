@@ -165,7 +165,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 150 | Add speaker and audio-device controls. | Partial | R73 actual browser-permitted remote audio output selection on connected voice/video calls, explicit picker or permitted device list, system default, errors and OS fallback; physical handset speaker/earpiece routing still requires device QA. |
 | 151 | Add call invitations. | Partial | R23 foreground ring and opt-in background call notification; handset delivery QA pending |
 | 152 | Add call history. | Partial | R19 private history and truthful connection confirmation; R50 paginated chronological incoming/outgoing history; R52 owner-only cross-device clear history; R71 individual terminal-entry removal across devices without changing peer records; physical-device QA pending. |
-| 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; R71 checks exact hidden-entry preference before alert; closed-app missed push and real handset QA pending. |
+| 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; R71 checks exact hidden-entry preference before alert; R142 separately opted-in closed-app missed push from a fresh caller-confirmed unanswered timeout; caller connection and real handset QA remain. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
 | 155 | Add screen sharing where supported. | Partial | R74 connected video-call explicit browser display capture, selected video-only track replacement, peer source label, stop and camera-off recovery. Synthetic controls/track lifecycle verified; genuine two-device WebRTC and handset support QA pending. |
 | 156 | Improve call reliability on weak networks. | Partial | R99 opt-in outgoing video bitrate cap on actual sender; no ICE restart or relay yet; physical weak-network tests pending. |
@@ -186,7 +186,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 169 | Implement push notifications. | Partial | R84 authenticated Web Push for direct and group messages plus incoming call alerts, independent per-device opt-ins; physical handset delivery pending. |
 | 170 | Add message notifications. | Partial | R47 live foreground alerts; R84 closed-app direct message Web Push, authenticated committed-message verification and recipient privacy controls. Physical delivery pending. |
 | 171 | Add group notifications. | Partial | R46 live foreground group alerts; R84 closed-app group message Web Push and mute controls; physical delivery pending. |
-| 172 | Add call notifications. | Partial | R23/R61/R84 authenticated incoming call Web Push, expiry, persistent notification and OS sound/vibration where supported; physical Android/iOS delivery pending. |
+| 172 | Add call notifications. | Partial | R23/R61/R84 authenticated incoming call Web Push, expiry, persistent notification and OS sound/vibration where supported; R142 optional verified background missed alerts; physical Android/iPhone delivery pending. |
 | 173 | Add Moment notifications. | Partial | R69 opt-in foreground alerts for up to 12 recent chat owners; no initial replay, media request, or automatic view. Closed-app Moment push pending. |
 | 174 | Add notification preferences. | Partial | R84 separate message and call opt-ins, private mute/block sync, owner isolation and repair; R68/R69 foreground missed-call and Moment alerts. |
 | 175 | Implement chat backups. | Open | Not yet verified as implemented. |

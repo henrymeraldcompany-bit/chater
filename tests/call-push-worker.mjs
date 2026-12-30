@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createECDH,createDecipheriv,hkdfSync,createPublicKey,verify} from 'node:crypto';
 import vm from 'node:vm';
-import {createHandler,committedMentionRecipients,readMessage,encryptPayload,vapidAuthorization,validateSubscription} from '../cloudflare/call-push/worker.js';
+import {createHandler,committedMentionRecipients,readMessage,readMissedAccess,validMissedCall,encryptPayload,vapidAuthorization,validateSubscription} from '../cloudflare/call-push/worker.js';
 const now=Date.now();
 const receiver=createECDH('prime256v1');const pub=receiver.generateKeys();const auth=crypto.getRandomValues(new Uint8Array(16));
 const b64=x=>Buffer.from(x).toString('base64url');
@@ -31,6 +31,14 @@ const [header,claims,sig]=parts[1].split('.');
 assert.equal(JSON.parse(Buffer.from(claims,'base64url')).aud,'https://fcm.googleapis.com');
 assert(verify('sha256',Buffer.from(header+'.'+claims),{key:createPublicKey({key:publicJwk,format:'jwk'}),dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url')));
 const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../cloudflare/call-push/schema.sql',import.meta.url),'utf8'));
+// Production migration is additive: old opt-ins and credentials are preserved,
+ // and every pre-existing installation is opted out of missed alerts.
+const migrationDb=new DatabaseSync(':memory:')
+migrationDb.exec(readFileSync(new URL('../cloudflare/call-push/schema.sql',import.meta.url),'utf8').replace(',\n missed_enabled INTEGER NOT NULL DEFAULT 0 CHECK(missed_enabled IN (0,1))',''))
+migrationDb.prepare('INSERT INTO devices(device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at,expires_at,call_enabled,message_enabled) VALUES(?,?,?,?,?,?,?,?,?,?)').run('fixture','endpoint','bob','synthetic','key','secret',1,2,1,1)
+migrationDb.exec(readFileSync(new URL('../cloudflare/call-push/migrate-missed-push.sql',import.meta.url),'utf8'))
+assert.deepEqual({...migrationDb.prepare('SELECT call_enabled,message_enabled,missed_enabled FROM devices').get()},{call_enabled:1,message_enabled:1,missed_enabled:0})
+migrationDb.close()
 const db={prepare(sql){let params=[];return {bind(...values){params=values;return this},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...params).changes)}}},async first(){return sqlite.prepare(sql).get(...params)||null},async all(){return {results:sqlite.prepare(sql).all(...params)}}}},async batch(statements){sqlite.exec('BEGIN');try{const result=[];for(const s of statements)result.push(await s.run());sqlite.exec('COMMIT');return result}catch(error){sqlite.exec('ROLLBACK');throw error}}};
 const delivered=[],calls=new Map([['qa-call',{callerId:'alice',calleeId:'bob',kind:'video',state:'ringing',createdAt:now-1000}],['expired',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ringing',createdAt:now-100000}],['second',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ringing',createdAt:now-1000}],['ended',{callerId:'alice',calleeId:'bob',kind:'voice',state:'ended',createdAt:now-1000}]]);
 const mention=(handle,uid)=>({mapValue:{fields:{handle:{stringValue:handle},uid:{stringValue:uid}}}});
@@ -79,7 +87,7 @@ const messageRows=new Map([
  ['group:group1:blocked-mention',{senderId:'alice',recipients:['bob','cathy'],members:['alice','bob','cathy'],createdAt:now-1000,mentioned:['bob']}],
  ['group:group1:edited-mention',{senderId:'alice',recipients:['bob','cathy'],members:['alice','bob','cathy'],createdAt:now-1000,mentioned:committedMentionRecipients({...storedMention,editedAt:{timestampValue:new Date(now).toISOString()}})}]
 ]);
-const handler=createHandler({now:()=>now,verify:async token=>{if(!['alice','bob','cathy','removed'].includes(token))throw Error('invalid');return {sub:token}},readCall:async(_token,id)=>calls.get(id),readMessage:async(_token,scope,id,messageId)=>messageRows.get(scope+':'+id+':'+messageId),sendPush:async(device,key,message,ttl)=>{delivered.push({uid:device.uid,message,ttl});return 201}});
+const handler=createHandler({now:()=>now,verify:async token=>{if(!['alice','bob','cathy','removed'].includes(token))throw Error('invalid');return {sub:token}},readCall:async(_token,id)=>calls.get(id),readMissedAccess:async(_token,row)=>row?.access!==false,readMessage:async(_token,scope,id,messageId)=>messageRows.get(scope+':'+id+':'+messageId),sendPush:async(device,key,message,ttl)=>{delivered.push({uid:device.uid,message,ttl});return 201}});
 const env={PUSH_DB:db,VAPID_JWK:JSON.stringify(jwk)};
 const deviceKey=b64(crypto.getRandomValues(new Uint8Array(32)));
 const call=async(path,token,body,origin='https://henrymeraldcompany-bit.github.io')=>{
@@ -156,6 +164,29 @@ await prefs('bob',[],[],['alice'],8);start=delivered.length;
 await notify('alice','blocked-mention','group','group1');assert.equal(delivered.length,start+1);assert.equal(delivered.at(-1).uid,'cathy');
 await prefs('bob',[],[],[],9);start=delivered.length;
 await notify('alice','edited-mention','group','group1');assert.equal(delivered.length,start+2);assert(delivered.slice(start).every(x=>x.message.mentioned===undefined));
+// Closed-app missed alerts are opt-in, verified timeouts, fresh and deduplicated.
+const missedFixture={callerId:'alice',calleeId:'bob',conversationId:'alice__bob',kind:'voice',state:'ended',endReason:'timeout',createdAt:now-91000,endedAt:now-1000,neverAnswered:true}
+calls.set('missed-one',missedFixture);calls.set('missed-no-opt',missedFixture)
+const missedStart=delivered.length;
+assert.equal((await call('/notify-missed','alice',{callId:'missed-no-opt'})).status,200);assert.equal(delivered.length,missedStart);
+const missedKey=b64(crypto.getRandomValues(new Uint8Array(32)));
+assert.equal((await call('/register','bob',{deviceKey:missedKey,sequence:1,subscription:{...subscription,endpoint:subscription.endpoint+'-missed'},callEnabled:true,messageEnabled:false,missedEnabled:true})).status,200);
+assert.equal((await call('/register','cathy',{deviceKey:b64(crypto.getRandomValues(new Uint8Array(32))),sequence:1,subscription:{...subscription,endpoint:subscription.endpoint+'-bad-missed'},callEnabled:false,messageEnabled:true,missedEnabled:true})).status,400);
+assert.equal((await call('/notify-missed','alice',{callId:'missed-one',recipient:'cathy',text:'injected'})).status,200)
+assert.equal(delivered.length,missedStart+1);assert.equal(delivered.at(-1).uid,'bob');assert.deepEqual(delivered.at(-1).message,{type:'missed-call',callId:'missed-one',recipient:'bob',sender:'alice',kind:'voice',expiresAt:now+300000});
+await call('/notify-missed','alice',{callId:'missed-one'});assert.equal(delivered.length,missedStart+1);
+for(const [id,patch] of [['declined',{state:'declined'}],['answered',{neverAnswered:false}],['stale',{endedAt:now-31000,createdAt:now-130000}],['delayed',{createdAt:now-900000}],['blocked',{access:false}],['wrong-thread',{conversationId:'alice__cathy'}],['ringing',{state:'ringing'}]]){
+ calls.set('missed-'+id,{...missedFixture,...patch});assert.equal((await call('/notify-missed','alice',{callId:'missed-'+id})).status,403)
+}
+assert.equal((await call('/notify-missed','bob',{callId:'missed-one'})).status,403);assert.equal(delivered.length,missedStart+1);
+assert.equal((await call('/register','bob',{deviceKey:missedKey,sequence:2,subscription:{...subscription,endpoint:subscription.endpoint+'-missed'},callEnabled:true,messageEnabled:false,missedEnabled:false})).status,200);
+calls.set('missed-off',missedFixture);await call('/notify-missed','alice',{callId:'missed-off'});assert.equal(delivered.length,missedStart+1);
+assert(validMissedCall(missedFixture,'alice',now));assert(!validMissedCall({...missedFixture,neverAnswered:false},'alice',now));
+try{
+ globalThis.fetch=async(url,options)=>{assert(url.endsWith('/conversations/alice__bob:runQuery'));assert.equal(options.headers.authorization,'Bearer token');assert.deepEqual(JSON.parse(options.body).structuredQuery.from,[{collectionId:'presence'}]);return Response.json([{readTime:'now'}])};
+ assert.equal(await readMissedAccess('token',missedFixture),true);
+ globalThis.fetch=async()=>new Response(null,{status:403});assert.equal(await readMissedAccess('token',missedFixture),false);
+}finally{globalThis.fetch=originalFetch}
 sqlite.close();
 // Service worker test exercises the visible notification, expiry, inactive
 // account filtering, and click-to-open without sending a real contact a call.
@@ -206,4 +237,12 @@ quietEntry={uid:'bob',until:Date.now()-1};await fire('push',{data:{json:()=>mp}}
 quietEntry={uid:'bob',until:Date.now()+9*3600000};await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,false);
 quietReadFails=true;await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,true);quietReadFails=false;
 quietEntry={uid:'bob',until:Date.now()+3600000};switchOnQuiet=true;const beforeSwitch=shown.length;await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,beforeSwitch);switchOnQuiet=false;
+// Missed cards cannot show for an inactive/disabled/visible device or open a stale ring.
+const missedPayload={type:'missed-call',callId:'qa-missed',recipient:'bob',sender:'alice',kind:'voice',expiresAt:Date.now()+50000};
+let beforeMissed=shown.length;state={uid:'bob',enabled:true,missedEnabled:true};sw.clients.matchAll=async()=>[];
+await fire('push',{data:{json:()=>missedPayload}});assert.equal(shown.length,beforeMissed+1);assert.equal(shown.at(-1).title,'Missed Chater voice call');
+assert(!JSON.stringify(shown.at(-1)).includes('alice'));
+await fire('notificationclick',{notification:{tag:'chater-missed-qa-missed',data:{recipient:'bob',expiresAt:Date.now()+50000},close:()=>{}}});assert(!opened.at(-1).includes('incoming'));
+beforeMissed=shown.length;state.missedEnabled=false;await fire('push',{data:{json:()=>missedPayload}});state.missedEnabled=true;state.uid='other';await fire('push',{data:{json:()=>missedPayload}});
+state.uid='bob';sw.clients.matchAll=async()=>[{url:sw.registration.scope,visibilityState:'visible'}];await fire('push',{data:{json:()=>missedPayload}});assert.equal(shown.length,beforeMissed);
 console.log('Call and message push Worker tests passed: independent Web Push decryption/VAPID signature, approved endpoints, verified caller/recipient isolation, stale/duplicate/revoked device registration, service-worker alert/click.');

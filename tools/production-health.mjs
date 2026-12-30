@@ -9,7 +9,7 @@ const TIMEOUT_MS=8000
 const specs=[
  {name:'Moment media',url:'https://chater-media.henrymeraldcompany.workers.dev/health',identity:{storage:'cloudflare-r2'},flags:['bucketConfigured']},
  {name:'Private attachments',url:'https://chater-account-deletion.henrymeraldcompany.workers.dev/health',identity:{service:'chater-account-deletion',storage:'cloudflare-r2'},flags:['privateAttachments','groupAttachments']},
- {name:'Message notifications',url:'https://chater-call-push.henrymeraldcompany.workers.dev/health',identity:{service:'chater-call-push'},flags:['messagePush','mentionPush']}
+ {name:'Message notifications',url:'https://chater-call-push.henrymeraldcompany.workers.dev/health',identity:{service:'chater-call-push'},flags:['messagePush','mentionPush','missedCallPush']}
 ]
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)

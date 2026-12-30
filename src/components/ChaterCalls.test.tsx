@@ -102,6 +102,19 @@ describe('Chater call controls',()=>{
   await waitFor(()=>expect(acceptCallSignal).toHaveBeenCalledWith({},'qa-call','v=0 synthetic SDP'))
   expect(media).toHaveBeenCalled()
  })
+ it('requests a missed-alert only for confirmed caller-side unanswered timeout and deduplicates observations',async()=>{
+  const notifyMissed=vi.fn()
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1}} consume={vi.fn()} notifyMissed={notifyMissed}/>)
+  await screen.findByText('Calling…')
+  const now=Date.now(),ended={callerId:'alice',calleeId:'peer',conversationId:'alice__peer',kind:'voice',state:'ended',endReason:'timeout',createdAt:now-91000,endedAt:now}
+  act(()=>state.signal?.({...signal(ended),metadata:{fromCache:true,hasPendingWrites:false}}))
+  expect(notifyMissed).not.toHaveBeenCalled()
+  act(()=>state.signal?.({...signal(ended),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(notifyMissed).toHaveBeenCalledWith('qa-call')
+  expect(notifyMissed).toHaveBeenCalledTimes(1)
+  act(()=>state.signal?.({...signal(ended),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(notifyMissed).toHaveBeenCalledTimes(1)
+ })
  it('waits for a confirmed timeout marker before dismissing the incoming overlay, without a generic end write',async()=>{
   localStorage.setItem('chater:missed-call-alerts:alice','true')
   render(<ChaterCalls uid="alice" blocked={[]} request={null} consume={vi.fn()}/>)

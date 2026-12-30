@@ -153,10 +153,24 @@ export async function encryptPayload(subscription,payload){
  const rs=new Uint8Array(4);new DataView(rs.buffer).setUint32(0,4096);
  return bytes(salt,rs,new Uint8Array([sender.length]),sender,ciphertext)
 }
-async function readCall(token,id){
+export async function readCall(token,id){
  const response=await fetch("https://firestore.googleapis.com/v1/projects/"+FIREBASE_PROJECT_ID+"/databases/(default)/documents/calls/"+encodeURIComponent(id),{headers:{authorization:"Bearer "+token},cache:"no-store"});
  if(!response.ok)return null;const fields=(await response.json()).fields||{};
- return {callerId:fields.callerId?.stringValue,calleeId:fields.calleeId?.stringValue,kind:fields.kind?.stringValue,state:fields.state?.stringValue,createdAt:Date.parse(fields.createdAt?.timestampValue||"")}
+ return {callerId:fields.callerId?.stringValue,calleeId:fields.calleeId?.stringValue,kind:fields.kind?.stringValue,state:fields.state?.stringValue,createdAt:Date.parse(fields.createdAt?.timestampValue||""),conversationId:fields.conversationId?.stringValue,endedAt:Date.parse(fields.endedAt?.timestampValue||""),endReason:fields.endReason?.stringValue,neverAnswered:!["answeredAt","callerConnectedAt","calleeConnectedAt","offer","answer"].some(key=>key in fields)}
+}
+// A presence query is authorized only for current, unblocked participants.
+ // Select names only, discard the result; no presence or private block records
+ // are read or disclosed by the caller-facing endpoint.
+export async function readMissedAccess(token,call){
+ if(!safeId(call.callerId)||!safeId(call.calleeId)||call.conversationId!==[call.callerId,call.calleeId].sort().join("__"))return false;
+ const url="https://firestore.googleapis.com/v1/projects/"+FIREBASE_PROJECT_ID+"/databases/(default)/documents/conversations/"+encodeURIComponent(call.conversationId)+":runQuery";
+ const response=await fetch(url,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},cache:"no-store",body:JSON.stringify({structuredQuery:{select:{fields:[{fieldPath:"__name__"}]},from:[{collectionId:"presence"}],limit:1}})});
+ if(!response.ok)return false;
+ const rows=await response.json();
+ return Array.isArray(rows)&&rows.length>0&&rows.length<=2&&rows.every(row=>!row.error);
+}
+export function validMissedCall(call,uid,now){
+ return !!call&&call.callerId===uid&&safeId(call.calleeId)&&call.calleeId!==uid&&call.conversationId===[uid,call.calleeId].sort().join("__")&&["voice","video"].includes(call.kind)&&call.state==="ended"&&call.endReason==="timeout"&&call.neverAnswered===true&&Number.isFinite(call.createdAt)&&Number.isFinite(call.endedAt)&&call.createdAt>0&&call.endedAt-call.createdAt>=RING_MS&&call.endedAt-call.createdAt<=RING_MS+60000&&call.endedAt<=now+5000&&now-call.endedAt<=30000;
 }
 // The sender cannot supply mention targets to the notification endpoint.
 // Resolve only explicitly selected bindings in the authenticated committed
@@ -207,9 +221,9 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,readMess
   if(request.method==="OPTIONS")return json({ok:true});
   if(request.method==="GET"&&(url.pathname==="/health"||url.pathname==="/public-key")){
    if(!env.VAPID_JWK||!env.PUSH_DB)return json({ok:false,error:"Call notifications not configured."},503);
-   try{const jwk=JSON.parse(env.VAPID_JWK);return json(url.pathname==="/public-key"?{publicKey:publicKey(jwk)}:{ok:true,service:"chater-call-push",messagePush:true,mentionPush:true})}catch{return json({ok:false},503)}
+   try{const jwk=JSON.parse(env.VAPID_JWK);return json(url.pathname==="/public-key"?{publicKey:publicKey(jwk)}:{ok:true,service:"chater-call-push",messagePush:true,mentionPush:true,missedCallPush:true})}catch{return json({ok:false},503)}
   }
-  if(request.method!=="POST"||!["/register","/unregister","/notify","/message-prefs","/notify-message"].includes(url.pathname))return json({error:"Not found."},404);
+  if(request.method!=="POST"||!["/register","/unregister","/notify","/notify-missed","/message-prefs","/notify-message"].includes(url.pathname))return json({error:"Not found."},404);
   if(!env.PUSH_DB||!env.VAPID_JWK)return json({error:"Call notifications not configured."},503);
   const authorization=request.headers.get("authorization")||"";
   if(!authorization.startsWith("Bearer ")||authorization.length>12000)return json({error:"Sign in first."},401);
@@ -273,8 +287,8 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,readMess
      const result=await db.batch([versionWrite,db.prepare("DELETE FROM devices WHERE device_hash=? AND EXISTS (SELECT 1 FROM device_versions WHERE device_hash=? AND sequence=?)").bind(deviceHash,deviceHash,sequence)]);
      return json({ok:true,stale:!result[0].meta?.changes})
     }
-    const callEnabled=body.callEnabled===undefined?true:body.callEnabled,messageEnabled=body.messageEnabled===undefined?false:body.messageEnabled;
-    if(typeof callEnabled!=="boolean"||typeof messageEnabled!=="boolean"||(!callEnabled&&!messageEnabled))return json({error:"Invalid notification settings."},400);
+    const callEnabled=body.callEnabled===undefined?true:body.callEnabled,messageEnabled=body.messageEnabled===undefined?false:body.messageEnabled,missedEnabled=body.missedEnabled===undefined?false:body.missedEnabled;
+    if(typeof callEnabled!=="boolean"||typeof messageEnabled!=="boolean"||typeof missedEnabled!=="boolean"||(missedEnabled&&!callEnabled)||(!callEnabled&&!messageEnabled))return json({error:"Invalid notification settings."},400);
     const subscription=validateSubscription(body.subscription);
     if(!subscription)return json({error:"Unsupported or invalid push subscription."},400)
     try{await crypto.subtle.importKey("raw",decodeBase64Url(subscription.p256dh),{name:"ECDH",namedCurve:"P-256"},false,[])}catch{return json({error:"Invalid push key."},400)}
@@ -282,11 +296,34 @@ export function createHandler(deps={verify:verifyFirebaseToken,readCall,readMess
     const endpointHash=await digest(subscription.endpoint);
     const existing=await db.prepare("SELECT device_hash FROM devices WHERE endpoint_hash=?").bind(endpointHash).first();
     if(existing&&existing.device_hash!==deviceHash)return json({error:"This browser subscription belongs to another installation. Reset it and enable notifications again."},409)
-    const writes=await db.batch([versionWrite,db.prepare("INSERT INTO devices(device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at,expires_at,call_enabled,message_enabled) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM device_versions WHERE device_hash=? AND sequence=?) ON CONFLICT(device_hash) DO UPDATE SET endpoint_hash=excluded.endpoint_hash,uid=excluded.uid,endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth_secret=excluded.auth_secret,updated_at=excluded.updated_at,expires_at=excluded.expires_at,call_enabled=excluded.call_enabled,message_enabled=excluded.message_enabled")
-     .bind(deviceHash,endpointHash,uid,subscription.endpoint,subscription.p256dh,subscription.auth,now,now+DEVICE_TTL,callEnabled?1:0,messageEnabled?1:0,deviceHash,sequence)]);
+    const writes=await db.batch([versionWrite,db.prepare("INSERT INTO devices(device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at,expires_at,call_enabled,message_enabled,missed_enabled) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM device_versions WHERE device_hash=? AND sequence=?) ON CONFLICT(device_hash) DO UPDATE SET endpoint_hash=excluded.endpoint_hash,uid=excluded.uid,endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth_secret=excluded.auth_secret,updated_at=excluded.updated_at,expires_at=excluded.expires_at,call_enabled=excluded.call_enabled,message_enabled=excluded.message_enabled,missed_enabled=excluded.missed_enabled")
+     .bind(deviceHash,endpointHash,uid,subscription.endpoint,subscription.p256dh,subscription.auth,now,now+DEVICE_TTL,callEnabled?1:0,messageEnabled?1:0,missedEnabled?1:0,deviceHash,sequence)]);
     if(!writes[0].meta?.changes)return json({ok:true,stale:true})
     await db.prepare("DELETE FROM devices WHERE uid=? AND device_hash NOT IN (SELECT device_hash FROM devices WHERE uid=? ORDER BY updated_at DESC LIMIT 8)").bind(uid,uid).run();
     return json({ok:true})
+   }
+   if(url.pathname==="/notify-missed"){
+    const callId=body.callId;
+    if(!safeId(callId))return json({error:"Invalid call."},400);
+    const minute=Math.floor(now/60000);
+    await db.prepare("DELETE FROM message_rate WHERE bucket<?").bind(minute-2).run();
+    const rate=await db.prepare("INSERT INTO message_rate(uid,bucket,attempts) VALUES(?,?,1) ON CONFLICT(uid,bucket) DO UPDATE SET attempts=message_rate.attempts+1 WHERE message_rate.attempts<12").bind("missed:"+uid,minute).run();
+    if(!rate.meta?.changes)return json({error:"Notification rate limited."},429);
+    const call=await deps.readCall(token,callId);
+    if(!validMissedCall(call,uid,now)||!await (deps.readMissedAccess||readMissedAccess)(token,call))return json({error:"A fresh confirmed unanswered call is required."},403);
+    await db.prepare("DELETE FROM sent_calls WHERE expires_at<?").bind(now).run();
+    const devices=(await db.prepare("SELECT device_hash,endpoint_hash,uid,endpoint,p256dh,auth_secret,updated_at FROM devices WHERE uid=? AND expires_at>? AND call_enabled=1 AND missed_enabled=1 ORDER BY updated_at DESC LIMIT 8").bind(call.calleeId,now).all()).results||[];
+    if(!devices.length)return json({ok:true});
+    const inserted=await db.prepare("INSERT OR IGNORE INTO sent_calls(call_id,expires_at) VALUES(?,?)").bind("missed:"+callId,now+300000).run();
+    if(!inserted.meta?.changes)return json({ok:true});
+    const payload={type:"missed-call",callId,recipient:call.calleeId,sender:uid,kind:call.kind,expiresAt:now+300000};
+    const jwk=JSON.parse(env.VAPID_JWK);
+    await Promise.all(devices.map(async device=>{
+     try{const status=await deps.sendPush(device,jwk,payload,300);
+      if(status===404||status===410)await db.prepare("DELETE FROM devices WHERE endpoint_hash=? AND uid=? AND updated_at=?").bind(device.endpoint_hash,device.uid,device.updated_at).run()
+     }catch{/* Best effort, independent of confirmed call history. */}
+    }));
+    return json({ok:true});
    }
    const callId=body.callId;
    if(!safeId(callId))return json({error:"Invalid call."},400)

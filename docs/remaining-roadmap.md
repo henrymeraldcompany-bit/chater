@@ -1,6 +1,6 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R141 (December 30, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R142 (December 30, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
@@ -32,7 +32,7 @@ Baseline: the consolidated list sent on December 27, 2026. Updated through R141 
 | 26 | Improve call reliability and reconnection on weak networks. | Partial | R124 adds bounded passive recovery (duplicate disconnect events cannot extend it), local selected-transport RTT / interval packet-loss warning and practical low-data guidance. ICE restart/relay and real weak-network reconnection remain. |
 | 27 | Finish low-data calling options and reliable cross-network audio/video transport. | Partial | R99 opt-in video bitrate cap; carrier/audio transport QA remains. |
 | 28 | Add closed-app notifications for private messages, groups and mentions. | Built (scoped) | R84 direct/group push; R111 stable selected mention-specific alerts, opt-in/mute/block and device gating; physical delivery QA tracked in #30/#47. |
-| 29 | Add closed-app Moment notifications and missed-call alerts. | Partial | R68/R69 foreground alerts; closed-app delivery remains. |
+| 29 | Add closed-app Moment notifications and missed-call alerts. | Partial | R68/R69 foreground alerts; R142 separate background missed-call opt-in on incoming-call devices, verified fresh unanswered terminal timeout, current block/access checks, deduplicated generic Web Push to active opted-in receiver. Caller must remain connected to report timeout; physical delivery and closed-app Moment alerts remain. |
 | 30 | Complete notification preferences, quiet/mute behavior and reliable delivery on Android and iOS. | Partial | R61/R84/R97 per-device opt-in, alert settings, mute checks; R123 per-device 1h/8h quiet message period hides foreground banners and requests silent message push, preserving calls and unread counts. OS/device verification, other quiet preferences remain. |
 | 31 | Implement independently reviewed end-to-end encryption and secure key management for private and group chats and media. | Open | No claim of audited end-to-end encryption or key management. |
 | 32 | Improve platform-wide abuse prevention and rate limiting. | Partial | R101 invitations paced; platform-wide abuse limits remain. |

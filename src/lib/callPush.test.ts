@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {webcrypto} from 'node:crypto'
 import type {User} from 'firebase/auth'
-import {enableCallPush,disableCallPush,deactivateCallPush,reconcileCallPush,getCallPushEnabled,getCallPushStatus,notifyIncomingCall,enableMessagePush,disableMessagePush,getMessagePushStatus,syncMessagePushPreferences,notifyCommittedMessage} from './callPush'
+import {enableCallPush,disableCallPush,deactivateCallPush,reconcileCallPush,getCallPushEnabled,getCallPushStatus,notifyIncomingCall,notifyMissedCall,enableMissedCallPush,disableMissedCallPush,getMissedCallPushStatus,enableMessagePush,disableMessagePush,getMessagePushStatus,syncMessagePushPreferences,notifyCommittedMessage} from './callPush'
 const user=(uid:string)=>({uid,emailVerified:true,getIdToken:vi.fn(async()=>uid+'-token')}) as unknown as User
 const sub={endpoint:'https://fcm.googleapis.com/fcm/send/synthetic',options:{applicationServerKey:null},toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/synthetic',keys:{p256dh:'public-test',auth:'auth-test'}}),unsubscribe:vi.fn(async()=>true)}
 const state=new Map<string,Response>()
@@ -137,6 +137,27 @@ describe('call notification subscription',()=>{
   expect(url).toMatch(/\/notify$/)
   expect(JSON.parse(options!.body as string)).toEqual({callId:'valid-call-id'})
   expect(options!.headers).toMatchObject({authorization:'Bearer alice-token'})
+ })
+ it('registers a separate missed-call flag, disables it without removing incoming calls, and sends only a verified call ID',async()=>{
+  const alice=user('alice')
+  await expect(enableMissedCallPush(alice)).rejects.toThrow('Enable incoming-call notifications first')
+  await enableCallPush(alice)
+  expect(await getMissedCallPushStatus(alice.uid)).toBe('off')
+  await enableMissedCallPush(alice)
+  const reg=network.mock.calls.filter(([url])=>url.endsWith('/register')).at(-1)!
+  expect(JSON.parse(reg[1]!.body as string)).toMatchObject({callEnabled:true,missedEnabled:true})
+  expect(await getMissedCallPushStatus(alice.uid)).toBe('on')
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({enabled:true,missedEnabled:true})
+  network.mockClear()
+  await notifyMissedCall(alice,'only-call-id')
+  expect(network.mock.calls[0]?.[0]).toMatch(/notify-missed$/)
+  expect(JSON.parse(network.mock.calls[0]![1]!.body as string)).toEqual({callId:'only-call-id'})
+  await disableMissedCallPush(alice)
+  expect(await getMissedCallPushStatus(alice.uid)).toBe('off')
+  expect(await getCallPushStatus(alice.uid)).toBe('on')
+  expect(await [...state.values()][0]!.clone().json()).toMatchObject({enabled:true,missedEnabled:false})
+  await enableMissedCallPush(alice);await disableCallPush(alice)
+  expect(await getMissedCallPushStatus(alice.uid)).toBe('off')
  })
  it('enables message push separately and waits for confirmed privacy synchronization',async()=>{
   const alice=user('message-alice')
