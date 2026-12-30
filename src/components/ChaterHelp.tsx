@@ -1,5 +1,6 @@
 import {useState,useSyncExternalStore} from 'react'
 import {Download,Wifi,WifiOff} from 'lucide-react'
+import {ChatArchiveReader} from './ChatArchiveDialogs'
 import ServiceDiagnostics from './ServiceDiagnostics'
 import type {Firestore} from 'firebase/firestore'
 import {useOnlineStatus} from '../lib/networkStatus'
@@ -36,6 +37,7 @@ export default function ChaterHelp({onNotifications,onBack,db=null,uid=''}:{onNo
    <p className="accent-help">If sending, syncing, or calling stalls, check your connection and try again. The installed app can reopen its cached interface offline; live messages, media and calls still need internet.</p>
    <ServiceDiagnostics key={uid} db={db} uid={uid} online={online}/>
   </section>
+  <ChatArchiveReader key={uid}/>
   <section className="theme-settings" aria-labelledby="chater-help-alerts">
    <div className="accent-settings-heading"><h3 id="chater-help-alerts">Notifications and calls</h3></div>
    <p className="accent-help">Enable message and call notifications separately on each receiving device. On iPhone, open the installed Home Screen app first. Phone settings and network conditions can affect alerts.</p>

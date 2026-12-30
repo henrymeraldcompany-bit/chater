@@ -2592,3 +2592,35 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   language pack availability and real translation device QA remain.
 - #41 partial; voice-note transcription and real device/translation testing
   remain. 46 consolidated items remain outstanding.
+
+### R130 — encrypted local chat text archives
+
+- Private chat > More > Export encrypted archive and Group settings >
+  Export encrypted archive use the existing up-to-300-row server-confirmed
+  recent history pipeline, checking current participants/membership and
+  private hidden/clear state. Separate matching passphrase (16–256
+  characters) required before fetch/encryption. Original messages and
+  stored media are not changed; no media or storage URLs exported.
+- Web Crypto PBKDF2-HMAC-SHA256, fixed 600,000 rounds, random 16-byte salt,
+  nonextractable AES-256-GCM key, random 12-byte IV, 128-bit tag and
+  authenticated immutable version header. Binary v1 CHATBK01 format,
+  5 MiB plaintext cap and generic filename chater-history.chaterbackup.
+  Authenticated decryption rejects wrong password, changed header or
+  ciphertext, malformed/oversize files. User-chosen passphrase strength
+  matters; no recovery by Chater. See OWASP Password Storage Cheat Sheet
+  and MDN Web Crypto AES-GCM/PBKDF2 documentation. No password, plaintext
+  export, key, or archive stored by Chater or sent to another service.
+- Changes to confirmed access, loaded messages or local privacy state
+  while encrypting cancel the download; closing, Android Back or account
+  change invalidates work. Web Crypto itself cannot be interrupted once
+  running, but a cancelled result cannot be downloaded. Snapshot is not
+  a transactionally consistent full account history; older/unloaded
+  excluded rows and attachments are not backed up.
+- Chat settings > Help > Encrypted chat archives > Open encrypted archive
+  reads the chosen file locally, only unlocks after explicit passphrase,
+  and presents escaped text in a read-only viewer, cleared on close.
+  No message inserts, synchronization, default backup service, E2EE or
+  independent cryptographic audit claimed. Actual standard Web Crypto
+  round-trip and tampering/wrong-password regressions are tested, plus
+  synthetic authorized history/permission and dialog flows. #33 partial;
+  full backup and live-chat restoration remain; 46 entries outstanding.

@@ -1,4 +1,5 @@
 import * as attachmentApi from './lib/attachments'
+import * as chatArchive from './lib/chatArchive'
 import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -1007,6 +1008,22 @@ describe('Chater direct-message rules', () => {
       await waitFor(()=>expect(download).toHaveBeenCalledTimes(1))
       expect(download.mock.calls[0][0]).toContain('Older unloaded')
       expect(download.mock.calls[0][0]).not.toContain('Hidden on another device')
+      const available=vi.spyOn(chatArchive,'archiveCryptoAvailable').mockReturnValue(true)
+      const seal=vi.spyOn(chatArchive,'encryptChatArchive').mockResolvedValue(new Uint8Array([1,2,3]))
+      const encrypted=vi.spyOn(chatArchive,'downloadEncryptedChatArchive').mockImplementation(()=>{})
+      try{
+        fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+        fireEvent.click(screen.getByRole('menuitem',{name:'More'}))
+        fireEvent.click(screen.getByRole('menuitem',{name:'Export encrypted archive'}))
+        const dialog=screen.getByRole('dialog',{name:'Encrypted chat archive'})
+        fireEvent.change(within(dialog).getByLabelText('Archive passphrase',{exact:true}),{target:{value:'separate long passphrase'}})
+        fireEvent.change(within(dialog).getByLabelText('Confirm archive passphrase'),{target:{value:'separate long passphrase'}})
+        fireEvent.click(within(dialog).getByRole('button',{name:'Encrypt and download'}))
+        await waitFor(()=>expect(encrypted).toHaveBeenCalledTimes(1))
+        expect(seal.mock.calls[0][0]).toContain('Older unloaded')
+        expect(seal.mock.calls[0][0]).not.toContain('Hidden on another device')
+        expect(download).toHaveBeenCalledTimes(1)
+      }finally{available.mockRestore();seal.mockRestore();encrypted.mockRestore()}
       let finish!:(value:never)=>void
       docs.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
       open();view.unmount()
@@ -1353,6 +1370,23 @@ describe('Chater Groups', () => {
       expect(download.mock.calls[0][0]).not.toContain('REMOTE_HIDDEN_SECRET')
       expect(server).toHaveBeenCalledWith(expect.objectContaining({parts:[expect.anything(),'users','peer','hiddenMessageStates','group_grp']}))
       expect(download.mock.calls[0][0]).not.toContain('PENDING_SECRET')
+      const available=vi.spyOn(chatArchive,'archiveCryptoAvailable').mockReturnValue(true)
+      const seal=vi.spyOn(chatArchive,'encryptChatArchive').mockResolvedValue(new Uint8Array([4,5,6]))
+      const encrypted=vi.spyOn(chatArchive,'downloadEncryptedChatArchive').mockImplementation(()=>{})
+      try{
+        const recentRow=(id:string,text:string)=>({id,metadata:meta,data:()=>({senderId:'owner',text,createdAt:stamp})})
+        vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[recentRow('one','Visible group text'),recentRow('remote-hidden','REMOTE_HIDDEN_SECRET'),recentRow('older','Older group text')],metadata:meta} as never)
+        server.mockResolvedValueOnce(hiddenSnap as never).mockResolvedValueOnce(groupSnap() as never)
+        fireEvent.click(screen.getByRole('button',{name:'Export encrypted archive'}))
+        const dialog=screen.getByRole('dialog',{name:'Encrypted chat archive'})
+        fireEvent.change(within(dialog).getByLabelText('Archive passphrase',{exact:true}),{target:{value:'separate group passphrase'}})
+        fireEvent.change(within(dialog).getByLabelText('Confirm archive passphrase'),{target:{value:'separate group passphrase'}})
+        fireEvent.click(within(dialog).getByRole('button',{name:'Encrypt and download'}))
+        await waitFor(()=>expect(encrypted).toHaveBeenCalledTimes(1))
+        expect(seal.mock.calls[0][0]).toContain('Older group text')
+        expect(seal.mock.calls[0][0]).not.toContain('REMOTE_HIDDEN_SECRET')
+        expect(download).toHaveBeenCalledTimes(1)
+      }finally{available.mockRestore();seal.mockRestore();encrypted.mockRestore()}
       server.mockResolvedValueOnce(hiddenSnap as never).mockResolvedValueOnce(groupSnap(['owner']) as never)
       fireEvent.click(screen.getByRole('button',{name:'Export visible group chat (text only)'}))
       await screen.findByText(/Could not verify group access/)
