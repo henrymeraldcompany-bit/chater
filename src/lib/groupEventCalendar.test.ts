@@ -2,7 +2,7 @@
 import {webcrypto} from 'node:crypto'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {getDocFromServer} from 'firebase/firestore'
-import {buildEventCalendar,calendarEventUid,calendarLeadAvailable,prepareVerifiedEventCalendar} from './groupEventCalendar'
+import {buildEventCalendar,calendarEventUid,calendarLeadAvailable,prepareVerifiedEventCalendar,prepareVerifiedTaskCalendar,calendarTaskUid} from './groupEventCalendar'
 import type {GroupEvent} from './groupEvents'
 vi.mock('firebase/firestore',()=>({doc:(...path:unknown[])=>path,getDocFromServer:vi.fn()}))
 const metadata={fromCache:false,hasPendingWrites:false}
@@ -62,4 +62,20 @@ it('rechecks exactly the selected group and event, rejects stale membership, cha
  let active=true
  get.mockImplementationOnce(async()=>{active=false;return snap({memberIds:['bob']})}).mockResolvedValueOnce(snap(shown))
  await expect(run(()=>active)).rejects.toThrow(/cancelled/)
+})
+
+it('exports only an assigned open task with unchanged deadline and current membership',async()=>{
+ const dueAt=Date.now()+3600000,shown={id:'t',title:'Notes',description:'SECRET_DESCRIPTION',createdBy:'alice',assigneeId:'bob',status:'open' as const,dueAt}
+ const get=vi.mocked(getDocFromServer),run=()=>prepareVerifiedTaskCalendar(db,'bob','g',shown,15,()=>true)
+ get.mockResolvedValueOnce(snap({memberIds:['bob']})).mockResolvedValueOnce(snap(shown))
+ const file=await run()
+ expect(file).toContain('DESCRIPTION:Chater group task reminder')
+ expect(file).not.toMatch(/SECRET_DESCRIPTION|alice|bob/)
+ expect(await calendarTaskUid('g','t')).not.toBe(await calendarEventUid('g','t'))
+ for(const data of [{...shown,status:'completed'},{...shown,assigneeId:'alice'},{...shown,dueAt:dueAt+60000},null]){
+  get.mockResolvedValueOnce(snap({memberIds:['bob']})).mockResolvedValueOnce(snap(data))
+  await expect(run()).rejects.toThrow(/confirm/)
+ }
+ get.mockResolvedValueOnce(snap({memberIds:['alice']})).mockResolvedValueOnce(snap(shown))
+ await expect(run()).rejects.toThrow(/confirm/)
 })

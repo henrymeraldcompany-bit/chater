@@ -2991,3 +2991,26 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   and both directions of block denied. Worker SQLite tests exercised
   additive migration, default opt-out, rate/dedupe, verified timeout,
   device filtering and service-worker display/click. No live call was sent.
+
+## R143 — Shared group-task deadlines and personal calendar reminders
+
+- On group task creation the creator can set an optional future date and time
+  up to one year ahead. The UTC instant is shared; each member sees it in
+  their device's local time, with an overdue label on still-open tasks.
+  Existing deadline-free tasks remain compatible.
+- Only the creator or a current group admin may set, replace or clear the
+  deadline of an open task. Changes are separate from reassignment or closing,
+  with a transaction checking the original deadline. Revised Firestore
+  rules enforce allowed fields, future integer UTC bounds, existing member
+  and manager roles, legacy creation compatibility and terminal immutability.
+- The assigned member of an upcoming open task can explicitly download an
+  .ics calendar file with an optional display alarm. Exact current group
+  membership, assignment, task status, title and deadline are confirmed from
+  the server before download; cancellation, account change, lost membership,
+  reassignment or stale state prevents late output. The file contains only
+  the title, deadline, selected alarm and opaque UID; no descriptions, names,
+  group or account IDs, or invitations. Existing event exports keep their IDs.
+- Calendar import and notification behavior depend on the recipient's calendar
+  app. Downloaded files do not synchronize edits or cancellation. This does
+  not add native push delivery or claim full task reminder synchronization;
+  item #16 remains partial, with physical-device QA still pending.

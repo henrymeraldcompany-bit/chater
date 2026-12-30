@@ -1,5 +1,6 @@
 import {doc,getDocFromServer,type Firestore} from 'firebase/firestore'
 import {readGroupEvent,type GroupEvent} from './groupEvents'
+import {readGroupTask,type GroupTask} from './groupTasks'
 
 export const CALENDAR_LEADS=[0,1,5,15,30,60,1440] as const
 export type CalendarLead=typeof CALENDAR_LEADS[number]
@@ -21,19 +22,21 @@ export function foldCalendarLine(line:string){
  }
  return result
 }
-export async function calendarEventUid(groupId:string,eventId:string){
+async function calendarUid(namespace:string,groupId:string,eventId:string){
  if(!validId(groupId)||!validId(eventId)||!globalThis.crypto?.subtle)throw Error('Calendar export is unavailable.')
- const hash=await crypto.subtle.digest('SHA-256',encoder.encode('chater-event-v1:'+groupId+'/'+eventId))
+ const hash=await crypto.subtle.digest('SHA-256',encoder.encode(namespace+':'+groupId+'/'+eventId))
  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')+'@chater'
 }
-export function buildEventCalendar(event:Pick<GroupEvent,'title'|'startAt'|'cancelled'>,uid:string,lead:CalendarLead,now=Date.now()){
+export const calendarEventUid=(groupId:string,eventId:string)=>calendarUid('chater-event-v1',groupId,eventId)
+export const calendarTaskUid=(groupId:string,taskId:string)=>calendarUid('chater-task-v1',groupId,taskId)
+export function buildEventCalendar(event:Pick<GroupEvent,'title'|'startAt'|'cancelled'>,uid:string,lead:CalendarLead,now=Date.now(),kind:'event'|'task'='event'){
  if(event.cancelled||typeof event.title!=='string'||!event.title.trim()||event.title.length>120||!calendarLeadAvailable(lead,event.startAt,now)||!/^[a-f0-9]{64}@chater$/.test(uid))throw Error('This calendar reminder is no longer available.')
  const title=escapeText(event.title.trim())
  if(!title.trim())throw Error('The event title is invalid.')
  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//GOZIE//Chater Calendar//EN','CALSCALE:GREGORIAN','BEGIN:VEVENT','UID:'+uid,'DTSTAMP:'+utc(now),'DTSTART:'+utc(event.startAt),'SUMMARY:'+title,'CLASS:PRIVATE','TRANSP:TRANSPARENT']
  // Chater events have no end-time field; do not invent one. The reminder
  // is a display alarm, never an email/invite or a URL to private data.
- if(lead)lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-PT'+lead+'M','DESCRIPTION:Chater group event reminder','END:VALARM')
+ if(lead)lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-PT'+lead+'M','DESCRIPTION:Chater group '+kind+' reminder','END:VALARM')
  lines.push('END:VEVENT','END:VCALENDAR')
  return lines.map(foldCalendarLine).join('\r\n')+'\r\n'
 }
@@ -50,9 +53,22 @@ export async function prepareVerifiedEventCalendar(db:Firestore,owner:string,gro
  if(!confirmed(group)||!confirmed(snapshot)||!group.exists()||!Array.isArray(members)||!members.includes(owner)||!snapshot.exists()||!event||event.cancelled||event.title!==shown.title||event.startAt!==shown.startAt)throw Error('Could not confirm the event or current membership. Reopen the event and try again.')
  return buildEventCalendar(event,uid,lead)
 }
-export function downloadEventCalendar(content:string){
+export function downloadEventCalendar(content:string,kind:'event'|'task'='event'){
  const url=URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'}))
  const link=document.createElement('a')
- try{link.href=url;link.download='chater-event.ics';document.body.appendChild(link);link.click()}
+ try{link.href=url;link.download='chater-'+kind+'.ics';document.body.appendChild(link);link.click()}
  finally{link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000)}
+}
+
+export async function prepareVerifiedTaskCalendar(db:Firestore,owner:string,groupId:string,shown:GroupTask,lead:CalendarLead,active:()=>boolean){
+ const check=()=>{if(!active())throw Error('Calendar export cancelled.')}
+ check()
+ if(!validId(owner)||!validId(groupId)||!validId(shown.id)||shown.status!=='open'||shown.assigneeId!==owner||!shown.dueAt||!calendarLeadAvailable(lead,shown.dueAt))throw Error('Task reminder unavailable.')
+ const uid=await calendarTaskUid(groupId,shown.id)
+ check()
+ const [group,snapshot]=await Promise.all([getDocFromServer(doc(db,'groups',groupId)),getDocFromServer(doc(db,'groups',groupId,'tasks',shown.id))])
+ check()
+ const members=group.data()?.memberIds,raw=snapshot.data(),task=raw&&readGroupTask(shown.id,raw)
+ if(!confirmed(group)||!confirmed(snapshot)||!group.exists()||!Array.isArray(members)||!members.includes(owner)||!snapshot.exists()||!task||task.status!=='open'||task.assigneeId!==owner||task.title!==shown.title||task.dueAt!==shown.dueAt||!task.dueAt)throw Error('Could not confirm the task, assignment or deadline. Refresh and try again.')
+ return buildEventCalendar({title:task.title,startAt:task.dueAt,cancelled:false},uid,lead,Date.now(),'task')
 }
