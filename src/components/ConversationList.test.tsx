@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDoc, onSnapshot, runTransaction } from 'firebase/firestore'
@@ -29,6 +30,25 @@ describe('ConversationList saved contacts', () => {
     cleanup()
   })
 
+  it('localizes inbox controls but never translates actual names or message previews',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Favorites',username:'bob'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      next({metadata,docs:ref.path==='conversations'?[{id:'alice__bob',data:()=>({participants:['alice','bob'],lastMessageSenderId:'bob',lastMessageText:'Start chatting',lastMessageAt:10})}]:[]});return vi.fn()
+    }) as never)
+    const open=vi.fn()
+    render(<InterfaceLanguageContext.Provider value="fr"><ConversationList userId="alice" search="" onOpen={open} onStartConversation={vi.fn()} onFindPeople={vi.fn()}/></InterfaceLanguageContext.Provider>)
+    const row=await screen.findByRole('button',{name:'Ouvrir la discussion avec Favorites'})
+    expect(row).toHaveTextContent('Favorites')
+    expect(row).toHaveTextContent('Start chatting')
+    expect(row.querySelector('[aria-label="Non lues"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Options de discussion pour Favorites'}))
+    expect(screen.getByRole('menuitem',{name:'Marquer comme lue'})).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem',{name:'Fermer'}))
+    fireEvent.click(row)
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({uid:'bob',displayName:'Favorites'}))
+    expect(runTransaction).not.toHaveBeenCalled()
+  })
   it('checks unread details from the menu without opening or marking a chat, and closes on Android Back',async()=>{
     const metadata={fromCache:false,hasPendingWrites:false}
     vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Bob',username:'bob'})} as never)

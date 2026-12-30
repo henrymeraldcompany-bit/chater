@@ -2624,3 +2624,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   round-trip and tampering/wrong-password regressions are tested, plus
   synthetic authorized history/permission and dialog flows. #33 partial;
   full backup and live-chat restoration remain; 46 entries outstanding.
+
+## Release 131 — first multilingual interface (English / French)
+
+- Chat settings > Interface language offers English and Français, applied immediately
+  without a reload, network service, account write, browser translation request,
+  or message/username/custom-list-name transformation. Preference is local to
+  this browser/device, shared across accounts using that device, and follows
+  same-origin storage events. Unknown values fall back to English; blocked
+  storage allows a session-only selection with an honest save warning.
+- Typed, static dictionary translates the mobile/desktop navigation, inbox
+  filters, saved-message entry, empty/loading inbox, preview prefixes and
+  organization controls, common search and profile shortcuts, offline status,
+  and main settings labels. Internal tab/filter IDs remain English stable keys.
+  French inbox date strings use Intl formatting. Source messages, user
+  names and custom lists retain their original text; translated labels identify
+  their language independently of untranslated sections.
+- This is scoped localization, not a fully translated application. Main
+  conversation, calls, Groups, Moments, detailed settings, authentication,
+  security and service-generated errors retain their existing English strings
+  where not translated. The selector explicitly discloses coverage; English
+  can be selected at any time. No production database, Worker or rules changes.
+- Regression coverage: preference validation/failed storage/persistence,
+  shell tab/filter state while changing language and same-origin updates;
+  synthetic signed-in inbox preserves name and message text that matches
+  dictionary labels, localized actions resolve the same stable user UID.
+  #42 partial; full language packs, additional languages and physical QA remain.

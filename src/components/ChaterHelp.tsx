@@ -1,3 +1,4 @@
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {useState,useSyncExternalStore} from 'react'
 import {Download,Wifi,WifiOff} from 'lucide-react'
 import {ChatArchiveReader} from './ChatArchiveDialogs'
@@ -6,9 +7,10 @@ import type {Firestore} from 'firebase/firestore'
 import {useOnlineStatus} from '../lib/networkStatus'
 import {getInstallState,installInstructions,requestInstall,subscribeInstallState} from '../lib/pwaInstall'
 export function OfflineNotice(){
+ const {language,t}=useInterfaceLanguage()
  const online=useOnlineStatus()
  if(online)return null
- return <div className="chater-offline-notice" role="status"><WifiOff size={16} aria-hidden="true"/><span>You're offline. New messages and calls need a connection.</span></div>
+ return <div className="chater-offline-notice" role="status"><WifiOff size={16} aria-hidden="true"/><span lang={language}>{t("You're offline. New messages and calls need a connection.")}</span></div>
 }
 export default function ChaterHelp({onNotifications,onBack,db=null,uid=''}:{onNotifications:()=>void;onBack:()=>void;db?:Firestore|null;uid?:string}){
  const install=useSyncExternalStore(subscribeInstallState,getInstallState,getInstallState)

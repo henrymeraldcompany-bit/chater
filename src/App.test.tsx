@@ -1,3 +1,4 @@
+import {INTERFACE_LANGUAGE_KEY} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
 import * as chatArchive from './lib/chatArchive'
 import * as chatExport from './lib/chatExport'
@@ -1687,6 +1688,36 @@ describe('Chater Groups', () => {
 })
 
 describe('Chater application shell', () => {
+  it('changes the navigation and inbox language without altering the underlying tab or filter',()=>{
+    openApp()
+    fireEvent.click(screen.getAllByRole('button',{name:'Settings'})[0])
+    fireEvent.change(screen.getByRole('combobox',{name:'Interface language'}),{target:{value:'fr'}})
+    expect(localStorage.getItem(INTERFACE_LANGUAGE_KEY)).toBe('fr')
+    expect(screen.getByRole('combobox',{name:'Langue de l’interface'})).toHaveValue('fr')
+    expect(screen.getByText(/Sur cet appareil uniquement/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Fermer'}))
+    expect(screen.getAllByRole('button',{name:'Discussions'}).every(button=>button.getAttribute('aria-current')==='page')).toBe(true)
+    expect(screen.getByRole('heading',{name:'Les discussions commencent ici.'})).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Non lues'}))
+    expect(screen.getByRole('button',{name:'Non lues'})).toHaveAttribute('aria-pressed','true')
+    fireEvent.click(screen.getAllByRole('button',{name:'Vous'})[0])
+    fireEvent.click(screen.getByRole('button',{name:'Paramètres de discussion'}))
+    fireEvent.change(screen.getByRole('combobox',{name:'Langue de l’interface'}),{target:{value:'en'}})
+    expect(screen.getByRole('combobox',{name:'Interface language'})).toHaveValue('en')
+    fireEvent.click(screen.getByRole('button',{name:'Close'}))
+    expect(screen.getAllByRole('button',{name:'You'}).every(button=>button.getAttribute('aria-current')==='page')).toBe(true)
+    fireEvent.click(screen.getAllByRole('button',{name:'Chats'})[0])
+    expect(screen.getByRole('button',{name:'Unread'})).toHaveAttribute('aria-pressed','true')
+  })
+  it('restores French on a fresh launch and follows device preference changes across tabs',()=>{
+    localStorage.setItem(INTERFACE_LANGUAGE_KEY,'fr')
+    openApp()
+    expect(screen.getAllByRole('button',{name:'Discussions'}).length).toBeGreaterThan(0)
+    act(()=>window.dispatchEvent(new StorageEvent('storage',{key:INTERFACE_LANGUAGE_KEY,newValue:'en'})))
+    expect(screen.getAllByRole('button',{name:'Chats'}).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading',{name:'Conversations start here.'})).toBeInTheDocument()
+  })
+
   it('leaves the splash after a bounded wait and opens the verified account when the SDK finally responds',async()=>{
     vi.useFakeTimers()
     let notify:(u:unknown)=>void=()=>undefined
