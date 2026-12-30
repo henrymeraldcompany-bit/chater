@@ -1,3 +1,4 @@
+import {emptyProfileDetails,profileVisibility,readProfileDetails,readRestrictedProfile,saveProfileDetails,sameProfileDetails,type ProfileDetails,type ProfileVisibility} from './lib/profileDetails'
 import {clearAccountDirectDrafts} from './lib/directDraftRecovery'
 import {clearAccountGroupDrafts} from './lib/groupDraftRecovery'
 import {InterfaceLanguageContext,readInterfaceLanguage,writeInterfaceLanguage,normalizeInterfaceLanguage,useInterfaceLanguage,type InterfaceLanguage,INTERFACE_LANGUAGE_KEY} from './lib/interfaceLanguage'
@@ -62,7 +63,6 @@ const MomentVoiceRecorder=lazy(()=>import('./components/VoiceRecorder'))
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
 type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
-type ProfileDetails = { about: string; location: string; occupation: string }
 type MomentEntry = { id: string; uid: string; displayName: string; mediaUrl: string; mediaType: 'image' | 'video' | 'audio'; caption: string; createdAt: number; expiresAt: number }
 type MomentGroup = { uid: string; displayName: string; photoURL: string; previewURL: string; moments: MomentEntry[] }
 type ScheduledCall = { id: string; target: ChatUser; kind: CallKind; at: string }
@@ -141,7 +141,6 @@ async function syncLegacyUsername(uid: string, rawUsername: string, rawDisplayNa
     transaction.set(profileRef, { uid, username: normalized, usernameLower: normalized, ...(rawDisplayName.trim() ? { displayName: rawDisplayName.trim(), displayNameLower: normalizeContactDisplayName(rawDisplayName) } : {}), updatedAt: serverTimestamp() }, { merge: true })
   })
 }
-const emptyProfileDetails: ProfileDetails = { about: '', location: '', occupation: '' }
 const tabs: { label: Tab; icon: typeof MessageCircle }[] = [
   { label: 'Chats', icon: MessageCircle }, { label: 'Moments', icon: CirclePlay },
   { label: 'Groups', icon: Users }, { label: 'Calls', icon: Phone }, { label: 'You', icon: UserRound }
@@ -563,6 +562,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
   const [profilePhotoUrl, setProfilePhotoUrl] = useState('')
   const [profileUsername, setProfileUsername] = useState('')
   const [profileDetails, setProfileDetails] = useState<ProfileDetails>(emptyProfileDetails)
+  const [profileDetailsReady,setProfileDetailsReady]=useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [photoNotice, setPhotoNotice] = useState('')
   const [accent, setAccent] = useState(readSavedAccent)
@@ -701,7 +701,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     setProfileSyncPending(!!firestoreDb)
     const savedAccent=readSavedAccent(uid)
     setAccent(savedAccent);setCustomHex(savedAccent)
-    setProfilePhotoUrl(resolveChaterMedia(user.photoURL));setProfileDetails(emptyProfileDetails);const pending=readPendingWallpaper(uid,'general');generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
+    setProfilePhotoUrl(resolveChaterMedia(user.photoURL));setProfileDetails(emptyProfileDetails);setProfileDetailsReady(false);const pending=readPendingWallpaper(uid,'general');generalPendingRef.current=pending;setGeneralPendingWallpaper(pending)
     let localUsername=''
     try{localUsername=window.localStorage.getItem(`chater:profile:username:${uid}`)||''}catch{/* optional cache */}
     setProfileUsername(localUsername)
@@ -733,7 +733,14 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       if(profileEditVersion.current===profileVersion){
         const resolved=typeof stored.username==='string'?stored.username:localUsername
         const name=typeof stored.displayName==='string'?stored.displayName:(user.displayName||'')
-        setProfileDetails({about:typeof stored.about==='string'?stored.about:'',location:typeof stored.location==='string'?stored.location:'',occupation:typeof stored.occupation==='string'?stored.occupation:''})
+        const visibility=profileVisibility(stored)
+        if(visibility==='everyone'){
+          setProfileDetails(readProfileDetails(stored,visibility));setProfileDetailsReady(true)
+        }else if(visibility){
+          setProfileDetails({...emptyProfileDetails,visibility});setProfileDetailsReady(false)
+          try{const details=await readRestrictedProfile(db,uid,visibility);if(current()&&profileEditVersion.current===profileVersion){setProfileDetails(details);setProfileDetailsReady(true)}}catch{/* Keep restricted details unavailable until a confirmed reload. */}
+          if(!current()||profileEditVersion.current!==profileVersion)return
+        }
         setProfileUsername(resolved)
         if(resolved)try{localStorage.setItem(`chater:profile:username:${uid}`,resolved)}catch{/* optional cache */}
         // Repair legacy metadata only when it is missing/outdated, not on
@@ -778,7 +785,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
         setTheme(readSavedTheme());setWallpaper(readSavedWallpaper());setWallpaperImageUrl(readSavedWallpaperImage());setBubbleStyle(readSavedBubbleStyle())
         wallpaperOp.current++;wallpaperAbort.current?.abort();setGeneralPendingWallpaper(null);setWallpaperUploadBusy(false);setAppearanceNotice('');setConversationTarget(null);setPublicProfile(null);setBlockedUserIds([])
         const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent)
-        setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setSavedContacts([]);setContactMatches([]);setContactSyncExpanded(false)
+        setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setProfileDetailsReady(false);setSavedContacts([]);setContactMatches([]);setContactSyncExpanded(false)
         return
       }
       // Only unverified SDK users require an additional verification lookup.
@@ -1094,8 +1101,10 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       if (requestId === usernameSearchRequest.current) setUsernameSearchBusy(false)
     }
   }, [authUser])
+  const profileViewRequest=useRef(0)
   const openPublicProfile = useCallback(async (result: UsernameSearchResult, fromConversation = false) => {
     if (!authUser || result.uid === authUser.uid) return
+    const request=++profileViewRequest.current
     if (!fromConversation) setConversationTarget(null)
     setPublicProfileFromChat(fromConversation)
     setPublicProfileBusy(true)
@@ -1111,22 +1120,28 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
         const snapshot = await getDoc(doc(firestoreDb, 'users', result.uid))
         if (snapshot.exists()) {
           const data = snapshot.data() as Record<string, unknown>
-          // Explicitly whitelist public fields. Never copy email or other private account data.
-          setPublicProfile({
+          // Only a fresh profile may expose optional details. Restricted data
+          // comes from the separate server-authorized document, never cache.
+          const mode=profileVisibility(data)
+          let details=emptyProfileDetails
+          if(snapshot.metadata?.fromCache===false&&snapshot.metadata.hasPendingWrites===false){
+            if(mode==='everyone')details=readProfileDetails(data,mode)
+            else if(mode==='contacts')try{details=await readRestrictedProfile(firestoreDb,result.uid,mode)}catch{/* No authorized access. */}
+          }
+          if(observedUser.current?.uid!==authUser.uid||request!==profileViewRequest.current)return
+          setPublicProfile(previous=>previous?.uid===result.uid?{
             uid: result.uid,
             username: result.username,
             displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : result.displayName,
             photoURL: typeof data.photoURL === 'string' ? data.photoURL : result.photoURL,
-            about: typeof data.about === 'string' ? data.about.trim() : '',
-            location: typeof data.location === 'string' ? data.location.trim() : '',
-            occupation: typeof data.occupation === 'string' ? data.occupation.trim() : ''
-          })
+            about: details.about.trim(), location: details.location.trim(), occupation: details.occupation.trim()
+          }:previous)
         }
       }
     } catch {
-      setPublicProfileNotice('Some profile details could not be loaded. Showing available public information.')
+      if(request===profileViewRequest.current&&observedUser.current?.uid===authUser.uid)setPublicProfileNotice('Some profile details could not be loaded. Showing available public information.')
     } finally {
-      setPublicProfileBusy(false)
+      if(request===profileViewRequest.current&&observedUser.current?.uid===authUser.uid)setPublicProfileBusy(false)
     }
   }, [authUser])
   const openPublicProfileByUsername = useCallback(async (rawUsername: string, stillCurrent:()=>boolean=()=>true): Promise<boolean> => {
@@ -1475,11 +1490,11 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     setAuthUser({ ...authUser, displayName: normalized } as User)
   }
   const handleProfileDetailsChange = async (nextDetails: ProfileDetails) => {
-    if (!authUser || !firestoreDb) throw new Error('Sign in and connect to Chater to edit your profile details.')
+    if (!authUser || !firestoreDb || !profileDetailsReady) throw new Error('Connect and reload to confirm your profile details before editing.')
     const normalized: ProfileDetails = {
       about: nextDetails.about.trim().replace(/\s+/g, ' '),
       location: nextDetails.location.trim().replace(/\s+/g, ' '),
-      occupation: nextDetails.occupation.trim().replace(/\s+/g, ' ')
+      occupation: nextDetails.occupation.trim().replace(/\s+/g, ' '), visibility: nextDetails.visibility
     }
     if (normalized.about.length > 160) throw new Error('Your About description must be 160 characters or fewer.')
     if (normalized.location.length > 60) throw new Error('Location must be 60 characters or fewer.')
@@ -1487,12 +1502,9 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     const db = firestoreDb
     profileEditVersion.current++
     try {
-      await setDoc(doc(db, 'users', authUser.uid), {
-        uid: authUser.uid,
-        ...normalized,
-        updatedAt: serverTimestamp()
-      }, { merge: true })
-      setProfileDetails(normalized)
+      if(sameProfileDetails(normalized,profileDetails))return
+      await saveProfileDetails(db,authUser.uid,profileDetails,normalized,()=>observedUser.current?.uid===authUser.uid)
+      if(observedUser.current?.uid===authUser.uid)setProfileDetails(normalized)
     } catch (error) {
       const code = (error as { code?: string })?.code
       if (code === 'permission-denied') {
@@ -1522,7 +1534,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     setCustomHex(savedAccent)
     setProfilePhotoUrl('')
     setProfileUsername('')
-    setProfileDetails(emptyProfileDetails)
+    setProfileDetails(emptyProfileDetails);setProfileDetailsReady(false)
     setPhotoNotice('')
     setActiveTab('Chats')
   }
@@ -1634,6 +1646,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       }
       if(!closure.exists())transaction.set(closureRef,{profileRemovedAt:serverTimestamp()})
       transaction.delete(doc(db,'users',authUser.uid,'settings','groupInviteRate'))
+      transaction.delete(doc(db,'users',authUser.uid,'settings','profileDetails'))
       transaction.delete(profileRef)
     })
     authEpoch.current++
@@ -1863,7 +1876,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
         {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
         {activeTab==='Groups'&&(authUser?<DeferredSection key={'groups-tab:'+authUser.uid} label="Groups"><GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} groupReads={groupReads} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
-        {activeTab==='You'&&<ProfileScreen profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
+        {activeTab==='You'&&<ProfileScreen detailsReady={profileDetailsReady} profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
       </div>
     </section>
     {activeTab==='Chats'&&<button className="compose-button" lang={language} aria-label={t('Start a new chat')} onClick={()=>setDialog('new-chat')}><Plus size={25}/></button>}
@@ -1905,7 +1918,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     <button className="primary-button" type="submit" disabled={securityBusy||!authUser}>{securityBusy?'Updating password…':'Change password'}</button>
   </form>
   {securityNotice&&<p className={securityNoticeType==='success'?'dialog-notice security-success':'dialog-notice'} role="status">{securityNotice}</p>}
-</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" disabled={accountBusy} onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{authEpoch.current++;void deactivateCallPush(authUser).catch(()=>undefined);if(authUser)clearInboxProfileCache(authUser.uid);if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, private account data and owned media, then delete your sign-in account. A minimal account-closure record prevents old app versions from restoring the profile. Other participants retain shared message records; files you uploaded may no longer be available. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
+</section>}{accountPanel!=='closed'&&<section className="account-settings-panel" aria-label="Account actions"><div className="dialog-head"><div><p className="eyebrow">ACCOUNT CONTROL</p><h3>{accountPanel==='choices'?'Account actions':accountPanel==='signout'?'Sign out?':'Delete your account?'}</h3></div><button className="icon-button" aria-label="Back to settings" disabled={accountBusy} onClick={()=>{setAccountPanel('closed');setAccountNotice('');setAccountPassword('')}}><X size={18}/></button></div>{accountPanel==='choices'?<><AccountSwitcher user={authUser} store={accountSlotStore(firebaseAuth)} onChange={handleAccountSwitch}/><div className="settings-list"><button onClick={()=>setAccountPanel('signout')}>Sign out <ChevronRight/></button><button onClick={()=>setAccountPanel('delete')}>Delete account <ChevronRight/></button></div></>:accountPanel==='signout'?<><p className="dialog-copy">Are you sure you want to sign out of your account?</p><p className="accent-help">Other saved accounts remain available on this device.</p><div className="dialog-actions"><button className="secondary-button" onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" disabled={accountBusy} onClick={async()=>{if(!firebaseAuth)return;setAccountBusy(true);setAccountNotice('');try{authEpoch.current++;void deactivateCallPush(authUser).catch(()=>undefined);if(authUser)clearInboxProfileCache(authUser.uid);if(authUser)await accountSlotStore(firebaseAuth)?.forget(authUser.uid);await signOut(firebaseAuth);setAuthUser(null);setProfilePhotoUrl('');setProfileUsername('');setProfileDetails(emptyProfileDetails);setProfileDetailsReady(false);setPhotoNotice('');setLoginPassword('');setLoginNotice('');setAccountPanel('closed');setDialog(null);const savedAccent=readSavedAccent();setAccent(savedAccent);setCustomHex(savedAccent);}catch{setAccountNotice('We could not sign you out. Check your connection and try again.')}finally{setAccountBusy(false)}}}>{accountBusy?'Signing out…':'Yes, sign out'}</button></div></>:<><p className="dialog-copy">This action is permanent. Chater will remove your profile, username reservation, private account data and owned media, then delete your sign-in account. A minimal account-closure record prevents old app versions from restoring the profile. Other participants retain shared message records; files you uploaded may no longer be available. Enter your current password to confirm.</p><form className="registration-form" onSubmit={async event=>{event.preventDefault();setAccountNotice('');if(!accountPassword){setAccountNotice('Enter your current password to continue.');return}setAccountBusy(true);try{await handleAccountDeletion(accountPassword);setAccountPanel('closed');setDialog(null);setAccountPassword('')}catch(error){setAccountNotice(error instanceof Error?error.message:'We could not delete your account. Please try again.')}finally{setAccountBusy(false)}}}><label htmlFor="settings-delete-password">Current password<input id="settings-delete-password" type="password" autoComplete="current-password" required value={accountPassword} onChange={event=>{setAccountPassword(event.target.value);setAccountNotice('')}}/></label><div className="dialog-actions"><button className="secondary-button" type="button" disabled={accountBusy} onClick={()=>setAccountPanel('choices')}>Cancel</button><button className="primary-button" type="submit" disabled={accountBusy}>{accountBusy?'Deleting…':'Permanently delete'}</button></div></form></>}{accountNotice&&<p className="dialog-notice" role="alert">{accountNotice}</p>}</section>}</>:dialog==='register'?<form className="registration-form" onSubmit={async e=>{
       e.preventDefault()
       setRegistrationNotice('')
       const validUsername=/^[a-z0-9_]{3,20}$/.test(registrationUsername)
@@ -2780,7 +2793,7 @@ function ScheduleComposer({uid,blocked,onSave}:{uid?:string;blocked:string[];onS
     <button className="primary-button dialog-action" type="submit" disabled={!selection||!validTime||blocked.includes(selection.target.uid)}>Save call reminder</button>
   </form>
 }
-function ProfileScreen({profileSyncPending,user,photoURL,username,details,onShowQr,onUsernameChange,onDisplayNameChange,onDetailsChange,onPhotoUpload,photoBusy,photoNotice,onSettings,onSecurity,onRegister,onLogin}:{profileSyncPending:boolean;user:User|null;photoURL:string;username:string;details:ProfileDetails;onShowQr:()=>void;onUsernameChange:(username:string)=>Promise<void>;onDisplayNameChange:(name:string)=>Promise<void>;onDetailsChange:(details:ProfileDetails)=>Promise<void>;onPhotoUpload:(file:File)=>void;photoBusy:boolean;photoNotice:string;onSettings:()=>void;onSecurity:()=>void;onRegister:()=>void;onLogin:()=>void;}) {
+function ProfileScreen({detailsReady,profileSyncPending,user,photoURL,username,details,onShowQr,onUsernameChange,onDisplayNameChange,onDetailsChange,onPhotoUpload,photoBusy,photoNotice,onSettings,onSecurity,onRegister,onLogin}:{detailsReady:boolean;profileSyncPending:boolean;user:User|null;photoURL:string;username:string;details:ProfileDetails;onShowQr:()=>void;onUsernameChange:(username:string)=>Promise<void>;onDisplayNameChange:(name:string)=>Promise<void>;onDetailsChange:(details:ProfileDetails)=>Promise<void>;onPhotoUpload:(file:File)=>void;photoBusy:boolean;photoNotice:string;onSettings:()=>void;onSecurity:()=>void;onRegister:()=>void;onLogin:()=>void;}) {
   const {language,t}=useInterfaceLanguage()
   const [editingProfile,setEditingProfile] = useState(false)
   const [nameDraft,setNameDraft] = useState(user?.displayName || '')
@@ -2801,7 +2814,7 @@ function ProfileScreen({profileSyncPending,user,photoURL,username,details,onShow
           <input type="file" accept="image/*" disabled={photoBusy} onChange={e=>{const file=e.target.files?.[0];if(file)onPhotoUpload(file);e.currentTarget.value=''}}/>
         </label>}
       </div>
-      {user && <button disabled={profileSyncPending} className="profile-edit-trigger" type="button" aria-label="Edit your profile" title="Edit your profile" onClick={()=>{
+      {user && <button disabled={profileSyncPending||!detailsReady} className="profile-edit-trigger" type="button" aria-label="Edit your profile" title="Edit your profile" onClick={()=>{
         setNameDraft(user.displayName || '')
         setUsernameDraft(username)
         setDetailsDraft(details)
@@ -2813,6 +2826,8 @@ function ProfileScreen({profileSyncPending,user,photoURL,username,details,onShow
       <h2>{user.displayName || 'Your name'}</h2>
       <p className="profile-handle">{username ? `@${username}` : user.email}</p>
       {profileSyncPending&&<p className="accent-help" role="status">Updating profile…</p>}
+      {!profileSyncPending&&!detailsReady&&<p className="accent-help" role="status">Reconnect and refresh to verify your profile details before editing.</p>}
+      {detailsReady&&<p className="accent-help">About, location and occupation: {details.visibility==='everyone'?'Everyone on Chater':details.visibility==='contacts'?'Established contacts':'Only me'}</p>}
       {!editingProfile ? <>
         {details.about ? <p className="profile-bio">{details.about}</p> : <p className="profile-details-empty">Add a short description to introduce yourself.</p>}
         {(details.location || details.occupation) && <dl className="profile-detail-list">
@@ -2827,7 +2842,7 @@ function ProfileScreen({profileSyncPending,user,photoURL,username,details,onShow
         const normalizedDetails={
           about:detailsDraft.about.trim().replace(/\s+/g,' '),
           location:detailsDraft.location.trim().replace(/\s+/g,' '),
-          occupation:detailsDraft.occupation.trim().replace(/\s+/g,' ')
+          occupation:detailsDraft.occupation.trim().replace(/\s+/g,' '),visibility:detailsDraft.visibility
         }
         if(normalizedName.length<2||normalizedName.length>50){setProfileEditNotice('Your profile name must be 2–50 characters.');return}
         if(!/^[a-z0-9_]{3,20}$/.test(normalizedUsername)){setProfileEditNotice('Username must be 3–20 characters using lowercase letters, numbers or underscores.');return}
@@ -2850,6 +2865,8 @@ function ProfileScreen({profileSyncPending,user,photoURL,username,details,onShow
         <small className="profile-character-count">{detailsDraft.about.length}/160 characters</small>
         <label htmlFor="profile-occupation-edit">Occupation<input id="profile-occupation-edit" maxLength={60} value={detailsDraft.occupation} onChange={event=>{setDetailsDraft(current=>({...current,occupation:event.target.value}));setProfileEditNotice('')}} placeholder="What do you do?"/></label>
         <label htmlFor="profile-location-edit">Location<input id="profile-location-edit" maxLength={60} value={detailsDraft.location} onChange={event=>{setDetailsDraft(current=>({...current,location:event.target.value}));setProfileEditNotice('')}} placeholder="City or general area"/></label>
+        <label htmlFor="profile-detail-visibility">Who can see profile details?<select id="profile-detail-visibility" value={detailsDraft.visibility} onChange={e=>{setDetailsDraft(current=>({...current,visibility:e.target.value as ProfileVisibility}));setProfileEditNotice('')}}><option value="everyone">Everyone on Chater</option><option value="contacts">Established contacts</option><option value="only-me">Only me</option></select></label>
+        <small>Controls About, location and occupation only. Your name, username and profile photo remain discoverable. Previously viewed details may have been saved by others.</small>
         <div className="dialog-actions">
           <button className="secondary-button" type="button" disabled={profileSaveBusy} onClick={()=>{setEditingProfile(false);setNameDraft(user.displayName||'');setUsernameDraft(username);setDetailsDraft(details);setProfileEditNotice('')}}>Cancel</button>
           <button className="primary-button" type="submit" disabled={profileSaveBusy}>{profileSaveBusy?'Saving…':'Save profile'}</button>

@@ -1,11 +1,11 @@
 # Chater — current 51-item roadmap
 
-Baseline: the consolidated list sent on December 27, 2026. Updated through R143 (December 30, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
+Baseline: the consolidated list sent on December 27, 2026. Updated through R144 (December 30, 2026). This is separate from the original [236-task checklist](numbered-delivery-checklist.md). Built (scoped) means the stated usable implementation exists and has regression/deployment evidence; it does not waive physical acceptance testing or imply every possible enhancement. Five of 51 have a verified scoped implementation; 46 remain partial, open or QA-pending. See the [release evidence](completion-status.md) for details.
 
 | # | Original consolidated task | Status | Evidence / remainder |
 |---:|---|---|---|
 | 1 | Complete secure account deletion and associated data-retention cleanup. | Partial | R89–R90: shared history preserved and interrupted Auth deletion recovery; trusted cross-service retention and stale clients remain. |
-| 2 | Add more profile visibility and discovery privacy controls. | Partial | Contact-only presence and block controls exist; discovery/profile visibility options remain. |
+| 2 | Add more profile visibility and discovery privacy controls. | Partial | R144 adds server-enforced Everyone / Established contacts / Only me visibility for About, location and occupation; restricted details are atomically removed from the public profile and stored in a separate document, and stale clients cannot republish them. Name, username and profile photo remain discoverable; additional discovery controls remain. |
 | 3 | Add suspicious-login protection and security alerts. | Open | Suspicious-login and security alerts not verified. |
 | 4 | Forward media and multiple messages securely. | Built (scoped) | R93/R94/R102/R104: private media copies, up to five texts or five files; mixed batches and physical QA remain. |
 | 5 | Add disappearing messages in private chats and groups. | Open | Disappearing messages not verified. |

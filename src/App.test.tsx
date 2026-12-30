@@ -2289,7 +2289,7 @@ describe('Chater application shell', () => {
         uid: 'target-user', username: 'mee_maw', displayName: 'Mee Maw',
         photoURL: 'https://media.example/avatar.jpg', about: 'A Chater member',
         location: 'Onitsha', occupation: 'Designer', email: 'private@example.com'
-      }) } as never)
+      }),metadata:{fromCache:false,hasPendingWrites:false} } as never)
     openApp()
     await waitFor(() => expect(getDoc).toHaveBeenCalledTimes(1))
     const member = { id: 'target-user', data: () => ({
@@ -2354,7 +2354,7 @@ describe('Chater application shell', () => {
       .mockResolvedValueOnce({ exists: () => true, data: () => ({
         username: 'mee_maw', displayName: 'Mee Maw', photoURL: 'https://media.example/avatar.jpg',
         about: 'A public profile', location: 'Onitsha', occupation: 'Designer'
-      }) } as never)
+      }),metadata:{fromCache:false,hasPendingWrites:false} } as never)
     openApp()
     await waitFor(() => expect(getDoc).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: 'Find people by username' }))
@@ -2886,15 +2886,16 @@ describe('Chater application shell', () => {
     fireEvent.change(screen.getByLabelText('About you'), { target: { value: 'Building useful tools every day.' } })
     fireEvent.change(screen.getByLabelText('Occupation'), { target: { value: 'Software creator' } })
     fireEvent.change(screen.getByLabelText('Location'), { target: { value: 'Anambra, Nigeria' } })
+    fireEvent.change(screen.getByLabelText('Who can see profile details?'),{target:{value:'only-me'}})
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Henry Cee' })).toBeInTheDocument())
     expect(updateProfile).toHaveBeenCalledWith(user, { displayName: 'Henry Cee' })
     expect(runTransaction).toHaveBeenCalled()
-    expect(setDoc).toHaveBeenCalled()
-    expect(screen.getByText('Building useful tools every day.')).toBeInTheDocument()
+    expect(await screen.findByText('Building useful tools every day.')).toBeInTheDocument()
     expect(screen.getByText('Software creator')).toBeInTheDocument()
     expect(screen.getByText('Anambra, Nigeria')).toBeInTheDocument()
+    expect(screen.getByText('About, location and occupation: Only me')).toBeInTheDocument()
     expect(screen.queryByText(/These details are optional/)).not.toBeInTheDocument()
   })
 

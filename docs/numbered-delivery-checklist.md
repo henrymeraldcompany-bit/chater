@@ -59,7 +59,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 49 | Implement accept and reject requests. | Superseded | Later product decision superseded original requirement. |
 | 50 | Implement user blocking. | Verified increment | R1 two-way block and unblocking rules tested |
 | 51 | Implement user reporting. | Partial | Reporting UI exists; moderation dashboard and end-to-end review pending |
-| 52 | Add privacy controls for discovery. | Partial | Historical foundation; verify and finish. |
+| 52 | Add privacy controls for discovery. | Partial | R144 server-enforced Everyone, established contacts or only-me for About, location and occupation; profile identity remains discoverable, further discovery controls pending. |
 | | **PHASE 5 — PRIVATE MESSAGING** | | |
 | 53 | Build real-time one-to-one messaging. | Verified increment | R1 direct messaging and atomic preview rules tested |
 | 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; R84 message push; R95 established/confirmed ordinary direct/group sends use one atomic batch, no pre-read; physical closed-app and offline QA pending |

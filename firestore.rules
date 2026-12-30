@@ -166,14 +166,53 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
+      function validProfileVisibility() {
+        let d = request.resource.data;
+        let privatePath = /databases/$(database)/documents/users/$(userId)/settings/profileDetails;
+        let mode = d.get('profileDetailsVisibility','everyone');
+        let old = resource == null ? 'everyone' : resource.data.get('profileDetailsVisibility','everyone');
+        return (mode == 'everyone' && (old == 'everyone' || !existsAfter(privatePath)))
+          || (mode in ['contacts','only-me']
+            && d.get('about','') == '' && d.get('location','') == '' && d.get('occupation','') == ''
+            && existsAfter(privatePath) && getAfter(privatePath).data.visibility == mode);
+      }
       // Signed-in members can read profiles. Only the matching account owner
       // can create, update, or delete this user's profile document.
       allow read: if signedIn();
       allow create, update: if signedIn()
         && request.auth.uid == userId
         && !exists(/databases/$(database)/documents/accountClosures/$(userId))
-        && request.resource.data.uid == request.auth.uid;
+        && request.resource.data.uid == request.auth.uid && validProfileVisibility();
       allow delete: if signedIn() && request.auth.uid == userId;
+
+      // Restricted detail fields are never present in the publicly readable profile.
+      match /settings/profileDetails {
+        function profilePath() {
+          return /databases/$(database)/documents/users/$(userId);
+        }
+        function owner() { return verified() && request.auth.uid == userId; }
+        function validRestrictedDetails() {
+          let d = request.resource.data;
+          let p = getAfter(profilePath()).data;
+          return d.keys().hasOnly(['about','location','occupation','visibility','updatedAt'])
+            && d.keys().hasAll(['about','location','occupation','visibility','updatedAt'])
+            && d.about is string && d.about.size() <= 160
+            && d.location is string && d.location.size() <= 60
+            && d.occupation is string && d.occupation.size() <= 60
+            && d.updatedAt == request.time && d.visibility in ['contacts','only-me']
+            && p.profileDetailsVisibility == d.visibility
+            && p.get('about','') == '' && p.get('location','') == '' && p.get('occupation','') == '';
+        }
+        allow get: if owner() || (verified() && resource.data.visibility == 'contacts'
+          && exists(profilePath()) && get(profilePath()).data.profileDetailsVisibility == 'contacts'
+          && canMessage(request.auth.uid,userId)
+          && (matchingConversation(userId, request.auth.uid + '__' + userId)
+            || matchingConversation(userId,userId + '__' + request.auth.uid)));
+        allow create, update: if owner() && validRestrictedDetails();
+        allow delete: if owner() && (!existsAfter(profilePath())
+          || getAfter(profilePath()).data.get('profileDetailsVisibility','everyone') == 'everyone');
+        allow list: if false;
+      }
 
       match /settings/callRate {
         function rateMatchesCall() {

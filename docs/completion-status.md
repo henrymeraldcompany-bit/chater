@@ -3014,3 +3014,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   app. Downloaded files do not synchronize edits or cancellation. This does
   not add native push delivery or claim full task reminder synchronization;
   item #16 remains partial, with physical-device QA still pending.
+
+## R144 — Server-enforced profile detail privacy
+
+- You → Edit your profile now includes Everyone on Chater, Established
+  contacts and Only me for About, location and occupation. Existing
+  profiles remain Everyone unless the owner explicitly changes this.
+  Name, username and profile photo are unaffected.
+- A transaction rechecks the previously seen mode and values, then moves
+  the three fields into an owner-controlled restricted settings document
+  and clears the public fields atomically. Restoring Everyone removes the
+  restricted copy in the same transaction. Account closure removes the
+  restricted document. No other profile fields are migrated.
+- Rules allow restricted document reads only to the verified owner, or
+  in contacts mode to a verified participant of a real direct conversation
+  with neither direction blocked. The current public mode must agree;
+  ordinary clients cannot list, forge, or republish restricted content
+  through stale public-field updates. Legacy public profile edits remain
+  compatible. Existing photo/name/appearance changes remain permitted.
+- Other users' profile views suppress unconfirmed cached detail fields
+  and explicitly fetch restricted contact details from the server. The
+  owner can edit restricted details only when confirmed and transaction
+  comparison prevents a stale device overwriting another device's changes.
+  Already viewed/copied data cannot be revoked; this is no claim that
+  name, username or photo are hidden. #2 remains partial.
