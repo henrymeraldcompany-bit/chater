@@ -3241,3 +3241,22 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   does not delete committed messages. Existing plain text behavior remains.
   This is same-tab, seven-day bounded storage only; selected mentions,
   media and persistent cross-device/background send remain #43 partial.
+
+## R153 — Group mention draft and interrupted-send recovery
+
+- An explicitly selected group mention now survives same-tab group re-entry
+  and reload, both before send and during exact-ID text send recovery.
+  The bounded, account/group-scoped journal stores only the original handle
+  and UID, text, outgoing ID, recipient snapshot and optional reply reference.
+  Editing away a handle removes its binding; no handle is auto-resolved
+  to a different account. No automatic/background send.
+- Explicit retry acknowledges the exact committed text/mention row without
+  writing it again, including when its original mentioned member leaves.
+  A new write still requires unchanged membership and the existing
+  Firestore current-username-claim validation. Conflicting metadata or
+  changed recipients cannot produce a different send. A failed uncommitted
+  send can be discarded explicitly without deleting any committed message.
+- Legacy unbound text remains unbound. Pending journals cannot be rewritten
+  with another mention UID or silently strip mention bindings. No
+  persistent cross-tab/device queue, media recovery or background send;
+  task #43 remains partial.

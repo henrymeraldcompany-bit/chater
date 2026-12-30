@@ -46,3 +46,16 @@ it('preserves a pending reply and refuses changed identity, target or recipients
  expect(saveGroupDraft(uid,'g2',{...row,replyToId:'../outside'})).toBe(false)
  expect(saveGroupDraft(uid,'g2',{...row,replyToId:id})).toBe(false)
 })
+
+it('retains only explicitly bound mention identities and rejects forged or altered recovery metadata',()=>{
+ const mentions=[{handle:'bobby',uid:'bob'}],row={kind:'pending' as const,text:'Hi @bobby',messageId:id,members:[uid,'bob','eve'],at:Date.now(),mentions}
+ expect(saveGroupDraft(uid,grp,row)).toBe(true)
+ expect(readGroupDraft(uid,grp)).toEqual(row)
+ for(const replacement of [undefined,[],[{handle:'bobby',uid:'eve'}]])expect(saveGroupDraft(uid,grp,{...row,mentions:replacement})).toBe(false)
+ for(const bad of [[{handle:'bobby',uid:'alice'}],[{handle:'bobby',uid:'outsider'}],[{handle:'somebody',uid:'bob'}],[...mentions,...mentions],{bad:true}])expect(saveGroupDraft(uid,'other',{...row,mentions:bad as never})).toBe(false)
+ expect(readGroupDraft(uid,grp)).toEqual(row)
+ const draft={kind:'draft' as const,text:'Hi @bobby',at:Date.now(),mentions}
+ expect(saveGroupDraft(uid,'draft',draft)).toBe(true)
+ expect(readGroupDraft(uid,'draft')).toEqual(draft)
+ expect(saveGroupDraft(uid,'draft',{...draft,text:'Hi',mentions:[]})).toBe(true)
+})

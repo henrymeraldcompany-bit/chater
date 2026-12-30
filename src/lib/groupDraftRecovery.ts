@@ -1,8 +1,9 @@
 // Same-tab storage only; no background send or account synchronization.
-// Persist the exact identity before a plain-text send can reach Firestore.
+// Persist exact text, selected mention identities and outgoing ID before send.
+import {readMentionBindings,remainingMentionBindings,type MentionBinding} from "./groupMentions"
 export type GroupDraftRecovery =
- | {kind:'draft';text:string;at:number}
- | {kind:'pending';text:string;at:number;messageId:string;members:string[];replyToId?:string}
+ | {kind:'draft';text:string;at:number;mentions?:MentionBinding[]}
+ | {kind:'pending';text:string;at:number;messageId:string;members:string[];replyToId?:string;mentions?:MentionBinding[]}
 const PREFIX='chater:group-draft-v1:'
 const MAX_AGE=7*24*60*60*1000
 const MAX_RECORDS=40
@@ -14,9 +15,11 @@ function valid(row:unknown,uid:string,now:number):row is GroupDraftRecovery{
  if(!row||typeof row!=='object')return false
  const r=row as Partial<GroupDraftRecovery>
  if(typeof r.text!=='string'||!r.text.trim()||r.text.length>4000||typeof r.at!=='number'||!Number.isFinite(r.at)||r.at>now+60000||now-r.at>MAX_AGE)return false
+ const mentions=readMentionBindings(r.mentions)
+ if(r.mentions!==undefined&&(!Array.isArray(r.mentions)||mentions.length!==r.mentions.length||remainingMentionBindings(r.text,mentions).length!==mentions.length||mentions.some(b=>b.uid===uid)))return false
  if(r.kind==='draft')return true
  if(r.kind!=='pending'||!validRecoveredMessageId(r.messageId)||(r.replyToId!==undefined&&(!validRecoveredReplyId(r.replyToId)||r.replyToId===r.messageId))||!Array.isArray(r.members)||r.members.length<1||r.members.length>256)return false
- return r.members.every(id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/'))&&new Set(r.members).size===r.members.length&&r.members.includes(uid)
+ return r.members.every(id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/'))&&new Set(r.members).size===r.members.length&&r.members.includes(uid)&&mentions.every(b=>r.members!.includes(b.uid))
 }
 export function readGroupDraft(uid:string,group:string):GroupDraftRecovery|null{
  if(!uid||!group)return null
@@ -39,7 +42,7 @@ export function saveGroupDraft(uid:string,group:string,row:GroupDraftRecovery):b
  try{
   const k=key(uid,group)
   const old=readGroupDraft(uid,group)
-  if(old?.kind==='pending'&&(row.kind!=='pending'||old.messageId!==row.messageId||old.text!==row.text||old.replyToId!==row.replyToId||old.members.length!==row.members.length||!old.members.every(id=>row.members.includes(id))))return false
+  if(old?.kind==='pending'&&(row.kind!=='pending'||old.messageId!==row.messageId||old.text!==row.text||old.replyToId!==row.replyToId||JSON.stringify(old.mentions??[])!==JSON.stringify(row.mentions??[])||old.members.length!==row.members.length||!old.members.every(id=>row.members.includes(id))))return false
   if(!sessionStorage.getItem(k)&&Object.keys(sessionStorage).filter(x=>x.startsWith(ownerPrefix(uid))).length>=MAX_RECORDS)return false
   sessionStorage.setItem(k,JSON.stringify(row));return true
  }catch{return false}

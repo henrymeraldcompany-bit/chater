@@ -273,6 +273,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const [reportsOpen,setReportsOpen]=useState(false)
  const [reportTarget,setReportTarget]=useState<Message|null>(null)
  const [draft,setDraft]=useState('')
+ const [mentionBindings,setMentionBindings]=useState<MentionBinding[]>([])
  const [recovery,setRecovery]=useState<Extract<GroupDraftRecovery,{kind:'pending'}>|null>(null)
  const [draftStatus,setDraftStatus]=useState('')
  const [checkingSavedDraft,setCheckingSavedDraft]=useState(()=>!!readGroupDraft(uid,group.id))
@@ -282,24 +283,23 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  useEffect(()=>{
   if(draftInitialized.current||!groupListConfirmed||!authorized||!history.confirmed||history.fatal)return
   draftInitialized.current=true;setCheckingSavedDraft(false)
-  if(draftTouched.current){if(draft.trim())setDraftStatus(saveGroupDraft(uid,group.id,{kind:'draft',text:draft,at:Date.now()})?'Draft saved in this tab.':'Draft could not be saved. Keep this chat open.');return}
+  if(draftTouched.current){if(draft.trim())setDraftStatus(saveGroupDraft(uid,group.id,{kind:'draft',text:draft,at:Date.now(),...(mentionBindings.length?{mentions:mentionBindings}:{})})?'Draft saved in this tab.':'Draft could not be saved. Keep this chat open.');return}
   const saved=readGroupDraft(uid,group.id)
   if(!saved)return
-  setDraft(saved.text)
+  setDraft(saved.text);setMentionBindings(saved.mentions??[])
   if(saved.kind==='pending'){setRecovery(saved);setDraftStatus('A previous send may have succeeded. Check or retry the same message; it will not be sent automatically.')}
-  else setDraftStatus('Restored a text draft from this tab. Reply, mention selections and files are not restored.')
- },[uid,group.id,groupListConfirmed,authorized,history.confirmed,history.fatal,draft])
- const rememberDraft=(value:string)=>{
-  draftTouched.current=true;setDraft(value)
+  else setDraftStatus('Restored a text draft from this tab. Selected mentions are preserved; reply selections and files are not restored.')
+ },[uid,group.id,groupListConfirmed,authorized,history.confirmed,history.fatal,draft,mentionBindings])
+ const rememberDraft=(value:string,bindings=remainingMentionBindings(value,mentionBindings))=>{
+  draftTouched.current=true;setDraft(value);setMentionBindings(bindings)
   if(!groupListConfirmed||!authorized||!history.confirmed||history.fatal){setDraftStatus(value.trim()?'Draft stays in this chat until group access is confirmed.':'');return}
   if(value.trim()){
-   const saved=saveGroupDraft(uid,group.id,{kind:'draft',text:value,at:Date.now()})
+   const saved=saveGroupDraft(uid,group.id,{kind:'draft',text:value,at:Date.now(),...(bindings.length?{mentions:bindings}:{})})
    setDraftStatus(saved?'Draft saved in this tab.':'Draft could not be saved. Keep this chat open.')
   }else{clearGroupDraft(uid,group.id);setDraftStatus('')}
  }
 
  const textSendSession=useRef<ReturnType<typeof createGroupTextSend>|null>(null)
- const [mentionBindings,setMentionBindings]=useState<MentionBinding[]>([])
  const composerRef=useRef<HTMLTextAreaElement|null>(null)
  const [mentionCaret,setMentionCaret]=useState<number|null>(null)
  const currentMembers=members
@@ -309,7 +309,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   if(checkingSavedDraft||recovery||!mentionToken||sendInFlight.current||!authorizedMembers.includes(member.id))return
   const next=selectMentionBinding(draft,mentionToken,member,mentionBindings)
   if(!next){setNotice('Select up to three distinct mentions in a message.');return}
-  setMentionBindings(next.bindings);rememberDraft(next.text);signalTyping(next.text);setMentionCaret(null)
+  rememberDraft(next.text,next.bindings);signalTyping(next.text);setMentionCaret(null)
   window.requestAnimationFrame(()=>{const input=composerRef.current;if(input){input.focus();input.setSelectionRange(next.caret,next.caret)}})
  }
  const renderGroupText=(message:Message)=>boundMentionParts(message.text,history.confirmed&&!message.pending?message.mentionBindings:[],authorizedMembers,!!message.editedAt,message.forwarded===true).map((part,index)=>part.memberId?<span key={index} className={'group-message-mention'+(part.memberId===uid?' own-mention':'')}>{part.text}</span>:part.text)
@@ -585,12 +585,12 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const send=async(event?:FormEvent,recording?:File)=>{
   event?.preventDefault()
   const items=recording?[queueAttachment(recording)]:attachmentQueue
-  if(!db||checkingSavedDraft||busy||sendInFlight.current||photoPreparation.isPreparing()||(group.adminOnly&&!isAdmin)||!group.memberIds.includes(uid)||(!isValidChatMessage(draft)&&!items.length))return
+  if(!db||checkingSavedDraft||busy||sendInFlight.current||photoPreparation.isPreparing()||(!recovery&&group.adminOnly&&!isAdmin)||!group.memberIds.includes(uid)||(!isValidChatMessage(draft)&&!items.length))return
   const text=normalizeChatMessage(draft)
-  const selectedMentions=remainingMentionBindings(text,mentionBindings)
-  if(selectedMentions.some(b=>!authorizedMembers.includes(b.uid))){setNotice('A mentioned member is no longer available. Remove the mention and select again.');return}
+  const selectedMentions=recovery?.mentions??remainingMentionBindings(text,mentionBindings)
+  if(!recovery&&selectedMentions.some(b=>!authorizedMembers.includes(b.uid))){setNotice('A mentioned member is no longer available. Remove the mention and select again.');return}
   if(!recovery&&replyTo&&messages.some(m=>m.id===replyTo.id&&m.deletedAt)&&!items[0]?.attachment){setReplyTo(null);setNotice('Original message was deleted. Send without a reply.');return}
-  if(recovery&&(!groupListConfirmed||!authorized||!history.confirmed||items.length||(replyTo&&replyTo.id!==recovery.replyToId)||selectedMentions.length||text!==recovery.text)){setNotice('Wait for confirmed group access before checking the interrupted message.');return}
+  if(recovery&&(!groupListConfirmed||!authorized||!history.confirmed||items.length||(replyTo&&replyTo.id!==recovery.replyToId)||text!==recovery.text)){setNotice('Wait for confirmed group access before checking the interrupted message.');return}
   const expectedMembers=recovery?recovery.members:group.memberIds.slice()
   sendInFlight.current=true;setBusy(true);setAttachmentSending(!!items.length);setNotice('')
   const controller=new AbortController();uploadAbort.current=controller
@@ -626,8 +626,8 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     const fast=authorized&&history.confirmed&&authorizedMembers.length===expectedMembers.length&&expectedMembers.every(id=>authorizedMembers.includes(id))
     const replyId=recovery?.replyToId??replyTo?.id
     if(!textSendSession.current?.matches(text,replyId,selectedMentions))textSendSession.current=createGroupTextSend(db,group.id,uid,text,replyId,expectedMembers,selectedMentions,recovery?.messageId)
-    if(!recovery&&groupListConfirmed&&fast&&(!replyId||validRecoveredReplyId(replyId))&&!selectedMentions.length&&validRecoveredMessageId(textSendSession.current.messageId)){
-     const record:Extract<GroupDraftRecovery,{kind:'pending'}>={kind:'pending',text,at:Date.now(),messageId:textSendSession.current.messageId,members:[...textSendSession.current.memberIds],...(replyId?{replyToId:replyId}:{})}
+    if(!recovery&&groupListConfirmed&&fast&&(!replyId||validRecoveredReplyId(replyId))&&validRecoveredMessageId(textSendSession.current.messageId)){
+     const record:Extract<GroupDraftRecovery,{kind:'pending'}>={kind:'pending',text,at:Date.now(),messageId:textSendSession.current.messageId,members:[...textSendSession.current.memberIds],...(replyId?{replyToId:replyId}:{}),...(selectedMentions.length?{mentions:selectedMentions}:{})}
      if(saveGroupDraft(uid,group.id,record)){setRecovery(record);setDraftStatus('If sending is interrupted, return to this group or reload this tab to check the same message.')}
      else{if(readGroupDraft(uid,group.id)&&!clearGroupDraft(uid,group.id))throw Error('Could not clear the saved draft. Please retry.');setDraftStatus('Recovery storage is unavailable. Keep this chat open to retry.')}
     }else if(!recovery){if(readGroupDraft(uid,group.id)&&!clearGroupDraft(uid,group.id))throw Error('Could not clear the saved draft. Please retry.');setDraftStatus('Keep this chat open to retry this send.')}
@@ -635,7 +635,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     if(attachmentMounted.current)resetCaption()
    }
   }catch(error){
-   if(attachmentMounted.current)setNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+(controller.signal.aborted?(items.length?'Stopped sending. Tap Send to retry remaining files.':'Sending interrupted. Tap Send to check or retry this message.'):error instanceof Error?error.message+(selectedMentions.length&&('code' in error)&&error.code==='permission-denied'?' Check the selected mentions and choose them again if a username changed.':''):'Could not send the message. Check your connection and permissions.'))
+   if(attachmentMounted.current)setNotice((sentCount>0?sentCount+' file'+(sentCount===1?'':'s')+' sent. ':'')+(controller.signal.aborted?(items.length?'Stopped sending. Tap Send to retry remaining files.':'Sending interrupted. Tap Send to check or retry this message.'):error instanceof Error?error.message+(selectedMentions.length&&('code' in error)&&error.code==='permission-denied'?(recovery?' A selected username may have changed. Discard recovery and select the current member only if you intend to send a new message.':' Check the selected mentions and choose them again if a username changed.'):''):'Could not send the message. Check your connection and permissions.'))
   }finally{
    if(uploadAbort.current===controller)uploadAbort.current=null
    sendInFlight.current=false
@@ -773,10 +773,10 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     {!mentionToken&&directory.failed>0&&<div className="accent-help" role="status">Some member names could not load. <button type="button" className="text-button" onClick={retryDirectory}>Retry member names</button></div>}
     {directory.handleFailed>0&&!directoryComplete&&<div className="accent-help" role="status">Some mention names could not be verified. <button type="button" className="text-button" onClick={retryDirectory}>Retry mention names</button></div>}
     {handles.length>64&&!directoryComplete&&!directoryRequested&&<button type="button" className="text-button" onClick={()=>setDirectoryRequested(true)}>Load remaining mention names</button>}
-    {suggestions.length>0&&!voiceOpen&&!busy&&!attachmentQueue[0]?.attachment&&(!group.adminOnly||isAdmin)&&<section className="group-mention-suggestions" lang={language} aria-label={t("Mention a group member")}><small>{t("Select up to 3 members to mention")}</small>{suggestions.map(member=><button key={member.id} type="button" onPointerDown={event=>event.preventDefault()} onClick={()=>selectMention(member)}><span>{member.name}</span><small>@{member.username}</small></button>)}</section>}
+    {suggestions.length>0&&!recovery&&!checkingSavedDraft&&!voiceOpen&&!busy&&!attachmentQueue[0]?.attachment&&(!group.adminOnly||isAdmin)&&<section className="group-mention-suggestions" lang={language} aria-label={t("Mention a group member")}><small>{t("Select up to 3 members to mention")}</small>{suggestions.map(member=><button key={member.id} type="button" onPointerDown={event=>event.preventDefault()} onClick={()=>selectMention(member)}><span>{member.name}</span><small>@{member.username}</small></button>)}</section>}
     {checkingSavedDraft&&<div className="accent-help group-draft-status" role="status">{t("Checking group access before restoring your saved draft…")}</div>}
-    {draftStatus&&<div className="accent-help group-draft-status" role="status">{draftStatus}{recovery?.replyToId&&!replyTo&&<span> The original reply reference is preserved.</span>}{recovery&&<button className="text-button" type="button" disabled={busy} onClick={()=>{if(!clearGroupDraft(uid,group.id)){setNotice('Could not discard recovery. Try again.');return}textSendSession.current=null;setRecovery(null);setReplyTo(null);setDraft('');setDraftStatus('Recovery discarded. A message already sent is not deleted.');setNotice('')}}>{t("Discard recovery")}</button>}</div>}
-    {group.adminOnly&&!isAdmin?<div className="conversation-blocked-state">{t("Only admins can send messages in this group.")}</div>:voiceOpen?<VoiceRecorder autoStart onReady={recording=>{setVoiceOpen(false);void send(undefined,recording)}} onCancel={()=>setVoiceOpen(false)}/>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={e=>void send(e)}><input ref={attachmentInput} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>'.'+ext).join(',')} lang={language} aria-label={t("Choose group attachment")} onChange={e=>{const selected=Array.from(e.target.files||[]);e.currentTarget.value='';if(!selected.length||checkingSavedDraft||recovery||sendInFlight.current||photoPreparation.isPreparing())return;try{const queued=prepareAttachmentSelection(selected);if(attachmentQueue.length+queued.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...queued]);setNotice('')}catch(error){setNotice(error instanceof Error?error.message:'Could not select files.')}}}/><button type="button" className="chat-attach-button" lang={language} aria-label={t("Attach group file")} disabled={checkingSavedDraft||!!recovery||busy||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInput.current?.click()}><Paperclip size={21}/></button><textarea ref={composerRef} lang={language} aria-label={t("Group message")} value={draft} disabled={checkingSavedDraft||!!recovery||busy||!!attachmentQueue[0]?.attachment} onChange={e=>{const value=e.target.value;rememberDraft(value);setMentionBindings(old=>remainingMentionBindings(value,old));signalTyping(value);setMentionCaret(e.target.selectionStart)}} onSelect={e=>setMentionCaret(e.currentTarget.selectionStart)} onKeyDown={e=>{if(e.key==='Escape')setMentionCaret(null);if(e.key==='Tab'&&!e.shiftKey&&directoryComplete&&suggestions.length===1&&!attachmentQueue[0]?.attachment){e.preventDefault();selectMention(suggestions[0])}}} maxLength={4000} rows={1} placeholder={t("Write a message…")}/>{!draft.trim()&&!attachmentQueue.length?<button type="button" lang={language} aria-label={t("Record group voice message")} disabled={checkingSavedDraft||busy} onClick={()=>setVoiceOpen(true)}><Mic size={21}/></button>:<button type="submit" lang={language} aria-label={t(recovery?'Check or retry group message':'Send group message')} disabled={checkingSavedDraft||busy||!!recovery&&(!groupListConfirmed||!authorized||!history.confirmed)||!!photoPreparation.busyId||(!isValidChatMessage(draft)&&!attachmentQueue.length)}><ArrowUpRight size={20}/></button>}</form>}
+    {draftStatus&&<div className="accent-help group-draft-status" role="status">{draftStatus}{recovery?.replyToId&&!replyTo&&<span> The original reply reference is preserved.</span>}{recovery&&<button className="text-button" type="button" disabled={busy} onClick={()=>{if(!clearGroupDraft(uid,group.id)){setNotice('Could not discard recovery. Try again.');return}textSendSession.current=null;setRecovery(null);setReplyTo(null);setDraft('');setMentionBindings([]);setMentionCaret(null);setDraftStatus('Recovery discarded. A message already sent is not deleted.');setNotice('')}}>{t("Discard recovery")}</button>}</div>}
+    {group.adminOnly&&!isAdmin&&!recovery?<div className="conversation-blocked-state">{t("Only admins can send messages in this group.")}</div>:voiceOpen?<VoiceRecorder autoStart onReady={recording=>{setVoiceOpen(false);void send(undefined,recording)}} onCancel={()=>setVoiceOpen(false)}/>:<form className="conversation-entry-composer live-conversation-composer" onSubmit={e=>void send(e)}><input ref={attachmentInput} type="file" hidden multiple accept={ATTACHMENT_EXTENSIONS.map(ext=>'.'+ext).join(',')} lang={language} aria-label={t("Choose group attachment")} onChange={e=>{const selected=Array.from(e.target.files||[]);e.currentTarget.value='';if(!selected.length||checkingSavedDraft||recovery||sendInFlight.current||photoPreparation.isPreparing())return;try{const queued=prepareAttachmentSelection(selected);if(attachmentQueue.length+queued.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.');setAttachmentQueue(old=>[...old,...queued]);setNotice('')}catch(error){setNotice(error instanceof Error?error.message:'Could not select files.')}}}/><button type="button" className="chat-attach-button" lang={language} aria-label={t("Attach group file")} disabled={checkingSavedDraft||!!recovery||busy||attachmentQueue.length>=MAX_QUEUED_ATTACHMENTS||!!photoPreparation.busyId} onClick={()=>attachmentInput.current?.click()}><Paperclip size={21}/></button><textarea ref={composerRef} lang={language} aria-label={t("Group message")} value={draft} disabled={checkingSavedDraft||!!recovery||busy||!!attachmentQueue[0]?.attachment} onChange={e=>{const value=e.target.value;rememberDraft(value);signalTyping(value);setMentionCaret(e.target.selectionStart)}} onSelect={e=>setMentionCaret(e.currentTarget.selectionStart)} onKeyDown={e=>{if(e.key==='Escape')setMentionCaret(null);if(e.key==='Tab'&&!e.shiftKey&&directoryComplete&&suggestions.length===1&&!attachmentQueue[0]?.attachment){e.preventDefault();selectMention(suggestions[0])}}} maxLength={4000} rows={1} placeholder={t("Write a message…")}/>{!draft.trim()&&!attachmentQueue.length?<button type="button" lang={language} aria-label={t("Record group voice message")} disabled={checkingSavedDraft||busy} onClick={()=>setVoiceOpen(true)}><Mic size={21}/></button>:<button type="submit" lang={language} aria-label={t(recovery?'Check or retry group message':'Send group message')} disabled={checkingSavedDraft||busy||!!recovery&&(!groupListConfirmed||!authorized||!history.confirmed)||!!photoPreparation.busyId||(!isValidChatMessage(draft)&&!attachmentQueue.length)}><ArrowUpRight size={20}/></button>}</form>}
   </>}
  </section>
 }

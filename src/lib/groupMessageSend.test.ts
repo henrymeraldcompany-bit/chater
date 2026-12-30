@@ -183,3 +183,24 @@ it('never detaches a restored group reply or silently sends to changed recipient
  expect(f.get).toHaveBeenLastCalledWith(expect.objectContaining({id:replyToId}))
  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'hello',replyToId,recipientIds:['bob']}))
 })
+
+it('recovers a committed mention after its member leaves without rewriting or resolving the handle',async()=>{
+ const id='Aa1234567890Bb123456',mention=[{handle:'bobby',uid:'bob'}]
+ const restored=createGroupTextSend(db,'g','alice','Hi @bobby',undefined,['alice','bob'],mention,id)
+ f.get.mockResolvedValueOnce(group(['alice','eve'])).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',recipientIds:['bob'],text:'Hi @bobby',mentionBindings:mention,createdAt:1000})})
+ await restored.send(signal(),true)
+ expect(f.get).toHaveBeenCalledTimes(2);expect(f.set).not.toHaveBeenCalled();expect(f.commit).not.toHaveBeenCalled()
+})
+it('resumes only the original mention and rejects mismatched acknowledgments or changed recipients',async()=>{
+ const id='Aa1234567890Bb123456',mention=[{handle:'bobby',uid:'bob'}]
+ const restored=createGroupTextSend(db,'g','alice','Hi @bobby',undefined,['alice','bob','eve'],mention,id)
+ f.get.mockResolvedValueOnce(group(['alice','bob','eve'])).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',recipientIds:['bob','eve'],text:'Hi @bobby',mentionBindings:[{handle:'bobby',uid:'eve'}],createdAt:1000})})
+ await expect(restored.send(signal(),true)).rejects.toThrow(/could not be verified/)
+ f.get.mockResolvedValueOnce(group(['alice','eve'])).mockResolvedValueOnce(missing)
+ await expect(restored.send(signal(),true)).rejects.toThrow(/membership changed/)
+ expect(f.set).not.toHaveBeenCalled()
+ f.get.mockResolvedValueOnce(group(['alice','bob','eve'])).mockResolvedValueOnce(missing)
+ await restored.send(signal(),true)
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'Hi @bobby',mentionBindings:mention,recipientIds:['bob','eve']}))
+ expect(f.commit).not.toHaveBeenCalled()
+})

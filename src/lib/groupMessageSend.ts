@@ -43,13 +43,13 @@ export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,te
 }
 
 const sameMembers=(a:unknown,b:readonly string[])=>Array.isArray(a)&&a.length===b.length&&new Set(a).size===a.length&&b.every(id=>a.includes(id))
-const sameMentions=(a:unknown,b:readonly MentionBinding[])=>JSON.stringify(readMentionBindings(a))===JSON.stringify(b)
+const sameMentions=(a:unknown,b:readonly MentionBinding[])=>a===undefined?!b.length:Array.isArray(a)&&a.length===b.length&&JSON.stringify(readMentionBindings(a))===JSON.stringify(b)
 
 /** One explicit text-send attempt for one group, account, recipient snapshot,
  * reply and selected mentions. Fast initial batch stays read-free; on a
  * deliberate retry, a transaction verifies the same message ID before a
  * potential new write. Never re-create an already committed text or overwrite
- * a newer preview. A validated same-tab plain-text recovery ID starts in
+ * a newer preview. A validated same-tab text recovery ID starts in
  * transaction-only retry mode; never uses the read-free first-send path. */
 export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:string,replyToId:string|undefined,expectedMembers:readonly string[],mentions:readonly MentionBinding[]=[],resumeMessageId?:string){
  const members=[...expectedMembers]
@@ -58,7 +58,7 @@ export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:
  const bindingFields=verifiedBindings(text,uid,members,mentions)
  const recipients=members.filter(id=>id!==uid)
  const groupRef=doc(db,'groups',groupId)
- if(resumeMessageId!==undefined&&(!validRecoveredMessageId(resumeMessageId)||(replyToId!==undefined&&(!validRecoveredReplyId(replyToId)||replyToId===resumeMessageId))||mentions.length))throw Error('The saved message reference is unavailable.')
+ if(resumeMessageId!==undefined&&(!validRecoveredMessageId(resumeMessageId)||(replyToId!==undefined&&(!validRecoveredReplyId(replyToId)||replyToId===resumeMessageId))))throw Error('The saved message reference is unavailable.')
  const ref=resumeMessageId?doc(db,'groups',groupId,'messages',resumeMessageId):doc(collection(db,'groups',groupId,'messages'))
  const payload=()=>({senderId:uid,text,recipientIds:recipients,...(replyToId?{replyToId}:{}),...bindingFields,createdAt:serverTimestamp()})
  const latest=()=>({lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:ref.id,lastMessageOrigin:{id:ref.id,senderId:uid},lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
