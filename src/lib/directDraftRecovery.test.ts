@@ -40,3 +40,13 @@ it('bounds recovery entries and fails safely on unavailable storage',()=>{
  vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('disabled')})
  expect(saveDirectRecovery(uid,'peer0',{...row(),parentSeen:true})).toBe(false)
 })
+
+it('preserves exact reply reference without storing original message content or permitting a changed target',()=>{
+ const r={...row(),parentSeen:true,replyToId:'att_original-file'}
+ expect(saveDirectRecovery(uid,peer,r)).toBe(true)
+ expect(readDirectRecovery(uid,peer)).toEqual(r)
+ expect(saveDirectRecovery(uid,peer,{...r,replyToId:'different'})).toBe(false)
+ expect(saveDirectRecovery(uid,peer,{...r,replyToId:undefined})).toBe(false)
+ expect(saveDirectRecovery(uid,'new',{...r,parentSeen:false})).toBe(false)
+ for(const replyToId of ['../outside',id,'x'.repeat(201)])expect(saveDirectRecovery(uid,'new',{...r,replyToId})).toBe(false)
+})

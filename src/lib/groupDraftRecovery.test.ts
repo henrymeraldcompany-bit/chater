@@ -37,3 +37,12 @@ it('bounds records and fails safely when storage is unavailable',()=>{
  vi.spyOn(Storage.prototype,'getItem').mockImplementation(()=>{throw Error('denied')})
  expect(readGroupDraft(uid,'g0')).toBeNull();expect(saveGroupDraft(uid,'g0',row)).toBe(false)
 })
+
+it('preserves a pending reply and refuses changed identity, target or recipients',()=>{
+ const row={kind:'pending' as const,text:'reply',at:Date.now(),messageId:id,members:[uid,'bob'],replyToId:'att_older'}
+ expect(saveGroupDraft(uid,grp,row)).toBe(true)
+ expect(readGroupDraft(uid,grp)).toEqual(row)
+ for(const changed of [{...row,replyToId:'other'},{...row,replyToId:undefined},{...row,members:[uid,'eve']},{kind:'draft' as const,text:'new',at:Date.now()}])expect(saveGroupDraft(uid,grp,changed)).toBe(false)
+ expect(saveGroupDraft(uid,'g2',{...row,replyToId:'../outside'})).toBe(false)
+ expect(saveGroupDraft(uid,'g2',{...row,replyToId:id})).toBe(false)
+})

@@ -1,6 +1,6 @@
 import {normalizeChatMessage} from './chat'
-import {validRecoveredMessageId} from './groupDraftRecovery'
-export type DirectRecovery={messageId:string;text:string;at:number;parentSeen:boolean}
+import {validRecoveredMessageId,validRecoveredReplyId} from './groupDraftRecovery'
+export type DirectRecovery={messageId:string;text:string;at:number;parentSeen:boolean;replyToId?:string}
 const PREFIX='chater:direct-recovery-v1:'
 const MAX_AGE=7*24*60*60*1000
 const MAX_RECORDS=40
@@ -9,7 +9,7 @@ const key=(uid:string,peer:string)=>ownerPrefix(uid)+encodeURIComponent(peer)
 function valid(row:unknown):row is DirectRecovery{
  if(!row||typeof row!=='object')return false
  const r=row as Partial<DirectRecovery>,now=Date.now()
- return validRecoveredMessageId(r.messageId)&&typeof r.text==='string'&&r.text.length>0&&r.text.length<=4000&&r.text===normalizeChatMessage(r.text)&&typeof r.parentSeen==='boolean'&&typeof r.at==='number'&&Number.isFinite(r.at)&&r.at<=now+60000&&now-r.at<=MAX_AGE
+ return validRecoveredMessageId(r.messageId)&&typeof r.text==='string'&&r.text.length>0&&r.text.length<=4000&&r.text===normalizeChatMessage(r.text)&&typeof r.parentSeen==='boolean'&&(r.replyToId===undefined||(r.parentSeen===true&&validRecoveredReplyId(r.replyToId)&&r.replyToId!==r.messageId))&&typeof r.at==='number'&&Number.isFinite(r.at)&&r.at<=now+60000&&now-r.at<=MAX_AGE
 }
 export function readDirectRecovery(uid:string,peer:string):DirectRecovery|null{
  if(!uid||!peer||uid===peer)return null
@@ -19,7 +19,7 @@ export function readDirectRecovery(uid:string,peer:string):DirectRecovery|null{
   if(raw.length>25000){sessionStorage.removeItem(k);return null}
   let row:unknown
   try{row=JSON.parse(raw)}catch{sessionStorage.removeItem(k);return null}
-  if(valid(row))return {messageId:row.messageId,text:row.text,at:row.at,parentSeen:row.parentSeen}
+  if(valid(row))return {messageId:row.messageId,text:row.text,at:row.at,parentSeen:row.parentSeen,...(row.replyToId?{replyToId:row.replyToId}:{})}
   sessionStorage.removeItem(k)
  }catch{/* optional tab storage */}
  return null
@@ -30,7 +30,7 @@ export function saveDirectRecovery(uid:string,peer:string,row:DirectRecovery):bo
   const k=key(uid,peer),prefix=ownerPrefix(uid)
   const old=readDirectRecovery(uid,peer)
   // Don't replace an unresolved identity or downgrade a previously observed parent.
-  if(old&&(old.messageId!==row.messageId||old.text!==row.text||old.parentSeen&&!row.parentSeen))return false
+  if(old&&(old.messageId!==row.messageId||old.text!==row.text||old.replyToId!==row.replyToId||old.parentSeen&&!row.parentSeen))return false
   if(!old){
    for(const item of Object.keys(sessionStorage))if(item.startsWith(prefix)){
     try{readDirectRecovery(uid,decodeURIComponent(item.slice(prefix.length)))}catch{sessionStorage.removeItem(item)}

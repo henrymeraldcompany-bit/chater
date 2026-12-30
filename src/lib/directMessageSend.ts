@@ -1,4 +1,4 @@
-import {validRecoveredMessageId} from './groupDraftRecovery'
+import {validRecoveredMessageId,validRecoveredReplyId} from './groupDraftRecovery'
 import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
 import {timestampToMillis,type ChatAttachment} from './chat'
@@ -43,11 +43,11 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
  * transaction; on an established thread the first attempt stays read-free.
  * Resumed sessions always transaction-check their exact ID. An observed
  * parent can be journaled synchronously before a new write. */
-export function createDirectTextSend(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId:string|undefined,resume?:{messageId:string;parentSeen:boolean}){
+export function createDirectTextSend(db:Firestore,conversationId:string,senderId:string,recipientId:string,text:string,replyToId:string|undefined,resume?:{messageId:string;parentSeen:boolean;replyToId?:string}){
  if(!text.trim()||text.length>4000||!senderId||!recipientId||senderId===recipientId||[senderId,recipientId].sort().join('__')!==conversationId)throw Error('This conversation or message is unavailable.')
  const participants=[senderId,recipientId].sort()
  const thread=doc(db,'conversations',conversationId)
- if(resume&&(!validRecoveredMessageId(resume.messageId)||typeof resume.parentSeen!=='boolean'||replyToId))throw Error('The saved message reference is unavailable.')
+ if(resume&&(!validRecoveredMessageId(resume.messageId)||typeof resume.parentSeen!=='boolean'||resume.replyToId!==replyToId||(replyToId!==undefined&&(!resume.parentSeen||!validRecoveredReplyId(replyToId)||replyToId===resume.messageId))))throw Error('The saved message reference is unavailable.')
  const message=resume?doc(db,'conversations',conversationId,'messages',resume.messageId):doc(collection(db,'conversations',conversationId,'messages'))
  const payload=()=>({senderId,recipientId,text,...(replyToId?{replyToId}:{}),createdAt:serverTimestamp()})
  const latest=()=>({lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:message.id,lastMessageSenderId:senderId,lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
@@ -88,6 +88,13 @@ export function createDirectTextSend(db:Firestore,conversationId:string,senderId
         return !changed
        }
       }
+      // A recovered reply that never committed must still point to a
+      // real, unretracted message. Check in the same transaction as the write.
+      if(retry&&replyToId){
+       const original=await tx.get(doc(db,'conversations',conversationId,'messages',replyToId))
+       assertNotCancelled(signal)
+       if(!original.exists()||original.data()?.deletedAt)throw Error('The original reply message is no longer available. Discard recovery to compose a new message.')
+      }
       assertNotCancelled(signal)
       tx.update(thread,latest())
      }else{
@@ -95,7 +102,7 @@ export function createDirectTextSend(db:Firestore,conversationId:string,senderId
       // parent from the first attempt is valid; a previously observed
       // parent disappearing is not. Do not read a child of a missing
       // thread: Firestore rules deliberately disallow that read.
-      if(sawThread)throw Error('This conversation is no longer available. No new message was sent.')
+      if(sawThread||replyToId)throw Error('This conversation is no longer available. No new message was sent.')
       assertNotCancelled(signal)
       tx.set(thread,{participants,createdAt:serverTimestamp(),...latest()})
      }

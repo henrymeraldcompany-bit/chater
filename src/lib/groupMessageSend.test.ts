@@ -109,7 +109,7 @@ it('retries a genuinely absent text at the same reference only with unchanged cu
  f.get.mockResolvedValueOnce(group(['alice','bob','other'])).mockResolvedValueOnce(missing)
  await expect(session.send(signal(),true)).rejects.toThrow(/membership changed/)
  expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
- f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing)
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing).mockResolvedValueOnce({exists:()=>true,data:()=>({text:'original'})})
  await session.send(signal(),true)
  expect(f.set).toHaveBeenCalledWith(firstRef,expect.objectContaining({text:'Hi @bobby',recipientIds:['bob'],replyToId:'reply',mentionBindings:mention}))
  expect(f.update).toHaveBeenCalledTimes(1);expect(f.commit).toHaveBeenCalledTimes(1)
@@ -159,4 +159,27 @@ it('retries only that ID and refuses changed group membership or malformed IDs',
  await createGroupTextSend(db,'g','alice','one message',undefined,['alice','bob'],[],id).send(signal(),true)
  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'one message',recipientIds:['bob']}))
  expect(f.commit).not.toHaveBeenCalled()
+})
+
+it('acknowledges exactly the restored group reply without resending or reading its original',async()=>{
+ const id='Aa1234567890Bb123456',replyToId='att_old'
+ const restored=createGroupTextSend(db,'g','alice','hello',replyToId,['alice','bob'],[],id)
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:'alice',recipientIds:['bob'],text:'hello',createdAt:1000,replyToId})})
+ await restored.send(signal(),true)
+ expect(f.get).toHaveBeenCalledTimes(2);expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled();expect(f.commit).not.toHaveBeenCalled()
+})
+it('never detaches a restored group reply or silently sends to changed recipients',async()=>{
+ const id='Aa1234567890Bb123456',replyToId='att_old'
+ const restored=createGroupTextSend(db,'g','alice','hello',replyToId,['alice','bob'],[],id)
+ f.get.mockResolvedValueOnce(group(['alice','bob','eve'])).mockResolvedValueOnce(missing)
+ await expect(restored.send(signal(),true)).rejects.toThrow(/membership changed/)
+ for(const original of [missing,{exists:()=>true,data:()=>({deletedAt:1000})}]){
+  f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing).mockResolvedValueOnce(original)
+  await expect(restored.send(signal(),true)).rejects.toThrow(/original reply message/)
+ }
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+ f.get.mockResolvedValueOnce(group()).mockResolvedValueOnce(missing).mockResolvedValueOnce({exists:()=>true,data:()=>({text:'older'})})
+ await restored.send(signal(),true)
+ expect(f.get).toHaveBeenLastCalledWith(expect.objectContaining({id:replyToId}))
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({text:'hello',replyToId,recipientIds:['bob']}))
 })

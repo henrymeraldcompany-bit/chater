@@ -29,22 +29,25 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
 }))
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();sessionStorage.clear();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.memberPinMessages=undefined;f.readSummary={};f.adminIds=['alice']})
- it('journals an actual generated plain-text reference before commit and preserves it across group re-entry',async()=>{
+ it.each([false,true])('journals an actual generated text reference before commit and preserves it across group re-entry (reply=%s)',async(withReply)=>{
   const id='Aa1234567890Bb123456'
   const original=vi.mocked(doc).getMockImplementation()
   vi.mocked(doc).mockImplementation(((...path:unknown[])=>({path,id:path.length===1?id:path.at(-1)})) as never)
   try{
+   if(withReply)f.messages=[{id:'old',data:()=>({senderId:'bob',text:'Older group message',createdAt:Timestamp.fromMillis(Date.now()-1000),recipientIds:['alice']})}]
    render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
    fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+   if(withReply){await screen.findByText('Older group message');fireEvent.click(screen.getByRole('button',{name:'Group message actions'}));fireEvent.click(screen.getByRole('button',{name:'Reply'}))}
    const input=await screen.findByRole('textbox',{name:'Group message'})
    fireEvent.change(input,{target:{value:'Recover this'}})
    f.commit.mockImplementationOnce(async()=>{
-    expect(readGroupDraft('alice','test-group')).toMatchObject({kind:'pending',text:'Recover this',messageId:id,members:['alice','bob']})
+    expect(readGroupDraft('alice','test-group')).toMatchObject({kind:'pending',text:'Recover this',messageId:id,members:['alice','bob'],...(withReply?{replyToId:'old'}:{})})
     throw Error('Lost response')
    })
    fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
    await screen.findByText(/Lost response/)
    expect(input).toBeDisabled()
+   if(withReply)expect(screen.getByRole('button',{name:'Cancel group reply'})).toBeDisabled()
    expect(f.commit).toHaveBeenCalledTimes(1)
    expect(readGroupDraft('alice','test-group')).toMatchObject({kind:'pending',messageId:id})
    fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
@@ -52,6 +55,7 @@ describe('Group media composer',()=>{
    await screen.findByText(/A previous send may have succeeded/)
    expect(f.commit).toHaveBeenCalledTimes(1)
    expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Recover this')
+   if(withReply)expect(screen.getByText(/original reply reference is preserved/)).toBeInTheDocument()
    fireEvent.click(screen.getByRole('button',{name:'Discard recovery'}))
    expect(readGroupDraft('alice','test-group')).toBeNull()
    expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('')

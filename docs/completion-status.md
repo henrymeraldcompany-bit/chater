@@ -3221,3 +3221,23 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   or platform-admin dashboard. Unindexed historical reports may not appear.
   Records are immutable and inaccessible after account closure; trusted
   retention cleanup remains. #38 remains partial.
+
+## R152 — Same-tab recovery for private and group text replies
+
+- A text reply now journals its exact outgoing message ID and original
+  reply reference before the first commit, with existing owner/thread and
+  group recipient-snapshot isolation. The journal holds the user's draft
+  and reply ID only, not a copied original message. Recovery never sends
+  automatically, never silently detaches a reply, and cannot replace an
+  unresolved group journal with a different draft.
+- After re-entry/reload the existing check-or-retry control uses the same
+  message ID and reply reference. If the original send already committed,
+  its verified row is acknowledged without another write, even if the
+  replied-to message was later retracted. If not committed, the original
+  must still exist without retraction in the same thread; transaction
+  checks and existing database access/member rules prohibit a changed
+  recipient set. Missing or retracted originals fail closed.
+- Pending reply cancellation requires explicit Discard recovery, which
+  does not delete committed messages. Existing plain text behavior remains.
+  This is same-tab, seven-day bounded storage only; selected mentions,
+  media and persistent cross-device/background send remain #43 partial.

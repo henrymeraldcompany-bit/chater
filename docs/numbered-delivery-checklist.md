@@ -66,7 +66,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 55 | Implement sent and read receipts. | Verified increment | R7/R60 exact receipt states and owner-private monotonic read transactions; read needs exposed foreground row, delivery remains recipient fetch |
 | 56 | Implement typing indicators. | Verified increment | R4 typing ownership and expiration tested |
 | 57 | Implement online and last-seen preferences. | Partial | R25 real contact-only foreground presence, server last seen, account privacy, multi-session expiry; physical multi-device QA and retention pending. |
-| 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation |
+| 58 | Implement replies to messages. | Verified increment | R2 direct replies; R8 quote navigation; R152 exact-reference same-tab text reply retry |
 | 59 | Implement message reactions. | Verified increment | R2/R7/R8 reactions, picker and details |
 | 60 | Implement message forwarding. | Partial | R11 text and R93 single private photo/video/audio/document forwarding: explicit destination, fresh owner/destination ticket, preserved bytes/caption and retry-safe label; R94 data estimate and Stop before commit; R102 up to five loaded plain texts per ordered, retry-safe batch; R104 up to five loaded attachments per ordered, independently authorized private-copy batch with paced transfer and retry; mixed text/file selection and physical-device QA pending |
 | 61 | Implement message editing. | Verified increment | R2 sender-only editing and preview update |
@@ -111,7 +111,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal; R45 private per-message reports and administrator review queue; complete audit, escalation and retention pending |
 | 100 | Add protection against invitation spam. | Partial | R101 exact atomic server-time per-admin direct invite pacing across groups/devices (10s), existing one-day resend guard and two-minute same-link reapplication cooldown; coordinated abuse controls pending |
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
-| 102 | Implement group message replies. | Verified increment | R8 group reply, live QA |
+| 102 | Implement group message replies. | Verified increment | R8 group reply, live QA; R152 exact-reference same-tab text reply retry |
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
 | 104 | Implement group message forwarding. | Partial | R11 text and R93 single private group/direct attachments forwarded as independently authorized copies with caption and current destination membership; R94 pre-commit cancellation; R102 bounded multi-text forwarding, fresh source and destination checks; R104 ordered multi-file forwarding with exact private-copy retry and group recipient freeze; mixed text/file selection and physical-device QA pending |
 | 105 | Implement group message editing. | Verified increment | R12 sender-only 15-minute editing and atomic preview |

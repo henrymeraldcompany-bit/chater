@@ -389,7 +389,7 @@ describe('Chater direct-message rules', () => {
     expect(isValidChatMessage('x'.repeat(4001))).toBe(false)
   })
 
-  it('journals the actual generated private text ID before commit and reopens without sending',async()=>{
+  it.each([false,true])('journals the actual generated private text ID before commit and reopens without sending (reply=%s)',async(withReply)=>{
     const meta={fromCache:false,hasPendingWrites:false}
     const uid='direct-journal-owner',peer='direct-journal-peer',stamp=Timestamp.fromMillis(Date.now()-1000),id='Aa1234567890Bb123456'
     const original=vi.mocked(doc).getMockImplementation()
@@ -403,22 +403,25 @@ describe('Chater direct-message rules', () => {
     const view=()=> <ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Recovery Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>
     try{
       const first=render(view());await screen.findByText('Older message')
+      if(withReply){fireEvent.click(screen.getByRole('button',{name:'Message actions'}));fireEvent.click(screen.getByRole('button',{name:'Reply'}))}
       const input=screen.getByRole('textbox',{name:'Message'})
       fireEvent.change(input,{target:{value:'Recover me'}})
       const set=vi.fn(),update=vi.fn(),commit=vi.fn(async()=>{
-        expect(readDirectRecovery(uid,peer)).toMatchObject({messageId:id,parentSeen:true,text:'Recover me'})
+        expect(readDirectRecovery(uid,peer)).toMatchObject({messageId:id,parentSeen:true,text:'Recover me',...(withReply?{replyToId:'old'}:{})})
         expect(localStorage.getItem('chater:draft:'+uid+':'+createConversationId(uid,peer))).toBeNull()
         throw Error('Lost direct response')
       })
       vi.mocked(writeBatch).mockReturnValueOnce({set,update,commit} as never)
       fireEvent.click(screen.getByRole('button',{name:'Send message'}));await screen.findByText(/Lost direct response/)
       expect(input).toBeDisabled();expect(commit).toHaveBeenCalledTimes(1)
+      if(withReply)expect(screen.getByRole('button',{name:'Cancel reply or edit'})).toBeDisabled()
       first.unmount();render(view())
       await screen.findByText(/A previous send may have succeeded/)
       expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('Recover me')
+      if(withReply)expect(screen.getByText(/original reply reference is preserved/)).toBeInTheDocument()
       expect(screen.getByRole('button',{name:'Attach a file'})).toBeDisabled()
       expect(commit).toHaveBeenCalledTimes(1)
-      const lookup=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>({participants:[uid,peer]})}).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:uid,recipientId:peer,text:'Recover me',createdAt:stamp})})
+      const lookup=vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>({participants:[uid,peer]})}).mockResolvedValueOnce({exists:()=>true,data:()=>({senderId:uid,recipientId:peer,text:'Recover me',createdAt:stamp,...(withReply?{replyToId:'old'}:{})})})
       const retrySet=vi.fn(),retryUpdate=vi.fn()
       vi.mocked(runTransaction).mockImplementationOnce(async(_db,cb)=>cb({get:lookup,set:retrySet,update:retryUpdate} as never))
       fireEvent.click(screen.getByRole('button',{name:'Check or retry message'}))

@@ -175,3 +175,27 @@ it('journals an observed parent before any network write, and fails closed on jo
  expect(restore.parentSeen).toBe(true);expect(parent).toHaveBeenCalledOnce();expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
  expect(()=>createDirectTextSend(db,'alice__bob','alice','bob','hello',undefined,{messageId:'../bad',parentSeen:false})).toThrow(/reference/)
 })
+
+it('checks the exact restored reply first; a committed reply needs no original-target lookup',async()=>{
+ const id='Aa1234567890Bb123456',replyToId='att_old'
+ const restored=createDirectTextSend(db,'alice__bob','alice','bob','hello',replyToId,{messageId:id,parentSeen:true,replyToId})
+ f.get.mockResolvedValueOnce(thread).mockResolvedValueOnce(row({replyToId}))
+ await restored.send(signal(),true)
+ expect(f.get).toHaveBeenCalledTimes(2)
+ expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled();expect(f.commit).not.toHaveBeenCalled()
+})
+it('writes an unsent recovered private reply only after validating the original in its own thread',async()=>{
+ const id='Aa1234567890Bb123456',replyToId='att_old',resume={messageId:id,parentSeen:true,replyToId}
+ const restored=createDirectTextSend(db,'alice__bob','alice','bob','hello',replyToId,resume)
+ for(const original of [missing,row({deletedAt:2000})]){
+  f.get.mockResolvedValueOnce(thread).mockResolvedValueOnce(missing).mockResolvedValueOnce(original)
+  await expect(restored.send(signal(),true)).rejects.toThrow(/original reply message/)
+  expect(f.set).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+ }
+ f.get.mockResolvedValueOnce(thread).mockResolvedValueOnce(missing).mockResolvedValueOnce(row())
+ await restored.send(signal(),true)
+ expect(f.get).toHaveBeenLastCalledWith(expect.objectContaining({id:replyToId}))
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({id}),expect.objectContaining({replyToId,text:'hello'}))
+ expect(f.commit).not.toHaveBeenCalled()
+ expect(()=>createDirectTextSend(db,'alice__bob','alice','bob','hello','other',resume)).toThrow(/reference/)
+})

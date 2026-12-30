@@ -2,19 +2,20 @@
 // Persist the exact identity before a plain-text send can reach Firestore.
 export type GroupDraftRecovery =
  | {kind:'draft';text:string;at:number}
- | {kind:'pending';text:string;at:number;messageId:string;members:string[]}
+ | {kind:'pending';text:string;at:number;messageId:string;members:string[];replyToId?:string}
 const PREFIX='chater:group-draft-v1:'
 const MAX_AGE=7*24*60*60*1000
 const MAX_RECORDS=40
 const ownerPrefix=(uid:string)=>PREFIX+encodeURIComponent(uid)+':'
 const key=(uid:string,group:string)=>ownerPrefix(uid)+encodeURIComponent(group)
 export const validRecoveredMessageId=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9]{20}$/.test(value)
+export const validRecoveredReplyId=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value)
 function valid(row:unknown,uid:string,now:number):row is GroupDraftRecovery{
  if(!row||typeof row!=='object')return false
  const r=row as Partial<GroupDraftRecovery>
  if(typeof r.text!=='string'||!r.text.trim()||r.text.length>4000||typeof r.at!=='number'||!Number.isFinite(r.at)||r.at>now+60000||now-r.at>MAX_AGE)return false
  if(r.kind==='draft')return true
- if(r.kind!=='pending'||!validRecoveredMessageId(r.messageId)||!Array.isArray(r.members)||r.members.length<1||r.members.length>256)return false
+ if(r.kind!=='pending'||!validRecoveredMessageId(r.messageId)||(r.replyToId!==undefined&&(!validRecoveredReplyId(r.replyToId)||r.replyToId===r.messageId))||!Array.isArray(r.members)||r.members.length<1||r.members.length>256)return false
  return r.members.every(id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/'))&&new Set(r.members).size===r.members.length&&r.members.includes(uid)
 }
 export function readGroupDraft(uid:string,group:string):GroupDraftRecovery|null{
@@ -37,6 +38,8 @@ export function saveGroupDraft(uid:string,group:string,row:GroupDraftRecovery):b
  if(!uid||!group||!valid(row,uid,Date.now()))return false
  try{
   const k=key(uid,group)
+  const old=readGroupDraft(uid,group)
+  if(old?.kind==='pending'&&(row.kind!=='pending'||old.messageId!==row.messageId||old.text!==row.text||old.replyToId!==row.replyToId||old.members.length!==row.members.length||!old.members.every(id=>row.members.includes(id))))return false
   if(!sessionStorage.getItem(k)&&Object.keys(sessionStorage).filter(x=>x.startsWith(ownerPrefix(uid))).length>=MAX_RECORDS)return false
   sessionStorage.setItem(k,JSON.stringify(row));return true
  }catch{return false}

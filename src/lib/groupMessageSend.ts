@@ -1,4 +1,4 @@
-import {validRecoveredMessageId} from './groupDraftRecovery'
+import {validRecoveredMessageId,validRecoveredReplyId} from './groupDraftRecovery'
 import {groupAdminsOnly} from './groupPosting'
 import {notifyMessageForAccount} from './callPush'
 import {collection,doc,runTransaction,writeBatch,serverTimestamp,type Firestore} from 'firebase/firestore'
@@ -58,7 +58,7 @@ export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:
  const bindingFields=verifiedBindings(text,uid,members,mentions)
  const recipients=members.filter(id=>id!==uid)
  const groupRef=doc(db,'groups',groupId)
- if(resumeMessageId!==undefined&&(!validRecoveredMessageId(resumeMessageId)||replyToId||mentions.length))throw Error('The saved message reference is unavailable.')
+ if(resumeMessageId!==undefined&&(!validRecoveredMessageId(resumeMessageId)||(replyToId!==undefined&&(!validRecoveredReplyId(replyToId)||replyToId===resumeMessageId))||mentions.length))throw Error('The saved message reference is unavailable.')
  const ref=resumeMessageId?doc(db,'groups',groupId,'messages',resumeMessageId):doc(collection(db,'groups',groupId,'messages'))
  const payload=()=>({senderId:uid,text,recipientIds:recipients,...(replyToId?{replyToId}:{}),...bindingFields,createdAt:serverTimestamp()})
  const latest=()=>({lastMessageText:text.replace(/\s+/g,' ').slice(0,180),lastMessageId:ref.id,lastMessageOrigin:{id:ref.id,senderId:uid},lastMessageAt:serverTimestamp(),updatedAt:serverTimestamp()})
@@ -99,6 +99,11 @@ export function createGroupTextSend(db:Firestore,groupId:string,uid:string,text:
      }
      if(!sameMembers(ids,members))throw Error('Group membership changed. Review the group and edit the draft before sending it as a new message.')
      if(groupAdminsOnly(data)&&(!Array.isArray(data?.adminIds)||!data.adminIds.includes(uid)))throw Error('Only admins can send messages in this group.')
+     if(replyToId){
+      const original=await tx.get(doc(db,'groups',groupId,'messages',replyToId))
+      assertNotCancelled(signal)
+      if(!original.exists()||original.data()?.deletedAt)throw Error('The original reply message is no longer available. Discard recovery to compose a new message.')
+     }
      assertNotCancelled(signal)
      tx.set(ref,payload());tx.update(groupRef,latest())
      return true
