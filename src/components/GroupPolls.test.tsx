@@ -50,6 +50,17 @@ describe('group polls',()=>{
   act(()=>f.next?.({docs:poll({},false),metadata:{fromCache:true,hasPendingWrites:false}}))
   expect(screen.getByRole('button',{name:'Create poll'})).toBeDisabled()
  })
+ it('removes a member creation form when the owner revokes poll creation, but preserves voting and admin creation',()=>{
+  f.polls=poll()
+  const view=render(<GroupPolls {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Create poll'}))
+  view.rerender(<GroupPolls {...props} memberCanCreate={false}/>)
+  expect(screen.queryByRole('button',{name:'Publish poll'})).not.toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Monday 0'})).toBeEnabled()
+  expect(f.create).not.toHaveBeenCalled()
+  view.rerender(<GroupPolls {...props} uid="alice" memberCanCreate={false}/>)
+  expect(screen.getByRole('button',{name:'Publish poll'})).toBeInTheDocument()
+ })
  it('admin-only posting disables poll creation but still permits voting',()=>{
   f.polls=poll()
   render(<GroupPolls {...props} adminOnly/>)

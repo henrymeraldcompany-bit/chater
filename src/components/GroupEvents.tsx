@@ -9,8 +9,9 @@ import {prepareReminder} from '../lib/groupReminderStore'
 import {EVENT_RSVPS,eventAttendees,prepareGroupEvent,readGroupEvent,type EventRsvp,type GroupEvent} from '../lib/groupEvents'
 const labels={going:'Going',maybe:'Maybe',declined:"Can't go"}
 type EventView='upcoming'|'past'|'cancelled'
-type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void;reminders?:ReminderController;confirmed?:boolean}
-export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose,reminders,confirmed=false}:Props){
+import {canCreateGroupActivity} from '../lib/groupActivityPermissions'
+type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberCanCreate?:boolean;permissionReady?:boolean;memberName:(id:string)=>string;onClose:()=>void;reminders?:ReminderController;confirmed?:boolean}
+export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,memberCanCreate=true,permissionReady=true,memberName,onClose,reminders,confirmed=false}:Props){
  const db=firestoreDb
  const [events,setEvents]=useState<GroupEvent[]>([])
  const [ready,setReady]=useState(false)
@@ -38,7 +39,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
  useEffect(()=>{if(calendarId&&(!confirmed||!memberIds.includes(uid)||view!=='upcoming'||!ready||!events.some(event=>event.id===calendarId&&!event.cancelled&&event.startAt>now))){calendarRequest.current=null;setCalendarId('');setCalendarBusy(false)}},[calendarId,confirmed,memberIds,uid,view,ready,events,now])
  const closeCalendar=()=>{calendarRequest.current=null;setCalendarId('');setCalendarBusy(false)}
  const isAdmin=adminIds.includes(uid)
- const canCreate=memberIds.includes(uid)&&(!adminOnly||isAdmin)
+ const canCreate=canCreateGroupActivity(uid,memberIds,adminIds,adminOnly,memberCanCreate,permissionReady)
  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(timer)},[])
  useEffect(()=>{
   if(view==='upcoming'&&events.some(event=>event.startAt<=now)){
@@ -130,6 +131,7 @@ export default function GroupEvents({groupId,uid,memberIds,adminIds,adminOnly,me
   <div className="group-row-actions" aria-label="Event lists">
    {(['upcoming','past','cancelled'] as const).map(item=><button type="button" className="secondary-button" aria-pressed={view===item} key={item} onClick={()=>changeView(item)}>{item==='upcoming'?'Upcoming':item==='past'?'Past':'Cancelled'}</button>)}
   </div>
+  {!isAdmin&&(adminOnly||!memberCanCreate)&&<p className="accent-help">Only admins can create events. You can still RSVP to existing events.</p>}
   {view==='upcoming'&&canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create event</button>}
   {creating&&canCreate&&<form className="group-editor" onSubmit={create}>
    <h3>New event</h3><label>Event title<input aria-label="Event title" value={title} maxLength={120} required onChange={e=>setTitle(e.target.value)}/></label>

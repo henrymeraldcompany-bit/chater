@@ -2924,3 +2924,33 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   unverified, outsider and removed-member checks. Component tests cover
   page bounds, no read on open/page change, unavailable data, cancellation,
   account/list revision invalidation and explicit navigation.
+
+
+## R141 — Granular group activity creation permissions (December 30, 2026)
+
+- Group settings → Who can create group activities? gives the current
+  group owner three independent choices: whether regular members can
+  create polls, events and tasks. Other admins can view the choices
+  but cannot change them. Group admin-only posting still overrides
+  member creation. Defaults for documents without these optional fields
+  preserve their previous behavior; this is not a bulk migration.
+- Firestore validates the three optional Boolean fields in canonical and
+  legacy group documents. Only the current owner/member may change those
+  fields (and updatedAt); the three create rules independently enforce
+  current membership and an admin-or-allowed-member check. Existing
+  votes, RSVPs, assignee completion, manager actions, message posting,
+  invitations, group profile and pin rules are unchanged.
+- The composer panels gate creation on confirmed group permission,
+  suppress a form when the role/permission changes, and retain existing
+  participation. Group settings use the existing explicit verified write
+  and confirmation UI. No new paid services or changes to existing
+  production group data. Actual-device role changes remain to be tested.
+  #11 remains partial; other granular permissions remain.
+- Full prepublication Firestore regression exposed the expression budget
+  on atomic approved-link admission with the initial candidate. The final
+  modern/legacy rules classify changes before running unrelated transition
+  validators, preserving each original validator and authorizations. The
+  exact final rules passed the full existing Firestore suite (including
+  approved links, invites, legacy messages/media and group role changes),
+  existing group-task suite and new committed group-activity-permissions
+  emulator test. The initial candidate was never published.

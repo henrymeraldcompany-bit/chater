@@ -40,6 +40,12 @@ describe('group task list',()=>{
   emit([row('bob','completed')])
   expect(screen.queryByRole('button',{name:'Mark complete'})).not.toBeInTheDocument()
  })
+ it('independent task creation permission still allows the assignee to complete existing tasks',()=>{
+  f.rows=[row()]
+  render(<GroupTasks {...props} memberCanCreate={false}/>)
+  expect(screen.queryByRole('button',{name:'Create task'})).not.toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Mark complete'})).toBeEnabled()
+ })
  it('manager reassigns and cancels, not completing on behalf of assignee',async()=>{
   f.rows=[row()]
   render(<GroupTasks {...props} uid="alice"/>)

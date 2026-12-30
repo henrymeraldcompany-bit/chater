@@ -2687,3 +2687,6 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .unread-review-rows li>div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
 .unread-review-rows li small{color:var(--text-muted);font-size:11px}.unread-review-result{text-align:right;flex-shrink:0;max-width:55%;font-size:12px}
 .unread-review-count{color:var(--accent);font-weight:750}.unread-review-result .text-button{min-height:36px}
+
+.group-activity-permission{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.group-activity-permission>div{display:grid;gap:4px;min-width:0}.group-activity-permission small{color:var(--text-muted)}.group-activity-permission .secondary-button{max-width:60%;font-size:12px;white-space:normal}

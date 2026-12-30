@@ -4,13 +4,14 @@ import {addDoc,collection,doc,limit,onSnapshot,orderBy,query,serverTimestamp,sta
 import {firestoreDb} from '../lib/firebase'
 import {prepareGroupTask,readGroupTask,type GroupTask} from '../lib/groupTasks'
 
-type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;confirmed:boolean;choices:{id:string;label:string}[];memberName:(id:string)=>string;onClose:()=>void}
+import {canCreateGroupActivity} from '../lib/groupActivityPermissions'
+type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberCanCreate?:boolean;confirmed:boolean;choices:{id:string;label:string}[];memberName:(id:string)=>string;onClose:()=>void}
 const labels={open:'Open',completed:'Completed',cancelled:'Cancelled'}
-export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,confirmed,choices,memberName,onClose}:Props){
+export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,memberCanCreate=true,confirmed,choices,memberName,onClose}:Props){
  const db=firestoreDb
  const allowed=confirmed&&memberIds.includes(uid)
  const isAdmin=adminIds.includes(uid)
- const canCreate=allowed&&(!adminOnly||isAdmin)
+ const canCreate=canCreateGroupActivity(uid,memberIds,adminIds,adminOnly,memberCanCreate,confirmed)
  const [rows,setRows]=useState<GroupTask[]>([])
  const [ready,setReady]=useState(false)
  const [loading,setLoading]=useState(true)
@@ -70,7 +71,7 @@ export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,con
   <p className="group-poll-help">Assign tasks to group members. Only the assignee can mark a task complete. The creator or an admin can reassign or cancel open tasks. Task details are visible to current members only.</p>
   {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
   {loading?<p>Loading group tasks…</p>:(!allowed||!ready)&&<p role="status">Waiting for a confirmed connection. Task details and changes are unavailable. {allowed&&<button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button>}</p>}
-  {canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create task</button>}
+  {!isAdmin&&(adminOnly||!memberCanCreate)&&<p className="accent-help">Only admins can create tasks. You can still complete your assigned tasks.</p>}{canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create task</button>}
   {creating&&canCreate&&ready&&<form className="group-editor" onSubmit={create}>
    <h3>New task</h3><label>Task title<input value={title} maxLength={120} required onChange={e=>setTitle(e.target.value)}/></label>
    <label>Description (optional)<textarea value={description} maxLength={500} rows={2} onChange={e=>setDescription(e.target.value)}/></label>

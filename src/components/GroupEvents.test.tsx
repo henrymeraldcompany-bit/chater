@@ -26,6 +26,13 @@ describe('group event board',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Publish event'}))
   await waitFor(()=>expect(f.create).toHaveBeenCalledWith([expect.anything(),'groups','g','events'],expect.objectContaining({title:'Picnic',location:'Hall',startAt:new Date(local).getTime(),createdBy:'bob',rsvps:{}})))
  })
+ it('independent event creation permission does not prevent RSVP',()=>{
+  f.events=event()
+  render(<GroupEvents {...props} memberCanCreate={false}/>)
+  expect(screen.queryByRole('button',{name:'Create event'})).not.toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Going 0'})).toBeEnabled()
+  expect(f.create).not.toHaveBeenCalled()
+ })
  it('writes only own RSVP, shows confirmed member attendance, and permits withdrawing',async()=>{
   f.events=event({alice:'going',former:'going'})
   render(<GroupEvents {...props}/>)

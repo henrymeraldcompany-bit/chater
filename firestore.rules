@@ -740,12 +740,20 @@ service cloud.firestore {
       function groupAdminOnly(g) {
         return g.get('adminOnly',g.get('onlyAdminsCanSend',true)) != false;
       }
+      function canCreateGroupActivity(permission) {
+        return member()
+          && (request.auth.uid in groupData().adminIds
+            || (!groupAdminOnly(groupData()) && groupData().get(permission,true) == true));
+      }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','lastMessageOrigin'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin'])
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
+          && g.get('memberCreatePolls',true) is bool
+          && g.get('memberCreateEvents',true) is bool
+          && g.get('memberCreateTasks',true) is bool
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -761,7 +769,7 @@ service cloud.firestore {
       }
       function validLegacyShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','createdAt','updatedAt','lastMessageText','lastMessageAt'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','lastMessageOrigin','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
           && 'onlyAdminsCanSend' in g
           && g.get('adminOnly',g.get('onlyAdminsCanSend',null)) is bool
           && g.get('onlyAdminsCanSend',false) is bool
@@ -772,6 +780,9 @@ service cloud.firestore {
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
+          && g.get('memberCreatePolls',true) is bool
+          && g.get('memberCreateEvents',true) is bool
+          && g.get('memberCreateTasks',true) is bool
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -807,6 +818,13 @@ service cloud.firestore {
           && request.auth.uid in resource.data.memberIds
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberPinMessages','updatedAt'])
           && 'memberPinMessages' in request.resource.data;
+      }
+      function editMemberActivityPermissions() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        return verified() && resource.data.ownerId == request.auth.uid
+          && request.auth.uid in resource.data.memberIds
+          && changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt'])
+          && changed.hasAny(['memberCreatePolls','memberCreateEvents','memberCreateTasks']);
       }
       function changeRole() {
         let before = resource.data.adminIds.toSet();
@@ -908,8 +926,26 @@ service cloud.firestore {
         && request.resource.data.lastMessageText == ''
         && request.resource.data.lastMessageId == ''
         && request.resource.data.lastMessageAt == request.time;
-      allow update: if verified() && validShape(request.resource.data)
-        && (editInfo() || editMemberInfoPermission() || editMemberPinPermission() || changeRole() || transferOwner() || removeMember() || acceptInvite() || appendGroupMessage() || reviseGroupPreview() || approveLinkJoin());
+      // Dispatch by changed fields before evaluating expensive, unrelated
+      // transition validators. This preserves each transition's own checks
+      // while keeping atomic join approval below the rules expression limit.
+      function validModernUpdate() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        return verified() && validShape(request.resource.data)
+          && (
+            (changed.hasAny(['lastMessageId','lastMessageAt','lastMessageOrigin']) && appendGroupMessage())
+            || (changed.hasAny(['memberIds']) && (request.auth.uid in resource.data.memberIds
+              ? (removeMember() || approveLinkJoin()) : acceptInvite()))
+            || (changed.hasAny(['ownerId']) && transferOwner())
+            || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
+            || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
+            || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
+            || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt']) && editMemberActivityPermissions())
+            || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
+            || (changed.hasOnly(['lastMessageText','updatedAt']) && reviseGroupPreview())
+          );
+      }
+      allow update: if validModernUpdate();
       // Existing old-schema documents alone can use this compatibility path.
       // Classify by changed fields to avoid evaluating unrelated membership
       // transitions when an ordinary message is appended.
@@ -921,11 +957,13 @@ service cloud.firestore {
           && (
             (changed.hasAny(['lastMessageId','lastMessageAt','lastMessageOrigin']) && legacyAppendGroupMessage())
             || (changed.hasOnly(['lastMessageText','updatedAt']) && 'lastMessageId' in resource.data && reviseGroupPreview())
-            || (changed.hasAny(['memberIds']) && (removeMember() || acceptInvite() || approveLinkJoin()))
+            || (changed.hasAny(['memberIds']) && (request.auth.uid in resource.data.memberIds
+              ? (removeMember() || approveLinkJoin()) : acceptInvite()))
             || (changed.hasAny(['ownerId']) && transferOwner())
             || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
             || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
             || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
+            || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt']) && editMemberActivityPermissions())
             || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
           );
       }
@@ -1112,7 +1150,7 @@ service cloud.firestore {
         }
         allow get: if member();
         allow list: if member() && request.query.limit <= 20;
-        allow create: if member() && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds)
+        allow create: if canCreateGroupActivity('memberCreatePolls')
           && validPoll();
         allow update: if member() && (ownVote() || closePoll());
         allow delete: if false;
@@ -1149,7 +1187,7 @@ service cloud.firestore {
         }
         allow get: if member();
         allow list: if member() && request.query.limit <= 20;
-        allow create: if member() && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds) && validEvent();
+        allow create: if canCreateGroupActivity('memberCreateEvents') && validEvent();
         allow update: if member() && (ownRsvp() || cancelEvent());
         allow delete: if false;
       }
@@ -1184,7 +1222,7 @@ service cloud.firestore {
         }
         allow get: if member();
         allow list: if member() && request.query.limit <= 20;
-        allow create: if member() && (!groupAdminOnly(groupData()) || request.auth.uid in groupData().adminIds) && validTask();
+        allow create: if canCreateGroupActivity('memberCreateTasks') && validTask();
         allow update: if member() && resource.data.status == 'open' && (reassign() || closeTask());
         allow delete: if false;
       }

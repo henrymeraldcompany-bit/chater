@@ -4,8 +4,9 @@ import {addDoc,collection,deleteField,doc,FieldPath,limit,onSnapshot,orderBy,que
 import {firestoreDb} from '../lib/firebase'
 import {pollResults,preparePoll,readPoll,type GroupPoll} from '../lib/groupPolls'
 
-type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberName:(id:string)=>string;onClose:()=>void}
-export default function GroupPolls({groupId,uid,memberIds,adminIds,adminOnly,memberName,onClose}:Props) {
+import {canCreateGroupActivity} from '../lib/groupActivityPermissions'
+type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberCanCreate?:boolean;permissionReady?:boolean;memberName:(id:string)=>string;onClose:()=>void}
+export default function GroupPolls({groupId,uid,memberIds,adminIds,adminOnly,memberCanCreate=true,permissionReady=true,memberName,onClose}:Props) {
   const db=firestoreDb
   const [polls,setPolls]=useState<GroupPoll[]>([])
   const [ready,setReady]=useState(false)
@@ -18,7 +19,7 @@ export default function GroupPolls({groupId,uid,memberIds,adminIds,adminOnly,mem
   const [confirmClose,setConfirmClose]=useState('')
   const [showVoters,setShowVoters]=useState('')
   const isAdmin=adminIds.includes(uid)
-  const canCreate=memberIds.includes(uid)&&(!adminOnly||isAdmin)
+  const canCreate=canCreateGroupActivity(uid,memberIds,adminIds,adminOnly,memberCanCreate,permissionReady)
   useEffect(()=>{
     if(!db){setLoading(false);return}
     setLoading(true);setReady(false)
@@ -58,7 +59,7 @@ export default function GroupPolls({groupId,uid,memberIds,adminIds,adminOnly,mem
     <p className="group-poll-help">One choice per member. Group members can see who voted. Results reflect current members' votes.</p>
     {notice&&<p role="status" className="conversation-list-notice">{notice}</p>}
     {loading?<p>Loading group polls…</p>:!ready&&<p role="status">Waiting for a confirmed connection. Poll changes are disabled.</p>}
-    {canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create poll</button>}
+    {!isAdmin&&(adminOnly||!memberCanCreate)&&<p className="accent-help">Only admins can create polls. You can still vote in existing polls.</p>}{canCreate&&!creating&&<button type="button" className="primary-button" disabled={!ready||busy} onClick={()=>setCreating(true)}><Plus size={18}/>Create poll</button>}
     {creating&&canCreate&&<form className="group-editor" onSubmit={create}>
       <h3>New poll</h3><label>Question<textarea value={question} onChange={e=>setQuestion(e.target.value)} aria-label="Poll question" maxLength={200} required rows={2}/></label>
       {options.map((option,index)=><label key={index}>Option {index+1}<input value={option} onChange={e=>setOptions(prev=>prev.map((v,i)=>i===index?e.target.value:v))} maxLength={80} required aria-label={'Poll option '+(index+1)}/></label>)}

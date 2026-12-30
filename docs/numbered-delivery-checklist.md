@@ -100,8 +100,8 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 88 | Promote members to administrators. | Verified increment | R3 promote with permission rules |
 | 89 | Demote administrators. | Verified increment | R3 demote with permission rules |
 | 90 | Transfer group ownership. | Verified increment | R3 transfer ownership |
-| 91 | Add administrator permissions. | Partial | R3 basic admin privileges; R92 owner-controlled delegation of name/description editing only; additional granular controls pending |
-| 92 | Add member permissions. | Partial | R3 membership privileges; R92 optional member name/description edit permission, enforced server-side; additional granular controls pending |
+| 91 | Add administrator permissions. | Partial | R3 basic admin privileges; R92 owner-controlled name/description editing; R109 shared pinning; R141 independently restricts member creation of polls, events and tasks; further controls pending |
+| 92 | Add member permissions. | Partial | R3 membership privileges; R92 optional member name/description edit, R109 pinning and R141 independent group activity creation permissions, enforced server-side; further controls pending |
 | 93 | Restrict who can edit group information. | Verified increment | R92 owner-controlled name/description editing for all current members or admins only (default); photo and privileged controls remain admin-only |
 | 94 | Restrict who can add participants. | Verified increment | R3 admin invitation constraints |
 | 95 | Restrict who can send messages. | Verified increment | R3 admin-only posting |

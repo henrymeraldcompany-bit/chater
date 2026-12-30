@@ -340,6 +340,32 @@ describe('Group media composer',()=>{
   await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberPinMessages:true,updatedAt:'SERVER_TIMESTAMP'}))
   expect(await screen.findByText('All members can now pin and unpin messages.')).toBeInTheDocument()
  })
+ it('owner can restrict creation of polls, events and tasks independently without changing posting or membership',async()=>{
+  f.readSummary={adminOnly:false,memberCreateEvents:false}
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const panel=screen.getByRole('region',{name:'Group activity permissions'})
+  const polls=within(panel).getByRole('button',{name:'Polls: Restrict creation to admins'})
+  await waitFor(()=>expect(polls).toBeEnabled())
+  fireEvent.click(polls)
+  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberCreatePolls:false,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expect(within(panel).getByRole('button',{name:'Events: Allow all members to create'})).toBeEnabled())
+  fireEvent.click(within(panel).getByRole('button',{name:'Events: Allow all members to create'}))
+  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberCreateEvents:true,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expect(within(panel).getByRole('button',{name:'Tasks: Restrict creation to admins'})).toBeEnabled())
+  fireEvent.click(within(panel).getByRole('button',{name:'Tasks: Restrict creation to admins'}))
+  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberCreateTasks:false,updatedAt:'SERVER_TIMESTAMP'}))
+ })
+ it('shows group activity restrictions but prevents non-owner admin from changing them',async()=>{
+  f.adminIds=['alice','bob'];f.readSummary={adminOnly:false,memberCreatePolls:false}
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const panel=screen.getByRole('region',{name:'Group activity permissions'})
+  expect(within(panel).getByText('Admins only')).toBeInTheDocument()
+  expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
+ })
  it('member sees pin controls only with the owner-enabled setting and cannot change it',async()=>{
   f.memberPinMessages=true
   f.messages=[{id:'first',data:()=>({senderId:'alice',text:'Pin this fixture',createdAt:Date.now()-1000})}]
