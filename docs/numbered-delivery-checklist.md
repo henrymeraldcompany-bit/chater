@@ -139,7 +139,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 126 | Implement Moment reactions. | Verified increment | R5 Moment likes |
 | 127 | Implement Moment replies. | Verified increment | R5 private Moment replies |
 | 128 | Add Moment muting. | Verified increment | R5 account-scoped mute |
-| 129 | Add Moment reporting. | Verified increment | R79 audience-authorized private metadata-only reports, one per viewer; admin review/retention workflow pending. |
+| 129 | Add Moment reporting. | Verified increment | R79 audience-authorized private metadata-only reports, one per viewer; R151 owner-only confirmed receipt history, original timestamp and reason only. Admin review/retention workflow pending. |
 | | **PHASE 8 — MEDIA AND FILE SHARING** | | |
 | 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54/R55 queued direct and group uploads |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |

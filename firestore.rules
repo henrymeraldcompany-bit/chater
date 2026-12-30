@@ -214,6 +214,35 @@ service cloud.firestore {
         allow list: if false;
       }
 
+      // An owner-only, bounded receipt index. The original immutable report
+      // is authoritative, including when the Moment itself has expired or
+      // been removed. No content, reported user ID or decision is copied.
+      match /momentReportReceipts/{momentId} {
+        function activeReceiptOwner() {
+          let p = /databases/$(database)/documents/users/$(userId);
+          return verified() && request.auth.uid == userId
+            && exists(p) && get(p).data.uid == userId
+            && !exists(/databases/$(database)/documents/accountClosures/$(userId));
+        }
+        function matchesReport() {
+          let p = /databases/$(database)/documents/moments/$(momentId)/reports/$(userId);
+          let r = getAfter(p).data;
+          let d = request.resource.data;
+          return momentId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && d.keys().hasOnly(['reason','createdAt'])
+            && d.keys().hasAll(['reason','createdAt'])
+            && r.momentId == momentId && r.reporterUid == userId
+            && r.reportedUid != userId
+            && d.reason in ['spam','harassment','hateful','inappropriate','other']
+            && d.reason == r.reason && d.createdAt is timestamp
+            && d.createdAt == r.createdAt;
+        }
+        allow get: if activeReceiptOwner();
+        allow list: if activeReceiptOwner() && request.query.limit <= 20;
+        allow create: if activeReceiptOwner() && matchesReport();
+        allow update, delete: if false;
+      }
+
       // Owner-private latest two observed Firebase authentication times.
       // The server auth_time claim, not the browser or refreshed token's
       // issue time, is authoritative. A stale session cannot rewind it.

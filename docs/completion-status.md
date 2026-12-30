@@ -3204,3 +3204,20 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   prior-value enforcement, stale/forged writes, missing profile, no direct
   deletion and current-closure cleanup. Component tests check confirmed-only
   alert behavior, per-session dismissal, account isolation and retry.
+
+## R151 — Private Moment report receipts
+
+- A new Moment report is committed atomically with a minimal owner-only
+  receipt containing its reason and original server timestamp. The exact
+  immutable original report authorizes the receipt in Firestore rules;
+  no reported identity, caption, media URL, content or decision is copied.
+- Settings → Help → My Moment reports explicitly fetches up to 20 confirmed
+  receipts per page, with a document-ID cursor and per-page time ordering.
+  Other accounts, unverified or closed profiles cannot access the index.
+  Receipts remain available after reported content expires or is removed.
+  Repeat reports never duplicate the original; revisiting a legacy report
+  through the report action can recover its exact original receipt.
+- No collection-wide legacy scan, automatic review, moderation action,
+  or platform-admin dashboard. Unindexed historical reports may not appear.
+  Records are immutable and inaccessible after account closure; trusted
+  retention cleanup remains. #38 remains partial.

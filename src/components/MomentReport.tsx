@@ -22,10 +22,24 @@ export default function MomentReport({momentId,ownerUid,viewerUid,onClose,onRepo
   try{
    const result=await runTransaction(firestoreDb,async tx=>{
     const ref=doc(firestoreDb!,'moments',momentId,'reports',viewerUid)
+    const receipt=doc(firestoreDb!,'users',viewerUid,'momentReportReceipts',momentId)
     const existing=await tx.get(ref)
     if(!active.current)throw Error('Moment changed')
-    if(existing.exists())return 'duplicate'
-    tx.set(ref,{momentId,reporterUid:viewerUid,reportedUid:ownerUid,reason,createdAt:serverTimestamp(),status:'pending'})
+    const previousReceipt=await tx.get(receipt)
+    if(!active.current)throw Error('Moment changed')
+    if(existing.exists()){
+     // Older reports have no index entry. Recover the original receipt,
+     // never replace its reason or time with the new selection.
+     const report=previousReceipt.exists()?null:existing.data()
+     if(!previousReceipt.exists()&&report&&report.reporterUid===viewerUid&&report.momentId===momentId&&reasons.some(([id])=>id===report.reason)&&report.createdAt){
+      tx.set(receipt,{reason:report.reason,createdAt:report.createdAt})
+     }
+     return 'duplicate'
+    }
+    if(previousReceipt.exists())throw Error('Receipt already exists')
+    const createdAt=serverTimestamp()
+    tx.set(ref,{momentId,reporterUid:viewerUid,reportedUid:ownerUid,reason,createdAt,status:'pending'})
+    tx.set(receipt,{reason,createdAt})
     return 'created'
    })
    if(active.current)onReported(result==='duplicate'?'You have already reported this Moment.':'Report submitted privately.')
@@ -35,7 +49,7 @@ export default function MomentReport({momentId,ownerUid,viewerUid,onClose,onRepo
  return <section className="moment-viewer-sheet moment-report-sheet" role="group" aria-label="Report Moment">
   <form onSubmit={save}>
    <h3><Flag size={17}/> Report Moment</h3>
-   <p>Your report is private. The person who posted this Moment is not notified. Only the reason and report identifiers are stored, not a copy of the photo, video, audio or caption. Reporting does not remove the Moment.</p>
+   <p>Your report is private. The person who posted this Moment is not notified. Only the reason and report identifiers are stored, not a copy of the photo, video, audio or caption. Reporting does not remove the Moment. You can find its receipt in Settings → Help.</p>
    <label>Reason<select autoFocus aria-label="Moment report reason" value={reason} onChange={e=>setReason(reasons.some(([id])=>id===e.target.value)?e.target.value as Reason:'')} required disabled={busy}><option value="">Choose a reason</option>{reasons.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
    {notice&&<p role="alert">{notice}</p>}
    <div className="moment-action-row"><button type="button" onClick={onClose}>Cancel</button><button type="submit" disabled={!reason||busy}>{busy?'Submitting…':'Submit report'}</button></div>

@@ -42,3 +42,12 @@ it('clears receipts on close and never displays a failed refresh as an empty ver
  fireEvent.click(screen.getByRole('button',{name:'Close report history'}))
  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+it('opens a separate Moment receipt panel only on request',async()=>{
+ render(<><MyReports db={db} uid="alice"/><MyReports db={db} uid="alice" moments/></>)
+ expect(fetchMyReports).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'View my Moment reports'}))
+ expect(await screen.findByText('Submitted · review status unavailable')).toBeInTheDocument()
+ expect(fetchMyReports).toHaveBeenCalledWith(db,'alice',undefined,null,expect.any(Function),true)
+ expect(screen.getByRole('button',{name:'View my reports'})).toBeInTheDocument()
+})

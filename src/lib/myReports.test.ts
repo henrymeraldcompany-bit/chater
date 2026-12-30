@@ -61,3 +61,17 @@ describe('private report receipts',()=>{
   await expect(fetchMyReports(db,'alice',undefined,null,()=>active)).rejects.toThrow('cancelled')
  })
 })
+
+it('reads Moment receipts only from the current owner collection, without content lookups',async()=>{
+ vi.mocked(getDocsFromServer).mockResolvedValueOnce(page([row('moment1',{reason:'hateful',createdAt:Timestamp.fromMillis(1000)})]))
+ expect(await fetchMyReports(db,'alice',undefined,null,()=>true,true)).toEqual({rows:[{id:'moment1',reason:'Hateful or abusive content',at:1000,status:'submitted'}],next:null})
+ expect(getDocsFromServer).toHaveBeenCalledWith([[db,'users','alice','momentReportReceipts'],['$id'],['limit',20]])
+ expect(getDocFromServer).not.toHaveBeenCalled()
+})
+it('rejects receipt metadata that contains content, forged decisions or unknown reasons',async()=>{
+ for(const fields of [{caption:'secret'},{status:'reviewed'},{reason:'invalid'}]){
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(page([row('moment1',{reason:'spam',createdAt:Timestamp.fromMillis(1000),...fields})]))
+  await expect(fetchMyReports(db,'alice',undefined,null,()=>true,true)).rejects.toThrow('invalid')
+ }
+ await expect(fetchMyReports(db,'alice','g',null,()=>true,true)).rejects.toThrow('scope')
+})
