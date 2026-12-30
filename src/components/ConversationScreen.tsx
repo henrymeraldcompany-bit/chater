@@ -35,7 +35,7 @@ import {
 } from 'firebase/firestore'
 import { firestoreDb, firebaseApp } from '../lib/firebase'
 import {getAuth} from 'firebase/auth'
-import {fetchRecentChatExport,RECENT_EXPORT_LIMIT} from '../lib/recentChatExport'
+import {fetchRecentChatExport,fetchChatExportPrivacy,RECENT_EXPORT_LIMIT} from '../lib/recentChatExport'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, messageReceipt, REACTION_EMOJIS, chatDayLabel, type ChatMessage, type ChatUser } from '../lib/chat'
 import { ATTACHMENT_EXTENSIONS, uploadPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
@@ -686,6 +686,7 @@ export default function ConversationScreen({
   }
 
   const exportRecentHistory=async(archive?:ArchiveRequest,dateExport?:DateExportRequest):Promise<boolean>=>{
+    if(archive?.range)dateExport={range:archive.range,signal:archive.signal}
     if(recentExportRequest.current||!firestoreDb||!firebaseApp||isBlocked||!messagesConfirmed||messagesBusy||history.fatal||archive?.signal.aborted||dateExport?.signal.aborted)return false
     const auth=getAuth(firebaseApp),operation={}
     if(auth.currentUser?.uid!==currentUserId)return false
@@ -697,8 +698,8 @@ export default function ConversationScreen({
       if(!active())return false
       const latest=recentExportContext.current
       const hidden=new Set([...latest.hiddenIds,...fresh.hiddenIds,...latest.history.missingIds])
-      try{const local=JSON.parse(localStorage.getItem(localMessageKey)||'{}').hidden;if(dateExport&&local!==undefined&&(!Array.isArray(local)||local.some((id:unknown)=>typeof id!=='string')))return false;if(Array.isArray(local))for(const id of local)if(typeof id==='string')hidden.add(id)}catch{if(dateExport)return false}
-      if(archive||dateExport){const pending=JSON.parse(localStorage.getItem('chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId))||'[]');if(!Array.isArray(pending)||(dateExport&&pending.some((id:unknown)=>typeof id!=='string')))return false;for(const id of pending)if(typeof id==='string')hidden.add(id)}
+      try{const local=JSON.parse(localStorage.getItem(localMessageKey)||'{}').hidden;if((archive||dateExport)&&local!==undefined&&(!Array.isArray(local)||local.some((id:unknown)=>typeof id!=='string')))return false;if(Array.isArray(local))for(const id of local)if(typeof id==='string')hidden.add(id)}catch{if(archive||dateExport)return false}
+      if(archive||dateExport){const pending=JSON.parse(localStorage.getItem('chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId))||'[]');if(!Array.isArray(pending)||((archive||dateExport)&&pending.some((id:unknown)=>typeof id!=='string')))return false;for(const id of pending)if(typeof id==='string')hidden.add(id)}
       // Live history may have confirmed a retraction after the export query.
       for(const row of latest.history.messages)if(row.deletedAt||row.pending)hidden.add(row.id)
       const result=buildVisibleChatExport({messages:fresh.messages,hidden,clearBefore:Math.max(fresh.clearBefore,latest.clearBefore,readChatClearBefore(currentUserId,conversationId)),serverConfirmed:true,currentUserId,peerId:target.uid,peerName:target.displayName,peerUsername:target.username,recentLimit:{limit:RECENT_EXPORT_LIMIT,truncated:fresh.limited,range:dateExport?.range}})
@@ -707,6 +708,9 @@ export default function ConversationScreen({
         const pendingKey='chater:hidden-pending:'+currentUserId+':'+hiddenStateKey('direct',conversationId)
         const hiddenAt=localStorage.getItem(localMessageKey),pendingAt=localStorage.getItem(pendingKey),clearAt=readChatClearBefore(currentUserId,conversationId)
         const sealed=await encryptChatArchive(result.text,archive.secret,archive.signal)
+        if(!active())return false
+        const verified=await fetchChatExportPrivacy(firestoreDb,currentUserId,target.uid,active)
+        if(verified.clearBefore!==fresh.clearBefore||JSON.stringify([...verified.hiddenIds].sort())!==JSON.stringify([...fresh.hiddenIds].sort()))return false
         const now=recentExportContext.current
         if(!active()||now.hiddenIds!==latest.hiddenIds||now.clearBefore!==latest.clearBefore||now.history.messages!==latest.history.messages||localStorage.getItem(localMessageKey)!==hiddenAt||localStorage.getItem(pendingKey)!==pendingAt||readChatClearBefore(currentUserId,conversationId)!==clearAt)return false
         downloadEncryptedChatArchive(sealed)

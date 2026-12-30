@@ -18,6 +18,24 @@ export async function fetchRecentChatExport(db:Firestore,owner:string,peer:strin
  const rows=await getDocsFromServer(query(collection(db,'conversations',id,'messages'),...(bounds?[where('createdAt','>=',bounds.start),where('createdAt','<',bounds.end)]:[]),orderBy('createdAt','desc'),orderBy(documentId(),'desc'),limit(RECENT_EXPORT_LIMIT+1)))
  check()
  if(!confirmed(rows)||rows.docs.length>RECENT_EXPORT_LIMIT+1||rows.docs.some(row=>!confirmed(row)||!withinExportBounds(row.data().createdAt,bounds)))throw Error('History is not confirmed.')
+ const privacy=await fetchChatExportPrivacy(db,owner,peer,active)
+ check()
+ const messages:ChatMessage[]=[]
+ for(const row of rows.docs.slice(0,RECENT_EXPORT_LIMIT).reverse()){
+  const d=row.data()
+  if(!((d.senderId===owner&&d.recipientId===peer)||(d.senderId===peer&&d.recipientId===owner)))continue
+  const attachment=d.attachment&&typeof d.attachment==='object'&&typeof d.attachment.ticketId==='string'?d.attachment:undefined
+  if(typeof d.text!=='string'||(!d.text&&!attachment)||d.deletedAt)continue
+  messages.push({id:row.id,senderId:d.senderId,recipientId:d.recipientId,text:d.text,createdAt:d.createdAt,attachment})
+ }
+ return {messages,...privacy,limited:rows.docs.length>RECENT_EXPORT_LIMIT}
+}
+
+/** Recheck the exact current pair and the caller’s own hide/clear preferences. */
+export async function fetchChatExportPrivacy(db:Firestore,owner:string,peer:string,active:()=>boolean){
+ const id=createConversationId(owner,peer)
+ const check=()=>{if(!active())throw Error('Export cancelled.')}
+ check()
  const [hidden,preferences,parent]=await Promise.all([
   getDocFromServer(doc(db,'users',owner,'hiddenMessageStates',hiddenStateKey('direct',id))),
   getDocFromServer(doc(db,'users',owner,'inboxPreferences',peer)),
@@ -31,13 +49,5 @@ export async function fetchRecentChatExport(db:Firestore,owner:string,peer:strin
  if(hidden.exists()&&(!Array.isArray(state?.ids)||state.ids.length!==hiddenIds.length||state.scope!=='direct'||state.threadId!==id))throw Error('Hidden messages are not confirmed.')
  const pref=preferences.data(),clearBefore=clearStamp(pref?.clearedThrough)
  if(pref&&'clearedThrough' in pref&&!clearBefore)throw Error('Clear history is not confirmed.')
- const messages:ChatMessage[]=[]
- for(const row of rows.docs.slice(0,RECENT_EXPORT_LIMIT).reverse()){
-  const d=row.data()
-  if(!((d.senderId===owner&&d.recipientId===peer)||(d.senderId===peer&&d.recipientId===owner)))continue
-  const attachment=d.attachment&&typeof d.attachment==='object'&&typeof d.attachment.ticketId==='string'?d.attachment:undefined
-  if(typeof d.text!=='string'||(!d.text&&!attachment)||d.deletedAt)continue
-  messages.push({id:row.id,senderId:d.senderId,recipientId:d.recipientId,text:d.text,createdAt:d.createdAt,attachment})
- }
- return {messages,hiddenIds,clearBefore,limited:rows.docs.length>RECENT_EXPORT_LIMIT}
+ return {hiddenIds,clearBefore}
 }

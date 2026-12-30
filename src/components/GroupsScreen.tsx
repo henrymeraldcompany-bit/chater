@@ -387,6 +387,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  const exportContext=useRef({hidden,members,authorized,groupListConfirmed})
  exportContext.current={hidden,members,authorized,groupListConfirmed}
  const exportGroup=async(recent=false,archive?:ArchiveRequest,dateExport?:DateExportRequest):Promise<boolean>=>{
+  if(archive?.range)dateExport={range:archive.range,signal:archive.signal}
   if(exportRequest.current||!db||!firebaseApp||!settings||!groupListConfirmed||!authorized||!history.confirmed||history.busy||history.loadingOlder||archive?.signal.aborted||dateExport?.signal.aborted)return false
   const auth=getAuth(firebaseApp),operation={}
   if(auth.currentUser?.uid!==uid)return false
@@ -405,7 +406,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    const latest=latestHistory.current,context=exportContext.current
    const hiddenNow=new Set([...context.hidden,...privacy.hiddenIds,...latest.missingIds])
    // Include current device-local hides, including changes in another tab.
-   for(const key of [hiddenKey,'chater:hidden-pending:'+uid+':'+hiddenStateKey('group',group.id)])try{const stored=JSON.parse(localStorage.getItem(key)||'[]');if(dateExport&&(!Array.isArray(stored)||stored.some((id:unknown)=>typeof id!=='string')))return false;if(Array.isArray(stored))for(const id of stored)if(typeof id==='string')hiddenNow.add(id)}catch{if(dateExport)return false}
+   for(const key of [hiddenKey,'chater:hidden-pending:'+uid+':'+hiddenStateKey('group',group.id)])try{const stored=JSON.parse(localStorage.getItem(key)||'[]');if((archive||dateExport)&&(!Array.isArray(stored)||stored.some((id:unknown)=>typeof id!=='string')))return false;if(Array.isArray(stored))for(const id of stored)if(typeof id==='string')hiddenNow.add(id)}catch{if(archive||dateExport)return false}
    // A row may have been retracted or become unconfirmed since the query.
    for(const row of latest.messages)if(row.deletedAt||row.pending)hiddenNow.add(row.id)
    const result=buildVisibleGroupExport({
@@ -420,6 +421,9 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     const keys=[hiddenKey,'chater:hidden-pending:'+uid+':'+hiddenStateKey('group',group.id)]
     const hideBefore=keys.map(key=>localStorage.getItem(key))
     const sealed=await encryptChatArchive(result.text,archive.secret,archive.signal)
+    if(!active())return false
+    const checked=await fetchGroupExportPrivacy(db,uid,group.id,active)
+    if(JSON.stringify([...checked.hiddenIds].sort())!==JSON.stringify([...privacy.hiddenIds].sort()))return false
     const now=latestHistory.current,currentContext=exportContext.current
     if(!active()||currentContext.hidden!==context.hidden||now.messages!==latest.messages||keys.some((key,i)=>localStorage.getItem(key)!==hideBefore[i]))return false
     downloadEncryptedChatArchive(sealed)

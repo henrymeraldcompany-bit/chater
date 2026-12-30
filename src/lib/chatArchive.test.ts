@@ -38,3 +38,11 @@ it('rejects unsupported format, hostile sizes, weak passwords and aborted reques
  const controller=new AbortController();controller.abort()
  await expect(encryptChatArchive(text,secret,controller.signal)).rejects.toMatchObject({name:'AbortError'})
 })
+
+it('round-trips a dated text archive with its range and partial-history warning inside authenticated ciphertext',async()=>{
+ const dated='Chater — dated chat history with Example\nPartial range: older messages within selected dates are excluded.\nSelected local calendar dates 2026-11-01 through 2026-11-03\n[2026-11-02] You: Dated private message'
+ const bytes=await encryptChatArchive(dated,secret)
+ expect(new TextDecoder().decode(bytes)).not.toContain('2026-11-01')
+ expect(new TextDecoder().decode(bytes)).not.toContain('Dated private message')
+ expect(await decryptChatArchive(bytes,secret)).toBe(dated)
+},20000)

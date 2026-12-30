@@ -2806,3 +2806,29 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   message body and draft after changing back to English, receipt labels,
   keyboard focus return, translated date-export labels with exact original
   calendar values and localized presence. Existing English tests remain.
+
+## R137 — Encrypted date-range text archives (December 30, 2026)
+
+- Private and group Export encrypted archive now offer Recent history or
+  Choose dates. The latter accepts at most 31 inclusive local calendar
+  days, reuses the existing bounded server query (newest 300 confirmed
+  rows plus one lookahead), and records the date range and partial-range
+  warning inside the encrypted text. The recent-history mode remains the
+  default. No message attachments or media bytes are copied.
+- Existing authenticated CHATBK01 format and the separate matching
+  passphrase (16–256 characters) are unchanged. The same local reader
+  opens dated archives. The file and passphrase stay on the device;
+  invalid dates, unavailable crypto, connection failures and cancellation
+  do not fall back to plaintext downloads.
+- After encryption, explicitly recheck current exact pair/group access
+  and the exporter's server hide state (and direct clear floor); if those
+  changed or cannot be confirmed, abort the download. Current local
+  hide/clear, message snapshot, account and cancellation checks remain;
+  malformed local hide state fails closed for encrypted exports too.
+  No new write, index, privilege or backend rule. Export is a bounded
+  historical snapshot, not a live restore, full backup or messaging E2EE.
+- Synthetic direct and group dated export tests exercise real query
+  integration, hidden/unloaded rows, no plaintext fallback and revoked
+  access or changed hide state during encryption. A real WebCrypto
+  round trip checks that range and message text are encrypted. #33
+  remains partial: full backup, media and live-chat restoration remain.

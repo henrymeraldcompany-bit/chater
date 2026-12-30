@@ -2,28 +2,40 @@ import {useLayoutEffect,useRef,useState} from 'react'
 import {LockKeyhole,X} from 'lucide-react'
 import {archiveCryptoAvailable,archivePassphraseValid,decryptChatArchive,MAX_ARCHIVE_BYTES} from '../lib/chatArchive'
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
+import {exportDateBounds,type ExportDateRange} from '../lib/exportDateRange'
+import {localDateInput} from '../lib/dateHistory'
 
-export type ArchiveRequest={secret:string;signal:AbortSignal}
+export type ArchiveRequest={secret:string;signal:AbortSignal;range?:ExportDateRange}
 export function EncryptedArchiveDialog({onClose,onExport}:{onClose:()=>void;onExport:(request:ArchiveRequest)=>Promise<boolean>}){
  const [secret,setSecret]=useState(''),[confirm,setConfirm]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+ const [scope,setScope]=useState<'recent'|'dates'>('recent')
+ const [from,setFrom]=useState(localDateInput()),[through,setThrough]=useState(localDateInput())
  const active=useRef<AbortController|null>(null)
  useLayoutEffect(()=>()=>{active.current?.abort();active.current=null},[])
  const close=()=>{active.current?.abort();active.current=null;onClose()}
  const modal=useModalKeyboardFocus(true,'[aria-label="Close encrypted archive"]',close)
- const available=archiveCryptoAvailable(),valid=archivePassphraseValid(secret)&&secret===confirm
+ const available=archiveCryptoAvailable(),range=scope==='dates'?{from,through}:undefined
+ const datesValid=!range||!!exportDateBounds(range),valid=archivePassphraseValid(secret)&&secret===confirm&&datesValid
  const submit=async()=>{
   if(active.current||!available||!valid)return
   const operation=new AbortController();active.current=operation;setBusy(true);setNotice('')
   const password=secret;setSecret('');setConfirm('')
-  try{const ok=await onExport({secret:password,signal:operation.signal});if(active.current===operation&&!operation.signal.aborted){if(ok)onClose();else setNotice('Could not prepare the archive. Verify your connection and chat access, then retry.')}}
+  try{const ok=await onExport({secret:password,signal:operation.signal,...(range?{range}:{})});if(active.current===operation&&!operation.signal.aborted){if(ok)onClose();else setNotice('Could not prepare the archive. Verify your connection and chat access, then retry.')}}
   catch{if(active.current===operation&&!operation.signal.aborted)setNotice('Could not encrypt this archive. No plaintext file was downloaded.')}
   finally{if(active.current===operation){active.current=null;setBusy(false)}}
  }
  return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)close()}}><section ref={modal} tabIndex={-1} className="chat-action-sheet archive-sheet" role="dialog" aria-modal="true" aria-label="Encrypted chat archive">
   <div className="groups-heading"><h3><LockKeyhole size={18}/> Encrypted chat archive</h3><button type="button" className="icon-button" aria-label="Close encrypted archive" onClick={close}><X size={18}/></button></div>
-  <p className="accent-help">Save up to 300 recent confirmed text rows using a separate passphrase. Media is not included. The file is encrypted on your device, never uploaded, and can be opened in Help. It cannot restore messages into a live chat.</p>
+  <p className="accent-help">Save up to 300 confirmed text rows using a separate passphrase. Media is not included. The file is encrypted on your device, never uploaded, and can be opened in Help. It cannot restore messages into a live chat.</p>
   <p className="accent-help">Use a unique, long passphrase (at least 16 characters). Do not use your Chater password. If you lose it, Chater cannot recover the file.</p>
   {!available?<p role="status">Secure local encryption is unavailable in this browser.</p>:<>
+   <label>Archive scope<select value={scope} disabled={busy} onChange={e=>setScope(e.target.value==='dates'?'dates':'recent')}><option value="recent">Recent history</option><option value="dates">Choose dates</option></select></label>
+   {scope==='dates'&&<>
+    <p className="accent-help">Choose up to 31 days in your device’s time zone. Only the newest 300 confirmed rows in the selected dates are considered; longer results are marked partial.</p>
+    <label>From date<input type="date" min="1970-01-01" max="2100-12-31" value={from} disabled={busy} onChange={e=>setFrom(e.target.value)}/></label>
+    <label>Through date<input type="date" min="1970-01-01" max="2100-12-31" value={through} disabled={busy} onChange={e=>setThrough(e.target.value)}/></label>
+    {!datesValid&&<small>Choose valid dates in order, at most 31 days inclusive.</small>}
+   </>}
    <label>Archive passphrase<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
    <label>Confirm archive passphrase<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={confirm} onChange={e=>setConfirm(e.target.value)}/></label>
    {confirm&&secret!==confirm&&<small>Passphrases do not match.</small>}

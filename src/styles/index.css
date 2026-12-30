@@ -2665,7 +2665,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .archive-sheet{display:grid;gap:12px;max-height:85dvh;overflow-y:auto}
 .archive-sheet .groups-heading h3{display:flex;align-items:center;gap:6px;font-size:16px;margin:0}
 .archive-sheet label,.archive-reader label{display:grid;gap:5px;font-size:13px;color:var(--text-muted)}
-.archive-sheet input,.archive-reader input{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--panel-raised);color:var(--text-strong)}
+.archive-sheet input,.archive-sheet select,.archive-reader input{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--panel-raised);color:var(--text-strong)}
 .archive-sheet p{margin:0}
 .archive-reader{display:grid;gap:10px}
 .archive-content{display:grid;gap:8px;min-width:0}
