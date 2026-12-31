@@ -962,7 +962,7 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','lastPermissionEventId'])
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
@@ -971,6 +971,7 @@ service cloud.firestore {
           && g.get('memberCreateEvents',true) is bool
           && g.get('memberCreateTasks',true) is bool
           && (!('lastRoleEventId' in g) || (g.lastRoleEventId is string && g.lastRoleEventId.matches('^[a-f0-9-]{36}$')))
+          && (!('lastPermissionEventId' in g) || (g.lastPermissionEventId is string && g.lastPermissionEventId.matches('^[a-f0-9-]{36}$')))
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -986,7 +987,7 @@ service cloud.firestore {
       }
       function validLegacyShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','createdAt','updatedAt','lastMessageText','lastMessageAt'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','lastPermissionEventId','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
           && 'onlyAdminsCanSend' in g
           && g.get('adminOnly',g.get('onlyAdminsCanSend',null)) is bool
           && g.get('onlyAdminsCanSend',false) is bool
@@ -1002,6 +1003,7 @@ service cloud.firestore {
           && g.get('memberCreateEvents',true) is bool
           && g.get('memberCreateTasks',true) is bool
           && (!('lastRoleEventId' in g) || (g.lastRoleEventId is string && g.lastRoleEventId.matches('^[a-f0-9-]{36}$')))
+          && (!('lastPermissionEventId' in g) || (g.lastPermissionEventId is string && g.lastPermissionEventId.matches('^[a-f0-9-]{36}$')))
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -1026,30 +1028,47 @@ service cloud.firestore {
             && verified() && request.auth.uid in resource.data.memberIds
             && changed.hasOnly(['name','description','updatedAt']));
       }
-      function editMemberInfoPermission() {
-        return verified() && resource.data.ownerId == request.auth.uid
-          && request.auth.uid in resource.data.memberIds
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberEditInfo','updatedAt'])
-          && 'memberEditInfo' in request.resource.data;
+      function permissionFields() {
+        return ['memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks'];
       }
-      function editMemberPinPermission() {
-        return verified() && resource.data.ownerId == request.auth.uid
-          && request.auth.uid in resource.data.memberIds
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberPinMessages','updatedAt'])
-          && 'memberPinMessages' in request.resource.data;
+      function defaultMemberPermission(p) {
+        return p in ['memberCreatePolls','memberCreateEvents','memberCreateTasks'];
       }
-      function editMemberInvitePermission() {
-        return verified() && resource.data.ownerId == request.auth.uid
-          && request.auth.uid in resource.data.memberIds
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberInvitePeople','updatedAt'])
-          && 'memberInvitePeople' in request.resource.data;
+      // Separate immutable permission history. Only the actual before/after
+      // value of one explicit owner-controlled member permission is recorded.
+      function validPermissionEvent(b,a,e) {
+        return verified() && b.ownerId == request.auth.uid
+          && request.auth.uid in b.memberIds
+          && e.keys().hasAll(['permission','actorId','before','after','createdAt'])
+          && e.keys().hasOnly(['permission','actorId','before','after','createdAt'])
+          && e.actorId == request.auth.uid && e.createdAt == request.time
+          && e.permission in permissionFields()
+          && e.before is bool && e.after is bool && e.before != e.after
+          && b.get(e.permission,defaultMemberPermission(e.permission)) == e.before
+          && e.permission in a && a[e.permission] == e.after
+          && a.updatedAt == request.time
+          && a.diff(b).affectedKeys().hasOnly([e.permission,'lastPermissionEventId','updatedAt']);
       }
-      function editMemberActivityPermissions() {
-        let changed = request.resource.data.diff(resource.data).affectedKeys();
+      function matchingNewPermissionEvent(eventId) {
+        let p = /databases/$(database)/documents/groups/$(groupId)/permissionHistory/$(eventId);
+        return !exists(p) && validPermissionEvent(resource.data,request.resource.data,getAfter(p).data);
+      }
+      function legacyPermissionEdit(changed) {
+        return (changed.hasOnly(['memberEditInfo','updatedAt']) && 'memberEditInfo' in request.resource.data)
+          || (changed.hasOnly(['memberPinMessages','updatedAt']) && 'memberPinMessages' in request.resource.data)
+          || (changed.hasOnly(['memberInvitePeople','updatedAt']) && 'memberInvitePeople' in request.resource.data)
+          || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt'])
+            && changed.hasAny(['memberCreatePolls','memberCreateEvents','memberCreateTasks']));
+      }
+      function editMemberPermissions(changed) {
+        let eventId = request.resource.data.get('lastPermissionEventId','');
         return verified() && resource.data.ownerId == request.auth.uid
           && request.auth.uid in resource.data.memberIds
-          && changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt'])
-          && changed.hasAny(['memberCreatePolls','memberCreateEvents','memberCreateTasks']);
+          && ((eventId == '' && !('lastPermissionEventId' in resource.data)
+            && !('lastPermissionEventId' in request.resource.data) && legacyPermissionEdit(changed))
+            || (eventId is string && eventId.matches('^[a-f0-9-]{36}$')
+              && eventId != resource.data.get('lastPermissionEventId','')
+              && matchingNewPermissionEvent(eventId)));
       }
       // Atomic, append-only, owner-at-commit role events. The marker
       // binds exactly one new event to the group's actual transition.
@@ -1187,6 +1206,7 @@ service cloud.firestore {
         && request.resource.data.get('memberInvitePeople',false) == false
         && !('lastMessageOrigin' in request.resource.data)
         && !('lastRoleEventId' in request.resource.data)
+        && !('lastPermissionEventId' in request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
         && request.resource.data.createdAt == request.time
@@ -1205,10 +1225,7 @@ service cloud.firestore {
               ? (removeMember() || approveLinkJoin()) : acceptInvite()))
             || (changed.hasAny(['ownerId']) && transferOwner())
             || (changed.hasOnly(['adminIds','updatedAt','lastRoleEventId']) && changeRole())
-            || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
-            || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
-            || (changed.hasOnly(['memberInvitePeople','updatedAt']) && editMemberInvitePermission())
-            || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt']) && editMemberActivityPermissions())
+            || (changed.hasOnly(permissionFields().concat(['lastPermissionEventId','updatedAt'])) && editMemberPermissions(changed))
             || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
             || (changed.hasOnly(['lastMessageText','updatedAt']) && reviseGroupPreview())
           );
@@ -1229,10 +1246,7 @@ service cloud.firestore {
               ? (removeMember() || approveLinkJoin()) : acceptInvite()))
             || (changed.hasAny(['ownerId']) && transferOwner())
             || (changed.hasOnly(['adminIds','updatedAt','lastRoleEventId']) && changeRole())
-            || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
-            || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
-            || (changed.hasOnly(['memberInvitePeople','updatedAt']) && editMemberInvitePermission())
-            || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt']) && editMemberActivityPermissions())
+            || (changed.hasOnly(permissionFields().concat(['lastPermissionEventId','updatedAt'])) && editMemberPermissions(changed))
             || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
           );
       }
@@ -1247,7 +1261,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
         && resource.data.memberIds == [request.auth.uid]
-        && !resource.data.keys().hasAny(legacyGroupFields()) && !('lastRoleEventId' in resource.data) && resource.data.lastMessageId == '';
+        && !resource.data.keys().hasAny(legacyGroupFields()) && !('lastRoleEventId' in resource.data) && !('lastPermissionEventId' in resource.data) && resource.data.lastMessageId == '';
 
       match /roleHistory/{eventId} {
         function newRoleEvent() {
@@ -1261,6 +1275,21 @@ service cloud.firestore {
         allow get: if member() && request.auth.uid in groupData().adminIds;
         allow list: if member() && request.auth.uid in groupData().adminIds && request.query.limit <= 20;
         allow create: if newRoleEvent();
+        allow update, delete: if false;
+      }
+
+      match /permissionHistory/{eventId} {
+        function newPermissionEvent() {
+          let b = groupData();
+          let a = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+          return eventId.matches('^[a-f0-9-]{36}$')
+            && a.get('lastPermissionEventId','') == eventId
+            && b.get('lastPermissionEventId','') != eventId
+            && validPermissionEvent(b,a,request.resource.data);
+        }
+        allow get: if member() && request.auth.uid in groupData().adminIds;
+        allow list: if member() && request.auth.uid in groupData().adminIds && request.query.limit <= 20;
+        allow create: if newPermissionEvent();
         allow update, delete: if false;
       }
 

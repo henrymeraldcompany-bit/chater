@@ -3647,3 +3647,45 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   permissions were changed in production. #12 remains partial; actual
   handset role changes/visibility, member/permission history and retention
   remain.
+
+## Release 168 — verified member permission history
+
+- The six existing owner-controlled member permissions for editing group
+  name/description, pinning, direct invitations, and creating polls, events
+  and tasks now commit their change and a new immutable metadata-only event
+  in one atomic write batch. Each event contains the exact permission key,
+  actor UID, old and new Boolean settings and a server timestamp. The
+  before value is checked against the actual effective stored setting,
+  including the legacy defaults (false for editing/pinning/inviting,
+  true for poll/event/task creation). A stale before value, no-op, forged
+  actor, unrelated change, missing or duplicate event fails atomically.
+- The permission marker is independent of the R167 role marker. Previous
+  clients retain their pre-existing permission-update behavior until
+  the first recorded permission change; afterward an explicit edit of
+  one of the six settings requires a fresh matching event. Role changes,
+  ordinary membership transitions, name/photo edits and admin-only
+  posting retain their own existing rules. Admin-only posting may override
+  poll/event/task creation: a history row records the stored member setting,
+  not a promise of effective access. The group close rule seals any
+  audit-bearing parent, including permission-only groups without messages.
+- Admin activity now merges up to 20 recent permission events with its
+  existing bounded sources; verified current admins only. It validates
+  the permission, before/after values and current access, labels the
+  change explicitly, and does not look up former members. Role and
+  permission histories each begin at their first recorded change;
+  earlier actions, departures and admin-only posting changes remain
+  outside these logs. This is not a complete compliance audit.
+- Transfer confirmation explains in English and French that the recipient
+  becomes owner while the previous owner remains an admin until separately
+  demoted or leaving. There is no change to transfer authority.
+- Actual isolated Firestore tests verify both modern and legacy defaults,
+  all six transitions, current owner and before/after proof, invalid and
+  stale updates, immutable bounded reads and owner transfer/demotion.
+  Role history still works independently; a sealed permission-bearing
+  group cannot be recreated to expose past records. A real 390 × 844
+  Chromium fixture changed all six settings and reversed invitations,
+  reopened Admin activity, saw seven server-verified entries, matched
+  the parent marker and values, opened the transfer confirmation and
+  canceled without changing ownership. No real production group was
+  modified. #12 remains partial; physical two-device confirmation,
+  member/posting history and trusted retention remain.

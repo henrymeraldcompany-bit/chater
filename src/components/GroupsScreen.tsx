@@ -1,3 +1,4 @@
+import {commitGroupPermissionChange} from '../lib/groupPermissionHistory'
 import {commitGroupRoleChange} from '../lib/groupRoleHistory'
 import {readGroupAttachmentRecovery,saveGroupAttachmentRecovery,clearGroupAttachmentRecovery,retainGroupAttachmentRecoveries,checkGroupAttachmentRecovery,type GroupAttachmentRecovery} from '../lib/groupAttachmentRecovery'
 import MyReports from './MyReports'
@@ -66,14 +67,14 @@ import { firebaseApp, firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
 import {GROUP_ACTIVITY_FIELDS,groupActivityAllowed,type GroupActivityField} from '../lib/groupActivityPermissions'
-type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; roleHistoryStarted:boolean; memberEditInfo:boolean; memberPinMessages:boolean; memberInvitePeople:boolean;memberCreatePolls:boolean;memberCreateEvents:boolean;memberCreateTasks:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; auditHistoryStarted:boolean; memberEditInfo:boolean; memberPinMessages:boolean; memberInvitePeople:boolean;memberCreatePolls:boolean;memberCreateEvents:boolean;memberCreateTasks:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
 type Message = GroupHistoryMessage
 type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,readSummary:groupReadSummary(id,data),name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
-  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),roleHistoryStarted:typeof data.lastRoleEventId==='string'&&!!data.lastRoleEventId,memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
+  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),auditHistoryStarted:(typeof data.lastRoleEventId==='string'&&!!data.lastRoleEventId)||(typeof data.lastPermissionEventId==='string'&&!!data.lastPermissionEventId),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
 function timeLabel(value:unknown,language:InterfaceLanguage="en") {
  const millis=timestampToMillis(value)
@@ -729,29 +730,29 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   return execute(()=>updateDoc(doc(db,'groups',group.id),{name:name.trim(),description:description.trim(),...(isAdmin?{adminOnly}:{}),updatedAt:serverTimestamp()}),'Group information saved.')
  }
  const toggleMemberEditInfo=()=>{
-  if(!db||!authorized||!history.confirmed||!isOwner)return
+  if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return
   const next=!group.memberEditInfo
-  return execute(()=>updateDoc(doc(db,'groups',group.id),{memberEditInfo:next,updatedAt:serverTimestamp()}),next?'Members can now edit the group name and description.':'Only admins can now edit group information.')
+  return execute(()=>commitGroupPermissionChange(db,uid,group.id,'memberEditInfo',group.memberEditInfo,next),next?'Members can now edit the group name and description.':'Only admins can now edit group information.')
  }
  const toggleMemberPinMessages=()=>{
-  if(!db||!authorized||!history.confirmed||!isOwner||busy)return
+  if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return
   const next=!group.memberPinMessages
-  return execute(()=>updateDoc(doc(db,'groups',group.id),{memberPinMessages:next,updatedAt:serverTimestamp()}),next?'All members can now pin and unpin messages.':'Only admins can now pin and unpin messages.')
+  return execute(()=>commitGroupPermissionChange(db,uid,group.id,'memberPinMessages',group.memberPinMessages,next),next?'All members can now pin and unpin messages.':'Only admins can now pin and unpin messages.')
  }
  const toggleMemberInvitePermission=()=>{
   if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return
   const next=!group.memberInvitePeople
-  return execute(()=>updateDoc(doc(db,'groups',group.id),{memberInvitePeople:next,updatedAt:serverTimestamp()}),next?'All current members can send direct invitations.':'Only admins can send direct invitations.')
+  return execute(()=>commitGroupPermissionChange(db,uid,group.id,'memberInvitePeople',group.memberInvitePeople,next),next?'All current members can send direct invitations.':'Only admins can send direct invitations.')
  }
  const toggleActivityPermission=(field:GroupActivityField)=>{
   if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return
   const next=!group[field]
-  return execute(()=>updateDoc(doc(db,'groups',group.id),{[field]:next,updatedAt:serverTimestamp()}),'Group activity permission updated.')
+  return execute(()=>commitGroupPermissionChange(db,uid,group.id,field,group[field],next),'Group activity permission updated.')
  }
  const changeAdmin=(id:string,makeAdmin:boolean)=>{if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return;return execute(()=>commitGroupRoleChange(db,uid,group.id,id,makeAdmin?'adminPromoted':'adminDemoted'),makeAdmin?'Admin promoted.':'Admin removed.')}
  const confirmChange=()=>{if(!db||!confirm)return;const change=confirm;void execute(async()=>{
   if(change.kind==='close'){
-   if(!group.lastMessageId&&!group.legacyMetadata&&!group.roleHistoryStarted)await deleteDoc(doc(db,'groups',group.id))
+   if(!group.lastMessageId&&!group.legacyMetadata&&!group.auditHistoryStarted)await deleteDoc(doc(db,'groups',group.id))
    else await updateDoc(doc(db,'groups',group.id),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()})
   }else if(change.kind==='transfer'){if(!groupListConfirmed||!authorized||!history.confirmed||!isOwner)throw Error('Owner access is not confirmed.');await commitGroupRoleChange(db,uid,group.id,change.member,'ownershipTransferred')}
   else await updateDoc(doc(db,'groups',group.id),{memberIds:arrayRemove(change.member),adminIds:arrayRemove(change.member),updatedAt:serverTimestamp()})
@@ -794,7 +795,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    <div className="group-mute-setting"><button type="button" className="secondary-button group-media-entry" disabled={!!exportBusy||!groupListConfirmed||!authorized||!history.confirmed||history.busy||history.loadingOlder} onClick={()=>void exportGroup()}><Download size={20}/>{t(exportBusy==='visible'?'Checking group access…':'Export visible group chat (text only)')}</button><p className="accent-help">Save confirmed, currently loaded messages to your device. Hidden messages and media are excluded.</p><button type="button" className="secondary-button group-media-entry" disabled={!!exportBusy||!groupListConfirmed||!authorized||!history.confirmed||history.busy||history.loadingOlder} onClick={()=>void exportGroup(true)}><Download size={20}/>{t(exportBusy==='recent'?'Preparing recent history…':'Export recent group history (up to 300)')}</button><p className="accent-help">Fetch up to 300 recent message rows, including those not loaded in chat. Hidden messages, unsynced messages and media are excluded. Keep the downloaded text private.</p><button type="button" className="secondary-button group-media-entry" disabled={!!exportBusy||!groupListConfirmed||!authorized||!history.confirmed||history.busy||history.loadingOlder} onClick={()=>setDateExportOpen(true)}><Download size={20}/>{t("Export by date")}</button><button type="button" className="secondary-button group-media-entry" disabled={!!exportBusy||!groupListConfirmed||!authorized||!history.confirmed||history.busy||history.loadingOlder} onClick={()=>setArchiveOpen(true)}><Download size={20}/>{t("Export encrypted archive")}</button></div>
    <h3>{t("Members")}</h3><label className="search-box group-search"><input lang={language} aria-label={t("Search group members")} placeholder={t("Search members")} value={memberSearch} onChange={e=>setMemberSearch(e.target.value)}/></label>{!directoryComplete&&<p className="accent-help" role="status">{!authorized?'Checking membership…':directory.failed?'Some member profiles could not load.':'Loading member names…'} {authorized&&directory.resolved+' of '+authorizedMembers.length}</p>}{directory.failed>0&&<button type="button" className="text-button" onClick={retryDirectory}>Retry member names</button>}{memberSearch.trim()&&!matchingMembers.length&&directoryComplete&&<p>No matching members.</p>}{matchingMembers.map(member=><article key={member.id} className="group-member"><div><strong>{member.name}{member.id===uid?' (you)':''}</strong><small>{member.username?'@'+member.username+' · ':''}{t(member.id===group.ownerId?'Owner':group.adminIds.includes(member.id)?'Admin':'Member')}</small></div>{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" disabled={busy} onClick={()=>void changeAdmin(member.id,!group.adminIds.includes(member.id))}>{t(group.adminIds.includes(member.id)?'Remove admin':'Make admin')}</button>}{member.id!==uid&&member.id!==group.ownerId&&isOwner&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'transfer',member:member.id})}>{t("Transfer ownership")}</button>}{member.id!==uid&&member.id!==group.ownerId&&isAdmin&&(isOwner||!group.adminIds.includes(member.id))&&<button type="button" className="text-button" onClick={()=>setConfirm({kind:'remove',member:member.id})}>{t("Remove")}</button>}</article>)}
    {!isOwner&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'leave',member:uid})}>{t("Leave group")}</button>}{isOwner&&group.memberIds.length>1&&<p className="accent-help">Transfer ownership before leaving.</p>}{isOwner&&group.memberIds.length===1&&<button type="button" className="secondary-button" onClick={()=>setConfirm({kind:'close',member:uid})}>{t("Disband group")}</button>}
-   {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?'Transfer group ownership?':confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>{t("Cancel")}</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>{t("Confirm")}</button></div></div>}
+   {confirm&&<div className="group-editor" role="group" aria-label="Confirm group change"><strong>{confirm.kind==='transfer'?t('Transfer group ownership?'):confirm.kind==='leave'?'Leave this group?':confirm.kind==='close'?'Disband this group?':'Remove this member?'}</strong>{confirm.kind==='transfer'&&<p className="accent-help">{t('The new owner takes ownership. You stay an admin until demoted or you leave the group.')}</p>}<div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>{t("Cancel")}</button><button type="button" className="primary-button" disabled={busy} onClick={confirmChange}>{t("Confirm")}</button></div></div>}
   </div>:<>
     <button type="button" className="secondary-button group-announcement-entry" onClick={()=>setAnnouncementsOpen(true)}><Megaphone size={18}/>{t("Announcements")}</button><label className="search-box group-search"><input lang={language} aria-label={t("Search group messages")} value={search} onChange={e=>setSearch(e.target.value)} placeholder={t("Search messages")}/></label><button type="button" className="secondary-button group-date-search-trigger" disabled={!authorized||!history.confirmed||!db} onClick={()=>setDateSearchOpen(true)}>{t("Search message history")}</button>
     {pinnedMessage&&sharedPin.pin&&<PinnedMessageBanner text={pinnedMessage.text} attachment={pinnedMessage.attachment} by={memberName(sharedPin.pin.pinnedBy)} onJump={()=>jump(pinnedMessage.id)} onUnpin={canPin?()=>void changePin(null):undefined} busy={pinBusy}/>}

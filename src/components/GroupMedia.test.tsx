@@ -28,6 +28,16 @@ vi.mock('firebase/firestore',async(importOriginal)=>({
  runTransaction:vi.fn(async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice'],adminOnly:false})},set:f.set,update:f.update})),
  addDoc:vi.fn(),arrayUnion:vi.fn(),arrayRemove:vi.fn(),deleteDoc:vi.fn(),deleteField:vi.fn(),updateDoc:vi.fn(),writeBatch:vi.fn(()=>({set:f.set,update:f.update,commit:f.commit}))
 }))
+// The permission write and its matching event must be in the same batch.
+function expectPermissionBatch(permission:string,before:boolean,after:boolean){
+ const entry=[...f.update.mock.calls].reverse().find(([ref,value])=>ref.path?.at(-1)==='test-group'&&value[permission]===after)
+ expect(entry).toBeDefined()
+ const marker=entry![1].lastPermissionEventId
+ expect(entry![1]).toEqual({[permission]:after,lastPermissionEventId:expect.stringMatching(/^[a-f0-9-]{36}$/),updatedAt:'SERVER_TIMESTAMP'})
+ expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:expect.arrayContaining(['groups','test-group','permissionHistory',marker])}),{permission,actorId:'alice',before,after,createdAt:'SERVER_TIMESTAMP'})
+ expect(f.commit).toHaveBeenCalled()
+ expect(vi.mocked(updateDoc).mock.calls.some(([,value])=>Object.prototype.hasOwnProperty.call(value,permission))).toBe(false)
+}
 describe('Group media composer',()=>{
  afterEach(()=>{cleanup();sessionStorage.clear();vi.clearAllMocks();f.messages=[];f.pin=null;f.groupErrors=[];f.groupStops=[];f.memberEditInfo=undefined;f.memberPinMessages=undefined;f.readSummary={};f.adminIds=['alice']})
  it.each([false,true])('journals an actual generated text reference before commit and preserves it across group re-entry (reply=%s)',async(withReply)=>{
@@ -307,12 +317,12 @@ describe('Group media composer',()=>{
   const allow=screen.getByRole('button',{name:'Allow all members to edit'})
   await waitFor(()=>expect(allow).toBeEnabled())
   fireEvent.click(allow)
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberEditInfo:true,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberEditInfo',false,true))
   expect(await screen.findByText('Members can now edit the group name and description.')).toBeInTheDocument()
  })
  it('owner can revoke and a rejected save is never reported as success',async()=>{
   f.memberEditInfo=true
-  vi.mocked(updateDoc).mockRejectedValueOnce(new Error('permission denied'))
+  f.commit.mockRejectedValueOnce(new Error('permission denied'))
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
   fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
@@ -322,7 +332,7 @@ describe('Group media composer',()=>{
   expect(await screen.findByText('Could not save that change. Check your connection and permissions.')).toBeInTheDocument()
   expect(screen.queryByText('Only admins can now edit group information.')).not.toBeInTheDocument()
   fireEvent.click(restrict)
-  await waitFor(()=>expect(updateDoc).toHaveBeenLastCalledWith(expect.anything(),{memberEditInfo:false,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberEditInfo',true,false))
   expect(await screen.findByText('Only admins can now edit group information.')).toBeInTheDocument()
  })
  it('keeps legacy group detail editing restricted to admins',async()=>{
@@ -342,7 +352,7 @@ describe('Group media composer',()=>{
   const allow=within(panel).getByRole('button',{name:'Allow all members to pin'})
   await waitFor(()=>expect(allow).toBeEnabled())
   fireEvent.click(allow)
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberPinMessages:true,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberPinMessages',false,true))
   expect(await screen.findByText('All members can now pin and unpin messages.')).toBeInTheDocument()
  })
  it('only the owner can open direct invitations to members without changing other settings',async()=>{
@@ -355,7 +365,7 @@ describe('Group media composer',()=>{
   const allow=within(panel).getByRole('button',{name:'Allow all members to invite'})
   await waitFor(()=>expect(allow).toBeEnabled())
   fireEvent.click(allow)
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberInvitePeople:true,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberInvitePeople',false,true))
  })
  it('shows direct invitation search only when a member is allowed, without giving member admin controls',async()=>{
   const prior=render(<GroupsScreen uid="bob"/>)
@@ -389,13 +399,13 @@ describe('Group media composer',()=>{
   const polls=within(panel).getByRole('button',{name:'Polls: Restrict creation to admins'})
   await waitFor(()=>expect(polls).toBeEnabled())
   fireEvent.click(polls)
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberCreatePolls:false,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberCreatePolls',true,false))
   await waitFor(()=>expect(within(panel).getByRole('button',{name:'Events: Allow all members to create'})).toBeEnabled())
   fireEvent.click(within(panel).getByRole('button',{name:'Events: Allow all members to create'}))
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberCreateEvents:true,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberCreateEvents',false,true))
   await waitFor(()=>expect(within(panel).getByRole('button',{name:'Tasks: Restrict creation to admins'})).toBeEnabled())
   fireEvent.click(within(panel).getByRole('button',{name:'Tasks: Restrict creation to admins'}))
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{memberCreateTasks:false,updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expectPermissionBatch('memberCreateTasks',true,false))
  })
  it('shows group activity restrictions but prevents non-owner admin from changing them',async()=>{
   f.adminIds=['alice','bob'];f.readSummary={adminOnly:false,memberCreatePolls:false}

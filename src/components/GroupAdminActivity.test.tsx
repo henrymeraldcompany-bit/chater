@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {fetchGroupAdminActivity,type AdminActivityResult} from '../lib/groupAdminActivity'
@@ -32,6 +33,21 @@ describe('private admin activity panel',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
   await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Could not confirm'))
   expect(screen.getByRole('button',{name:'Refresh activity'})).toBeEnabled()
+ })
+ it('displays the exact member permission setting transition without claiming a posting-policy change',async()=>{
+  vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:[{key:'permission',kind:'permissionChanged',actorId:'owner',permissionChange:{field:'memberCreatePolls',before:true,after:false},at:1000}],possiblyMore:false})
+  render(<GroupAdminActivity {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+  expect(await screen.findByText('Member permission changed')).toBeInTheDocument()
+  expect(screen.getByText('Create polls: All members → Admins only')).toBeInTheDocument()
+  expect(screen.getByText(/Admin-only posting may override/)).toBeInTheDocument()
+ })
+ it('renders translated permission event and before/after labels',async()=>{
+  vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:[{key:'permission',kind:'permissionChanged',actorId:'owner',permissionChange:{field:'memberInvitePeople',before:false,after:true},at:1000}],possiblyMore:false})
+  render(<InterfaceLanguageContext.Provider value="fr"><GroupAdminActivity {...props}/></InterfaceLanguageContext.Provider>)
+  fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+  expect(await screen.findByText('Permission des membres modifiée')).toBeInTheDocument()
+  expect(screen.getByText(/Envoyer des invitations directes/)).toHaveTextContent('Administrateurs uniquement → Tous les membres')
  })
  it('renders at most 20 entries initially and expands remaining locally',async()=>{
   vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:Array.from({length:22},(_,i)=>({key:String(i),kind:'reportReviewed',actorId:'owner',at:1000+i})),possiblyMore:false})
