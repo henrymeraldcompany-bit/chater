@@ -3486,3 +3486,39 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   denial, rate limits, recipient consent, revocation/current membership,
   admin override, and preservation of group details and admin list.
   #11 and #13 remain partial; real two-device QA is still needed.
+
+
+## Release 164 — private attachment and Saved messages caption recovery
+
+- Saved messages retains an account-specific unsent attachment caption in
+  the current tab for up to seven days, including changes after selection
+  and a close during upload before a note transaction. After reopening
+  with no file bytes, the user must explicitly choose the attachment again
+  or convert the caption into an unsent text note. No implicit upload or
+  text-only save takes place, and the exact uploaded-note journal retains
+  its previous read-only recovery behavior. If the uploaded-file journal
+  cannot be retained, the note transaction is not started; the uploaded
+  ticket remains in the current queue for an explicit retry.
+- Direct-chat selected files and voice recordings now keep a bounded
+  account/thread-specific journal of the uploaded ticket, immutable file
+  name/MIME/size, normalized caption and original reply before the
+  single-attempt message transaction. If acknowledgment is interrupted,
+  the sender can check the exact message from the server in the same
+  screen or after reopening/reloading the tab. A confirmed parent
+  participant pair, server-confirmed nonpending record, sender/recipient,
+  ticket, caption, reply and metadata are required. No media bytes,
+  automatic writes, notification, ticket reuse or reconstruction of
+  missing/retracted messages occur during recovery. Dismissal leaves
+  shared history unchanged; any remaining in-memory files need a new
+  explicit send. Sign-out and account deletion clear that account's file
+  journal. Storage failure prevents starting a nonrecoverable transaction.
+- Regression tests exercise account/thread isolation, exact ticket/reply/
+  caption verification, mismatch, cache and missing/retracted records,
+  lost acknowledgment and reopening without duplicate writes. The
+  isolated Firestore regression checks the actual unchanged rules for
+  exact sender and participant reads and denial for outsiders. A real
+  Android-sized Chromium fixture with external requests blocked verifies
+  caption close/reopen, reload, account isolation, explicit text-only
+  conversion, direct recovery reload, offline lock and dismissal. No backend
+  change. #43 remains partial; group file recovery, persistent file bytes
+  and physical cross-device tests remain.

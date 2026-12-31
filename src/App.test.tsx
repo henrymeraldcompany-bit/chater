@@ -1,3 +1,4 @@
+import {readDirectAttachmentRecovery} from './lib/directAttachmentRecovery'
 import {readDirectRecovery,saveDirectRecovery} from './lib/directDraftRecovery'
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
 import {INTERFACE_LANGUAGE_KEY,InterfaceLanguageContext} from './lib/interfaceLanguage'
@@ -532,6 +533,45 @@ describe('Chater direct-message rules', () => {
       expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['att_qa-b'])}),expect.objectContaining({text:'',attachment:expect.objectContaining({ticketId:'qa-b'})}))
     }finally{upload.mockRestore()}
   },20000)
+
+  it('checks an interrupted direct attachment after remount without sending or uploading a second time',async()=>{
+    const uid='file-owner',peer='file-peer',meta={fromCache:false,hasPendingWrites:false}
+    const attachment={ticketId:'qa-file-lost',name:'note.txt',mime:'text/plain',size:4}
+    const stamp=Timestamp.fromMillis(Date.now()-1000)
+    const upload=vi.spyOn(attachmentApi,'uploadPrivateAttachment').mockResolvedValue(attachment)
+    const view=()=> <ConversationScreen currentUserId={uid} target={{uid:peer,username:'file_peer',displayName:'File Peer',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>
+    vi.mocked(onSnapshot).mockImplementation(((ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{
+      const next=(typeof options==='function'?options:onNext!) as (s:unknown)=>void
+      const parts=(ref as {parts?:unknown[]}).parts
+      if(parts?.slice(1).join('/')==='conversations/'+createConversationId(uid,peer))next({exists:()=>true,data:()=>({participants:[uid,peer]}),metadata:meta})
+      else next({docs:[],empty:true,metadata:meta})
+      return vi.fn()
+    }) as never)
+    const set=vi.fn(),update=vi.fn()
+    vi.mocked(runTransaction).mockImplementationOnce((async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>{
+      await fn({get:vi.fn().mockResolvedValueOnce({exists:()=>true,data:()=>({participants:[uid,peer]})}).mockResolvedValueOnce({exists:()=>false}),set,update});throw Error('lost file confirmation')
+    }) as never)
+    try{
+      const first=render(view())
+      fireEvent.change(screen.getByLabelText('Choose private attachment'),{target:{files:[new File(['test'],'note.txt',{type:'text/plain'})]}})
+      fireEvent.change(screen.getByRole('textbox',{name:'Message'}),{target:{value:'File caption'}})
+      fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+      await screen.findByText('Check an interrupted file send')
+      expect(readDirectAttachmentRecovery(uid,peer)?.text).toBe('File caption')
+      expect(set).toHaveBeenCalledTimes(1);first.unmount()
+      render(view())
+      expect(screen.getByText('Check an interrupted file send')).toBeInTheDocument()
+      expect(screen.getByRole('button',{name:'Attach a file'})).toBeDisabled()
+      vi.mocked(getDocFromServer).mockImplementation((async (ref:unknown)=>{
+       const parts=(ref as unknown as {parts?:unknown[]}).parts
+       return {metadata:meta,exists:()=>true,data:()=>parts?.at(-1)==='att_qa-file-lost'?{senderId:uid,recipientId:peer,attachment,text:'File caption',createdAt:stamp}:{participants:[uid,peer]}}
+      }) as never)
+      await waitFor(()=>expect(screen.getByRole('button',{name:'Check file message'})).toBeEnabled())
+      fireEvent.click(screen.getByRole('button',{name:'Check file message'}))
+      await screen.findByText('The original file message is confirmed. Nothing was sent again.')
+      expect(readDirectAttachmentRecovery(uid,peer)).toBeNull();expect(upload).toHaveBeenCalledOnce();expect(set).toHaveBeenCalledTimes(1)
+    }finally{upload.mockRestore();vi.mocked(getDocFromServer).mockReset().mockResolvedValue({exists:()=>false,data:()=>undefined} as never)}
+  })
 
   it('opens separate read-only date search from direct message search without merging into the thread',async()=>{
     const meta={fromCache:false,hasPendingWrites:false}

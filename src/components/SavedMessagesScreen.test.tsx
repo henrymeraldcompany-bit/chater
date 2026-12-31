@@ -52,6 +52,44 @@ describe('Saved messages',()=>{
    show();expect(screen.getByLabelText('Saved message')).toHaveValue('  draft\nwith lines  ')
    expect(writes).not.toHaveBeenCalled();expect(getDocFromServer).not.toHaveBeenCalled()
  })
+ it('retains an edited attachment caption across closing and requires deliberate reselect or text conversion',async()=>{
+   const first=show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Before file'}})
+   select([makeFile('test.txt')]);fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Edited caption'}});first.unmount()
+   const second=show();expect(screen.getByLabelText('Saved message')).toHaveValue('Edited caption')
+   expect(screen.getByRole('button',{name:'Save message'})).toBeDisabled()
+   expect(screen.getByText('Unsent attachment caption')).toBeInTheDocument()
+   expect(uploadPrivateAttachment).not.toHaveBeenCalled();expect(writes).not.toHaveBeenCalled()
+   select([makeFile('test.txt')]);expect(screen.getByRole('button',{name:'Save message'})).toBeEnabled()
+   second.unmount();show();expect(screen.getByText('Unsent attachment caption')).toBeInTheDocument()
+   fireEvent.click(screen.getByRole('button',{name:'Keep as text note'}))
+   expect(writes).not.toHaveBeenCalled();expect(screen.getByRole('button',{name:'Save message'})).toBeEnabled()
+   save();await waitFor(()=>expect(writes).toHaveBeenCalledWith(expect.anything(),{text:'Edited caption',createdAt:'SERVER_TIMESTAMP'}))
+   expect(uploadPrivateAttachment).not.toHaveBeenCalled()
+ })
+ it('keeps just the caption when closing during the upload before a transaction',async()=>{
+   let rejectUpload:(error:Error)=>void=()=>{}
+   vi.mocked(uploadPrivateAttachment).mockImplementationOnce(()=>new Promise((_resolve,reject)=>{rejectUpload=reject}))
+   const first=show();select([makeFile('test.txt')]);fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Uploading caption'}});save()
+   await waitFor(()=>expect(uploadPrivateAttachment).toHaveBeenCalledOnce())
+   first.unmount();rejectUpload(Error('Connection interrupted'))
+   show();expect(screen.getByText('Unsent attachment caption')).toBeInTheDocument()
+   expect(screen.getByLabelText('Saved message')).toHaveValue('Uploading caption');expect(screen.getByRole('button',{name:'Save message'})).toBeDisabled()
+   expect(writes).not.toHaveBeenCalled()
+ })
+ it('does not commit an uploaded note if the pending journal cannot replace its caption draft',async()=>{
+   show();select([makeFile('test.txt')]);fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Keep until journaled'}})
+   const original=Storage.prototype.setItem
+   const spy=vi.spyOn(Storage.prototype,'setItem').mockImplementation(function(this:Storage,key:string,value:string){
+    if(key.includes('saved-note-recovery')&&value.includes('"kind":"pending"'))throw Error('Storage full')
+    return original.call(this,key,value)
+   })
+   try{
+    save();await screen.findByText(/Could not retain the file recovery record/)
+    expect(writes).not.toHaveBeenCalled();expect(uploadPrivateAttachment).toHaveBeenCalledOnce()
+   }finally{spy.mockRestore()}
+   save();await waitFor(()=>expect(writes).toHaveBeenCalledTimes(1));expect(uploadPrivateAttachment).toHaveBeenCalledOnce()
+   expect(records.get('test-file')?.text).toBe('Keep until journaled')
+ })
  it('rechecks an interrupted text save after reopening without writing a duplicate',async()=>{
    vi.mocked(runTransaction).mockImplementationOnce((async(db:unknown,fn:(tx:unknown)=>Promise<void>)=>{await transaction(db,fn);throw Error('Lost confirmation')}) as never)
    const first=show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'My note'}});save()

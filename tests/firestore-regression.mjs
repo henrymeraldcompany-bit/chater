@@ -461,6 +461,21 @@ try {
  if(queueDocs.docs.length!==2||queueDocs.docs.filter(d=>d.data().text==='Batch caption').length!==1)throw Error('Duplicate attachment or caption');
  await assertFails(getDoc(doc(cathy,'conversations',qaConversation,'messages','att_queued-a')));
  console.log('Queued direct attachments: real first conversation, rate guard, two exact messages, one caption, idempotent retry and outsider denial passed.');
+ // R164 read-only exact-ID recovery uses the server parent and message,
+ // including server-confirmed metadata. A retracted or missing file is
+ // not a fresh send, and an outsider/guest cannot use this read path.
+ const recoverFile=doc(qa,'conversations',qaConversation,'messages','att_queued-a');
+ const recoveredParent=await assertSucceeds(getDocFromServer(qaThread));
+ const recoveredFile=await assertSucceeds(getDocFromServer(recoverFile));
+ if(recoveredParent.metadata.fromCache||recoveredFile.metadata.hasPendingWrites||recoveredFile.data().text!=='Batch caption'||recoveredFile.data().attachment.ticketId!=='queued-a')throw Error('Exact server recovery data mismatch');
+ await assertFails(getDocFromServer(doc(cathy,'conversations',qaConversation,'messages','att_queued-a')));
+ await assertFails(getDocFromServer(doc(guest,'conversations',qaConversation,'messages','att_queued-a')));
+ const missingFile=await assertSucceeds(getDocFromServer(doc(qa,'conversations',qaConversation,'messages','att_missing-ticket')));
+ if(missingFile.exists())throw Error('Missing file falsely present');
+ await assertSucceeds(updateDoc(recoverFile,{text:'',deletedAt:serverTimestamp(),reactions:{},attachment:deleteField()}));
+ const retractedFile=await assertSucceeds(getDocFromServer(recoverFile));
+ if(!retractedFile.data().deletedAt||retractedFile.data().attachment)throw Error('Retracted attachment wrongly available');
+ console.log('R164 exact direct file recovery: server reads, missing/retracted markers and outsider denial passed.');
 
  // Private text retry: new parent creation may read only the deterministic
  // parent; established retry reads an exact immutable committed child.

@@ -2,7 +2,7 @@ import {doc,getDocFromServer,runTransaction,serverTimestamp,type Firestore} from
 import {normalizeChatMessage,timestampToMillis,type ChatAttachment} from './chat'
 
 export type SavedNoteRecovery=
- | {kind:'draft';text:string;at:number}
+ | {kind:'draft';text:string;at:number;attachmentRequired?:true}
  | {kind:'pending';id:string;text:string;at:number;attachment?:ChatAttachment}
 
 const PREFIX='chater:saved-note-recovery-v1:'
@@ -17,7 +17,7 @@ function valid(r:unknown):r is SavedNoteRecovery{
  if(!r||typeof r!=='object')return false
  const row=r as Partial<SavedNoteRecovery>,now=Date.now()
  if(typeof row.text!=='string'||row.text.length>4000||typeof row.at!=='number'||!Number.isFinite(row.at)||row.at>now+60000||now-row.at>MAX_AGE)return false
- if(row.kind==='draft')return !!row.text.trim()
+ if(row.kind==='draft')return !!row.text.trim()&&(row.attachmentRequired===undefined||row.attachmentRequired===true)
  if(row.kind!=='pending'||typeof row.id!=='string'||!/^[A-Za-z0-9_-]{1,160}$/.test(row.id)||row.text!==normalizeChatMessage(row.text))return false
  return row.attachment===undefined?!!row.text&&/^[A-Za-z0-9]{20}$/.test(row.id):validAttachment(row.attachment,row.id)
 }
@@ -29,7 +29,7 @@ export function readSavedNoteRecovery(uid:string):SavedNoteRecovery|null{
   if(raw.length>30000){sessionStorage.removeItem(k);return null}
   const r:unknown=JSON.parse(raw)
   if(valid(r)){
-   if(r.kind==='draft')return {kind:'draft',text:r.text,at:r.at}
+   if(r.kind==='draft')return {kind:'draft',text:r.text,at:r.at,...(r.attachmentRequired?{attachmentRequired:true}:{})}
    const a=r.attachment
    return {kind:'pending',id:r.id,text:r.text,at:r.at,...(a?{attachment:{ticketId:a.ticketId,name:a.name,mime:a.mime,size:a.size}}:{})}
   }

@@ -33,7 +33,7 @@ export async function sendDirectMessage(db:Firestore,conversationId:string,sende
   if(thread.exists())tx.update(conversationRef,latest)
   else tx.set(conversationRef,{participants,createdAt:serverTimestamp(),...latest})
   tx.set(messageRef,{senderId,recipientId,text,...(replyToId?{replyToId}:{}),...(attachment?{attachment}:{}),...(forwarded?{forwarded:true}:{}),createdAt:serverTimestamp()})
- })
+ },attachment?{maxAttempts:1}:undefined)
  notifyMessageForAccount(senderId,'direct',conversationId,messageRef.id)
 }
 

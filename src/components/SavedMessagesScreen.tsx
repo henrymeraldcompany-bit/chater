@@ -18,6 +18,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  const [notes,setNotes]=useState<Note[]>([])
  const [initial]=useState(()=>readSavedNoteRecovery(uid))
  const [text,setText]=useState(initial?.text||'')
+ const [needsAttachment,setNeedsAttachment]=useState(initial?.kind==='draft'&&initial.attachmentRequired===true)
  const [recovery,setRecovery]=useState<Extract<SavedNoteRecovery,{kind:'pending'}>|null>(initial?.kind==='pending'?initial:null)
  const [recoveryNotice,setRecoveryNotice]=useState('')
  const [recoveryMissing,setRecoveryMissing]=useState(false)
@@ -41,7 +42,13 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  const input=useRef<HTMLInputElement|null>(null)
  const busy=saving||deleting||checking
  const photo=useAttachmentPhotoPreparation(queue,setQueue,!busy&&!confirm&&!recovery)
- const updateDraft=(value:string)=>{setText(value);if(queue.length||recovery)return;setStorageWarning(value.trim()?!storeSavedNoteRecovery(uid,{kind:'draft',text:value,at:Date.now()}):false);if(!value.trim())clearSavedNoteDraft(uid)}
+ const persistDraft=(value:string,requiresFile:boolean)=>{
+  if(recovery)return
+  setStorageWarning(value.trim()?!storeSavedNoteRecovery(uid,{kind:'draft',text:value,at:Date.now(),...(requiresFile?{attachmentRequired:true}:{})}):false)
+  if(!value.trim())clearSavedNoteDraft(uid)
+ }
+ const updateDraft=(value:string)=>{setText(value);persistDraft(value,queue.length>0||needsAttachment);if(!value.trim())setNeedsAttachment(false)}
+ const useTextOnly=()=>{setNeedsAttachment(false);persistDraft(text,false);setNotice('Caption is now an unsent text note. Review it before saving.')}
  const verifyRecovery=async()=>{
   if(!firestoreDb||!recovery||checkBusy.current||savingRef.current||deletingRef.current)return
   const pending=recovery
@@ -56,7 +63,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  }
  const discardRecovery=(restore=false)=>{
   if(!recovery||checkBusy.current)return
-  const pending=recovery;clearSavedNoteRecovery(uid,pending.id);setRecovery(null);setRecoveryNotice('');setRecoveryMissing(false);setText(restore?pending.text:'');if(restore&&pending.text.trim())setStorageWarning(!storeSavedNoteRecovery(uid,{kind:'draft',text:pending.text,at:Date.now()}));setNotice(restore?'Text restored to an unsent draft. Review it before saving a new note.':'Recovery dismissed. Any existing saved note is unchanged.')
+  const pending=recovery;clearSavedNoteRecovery(uid,pending.id);setRecovery(null);setRecoveryNotice('');setRecoveryMissing(false);setText(restore?pending.text:'');setNeedsAttachment(restore&&!!pending.attachment&&!!pending.text.trim());if(restore&&pending.text.trim())setStorageWarning(!storeSavedNoteRecovery(uid,{kind:'draft',text:pending.text,at:Date.now(),...(pending.attachment?{attachmentRequired:true}:{})}));setNotice(restore?'Text restored to an unsent draft. Review it before saving a new note.':'Recovery dismissed. Any existing saved note is unchanged.')
  }
  useEffect(()=>{
   if(!firestoreDb)return
@@ -77,7 +84,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  },[onClose,confirm,gallery])
  const submit=async(event:FormEvent)=>{
   event.preventDefault()
-  if(!firestoreDb||savingRef.current||deletingRef.current||confirm||recovery||checkBusy.current||photo.isPreparing()||(!text.trim()&&!queue.length))return
+  if(!firestoreDb||savingRef.current||deletingRef.current||confirm||recovery||checkBusy.current||photo.isPreparing()||needsAttachment||(!text.trim()&&!queue.length))return
   const db=firestoreDb,caption=normalizeChatMessage(text),items=queue
   const abort=new AbortController()
   controller.current=abort;savingRef.current=true;setSaving(true);setNotice('')
@@ -103,8 +110,11 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
        const result=await checkSavedNote(db,uid,prior)
        if(result!=='confirmed')throw Error(result==='missing'?'The original saved file was not found. It may have been removed. Remove it from the queue and select it again if you want to save a new copy.':'The existing saved file could not be verified.')
       }else{
+       if(!storeSavedNoteRecovery(uid,pending)){
+        if(mounted.current)setStorageWarning(true)
+        throw Error('Could not retain the file recovery record. No note was saved. Retry while this queue is open.')
+       }
        attemptedAttachment.current=pending
-       if(!storeSavedNoteRecovery(uid,pending)&&mounted.current)setStorageWarning(true)
        await commitSavedAttachment(db,uid,attachment,pending.text,abort.signal)
       }
       clearSavedNoteRecovery(uid,pending.id);attemptedAttachment.current=null;if(mounted.current)setStorageWarning(false)
@@ -113,7 +123,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
       count++
       if(!mounted.current)return
       setQueue(old=>old.filter(item=>item.id!==entry.id))
-      if(first)setText('')
+      if(first){setText('');setNeedsAttachment(false)}
      }
     })
    }else{
@@ -160,13 +170,18 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
    {recoveryNotice&&<p role="status">{recoveryNotice}</p>}
    <div className="conversation-block-actions"><button type="button" className="secondary-button" disabled={busy} onClick={()=>discardRecovery()}>Dismiss recovery</button>{recoveryMissing&&recovery.text.trim()&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>discardRecovery(true)}>Restore text as draft</button>}<button type="button" className="primary-button" disabled={busy} onClick={()=>void verifyRecovery()}>{checking?'Checking…':'Check saved note'}</button></div>
   </section>}
+  {needsAttachment&&!recovery&&<section className="conversation-block-confirm" aria-label="Recovered attachment caption">
+   <strong>Unsent attachment caption</strong><p className="accent-help">The caption was kept, but this tab cannot retain the original file. Choose the file again or explicitly keep the caption as a text note.</p>
+   <button type="button" className="secondary-button" disabled={busy} onClick={useTextOnly}>Keep as text note</button>
+  </section>}
   {storageWarning&&<p role="status" className="conversation-message-notice">This tab could not retain recovery information. Keep it open until the save is confirmed.</p>}
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
   {confirm&&<div className="conversation-block-confirm" role="group" aria-label="Confirm saved message deletion"><strong>Delete this saved message?</strong><div className="conversation-block-actions"><button className="secondary-button" disabled={deleting} onClick={()=>setConfirm(null)}>Cancel</button><button className="primary-button" disabled={busy} onClick={()=>void remove()}>Delete</button></div></div>}
   {gallery&&<ChatAttachmentGallery key={gallery.id} items={galleryItems(notes)} selection={gallery} scope="notes" id={uid} onClose={()=>setGallery(null)}/>}
   <AttachmentQueuePanel mode="save" photo={photo} items={queue} busy={saving} progress={progress} stage={stage} onStop={()=>controller.current?.abort()} onRemove={(entry,index)=>{
    if(busy||confirm||photo.isPreparing())return
-   if(index===0&&entry.attachment){clearSavedNoteRecovery(uid,entry.attachment.ticketId);attemptedAttachment.current=null;setText('');setNotice('Removed from queue. Any file already saved remains in Saved messages.')}
+   if(index===0&&entry.attachment){clearSavedNoteRecovery(uid,entry.attachment.ticketId);clearSavedNoteDraft(uid);attemptedAttachment.current=null;setText('');setNeedsAttachment(false);setNotice('Removed from queue. Any file already saved remains in Saved messages.')}
+   if(queue.length===1&&!entry.attachment){setNeedsAttachment(!!text.trim());persistDraft(text,true)}
    setQueue(old=>old.filter(item=>item.id!==entry.id))
   }}/>
   <form className="conversation-entry-composer live-conversation-composer" onSubmit={submit}>
@@ -176,12 +191,12 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
     try{
      const selected=prepareAttachmentSelection(files)
      if(queue.length+selected.length>MAX_QUEUED_ATTACHMENTS)throw Error('Choose up to 5 files at a time. Remove a file first.')
-     setQueue(old=>[...old,...selected]);clearSavedNoteDraft(uid);setNotice('')
+     setQueue(old=>[...old,...selected]);setNeedsAttachment(false);persistDraft(text,true);setNotice('')
     }catch(error){setNotice(error instanceof Error?error.message:'Could not select files.')}
    }}/>
    <button type="button" className="chat-attach-button" aria-label="Attach file to saved messages" disabled={busy||!!confirm||!!recovery||!!photo.busyId||queue.length>=MAX_QUEUED_ATTACHMENTS} onClick={()=>input.current?.click()}><Paperclip size={21}/></button>
    <textarea aria-label="Saved message" rows={1} maxLength={4000} value={text} disabled={busy||!!confirm||!!recovery||!!queue[0]?.attachment} onChange={e=>updateDraft(e.target.value)} placeholder="Write a note…"/>
-   <button type="submit" disabled={busy||!!confirm||!!recovery||!!photo.busyId||(!text.trim()&&!queue.length)} aria-label="Save message"><ArrowUpRight size={20}/></button>
+   <button type="submit" disabled={busy||!!confirm||!!recovery||!!photo.busyId||needsAttachment||(!text.trim()&&!queue.length)} aria-label="Save message"><ArrowUpRight size={20}/></button>
   </form>
  </section>
 }
