@@ -147,3 +147,19 @@ it('cancels a video job and ignores a late result when permission is lost',async
  expect(screen.queryByText(/Optimized video · originally/)).not.toBeInTheDocument()
  expect(screen.getByText(/Original retained/)).toBeInTheDocument()
 })
+
+it('shows the original-start deadline only for a retained, not-yet-uploaded large file',()=>{
+ vi.stubGlobal('crypto',{subtle:{}})
+ const file=new File([new Uint8Array(8*1024*1024)],'large.txt',{type:'text/plain'})
+ const selection=queueAttachment(file)
+ function LargeFixture({uploaded}:{uploaded:boolean}){
+  const [items,setItems]=useState([selection])
+  const photo=useAttachmentPhotoPreparation(items,setItems,false)
+  return <AttachmentQueuePanel items={uploaded?[{...selection,attachment:{ticketId:'t',name:file.name,mime:file.type,size:file.size}}]:items} photo={photo} busy={false} progress={null} stage="" onStop={()=>{}} onRemove={()=>{}}/>
+ }
+ const {rerender}=render(<LargeFixture uploaded={false}/>)
+ expect(screen.getByText(/14 minutes from the original upload start, not the interruption/)).toBeInTheDocument()
+ expect(screen.getByText(/remove and select the file again/)).toBeInTheDocument()
+ rerender(<LargeFixture uploaded/>)
+ expect(screen.queryByText(/14 minutes from the original upload start/)).not.toBeInTheDocument()
+})

@@ -1,4 +1,4 @@
-import {RESUME_PART,checkResumeAbort,fileDigest,resumeAttachment,type ResumeSession,type ResumeTransport} from './resumableAttachment'
+import {RESUME_PART,checkResumeAbort,fileDigest,resumeAttachment,resumeRequestTimeout,resumeTimeoutMessage,type ResumeSession,type ResumeTransport} from './resumableAttachment'
 import { getAuth } from 'firebase/auth'
 import { collection, doc, serverTimestamp, writeBatch } from 'firebase/firestore'
 import { firebaseApp, firestoreDb } from './firebase'
@@ -38,12 +38,12 @@ function resumableTransport(uid:string):ResumeTransport{
    xhr.setRequestHeader('Authorization','Bearer '+token)
    xhr.setRequestHeader('X-Chater-File-Sha256',session.sha256)
    if(body)xhr.setRequestHeader('Content-Type','application/octet-stream')
-   xhr.timeout=120000
+   xhr.timeout=resumeRequestTimeout(operation,session.at)
    const abort=()=>xhr.abort();signal?.addEventListener('abort',abort,{once:true})
    xhr.upload.onprogress=e=>{if(e.lengthComputable&&body)onProgress?.(Math.min(body.size,e.loaded))}
    xhr.onload=()=>{try{const data=JSON.parse(xhr.responseText);if(xhr.status<200||xhr.status>=300||data.ok!==true)throw Error(data.error||'Private upload failed.');resolve(data)}catch(error){reject(error)}}
    xhr.onerror=()=>reject(Error('The upload could not connect. Retry the selected file.'))
-   xhr.ontimeout=()=>reject(Error('The upload timed out. Retry the selected file.'))
+   xhr.ontimeout=()=>reject(Error(resumeTimeoutMessage(operation,session.at)))
    xhr.onabort=()=>reject(new DOMException('Upload cancelled','AbortError'))
    xhr.onloadend=()=>signal?.removeEventListener('abort',abort)
    if(signal?.aborted){signal.removeEventListener('abort',abort);reject(new DOMException('Upload cancelled','AbortError'));return}
@@ -67,8 +67,9 @@ export async function uploadPrivateAttachment(file:File,uid:string,scope:'notes'
    if(!session||session.context!==context){
     const sha256=await fileDigest(file);checkResumeAbort(signal)
     await tokenFor(uid);checkResumeAbort(signal)
+    const at=Date.now() // conservative: never extend the server ticket lifetime by its commit delay
     const attachment=await createAttachmentTicket(file,uid,scope,targetUid,conversationId)
-    session={attachment,sha256,at:Date.now(),context};resumeSessions.set(file,session)
+    session={attachment,sha256,at,context};resumeSessions.set(file,session)
    }
    const result=await resumeAttachment(file,session,resumableTransport(uid),signal,onProgress)
    resumeSessions.delete(file)

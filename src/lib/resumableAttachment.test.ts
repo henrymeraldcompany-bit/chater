@@ -2,7 +2,7 @@
 import {File} from 'node:buffer'
 import {webcrypto} from 'node:crypto'
 import {afterEach,expect,it,vi} from 'vitest'
-import {fileDigest,resumeAttachment,RESUME_PART,type ResumeSession,type ResumeTransport} from './resumableAttachment'
+import {fileDigest,resumeAttachment,resumeRequestTimeout,resumeTimeoutMessage,RESUME_WINDOW_MS,RESUME_PART,type ResumeSession,type ResumeTransport} from './resumableAttachment'
 const file=new File([new Uint8Array(RESUME_PART+7)],'large.txt',{type:'text/plain'}) as unknown as globalThis.File
 const session=():ResumeSession=>({attachment:{ticketId:'ticket',name:file.name,mime:file.type,size:file.size},sha256:'a'.repeat(64),at:Date.now(),context:'test'})
 afterEach(()=>vi.unstubAllGlobals())
@@ -37,4 +37,15 @@ it('stops before final part on abort and rejects unverified final responses',asy
 it('uses actual SHA-256 bytes rather than file metadata',async()=>{
  vi.stubGlobal('crypto',webcrypto)
  expect(await fileDigest(new Blob(['abc']))).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+})
+
+it('caps status and body timeouts by the original deadline and distinguishes unknown stage timeout',()=>{
+ const start=1000
+ expect(resumeRequestTimeout('status',start,start)).toBe(120000)
+ expect(resumeRequestTimeout('first',start,start)).toBe(180000)
+ expect(resumeRequestTimeout('finish',start,start+RESUME_WINDOW_MS-1)).toBe(1)
+ expect(()=>resumeRequestTimeout('status',start,start+RESUME_WINDOW_MS)).toThrow(/expired/)
+ expect(resumeTimeoutMessage('status',start,start)).toMatch(/status check timed out/)
+ expect(resumeTimeoutMessage('finish',start,start)).toMatch(/final upload part timed out.*checks which bytes were confirmed/)
+ expect(resumeTimeoutMessage('first',start,start+RESUME_WINDOW_MS)).toMatch(/expired/)
 })
