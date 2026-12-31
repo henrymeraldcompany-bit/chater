@@ -962,7 +962,7 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','lastPermissionEventId','lastPostingEventId'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','lastPermissionEventId','lastPostingEventId','lastDepartureEventId'])
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
@@ -973,6 +973,7 @@ service cloud.firestore {
           && (!('lastRoleEventId' in g) || (g.lastRoleEventId is string && g.lastRoleEventId.matches('^[a-f0-9-]{36}$')))
           && (!('lastPermissionEventId' in g) || (g.lastPermissionEventId is string && g.lastPermissionEventId.matches('^[a-f0-9-]{36}$')))
           && (!('lastPostingEventId' in g) || (g.lastPostingEventId is string && g.lastPostingEventId.matches('^[a-f0-9-]{36}$')))
+          && (!('lastDepartureEventId' in g) || (g.lastDepartureEventId is string && g.lastDepartureEventId.matches('^[a-f0-9-]{36}$')))
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -988,7 +989,7 @@ service cloud.firestore {
       }
       function validLegacyShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','createdAt','updatedAt','lastMessageText','lastMessageAt'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','lastPermissionEventId','lastPostingEventId','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','lastPermissionEventId','lastPostingEventId','lastDepartureEventId','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
           && 'onlyAdminsCanSend' in g
           && g.get('adminOnly',g.get('onlyAdminsCanSend',null)) is bool
           && g.get('onlyAdminsCanSend',false) is bool
@@ -1006,6 +1007,7 @@ service cloud.firestore {
           && (!('lastRoleEventId' in g) || (g.lastRoleEventId is string && g.lastRoleEventId.matches('^[a-f0-9-]{36}$')))
           && (!('lastPermissionEventId' in g) || (g.lastPermissionEventId is string && g.lastPermissionEventId.matches('^[a-f0-9-]{36}$')))
           && (!('lastPostingEventId' in g) || (g.lastPostingEventId is string && g.lastPostingEventId.matches('^[a-f0-9-]{36}$')))
+          && (!('lastDepartureEventId' in g) || (g.lastDepartureEventId is string && g.lastDepartureEventId.matches('^[a-f0-9-]{36}$')))
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -1151,18 +1153,39 @@ service cloud.firestore {
           && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().union([request.resource.data.ownerId].toSet())
           && recordedRoleChange();
       }
+      // A departure changes exactly one non-owner membership and removes
+      // any associated administrator role. Self leave and the existing
+      // owner/admin removal authorities remain distinct from role edits.
+      function validDepartureTransition(b,a) {
+        let removed = b.memberIds.toSet().difference(a.memberIds.toSet());
+        return verified() && request.auth.uid in b.memberIds
+          && a.diff(b).affectedKeys().hasOnly(['memberIds','adminIds','updatedAt','lastDepartureEventId'])
+          && a.memberIds.toSet().hasOnly(b.memberIds)
+          && removed.size() == 1 && !(b.ownerId in removed)
+          && a.adminIds.toSet() == b.adminIds.toSet().difference(removed)
+          && a.updatedAt == request.time
+          && (request.auth.uid in removed || b.ownerId == request.auth.uid
+            || (request.auth.uid in b.adminIds && !removed.hasAny(b.adminIds)));
+      }
+      function validDepartureEvent(b,a,e) {
+        return validDepartureTransition(b,a)
+          && e.keys().hasAll(['kind','actorId','subjectId','wasAdmin','createdAt'])
+          && e.keys().hasOnly(['kind','actorId','subjectId','wasAdmin','createdAt'])
+          && e.actorId == request.auth.uid && e.createdAt == request.time
+          && e.subjectId is string && e.subjectId in b.memberIds && !(e.subjectId in a.memberIds)
+          && e.wasAdmin is bool && e.wasAdmin == (e.subjectId in b.adminIds)
+          && e.kind == (e.actorId == e.subjectId ? 'memberLeft' : 'memberRemoved');
+      }
+      function matchingNewDepartureEvent(eventId) {
+        let p = /databases/$(database)/documents/groups/$(groupId)/departureHistory/$(eventId);
+        return !exists(p) && validDepartureEvent(resource.data,request.resource.data,getAfter(p).data);
+      }
       function removeMember() {
-        let removed = resource.data.memberIds.toSet().difference(request.resource.data.memberIds.toSet());
-        return verified()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds','adminIds','updatedAt'])
-          && request.resource.data.memberIds.toSet().hasOnly(resource.data.memberIds)
-          && removed.size() == 1 && !(resource.data.ownerId in removed)
-          && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().difference(removed)
-          && (
-            request.auth.uid in removed
-            || resource.data.ownerId == request.auth.uid
-            || (isGroupAdmin() && !removed.hasAny(resource.data.adminIds))
-          );
+        let id = request.resource.data.get('lastDepartureEventId','');
+        return (id == '' && !('lastDepartureEventId' in resource.data) && !('lastDepartureEventId' in request.resource.data)
+            && validDepartureTransition(resource.data,request.resource.data))
+          || (id is string && id.matches('^[a-f0-9-]{36}$')
+            && id != resource.data.get('lastDepartureEventId','') && matchingNewDepartureEvent(id));
       }
       function acceptInvite() {
         let p = /databases/$(database)/documents/groupInvites/$(groupId + '__' + request.auth.uid);
@@ -1236,6 +1259,7 @@ service cloud.firestore {
         && !('lastRoleEventId' in request.resource.data)
         && !('lastPermissionEventId' in request.resource.data)
         && !('lastPostingEventId' in request.resource.data)
+        && !('lastDepartureEventId' in request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
         && request.resource.data.createdAt == request.time
@@ -1292,7 +1316,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
         && resource.data.memberIds == [request.auth.uid]
-        && !resource.data.keys().hasAny(legacyGroupFields()) && !('lastRoleEventId' in resource.data) && !('lastPermissionEventId' in resource.data) && !('lastPostingEventId' in resource.data) && resource.data.lastMessageId == '';
+        && !resource.data.keys().hasAny(legacyGroupFields()) && !('lastRoleEventId' in resource.data) && !('lastPermissionEventId' in resource.data) && !('lastPostingEventId' in resource.data) && !('lastDepartureEventId' in resource.data) && resource.data.lastMessageId == '';
 
       match /roleHistory/{eventId} {
         function newRoleEvent() {
@@ -1336,6 +1360,21 @@ service cloud.firestore {
         allow get: if member() && request.auth.uid in groupData().adminIds;
         allow list: if member() && request.auth.uid in groupData().adminIds && request.query.limit <= 20;
         allow create: if newPostingEvent();
+        allow update, delete: if false;
+      }
+
+      match /departureHistory/{eventId} {
+        function newDepartureEvent() {
+          let b = groupData();
+          let a = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+          return eventId.matches('^[a-f0-9-]{36}$')
+            && a.get('lastDepartureEventId','') == eventId
+            && b.get('lastDepartureEventId','') != eventId
+            && validDepartureEvent(b,a,request.resource.data);
+        }
+        allow get: if member() && request.auth.uid in groupData().adminIds;
+        allow list: if member() && request.auth.uid in groupData().adminIds && request.query.limit <= 20;
+        allow create: if newDepartureEvent();
         allow update, delete: if false;
       }
 

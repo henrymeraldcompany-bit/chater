@@ -474,6 +474,21 @@ describe('Group media composer',()=>{
   expect(await screen.findByText('Only admins can now send messages and create group activities.')).toBeInTheDocument()
   expect(vi.mocked(updateDoc).mock.calls.some(([,v])=>Object.prototype.hasOwnProperty.call(v,'adminOnly'))).toBe(false)
  })
+ it('requires confirmation before an admin removal and records exact departure atomically',async()=>{
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  fireEvent.click(await screen.findByRole('button',{name:/^Remove$/}))
+  const dialog=screen.getByRole('group',{name:'Confirm group change'})
+  expect(f.commit).not.toHaveBeenCalled()
+  fireEvent.click(within(dialog).getByRole('button',{name:'Confirm'}))
+  await waitFor(()=>expect(f.commit).toHaveBeenCalled())
+  const update=f.update.mock.calls.find(([ref,value])=>ref.path?.at(-1)==='test-group'&&value.lastDepartureEventId)
+  expect(update).toBeDefined()
+  const marker=update![1].lastDepartureEventId
+  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:expect.arrayContaining(['groups','test-group','departureHistory',marker])}),{actorId:'alice',subjectId:'bob',kind:'memberRemoved',wasAdmin:false,createdAt:'SERVER_TIMESTAMP'})
+  expect(vi.mocked(updateDoc).mock.calls.some(([,v])=>Object.prototype.hasOwnProperty.call(v,'memberIds'))).toBe(false)
+ })
  it('opens group polls from the conversation and returns without changing the draft',async()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))

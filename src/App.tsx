@@ -1,3 +1,4 @@
+import {canPhysicallyDeleteEmptyGroup,commitGroupDeparture} from './lib/groupDepartureHistory'
 import ScheduledCallPlans from './components/ScheduledCallPlans'
 import {readCallPlans,type ScheduledCall} from './lib/callPlans'
 import {clearAccountGroupAttachmentRecoveries} from './lib/groupAttachmentRecovery'
@@ -43,7 +44,7 @@ import { MediaDataSaverContext, readDataSaver, writeDataSaver } from './lib/medi
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, onAuthStateChanged, reauthenticateWithCredential, reload, sendEmailVerification, updatePassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type User } from 'firebase/auth'
 import { firebaseApp, firestoreDb } from './lib/firebase'
-import { arrayRemove, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
+import { collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import MomentReport from './components/MomentReport'
 import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
@@ -1590,10 +1591,10 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     for (const group of ownGroups.docs) {
       const data = group.data()
       const ref = doc(db,'groups',group.id)
-      if (data.ownerId === authUser.uid && !data.lastMessageId) await deleteDoc(ref)
-      else await updateDoc(ref, data.ownerId === authUser.uid
-        ? {memberIds:[],adminIds:[],updatedAt:serverTimestamp()}
-        : {memberIds:arrayRemove(authUser.uid),adminIds:arrayRemove(authUser.uid),updatedAt:serverTimestamp()})
+      if(data.ownerId===authUser.uid){
+        if(canPhysicallyDeleteEmptyGroup(data))await deleteDoc(ref)
+        else await updateDoc(ref,{memberIds:[],adminIds:[],updatedAt:serverTimestamp()})
+      }else await commitGroupDeparture(db,authUser.uid,group.id,authUser.uid,Array.isArray(data.adminIds)&&data.adminIds.includes(authUser.uid))
     }
     // Remove this account's Moment records while the user is still authenticated.
     // Firestore rules only allow an owner to delete their own Moment documents.

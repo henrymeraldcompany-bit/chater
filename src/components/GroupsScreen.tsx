@@ -1,3 +1,4 @@
+import {commitGroupDeparture,groupHasAuditHistory} from '../lib/groupDepartureHistory'
 import {commitGroupPermissionChange} from '../lib/groupPermissionHistory'
 import {commitGroupRoleChange} from '../lib/groupRoleHistory'
 import {readGroupAttachmentRecovery,saveGroupAttachmentRecovery,clearGroupAttachmentRecovery,retainGroupAttachmentRecoveries,checkGroupAttachmentRecovery,type GroupAttachmentRecovery} from '../lib/groupAttachmentRecovery'
@@ -50,7 +51,7 @@ import GroupPolls from './GroupPolls'
 import PinnedMessageBanner from './PinnedMessageBanner'
 import {useCallback, Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowUpRight, BarChart3, CalendarDays, ListChecks, ListPlus, Megaphone, Flag, ShieldCheck, BellOff, Bell, Check, CheckCheck, Clock, Download, FolderOpen, Forward, Paperclip, Mic, MoreVertical, Reply, Pencil, Pin, Trash2, Copy, Plus, QrCode, Settings, Users, UserPlus, X } from 'lucide-react'
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { addDoc, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import {Languages} from 'lucide-react'
 import {EncryptedArchiveDialog,type ArchiveRequest} from './ChatArchiveDialogs'
 import {encryptChatArchive,downloadEncryptedChatArchive} from '../lib/chatArchive'
@@ -74,7 +75,7 @@ type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,readSummary:groupReadSummary(id,data),name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
-  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),auditHistoryStarted:(typeof data.lastRoleEventId==='string'&&!!data.lastRoleEventId)||(typeof data.lastPermissionEventId==='string'&&!!data.lastPermissionEventId)||(typeof data.lastPostingEventId==='string'&&!!data.lastPostingEventId),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
+  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),auditHistoryStarted:groupHasAuditHistory(data),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
 function timeLabel(value:unknown,language:InterfaceLanguage="en") {
  const millis=timestampToMillis(value)
@@ -760,7 +761,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    if(!group.lastMessageId&&!group.legacyMetadata&&!group.auditHistoryStarted)await deleteDoc(doc(db,'groups',group.id))
    else await updateDoc(doc(db,'groups',group.id),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()})
   }else if(change.kind==='transfer'){if(!groupListConfirmed||!authorized||!history.confirmed||!isOwner)throw Error('Owner access is not confirmed.');await commitGroupRoleChange(db,uid,group.id,change.member,'ownershipTransferred')}
-  else await updateDoc(doc(db,'groups',group.id),{memberIds:arrayRemove(change.member),adminIds:arrayRemove(change.member),updatedAt:serverTimestamp()})
+  else {if(!groupListConfirmed||!authorized||!history.confirmed)throw Error('Group access is not confirmed.');await commitGroupDeparture(db,uid,group.id,change.member,group.adminIds.includes(change.member))}
   setConfirm(null);if(change.kind==='leave'||change.kind==='close')onClose()
  },'Group updated.')}
  useEffect(()=>{if(action&&messages.some(m=>m.id===action.id&&m.deletedAt))setAction(null);if(messageInfo&&messages.some(m=>m.id===messageInfo&&m.deletedAt))setMessageInfo(null)},[messages,action,messageInfo])

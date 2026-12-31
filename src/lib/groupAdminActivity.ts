@@ -2,10 +2,10 @@ import {isMemberPermissionField,type MemberPermissionField} from './groupPermiss
 import {collection,doc,getDocFromServer,getDocsFromServer,limit,orderBy,query,Timestamp,type Firestore} from 'firebase/firestore'
 
 const CAP=20
-type ActivityKind='joinApproved'|'joinDeclined'|'reportReviewed'|'reportDismissed'|'announcementPublished'|'announcementArchived'|'adminPromoted'|'adminDemoted'|'ownershipTransferred'|'permissionChanged'|'postingChanged'
-export type AdminActivity={key:string;kind:ActivityKind;actorId:string;subjectId?:string;permissionChange?:{field:MemberPermissionField;before:boolean;after:boolean};postingChange?:{before:boolean;after:boolean};at:number}
+type ActivityKind='joinApproved'|'joinDeclined'|'reportReviewed'|'reportDismissed'|'announcementPublished'|'announcementArchived'|'adminPromoted'|'adminDemoted'|'ownershipTransferred'|'permissionChanged'|'postingChanged'|'memberLeft'|'memberRemoved'
+export type AdminActivity={key:string;kind:ActivityKind;actorId:string;subjectId?:string;permissionChange?:{field:MemberPermissionField;before:boolean;after:boolean};postingChange?:{before:boolean;after:boolean};departureWasAdmin?:boolean;at:number}
 export type AdminActivityResult={rows:AdminActivity[];possiblyMore:boolean}
-type Source='joinRequests'|'reports'|'announcements'|'roleHistory'|'permissionHistory'|'postingHistory'
+type Source='joinRequests'|'reports'|'announcements'|'roleHistory'|'permissionHistory'|'postingHistory'|'departureHistory'
 type Spec={source:Source;stamp:'respondedAt'|'reviewedAt'|'createdAt'|'archivedAt';actor:'respondedBy'|'reviewedBy'|'createdBy'|'archivedBy'|'actorId'}
 const specs:Spec[]=[
  {source:'joinRequests',stamp:'respondedAt',actor:'respondedBy'},
@@ -14,13 +14,15 @@ const specs:Spec[]=[
  {source:'announcements',stamp:'archivedAt',actor:'archivedBy'},
  {source:'roleHistory',stamp:'createdAt',actor:'actorId'},
  {source:'permissionHistory',stamp:'createdAt',actor:'actorId'},
- {source:'postingHistory',stamp:'createdAt',actor:'actorId'}
+ {source:'postingHistory',stamp:'createdAt',actor:'actorId'},
+ {source:'departureHistory',stamp:'createdAt',actor:'actorId'}
 ]
 const confirmed=(snapshot:{metadata:{fromCache:boolean;hasPendingWrites:boolean}})=>snapshot.metadata.fromCache===false&&snapshot.metadata.hasPendingWrites===false
 const validId=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
 function kindFor(spec:Spec,data:Record<string,unknown>):ActivityKind|undefined{
  if(spec.source==='permissionHistory')return 'permissionChanged'
  if(spec.source==='postingHistory')return 'postingChanged'
+ if(spec.source==='departureHistory'){if(data.kind==='memberLeft'||data.kind==='memberRemoved')return data.kind;throw Error('Departure activity is invalid.')}
  if(spec.source==='roleHistory')return dRoleKind(data.kind)
  if(spec.source==='joinRequests')return data.status==='approved'?'joinApproved':data.status==='declined'?'joinDeclined':undefined
  if(spec.source==='reports')return data.status==='reviewed'?'reportReviewed':data.status==='dismissed'?'reportDismissed':undefined
@@ -71,9 +73,14 @@ export async function fetchGroupAdminActivity(db:Firestore,uid:string,groupId:st
     if(!/^[a-f0-9-]{36}$/.test(row.id)||typeof d.before!=='boolean'||typeof d.after!=='boolean'||d.before===d.after)throw Error('Posting activity is invalid.')
     postingChange={before:d.before,after:d.after}
    }
-   const subject=spec.source==='joinRequests'?d.requesterId:spec.source==='roleHistory'?d.subjectId:undefined
+   let departureWasAdmin:boolean|undefined
+   if(spec.source==='departureHistory'){
+    if(!/^[a-f0-9-]{36}$/.test(row.id)||!validId(d.subjectId)||typeof d.wasAdmin!=='boolean'||(kind==='memberLeft')!==(actor===d.subjectId))throw Error('Departure activity is invalid.')
+    departureWasAdmin=d.wasAdmin
+   }
+   const subject=spec.source==='joinRequests'?d.requesterId:spec.source==='roleHistory'||spec.source==='departureHistory'?d.subjectId:undefined
    const subjectId=typeof subject==='string'&&current.has(subject)?subject:undefined
-   rows.push({key:spec.stamp+':'+rows.length,kind,actorId:current.has(actor)?actor:'',...(subjectId?{subjectId}:{}),...(permissionChange?{permissionChange}:{}),...(postingChange?{postingChange}:{}),at:stamp.toMillis()})
+   rows.push({key:spec.stamp+':'+rows.length,kind,actorId:current.has(actor)?actor:'',...(subjectId?{subjectId}:{}),...(permissionChange?{permissionChange}:{}),...(postingChange?{postingChange}:{}),...(departureWasAdmin!==undefined?{departureWasAdmin}:{}),at:stamp.toMillis()})
   }
  }
  rows.sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key))

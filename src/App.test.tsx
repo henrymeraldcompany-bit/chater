@@ -1957,7 +1957,7 @@ describe('Chater Groups', () => {
     }) as never)
     const snapshot={metadata:meta,exists:()=>true,data:()=>group} as never
     vi.mocked(getDocFromServer).mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot)
-    for(let i=0;i<7;i++)vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[]} as never)
+    for(let i=0;i<8;i++)vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[]} as never)
     render(<GroupsScreen uid="admin"/>)
     fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
     fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
@@ -1965,7 +1965,7 @@ describe('Chater Groups', () => {
     expect(getDocsFromServer).not.toHaveBeenCalled()
     fireEvent.click(button)
     expect(await screen.findByText('No recorded activity in these recent results.')).toBeInTheDocument()
-    expect(getDocsFromServer).toHaveBeenCalledTimes(7)
+    expect(getDocsFromServer).toHaveBeenCalledTimes(8)
     act(()=>groupList({metadata:meta,docs:[docRow({...group,adminIds:['owner']})]}))
     expect(screen.queryByRole('region',{name:'Group administration activity'})).not.toBeInTheDocument()
     expect(screen.queryByText('No recorded activity in these recent results.')).not.toBeInTheDocument()
@@ -3144,10 +3144,24 @@ describe('Chater application shell', () => {
     await waitFor(()=>expect(screen.getByText(/Transfer ownership of any groups/)).toBeInTheDocument())
     expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/delete-media'),expect.anything())
     expect(deleteUser).not.toHaveBeenCalled()
-    // Retry after server-confirmed transfer; no shared history deletion.
-    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[]} as never)
+    // Retry after server-confirmed transfer; audit-bearing/legacy sole groups
+    // are sealed instead of physically deleted, and non-owner exit is journaled.
+    const departureSet=vi.fn(),departureUpdate=vi.fn(),departureCommit=vi.fn(async()=>undefined)
+    vi.mocked(writeBatch).mockReturnValueOnce({set:departureSet,update:departureUpdate,commit:departureCommit} as never)
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[
+      {id:'audited-empty',data:()=>({ownerId:user.uid,memberIds:[user.uid],adminIds:[user.uid],lastMessageId:'',lastPostingEventId:'audit'})},
+      {id:'legacy-empty',data:()=>({ownerId:user.uid,memberIds:[user.uid],adminIds:[user.uid],onlyAdminsCanSend:false})},
+      {id:'member-group',data:()=>({ownerId:'other-owner',memberIds:[user.uid,'other-owner'],adminIds:[user.uid,'other-owner'],lastMessageId:'existing'})}
+    ]} as never)
     fireEvent.click(screen.getByRole('button', { name: 'Permanently delete' }))
     await waitFor(() => expect(deleteUser).toHaveBeenCalledWith(user))
+    for(const id of ['audited-empty','legacy-empty']){
+      expect(updateDoc).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['groups',id])}),{memberIds:[],adminIds:[],updatedAt:'SERVER_TIMESTAMP'})
+      expect(vi.mocked(deleteDoc).mock.calls.some(([ref])=>JSON.stringify(ref).includes(id))).toBe(false)
+    }
+    expect(departureCommit).toHaveBeenCalledOnce()
+    expect(departureUpdate).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['groups','member-group'])}),expect.objectContaining({lastDepartureEventId:expect.any(String)}))
+    expect(departureSet).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['groups','member-group','departureHistory'])}),expect.objectContaining({actorId:user.uid,subjectId:user.uid,wasAdmin:true,kind:'memberLeft'}))
     expect(getDocsFromServer).toHaveBeenCalled()
     expect(vi.mocked(deleteDoc).mock.calls.some(([ref])=>JSON.stringify(ref).includes('"conversations"'))).toBe(false)
     expect(reauthenticateWithCredential).toHaveBeenCalled()

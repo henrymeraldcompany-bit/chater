@@ -608,6 +608,10 @@ const french={
  "Group posting is open to all members. Separate activity permissions still apply.":"La publication est ouverte à tous les membres. Les permissions distinctes des activités restent applicables.",
  "Posting permission changed":"Permission de publication modifiée",
  "Send messages":"Envoyer des messages",
+ "Member left the group":"Un membre a quitté le groupe",
+ "Member removed from group":"Un membre a été retiré du groupe",
+ "Was an admin":"Était administrateur",
+ "Was a member":"Était membre",
 } as const
 export type InterfaceLabel=keyof typeof french
 export function translateInterface(language:InterfaceLanguage,label:InterfaceLabel):string{return language==='fr'?french[label]:label}

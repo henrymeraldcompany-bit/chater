@@ -68,3 +68,13 @@ it('renders posting restriction and reopening distinctly from member permissions
  expect(await screen.findByText('Send messages: All members → Admins only')).toBeInTheDocument()
  expect(screen.getByText('Send messages: Admins only → All members')).toBeInTheDocument()
 })
+
+it('gives anonymous departure records truthful distinct labels and prior role',async()=>{
+ vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:[{key:'left',kind:'memberLeft',actorId:'',departureWasAdmin:true,at:1000},{key:'removed',kind:'memberRemoved',actorId:'owner',departureWasAdmin:false,at:2000}],possiblyMore:false})
+ render(<GroupAdminActivity {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+ expect(await screen.findByText('Member left the group')).toBeInTheDocument()
+ expect(screen.getByText('Member removed from group')).toBeInTheDocument()
+ expect(screen.getByText('Was an admin')).toBeInTheDocument()
+ expect(screen.getByText('Was a member')).toBeInTheDocument()
+})
