@@ -2716,3 +2716,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 
 /* Localized call controls preserve compact touch targets. */
 .chater-call-actions button span{max-width:100%;padding-inline:3px;line-height:1.1;white-space:normal;overflow-wrap:anywhere;text-align:center}
+
+/* Readable text stays inside the viewer and follows its existing safe-area spacing. */
+.moment-controls .moment-readable-text p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:clamp(18px,4.7vw,24px);line-height:1.55;color:#fff;user-select:text;-webkit-user-select:text}
+.moment-readable-text h3:focus-visible{outline:2px solid var(--accent,#00fdff);outline-offset:4px}

@@ -1,3 +1,5 @@
+import {textMomentPng} from '../test/textMomentPng'
+import {readMomentTextMetadata} from './momentTextMetadata'
 import {describe,it,expect,vi,afterEach} from 'vitest'
 import {fitMomentText,momentTextForeground,renderMomentText,wrapMomentText,MOMENT_TEXT_COLORS} from './momentText'
 describe('Text Moment rendering',()=>{
@@ -27,9 +29,9 @@ describe('Text Moment rendering',()=>{
  it('renders a fixed PNG with selected alignment, contrast and newline geometry',async()=>{
   const ctx={font:'',fillStyle:'',textAlign:'',textBaseline:'',fillRect:vi.fn(),fillText:vi.fn(),measureText:(s:string)=>({width:s.length*30})}
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
-  const encode=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement,cb){expect(this.width).toBe(1080);expect(this.height).toBe(1920);cb(new Blob(['png fixture'],{type:'image/png'}))})
+  const encode=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement,cb){expect(this.width).toBe(1080);expect(this.height).toBe(1920);cb(textMomentPng())})
   const file=await renderMomentText({text:'First\n\nLast',background:'#ffffff',font:'serif',align:'right'})
-  expect(file.type).toBe('image/png');expect(file.name).toBe('chater-text-moment.png')
+  expect(file.type).toBe('image/png');expect(file.name).toBe('chater-text-moment.png');expect(await readMomentTextMetadata(file)).toBe('First\n\nLast')
   expect(ctx.fillStyle).toBe('#000000');expect(ctx.textAlign).toBe('right')
   expect(ctx.fillText.mock.calls.map(c=>c.slice(0,2))).toEqual([['First',974],['Last',974]])
   expect(ctx.fillText.mock.calls[1][2]-ctx.fillText.mock.calls[0][2]).toBeCloseTo(2*74*1.45)

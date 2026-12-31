@@ -1,3 +1,5 @@
+import {textMomentPng} from './test/textMomentPng'
+import {addMomentTextMetadata,readMomentTextMetadata} from './lib/momentTextMetadata'
 import {readDirectAttachmentRecovery} from './lib/directAttachmentRecovery'
 import {readDirectRecovery,saveDirectRecovery} from './lib/directDraftRecovery'
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
@@ -3702,7 +3704,7 @@ describe('Moment composer single sharing indicator',()=>{
   const share=vi.fn()
   const ctx={fillRect:vi.fn(),fillText:vi.fn(),measureText:(value:string)=>({width:value.length*30}),font:'',textAlign:'',fillStyle:''}
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
-  const encoder=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(new Blob(['rendered PNG'],{type:'image/png'})))
+  const encoder=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(textMomentPng()))
   const url=vi.fn<(file:Blob)=>string>(()=> 'blob:text-preview')
   vi.stubGlobal('URL',class extends URL {static createObjectURL=url;static revokeObjectURL=vi.fn()})
   const view=render(<MomentComposer {...props} onShare={share}/>)
@@ -3721,7 +3723,7 @@ describe('Moment composer single sharing indicator',()=>{
    const second=url.mock.calls[1][0]
    expect(first).not.toBe(second)
    fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
-   expect(share).toHaveBeenCalledWith(second,'')
+   expect(share).toHaveBeenCalledWith(second,'');expect(await readMomentTextMetadata(second)).toBe('First\nLast')
    expect(encoder).toHaveBeenCalledTimes(2)
   }finally{view.unmount();vi.restoreAllMocks();vi.unstubAllGlobals()}
  })
@@ -3787,4 +3789,43 @@ it('excludes locally pending Moments until the metadata-only acknowledgement arr
  expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('Share a Moment')
  act(()=>publish({docs:[{...row,metadata:{hasPendingWrites:false}}]}))
  expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('1 Moment')
+})
+
+it('makes a loaded private text Moment readable, pauses for reading, restores focus, and keeps the next photo separate',async()=>{
+ const text='First line\n\nSecond 😊'
+ const blob=await addMomentTextMetadata(textMomentPng(),text)
+ const url='https://chater-media.henrymeraldcompany.workers.dev/moment-media/alice/text1/12345678-1234-1234-1234-123456789abc.png'
+ const original={id:'text1',uid:'alice',displayName:'Synthetic Alice',mediaUrl:url,mediaType:'image' as const,caption:'',createdAt:1000,expiresAt:Date.now()+3600000}
+ const next={...original,id:'photo2',mediaUrl:'https://example.test/legacy.jpg',caption:'Ordinary photo'}
+ const props={groups:[{uid:'alice',displayName:'Synthetic Alice',photoURL:'',previewURL:'',moments:[original,next]}],initialGroupIndex:0,viewerUid:'bob',viewerUser:{uid:'bob',getIdToken:vi.fn(async()=> 'TEST_TOKEN')},onClose:vi.fn(),onSeen:vi.fn(),onToggleMute:vi.fn(async()=>{}),mutedOwners:[],dataSaver:true}
+ const fetch=vi.fn(async()=>({ok:true,headers:new Headers({'content-type':'image/png'}),blob:async()=>blob} as Response))
+ vi.stubGlobal('fetch',fetch);vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:text');static revokeObjectURL=vi.fn()})
+ const view=render(<MomentViewer {...props}/>)
+ try{
+  expect(fetch).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'Read text'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Load photo'}))
+  const img=await waitFor(()=>{const img=view.container.querySelector<HTMLImageElement>('img[src="blob:text"]');expect(img).not.toBeNull();return img!})
+  expect(img.getAttribute('alt')).toBe(text)
+  fireEvent.load(img)
+  const read=screen.getByRole('button',{name:'Read text'})
+  fireEvent.click(read)
+  expect(screen.getByRole('heading',{name:'Moment text'})).toHaveFocus()
+  expect(screen.getByRole('dialog').getAttribute('data-paused')).toBe('true')
+  expect(view.container.querySelector('.moment-readable-text p')?.textContent).toBe(text)
+  expect(screen.getByRole('button',{name:'Next Moment'})).toBeDisabled()
+  vi.useFakeTimers();act(()=>vi.advanceTimersByTime(50000));vi.useRealTimers()
+  expect(screen.getByText('1 of 2')).toBeInTheDocument()
+  fireEvent.keyDown(window,{key:'Escape'})
+  expect(screen.queryByRole('heading',{name:'Moment text'})).toBeNull()
+  expect(read).toHaveFocus()
+  fireEvent.click(read)
+  const back=new Event('chater:android-back',{cancelable:true})
+  act(()=>window.dispatchEvent(back));expect(back.defaultPrevented).toBe(true)
+  expect(screen.queryByRole('heading',{name:'Moment text'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Next Moment'}))
+  expect(screen.getByText('2 of 2')).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Read text'})).toBeNull()
+  expect(view.container.textContent).not.toContain('First line')
+  expect(fetch).toHaveBeenCalledTimes(1)
+ }finally{view.unmount();vi.unstubAllGlobals()}
 })

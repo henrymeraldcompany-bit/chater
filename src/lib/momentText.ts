@@ -1,6 +1,6 @@
+import {addMomentTextMetadata,normalizedMomentText,MOMENT_TEXT_WIDTH,MOMENT_TEXT_HEIGHT} from './momentTextMetadata'
+export {MOMENT_TEXT_WIDTH,MOMENT_TEXT_HEIGHT} from './momentTextMetadata'
 export const MOMENT_TEXT_COLORS=['#9dba3d','#c18b49','#8f79c6','#cc7782','#287b82','#253b62','#101619'] as const
-export const MOMENT_TEXT_WIDTH=1080
-export const MOMENT_TEXT_HEIGHT=1920
 const PAD_X=106,PAD_Y=160
 export type MomentTextFont='clean'|'serif'|'bold'
 export type MomentTextAlign='left'|'center'|'right'
@@ -40,7 +40,7 @@ export function wrapMomentText(text:string,maxWidth:number,measure:(s:string)=>n
  return lines
 }
 export function fitMomentText(ctx:Pick<CanvasRenderingContext2D,'font'|'measureText'>,design:MomentTextDesign){
- const text=design.text.trim()
+ const text=normalizedMomentText(design.text)
  if(!text||text.length>500||!['clean','serif','bold'].includes(design.font)||!['left','center','right'].includes(design.align))throw Error('Write up to 500 characters and choose a valid style.')
  const family=design.font==='serif'?'Georgia, serif':'Arial, sans-serif'
  const weight=design.font==='bold'?'700':'500'
@@ -68,6 +68,7 @@ export async function renderMomentText(design:MomentTextDesign):Promise<File>{
   lines.forEach((line,index)=>{if(line)ctx.fillText(line,x,startY+index*lineHeight)})
   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'))
   if(!blob||blob.type!=='image/png'||!blob.size||blob.size>10*1024*1024)throw Error('Could not prepare a valid text Moment. Try again.')
-  return new File([blob],'chater-text-moment.png',{type:'image/png'})
+  const withText=await addMomentTextMetadata(blob,design.text)
+  return new File([withText],'chater-text-moment.png',{type:'image/png'})
  }finally{canvas.width=0;canvas.height=0}
 }

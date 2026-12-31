@@ -1,3 +1,5 @@
+import {textMomentPng} from '../../src/test/textMomentPng'
+import {addMomentTextMetadata,readMomentTextMetadata} from '../../src/lib/momentTextMetadata'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import mediaWorker from './worker.js'
 
@@ -281,8 +283,12 @@ it.each([
    return Response.json({fields:{uid:{stringValue:'alice'},mediaUrl:{stringValue:pointer},mediaType:{stringValue:mediaType},expiresAt:{integerValue:String(recordExpiry)}}})
   })
   vi.stubGlobal('fetch',fetchMock)
-  const bytes=new Uint8Array(fixture)
-  const media={put:vi.fn(async()=>({})),get:vi.fn(async()=>({body:bytes,httpMetadata:{contentType:mime},customMetadata:{owner:'alice',category:'private-moment',momentId:'moment1',expiresAt:String(objectExpiry)},writeHttpMetadata:(h:Headers)=>h.set('content-type',mime)}))}
+  // Exercise the original unmodified Worker with actual accessible PNG bytes.
+  const text='Synthetic text\n\nUnicode 😊'
+  const annotated=mime==='image/png'?await addMomentTextMetadata(textMomentPng(),text):null
+  const bytes=annotated?await new Promise<Uint8Array>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(new Uint8Array(r.result as ArrayBuffer));r.onerror=reject;r.readAsArrayBuffer(annotated)}):new Uint8Array(fixture)
+  let storedBytes=new Uint8Array(0)
+  const media={put:vi.fn(async(_key:string,body:ReadableStream)=>{storedBytes=new Uint8Array(await new Response(body).arrayBuffer());return {}}),get:vi.fn(async()=>({body:storedBytes,httpMetadata:{contentType:mime},customMetadata:{owner:'alice',category:'private-moment',momentId:'moment1',expiresAt:String(objectExpiry)},writeHttpMetadata:(h:Headers)=>h.set('content-type',mime)}))}
   const env={MEDIA:media}
   const upload=(bearer:string,id?:string)=>new Request('https://chater-media.henrymeraldcompany.workers.dev/upload',{method:'POST',body:bytes,headers:{authorization:'Bearer '+bearer,'content-type':mime,'content-length':String(bytes.length),'x-chater-media-category':'moment','x-chater-moment-expires-at':String(expires),...(id?{'x-chater-moment-id':id}:{})}})
   expect((await mediaWorker.fetch(upload(owner),env)).status).toBe(400)
@@ -292,6 +298,7 @@ it.each([
   expect(objectKey).toMatch(/^users\/alice\/private-moments\/moment1\//)
   expect(url).toMatch(/^https:\/\/chater-media\.henrymeraldcompany\.workers\.dev\/moment-media\/alice\/moment1\//)
   expect(media.put).toHaveBeenCalledWith(objectKey,expect.anything(),expect.objectContaining({httpMetadata:{contentType:mime,cacheControl:'private, no-store'},customMetadata:expect.objectContaining({momentId:'moment1',category:'private-moment',owner:'alice'})}))
+  expect(storedBytes).toEqual(bytes)
   const get=(bearer?:string,target=url,method='GET')=>mediaWorker.fetch(new Request(target,{method,headers:bearer?{authorization:'Bearer '+bearer}:{}}),env)
   expect((await get(peer)).status).toBe(404) // not published
   pointer=url
@@ -301,7 +308,8 @@ it.each([
   expect((await get(peer,'https://chater-media.henrymeraldcompany.workers.dev/media/'+objectKey)).status).toBe(404)
   expect((await get(peer,url.replace('/alice/','/cathy/'))).status).toBe(404)
   expect(media.get).not.toHaveBeenCalled()
-  const result=await get(peer);expect(result.status).toBe(200);expect(result.headers.get('content-type')).toBe(mime);expect(result.headers.get('cache-control')).toBe('private, no-store');expect(new Uint8Array(await result.arrayBuffer())).toEqual(bytes)
+  const result=await get(peer);expect(result.status).toBe(200);expect(result.headers.get('content-type')).toBe(mime);expect(result.headers.get('cache-control')).toBe('private, no-store');const retrieved=new Uint8Array(await result.arrayBuffer());expect(retrieved).toEqual(bytes)
+  if(annotated)expect(await readMomentTextMetadata(new Blob([retrieved],{type:mime}))).toBe(text)
   expect((await get(owner,url,'HEAD')).status).toBe(200)
   allowedPeer=false;expect((await get(peer)).status).toBe(404)
   allowedPeer=true;recordExpiry=Date.now()-1;expect((await get(peer)).status).toBe(404)

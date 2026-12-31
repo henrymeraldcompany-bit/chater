@@ -3568,3 +3568,43 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   change. #43 is still partial; private pre-upload
   caption distinction, cross-device/media-byte queues and handset QA
   remain.
+
+## Release 166 — accessible text Moments
+
+- Newly created text Moments retain the exact normalized text represented by
+  the existing canvas layout (including Unicode and internal blank lines)
+  in a standard, uncompressed UTF-8 PNG iTXt chunk. The original
+  image pixels and remaining PNG bytes are unmodified. The preview and
+  share operation use that same file. Its Firestore caption is still empty,
+  with no new database field, public index, second storage upload, OCR,
+  remote transcription or extra media request. Ordinary photos and
+  previously created text PNGs without this metadata remain unchanged.
+- Readers only extract this text from the authenticated, requested private
+  Moment PNG that the existing R2 proxy returns. The deliberately bounded
+  4 KiB prefix reader validates the PNG signature, expected dimensions,
+  header and metadata checksums, exact uncompressed keyword, valid UTF-8
+  and the same 500-character text limit. Unrecognized or damaged metadata
+  is ignored without breaking the photo. It is treated as plain text, not
+  markup or verified content. Data Saver blocks the read until requested;
+  account change, unmount or expiry clears the temporary image/text state.
+  The source uses the existing same-image audience and 24-hour expiry
+  enforcement. Downloaded or previously viewed content cannot be revoked.
+- Text images include the readable words in their alternative text and stay
+  visible for 12–45 seconds according to text length. The optional Read
+  text panel shows larger selectable text with preserved blank lines,
+  pauses auto-advance, and closes via its controls, Escape or Android Back,
+  restoring focus to its original button. Other Moment actions and receipt
+  behavior are unchanged. No silent extra viewing notification.
+- Tests verify bounded parsing, Unicode, malformed metadata, exact preview
+  reuse, unchanged upload bytes and unchanged database fields; the existing
+  Worker access regression now round-trips actual annotated PNG bytes
+  through an isolated mock R2 stream, preserving current audience,
+  token, source-document, expiry and unauthenticated denial. A 390 × 844
+  real Chromium fixture with external network blocked generated a portrait
+  PNG, compared the decoded preview/viewer pixel hashes, checked the full
+  Unicode/line-break text, Data Saver and exactly one authorized fixture
+  read, paused over the normal six-second duration, restored keyboard
+  focus, handled Android Back and removed the text/image on expiry.
+  No production Moment was posted. No backend change. Actual TalkBack,
+  VoiceOver, physical Android/iPhone and real sender/recipient acceptance
+  remain pending. Roadmap #17 and #45 remain partial.

@@ -43,3 +43,24 @@ describe('private Moment viewer',()=>{
   await expect(uploadChaterMedia({...user,uid:'alice'},file,{category:'moment',momentId:'wrong',expiresAt:entry.expiresAt})).rejects.toThrow()
  })
 })
+
+it('only exposes protected text with its authorized image, removes it on expiry, and ignores stale grants',async()=>{
+ const {addMomentTextMetadata}=await import('./momentTextMetadata')
+ const {textMomentPng}=await import('../test/textMomentPng')
+ const blob=await addMomentTextMetadata(textMomentPng(),'First\n\nLast 😊')
+ const pngEntry={...entry,mediaUrl:url.replace('.jpg','.png'),expiresAt:Date.now()+60000}
+ const fetch=vi.fn(async()=>({ok:true,headers:new Headers({'content-type':'image/png'}),blob:async()=>blob} as Response))
+ vi.stubGlobal('fetch',fetch);vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:private-text');static revokeObjectURL=vi.fn()})
+ const {result,rerender,unmount}=renderHook(({requested,viewer,expiresAt})=>usePrivateMoment(viewer,'bob',{...pngEntry,expiresAt},requested),{initialProps:{requested:false,viewer:user,expiresAt:pngEntry.expiresAt}})
+ try{
+  expect(result.current.text).toBe('');expect(fetch).not.toHaveBeenCalled()
+  rerender({requested:true,viewer:user,expiresAt:pngEntry.expiresAt})
+  await waitFor(()=>expect(result.current.text).toBe('First\n\nLast 😊'))
+  expect(result.current.url).toBe('blob:private-text')
+  rerender({requested:true,viewer:{...user,uid:'cathy'},expiresAt:pngEntry.expiresAt})
+  expect(result.current.text).toBe('');expect(result.current.url).toBe('')
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:private-text')
+  rerender({requested:true,viewer:user,expiresAt:Date.now()-1})
+  expect(result.current.text).toBe('');expect(result.current.url).toBe('')
+ }finally{unmount();vi.unstubAllGlobals()}
+})

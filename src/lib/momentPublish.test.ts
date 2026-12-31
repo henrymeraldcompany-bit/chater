@@ -1,3 +1,5 @@
+import {textMomentPng} from '../test/textMomentPng'
+import {addMomentTextMetadata,readMomentTextMetadata} from './momentTextMetadata'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import type {Firestore} from 'firebase/firestore'
 import {doc,getDocFromServer,setDoc} from 'firebase/firestore'
@@ -181,4 +183,17 @@ it('uploads the exact already edited preview without a second lossy conversion',
  expect(makeSmallerPhoto).not.toHaveBeenCalled()
  expect(uploadChaterMedia).toHaveBeenCalledWith(user,compact,expect.anything())
  expect(status.mock.calls.flat()).toEqual(['Uploading to storage…','Confirming Moment…'])
+})
+
+it('sends an accessible text PNG unchanged and exposes no extra text database field',async()=>{
+ const text='Synthetic UTF-8 😊\n\nSecond line'
+ const png=new File([await addMomentTextMetadata(textMomentPng(),text)],'chater-text-moment.png',{type:'image/png'})
+ const session=createMomentPublish(db,user,png,'')
+ await session.publish(signal(),active,status)
+ const uploaded=vi.mocked(uploadChaterMedia).mock.calls[0][1]
+ expect(uploaded).toBe(png);expect(await readMomentTextMetadata(uploaded)).toBe(text)
+ expect(makeSmallerPhoto).not.toHaveBeenCalled()
+ const record=vi.mocked(setDoc).mock.calls[0][1]
+ expect(Object.keys(record).sort()).toEqual(['caption','createdAt','displayName','expiresAt','mediaType','mediaUrl','uid'])
+ expect(record).toHaveProperty('caption','');expect(JSON.stringify(record)).not.toContain(text)
 })
