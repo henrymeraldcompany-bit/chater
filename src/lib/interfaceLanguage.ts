@@ -545,6 +545,13 @@ const french={
  "Audio output was not changed. The browser cancelled or denied access.":"La sortie audio n’a pas changé. Le navigateur a annulé ou refusé l’accès.",
  "That audio output is unavailable. Reconnect it or choose system default.":"Cette sortie audio est indisponible. Reconnectez-la ou choisissez la sortie par défaut.",
  "Could not change audio output. Your previous selection has not been confirmed changed.":"Impossible de modifier la sortie audio. La modification de votre choix précédent n’a pas été confirmée.",
+ "Group invitation permissions":"Permissions d’invitation du groupe",
+ "Who can send direct invitations?":"Qui peut envoyer des invitations directes ?",
+ "Direct invitations require the recipient to accept. Invite links and membership administration remain restricted to admins. Pending invitations require the inviter to still have permission when accepted.":"Le destinataire doit accepter une invitation directe. Les liens d’invitation et la gestion des membres restent réservés aux administrateurs. Pour accepter une invitation en attente, son auteur doit toujours être autorisé.",
+ "Restrict invitations to admins":"Réserver les invitations aux administrateurs",
+ "Allow all members to invite":"Autoriser tous les membres à inviter",
+ "Send one direct invitation every 10 seconds.":"Envoyez une invitation directe toutes les dix secondes.",
+ "Or share an invite link.":"Ou partagez un lien d’invitation.",
 } as const
 export type InterfaceLabel=keyof typeof french
 export function translateInterface(language:InterfaceLanguage,label:InterfaceLabel):string{return language==='fr'?french[label]:label}

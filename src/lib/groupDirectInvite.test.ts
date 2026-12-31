@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import type {Firestore} from 'firebase/firestore'
-import {sendDirectGroupInvite} from './groupDirectInvite'
+import {sendDirectGroupInvite,canDirectGroupInvite} from './groupDirectInvite'
 const f=vi.hoisted(()=>({set:vi.fn(),commit:vi.fn(async()=>undefined)}))
 vi.mock('firebase/firestore',()=>({doc:(_db:unknown,...path:string[])=>path,serverTimestamp:()=> 'SERVER_TIME',writeBatch:()=>({set:f.set,commit:f.commit})}))
 describe('direct group invitation pacing',()=>{
@@ -17,4 +17,12 @@ describe('direct group invitation pacing',()=>{
   await expect(sendDirectGroupInvite({} as Firestore,'owner','group','Study','peer')).rejects.toThrow('Rate or permission denied')
   expect(f.commit).toHaveBeenCalledTimes(1)
  })
+})
+
+it('requires confirmed membership and defaults to admins unless explicit owner-enabled permission',()=>{
+ expect(canDirectGroupInvite('a',['a','b'],['a'],false,true)).toBe(true)
+ expect(canDirectGroupInvite('b',['a','b'],['a'],false,true)).toBe(false)
+ expect(canDirectGroupInvite('b',['a','b'],['a'],true,true)).toBe(true)
+ expect(canDirectGroupInvite('b',['a','b'],['a'],true,false)).toBe(false)
+ expect(canDirectGroupInvite('c',['a','b'],['a'],true,true)).toBe(false)
 })

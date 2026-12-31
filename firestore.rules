@@ -17,6 +17,14 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email_verified == true;
     }
 
+    // Direct invitations continue to require an explicit recipient acceptance.
+    // Existing groups default to administrators only; a member permission
+    // never grants link management, roles, or direct membership mutation.
+    function groupMayDirectInvite(g, uid) {
+      return uid in g.memberIds
+        && (uid in g.adminIds || g.get('memberInvitePeople', false) == true);
+    }
+
     // A saved contact or search result does not grant access to Moments.
     // A real two-member conversation is required, and either block revokes access.
     function matchingConversation(ownerUid, conversationId) {
@@ -954,10 +962,11 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin'])
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
+          && g.get('memberInvitePeople',false) is bool
           && g.get('memberCreatePolls',true) is bool
           && g.get('memberCreateEvents',true) is bool
           && g.get('memberCreateTasks',true) is bool
@@ -976,7 +985,7 @@ service cloud.firestore {
       }
       function validLegacyShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','createdAt','updatedAt','lastMessageText','lastMessageAt'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
           && 'onlyAdminsCanSend' in g
           && g.get('adminOnly',g.get('onlyAdminsCanSend',null)) is bool
           && g.get('onlyAdminsCanSend',false) is bool
@@ -987,6 +996,7 @@ service cloud.firestore {
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
+          && g.get('memberInvitePeople',false) is bool
           && g.get('memberCreatePolls',true) is bool
           && g.get('memberCreateEvents',true) is bool
           && g.get('memberCreateTasks',true) is bool
@@ -1025,6 +1035,12 @@ service cloud.firestore {
           && request.auth.uid in resource.data.memberIds
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberPinMessages','updatedAt'])
           && 'memberPinMessages' in request.resource.data;
+      }
+      function editMemberInvitePermission() {
+        return verified() && resource.data.ownerId == request.auth.uid
+          && request.auth.uid in resource.data.memberIds
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberInvitePeople','updatedAt'])
+          && 'memberInvitePeople' in request.resource.data;
       }
       function editMemberActivityPermissions() {
         let changed = request.resource.data.diff(resource.data).affectedKeys();
@@ -1066,7 +1082,7 @@ service cloud.firestore {
           && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([request.auth.uid].toSet())
           && get(p).data.status == 'pending'
           && get(p).data.recipientId == request.auth.uid && get(p).data.groupId == groupId
-          && get(p).data.invitedBy in resource.data.adminIds
+          && groupMayDirectInvite(resource.data, get(p).data.invitedBy)
           && canMessage(get(p).data.invitedBy, request.auth.uid)
           && getAfter(p).data.status == 'accepted'
           && getAfter(p).data.respondedAt == request.time;
@@ -1126,6 +1142,7 @@ service cloud.firestore {
         && request.resource.data.get('avatarKey','') == ''
         && request.resource.data.get('memberEditInfo',false) == false
         && request.resource.data.get('memberPinMessages',false) == false
+        && request.resource.data.get('memberInvitePeople',false) == false
         && !('lastMessageOrigin' in request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
@@ -1147,6 +1164,7 @@ service cloud.firestore {
             || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
             || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
             || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
+            || (changed.hasOnly(['memberInvitePeople','updatedAt']) && editMemberInvitePermission())
             || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt']) && editMemberActivityPermissions())
             || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
             || (changed.hasOnly(['lastMessageText','updatedAt']) && reviseGroupPreview())
@@ -1170,6 +1188,7 @@ service cloud.firestore {
             || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
             || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
             || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
+            || (changed.hasOnly(['memberInvitePeople','updatedAt']) && editMemberInvitePermission())
             || (changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt']) && editMemberActivityPermissions())
             || (changed.hasOnly(['name','description','adminOnly','avatarKey','updatedAt']) && editInfo())
           );
@@ -1584,7 +1603,7 @@ service cloud.firestore {
           && request.resource.data.status == 'pending'
           && request.resource.data.createdAt == request.time
           && request.resource.data.name == invitationGroup().name
-          && request.auth.uid in invitationGroup().adminIds
+          && groupMayDirectInvite(invitationGroup(), request.auth.uid)
           && !(request.resource.data.recipientId in invitationGroup().memberIds)
           && exists(/databases/$(database)/documents/users/$(request.resource.data.recipientId))
           && exists(/databases/$(database)/documents/users/$(request.auth.uid))

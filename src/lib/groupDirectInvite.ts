@@ -9,3 +9,7 @@ export async function sendDirectGroupInvite(db:Firestore,uid:string,groupId:stri
  batch.set(doc(db,'groupInvites',inviteId),{groupId,name,invitedBy:uid,recipientId,status:'pending',createdAt:serverTimestamp()})
  await batch.commit()
 }
+
+export function canDirectGroupInvite(uid:string,members:string[],admins:string[],memberInvitePeople:boolean,confirmed:boolean){
+ return confirmed&&members.includes(uid)&&(admins.includes(uid)||memberInvitePeople===true)
+}

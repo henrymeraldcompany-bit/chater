@@ -8,7 +8,7 @@ import {useHiddenMessageSync,useHiddenMessageRows,hiddenStateKey,locallyHiddenMe
 import {fileForwardChoices} from '../lib/attachmentForwardBatch'
 import {useModalKeyboardFocus,preferredChatScroll} from '../lib/modalKeyboardFocus'
 import {textForwardChoices} from '../lib/textForwardBatch'
-import {sendDirectGroupInvite} from '../lib/groupDirectInvite'
+import {sendDirectGroupInvite,canDirectGroupInvite} from '../lib/groupDirectInvite'
 import {groupReadSummary,groupIsUnread,type GroupReadSummary,type GroupReadControls} from '../lib/groupReadState'
 import {sameAttachment} from '../lib/attachmentForward'
 import ChatJumpLatest from './ChatJumpLatest'
@@ -64,14 +64,14 @@ import { firebaseApp, firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
 import {GROUP_ACTIVITY_FIELDS,groupActivityAllowed,type GroupActivityField} from '../lib/groupActivityPermissions'
-type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; memberEditInfo:boolean; memberPinMessages:boolean; memberCreatePolls:boolean;memberCreateEvents:boolean;memberCreateTasks:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; memberEditInfo:boolean; memberPinMessages:boolean; memberInvitePeople:boolean;memberCreatePolls:boolean;memberCreateEvents:boolean;memberCreateTasks:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
 type Message = GroupHistoryMessage
 type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,readSummary:groupReadSummary(id,data),name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
-  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
+  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
 function timeLabel(value:unknown,language:InterfaceLanguage="en") {
  const millis=timestampToMillis(value)
@@ -164,7 +164,7 @@ function GroupsScreenForOwner({uid,readReceiptsEnabled=true,onOpenInvite,groupMu
     await batch.commit()
     setSelected(invite.groupId)
    }else await updateDoc(invitationRef,{status:'declined',respondedAt:serverTimestamp()})
-  }catch{setNotice('Could not respond to this invitation. It may have changed or the group may be full.')}
+  }catch{setNotice('Could not respond to this invitation. The invitation may have changed, the inviter may no longer have permission, or the group may be full.')}
   finally{setBusy(false)}
  }
  useEffect(()=>{
@@ -444,6 +444,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   finally{if(exportRequest.current===operation){exportRequest.current=null;setExportBusy(null)}}
  }
  const isAdmin=group.adminIds.includes(uid)
+ const canInvite=canDirectGroupInvite(uid,group.memberIds,group.adminIds,group.memberInvitePeople,groupListConfirmed&&authorized&&history.confirmed)
  const canPin=authorized&&history.confirmed&&canManageGroupPin(group,uid)
  const sharedPin=useSharedPin('group',group.id,group.memberIds.includes(uid))
  const pinnedMessage=visiblePinnedMessage(sharedPin.pin,messages,m=>!hidden.includes(m.id))
@@ -648,7 +649,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  }
 
  const lookup=async()=>{
-  if(!db||!inviteName.trim())return
+  if(!db||!canInvite||!inviteName.trim()||busy)return
   setInviteTarget(null);setNotice('')
   try{
    const handle=inviteName.trim().toLowerCase().replace(/^@/,'')
@@ -664,7 +665,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  }
  const inviteInFlight=useRef(false)
  const sendInvite=async()=>{
-  if(!db||!inviteTarget||!authorized||!history.confirmed||!isAdmin||busy||inviteInFlight.current)return
+  if(!db||!inviteTarget||!canInvite||busy||inviteInFlight.current||group.memberIds.includes(inviteTarget.id))return
   const target=inviteTarget
   inviteInFlight.current=true;setBusy(true);setNotice('')
   try{
@@ -699,6 +700,11 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   const next=!group.memberPinMessages
   return execute(()=>updateDoc(doc(db,'groups',group.id),{memberPinMessages:next,updatedAt:serverTimestamp()}),next?'All members can now pin and unpin messages.':'Only admins can now pin and unpin messages.')
  }
+ const toggleMemberInvitePermission=()=>{
+  if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return
+  const next=!group.memberInvitePeople
+  return execute(()=>updateDoc(doc(db,'groups',group.id),{memberInvitePeople:next,updatedAt:serverTimestamp()}),next?'All current members can send direct invitations.':'Only admins can send direct invitations.')
+ }
  const toggleActivityPermission=(field:GroupActivityField)=>{
   if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return
   const next=!group[field]
@@ -727,6 +733,11 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    {canEditInfo?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>{t("Group name")}<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required disabled={busy||!authorized||!history.confirmed}/></label><label>{t("Description")}<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500} disabled={busy||!authorized||!history.confirmed}/></label>{isAdmin&&<label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)} disabled={busy||!authorized||!history.confirmed}/>Only admins can send messages</label>}<button type="submit" className="primary-button" disabled={busy||!name.trim()||!authorized||!history.confirmed}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
    <section className="group-editor" aria-label="Group information permissions"><h3>Who can edit group details?</h3><p>{group.memberEditInfo?'All members':'Admins only'}</p><p className="accent-help">This applies to the group name and description. Photos, invitations, posting permissions and administration remain restricted to admins.</p>{isOwner&&<button type="button" className="secondary-button" disabled={busy||!authorized||!history.confirmed} onClick={()=>void toggleMemberEditInfo()}>{group.memberEditInfo?'Restrict to admins':'Allow all members to edit'}</button>}{!isOwner&&<small>Only the group owner can change this permission.</small>}</section>
    <section className="group-editor" aria-label="Group pinning permissions"><h3>Who can pin messages?</h3><p>{group.memberPinMessages?'All members':'Admins only'}</p><p className="accent-help">Controls who can pin, replace or unpin a message for everyone in this group.</p>{isOwner&&<button type="button" className="secondary-button" disabled={busy||!authorized||!history.confirmed} onClick={()=>void toggleMemberPinMessages()}>{group.memberPinMessages?'Restrict pinning to admins':'Allow all members to pin'}</button>}{!isOwner&&<small>Only the group owner can change this permission.</small>}</section>
+   <section className="group-editor" aria-label={t('Group invitation permissions')}>
+    <h3>{t('Who can send direct invitations?')}</h3><p>{group.memberInvitePeople?t('All members'):t('Admins only')}</p>
+    <p className="accent-help">{t('Direct invitations require the recipient to accept. Invite links and membership administration remain restricted to admins. Pending invitations require the inviter to still have permission when accepted.')}</p>
+    {isOwner?<button type="button" className="secondary-button" disabled={busy||!groupListConfirmed||!authorized||!history.confirmed} onClick={()=>void toggleMemberInvitePermission()}>{group.memberInvitePeople?t('Restrict invitations to admins'):t('Allow all members to invite')}</button>:<small>{t('Only the group owner can change these permissions.')}</small>}
+   </section>
    <section className="group-editor" aria-label={t('Group activity permissions')}>
     <h3>{t('Who can create group activities?')}</h3>
     <p className="accent-help">{t('Control creation separately. All current members can still vote, RSVP and complete their assigned tasks.')}</p>
@@ -738,7 +749,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
     {!isOwner&&<small>{t('Only the group owner can change these permissions.')}</small>}
    </section>
    {isAdmin&&<GroupInviteLinks groupId={group.id} uid={uid} name={group.name} adminIds={group.adminIds}/>}
-   {isAdmin&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>{t("Invite a member")}</h3><small>Send one direct invitation every 10 seconds, or share an invite link.</small><label>{t("Chater username")}<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>{t("Find member")}</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>{t("Send invitation")}</button></div>}</form>}
+   {canInvite&&<form className="group-editor" onSubmit={e=>{e.preventDefault();void lookup()}}><h3>{t("Invite a member")}</h3><small>{t("Send one direct invitation every 10 seconds.")}{isAdmin&&<> {t("Or share an invite link.")}</>}</small><label>{t("Chater username")}<input value={inviteName} onChange={e=>{setInviteName(e.target.value);setInviteTarget(null)}} placeholder="@username"/></label><button type="submit" className="secondary-button"><UserPlus size={16}/>{t("Find member")}</button>{inviteTarget&&<div className="group-invite"><strong>{inviteTarget.name}</strong><span>@{inviteTarget.username}</span><button type="button" className="primary-button" disabled={busy} onClick={()=>void sendInvite()}>{t("Send invitation")}</button></div>}</form>}
    {db&&groupListConfirmed&&authorized&&history.confirmed&&<MyReports db={db} uid={uid} groupId={group.id}/>}
    {db&&isAdmin&&groupListConfirmed&&authorized&&history.confirmed&&<GroupAdminActivity key={uid+':'+group.id} db={db} uid={uid} groupId={group.id} memberName={memberName}/>}
    {isAdmin&&<button type="button" className="secondary-button group-media-entry" disabled={!groupListConfirmed||!authorized||!history.confirmed} onClick={()=>{setSettings(false);setReportsOpen(true)}}><ShieldCheck size={20}/>{t("Group reports")}</button>}<button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setAnnouncementsOpen(true)}}><Megaphone size={20}/>{t("Announcements")}</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setPollsOpen(true)}}><BarChart3 size={20}/>{t("Group polls")}</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setEventsOpen(true)}}><CalendarDays size={20}/>{t("Group events")}</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setTasksOpen(true)}}><ListChecks size={20}/>{t("Group tasks")}</button><button type="button" className="secondary-button group-media-entry" onClick={()=>{setSettings(false);setMediaOpen(true)}}><FolderOpen size={20}/>{t("Media, links, and docs")}</button>

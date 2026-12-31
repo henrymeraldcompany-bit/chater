@@ -3462,3 +3462,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   exact server reads, immutable notes, deleted-note absence and denial
   for an outsider or unverified account. #43 remains partial; direct/group
   media recovery and real handset offline testing remain.
+
+
+## Release 163 — owner-controlled direct group invitation permissions
+
+- Group settings → Who can send direct invitations? The group owner may
+  allow all current members to send direct invitations. Admins-only is
+  the default for existing, new and old-schema groups. Only the owner
+  can change that single permission, with confirmed current membership;
+  malformed or mixed permission edits are rejected on the server.
+- This permission does not grant direct member additions, invitation
+  link management, role promotion, group information or posting rights.
+  Recipients must explicitly accept; before accepting, Firestore checks
+  that the original inviter is still a current member with permission
+  and the existing two-way block guard permits it. Disabling rights or
+  removal invalidates a queued invitation while those conditions hold.
+  Existing exact invitation binding, ten-second server-time pace,
+  pending duplicate and one-day repeat-invite checks remain in force.
+- Component regressions cover default denial, owner-only switch, member
+  direct invitation through the existing atomic send, and no admin
+  controls for ordinary members. Isolated Firestore tests verify modern
+  and legacy groups, owner-only mutations, unverified/outsider/block
+  denial, rate limits, recipient consent, revocation/current membership,
+  admin override, and preservation of group details and admin list.
+  #11 and #13 remain partial; real two-device QA is still needed.
