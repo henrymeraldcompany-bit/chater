@@ -393,6 +393,26 @@ try {
  await assertFails(getDocs(collection(notesOther,'users',notesUid,'notes')));
  await assertFails(deleteDoc(noteRef(notesOther,'saved-a')));
  console.log('Saved file queue: rate-bound tickets, immutable idempotent note, exact IDs and owner-only reads/writes passed.');
+ // R162: only fresh explicit text IDs are written. A recovery check reads
+ // the exact server record, never a cache result or an absent-note rewrite.
+ const r162id='abcdefghijklmnopqrst',r162ref=noteRef(notesDb,r162id);
+ await assertSucceeds(runTransaction(notesDb,async tx=>{
+  if((await tx.get(r162ref)).exists())throw Error('Existing note identity');
+  tx.set(r162ref,{text:'Saved text',createdAt:serverTimestamp()});
+ },{maxAttempts:1}));
+ const r162read=await assertSucceeds(getDocFromServer(r162ref));
+ if(!r162read.exists()||r162read.metadata.fromCache||r162read.metadata.hasPendingWrites||r162read.data().text!=='Saved text'||!r162read.data().createdAt.toMillis())throw Error('Saved text server confirmation mismatch');
+ await assertFails(getDocFromServer(noteRef(notesOther,r162id)));
+ await assertFails(getDocFromServer(noteRef(notesUnverified,r162id)));
+ await assertFails(setDoc(r162ref,{text:'Overwrite',createdAt:serverTimestamp()}));
+ await assertSucceeds(deleteDoc(r162ref));
+ if((await getDocFromServer(r162ref)).exists())throw Error('Deleted note still exists');
+ const r162file=await getDocFromServer(noteRef(notesDb,'saved-a'));
+ if(r162file.data().text!=='One caption'||r162file.data().attachment.ticketId!=='saved-a')throw Error('Saved file server confirmation mismatch');
+ await assertSucceeds(deleteDoc(noteRef(notesDb,'saved-a')));
+ if((await getDocFromServer(noteRef(notesDb,'saved-a'))).exists())throw Error('Deleted file note still exists');
+ console.log('Saved-note recovery: fresh transaction, exact server read, owner-only isolation, immutable content and deleted-note absence passed.');
+
  // The updated direct client commits a ticket-derived message ID, then on
  // ambiguous retry checks that exact message without touching the summary.
  const qaSender='qa-file-alice',qaPeer='qa-file-bob',qaConversation=qaSender+'__'+qaPeer;

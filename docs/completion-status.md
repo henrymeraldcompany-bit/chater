@@ -3432,3 +3432,33 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   or acquisition, and English fallback. No backend or security rules
   change. #42 remains partial pending further advanced screen
   translations and physical Android/iPhone QA.
+
+
+## Release 162 — Saved messages interrupted-save recovery
+
+- Saved messages keeps a bounded, account-specific text draft in this
+  tab for up to seven days. Fresh explicit text saves use a generated
+  note ID and server-backed transaction, with an exact pending journal
+  recorded before the write. Both initial note transactions limit SDK attempts to one; a recovered ID is never written again. An interrupted text or uploaded-file save
+  can be checked after closing and reopening the screen or reloading
+  the same tab. The user initiates the check; it never starts a new save.
+- The check reads only that owner's exact note from the server, requires
+  confirmed server metadata, and compares original normalized text and,
+  for uploaded files, exact ticket, name, MIME and size. A missing or
+  mismatched note is not recreated; after a confirmed absence the user
+  may explicitly restore the text as an unsent draft. Dismissal leaves
+  existing server data unchanged. Same-screen ambiguous file retries
+  likewise only check the original record, not create a removed note.
+- Account switching isolates the journal, explicit sign-out and account
+  deletion clear that account's local journal; storage failures are
+  visible. File bytes and unsent file queue are not retained after
+  reload. Tests exercise interrupted committed and absent saves,
+  account isolation, read-only confirmation, mismatched metadata and
+  cancelled transaction. No security rules or backend changes.
+  Real Android-sized Chromium (390 × 844) verified draft close/reopen,
+  reload, synthetic account isolation, pending read-only controls and
+  dismissal with external requests blocked. The actual isolated
+  Firestore regression verified fresh single-attempt text transaction,
+  exact server reads, immutable notes, deleted-note absence and denial
+  for an outsider or unverified account. #43 remains partial; direct/group
+  media recovery and real handset offline testing remain.

@@ -11,10 +11,10 @@ export async function commitSavedAttachment(db:Firestore,uid:string,attachment:C
   const snapshot=await tx.get(ref)
   if(snapshot.exists()){
    const prior=snapshot.data()?.attachment
-   if(prior?.ticketId===attachment.ticketId&&prior.name===attachment.name&&prior.mime===attachment.mime&&prior.size===attachment.size)return
+   if(snapshot.data()?.text===text&&prior?.ticketId===attachment.ticketId&&prior.name===attachment.name&&prior.mime===attachment.mime&&prior.size===attachment.size)return
    throw new Error('The existing saved file could not be verified.')
   }
   check()
   tx.set(ref,{text,attachment,createdAt:serverTimestamp()})
- })
+ },{maxAttempts:1})
 }

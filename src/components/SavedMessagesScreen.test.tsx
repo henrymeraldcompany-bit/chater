@@ -1,14 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runTransaction,setDoc } from 'firebase/firestore'
+import { runTransaction,getDocFromServer } from 'firebase/firestore'
 import { uploadPrivateAttachment } from '../lib/attachments'
 import SavedMessagesScreen from './SavedMessagesScreen'
 const {records,writes}=vi.hoisted(()=>({records:new Map<string,Record<string,unknown>>(),writes:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
- collection:vi.fn((...parts:unknown[])=>({parts})),doc:vi.fn((...parts:unknown[])=>({parts,id:'synthetic-note'})),
+ collection:vi.fn((...parts:unknown[])=>({parts})),doc:vi.fn((...parts:unknown[])=>({parts,id:'abcdefghijklmnopqrst'})),
  onSnapshot:vi.fn((_ref:unknown,next:(snapshot:unknown)=>void)=>{next({docs:[]});return vi.fn()}),
- orderBy:vi.fn(),query:vi.fn(),setDoc:vi.fn(async()=>undefined),deleteDoc:vi.fn(async()=>undefined),
+ orderBy:vi.fn(),query:vi.fn(),getDocFromServer:vi.fn(async(ref:{parts:unknown[]})=>{const id=String(ref.parts.at(-1));return {exists:()=>records.has(id),data:()=>{const r=records.get(id);return r?{...r,createdAt:12345}:undefined},metadata:{fromCache:false,hasPendingWrites:false}}}),deleteDoc:vi.fn(async()=>undefined),
  serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),
  runTransaction:vi.fn()
 }))
@@ -29,7 +29,7 @@ function select(files:File[]){fireEvent.change(screen.getByLabelText('Choose sav
 function save(){fireEvent.click(screen.getByRole('button',{name:'Save message'}))}
 describe('Saved messages',()=>{
  beforeEach(()=>{
-  records.clear();vi.clearAllMocks()
+  records.clear();sessionStorage.clear();vi.clearAllMocks()
   vi.mocked(runTransaction).mockReset().mockImplementation(transaction as never)
   vi.mocked(uploadPrivateAttachment).mockReset().mockResolvedValue(metadata('test.txt','test-file'))
  })
@@ -44,7 +44,49 @@ describe('Saved messages',()=>{
  it('saves a private text note for the signed-in account',async()=>{
    show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Private reminder'}})
    save()
-   await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),{text:'Private reminder',createdAt:'SERVER_TIMESTAMP'}))
+   await waitFor(()=>expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['tester','notes','abcdefghijklmnopqrst'])}),{text:'Private reminder',createdAt:'SERVER_TIMESTAMP'}))
+ })
+ it('restores only this account’s unsent note and never writes on remount',()=>{
+   const first=show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'  draft\nwith lines  '}});first.unmount()
+   const other=render(<SavedMessagesScreen uid="other" onClose={vi.fn()}/>);expect(screen.getByLabelText('Saved message')).toHaveValue('');other.unmount()
+   show();expect(screen.getByLabelText('Saved message')).toHaveValue('  draft\nwith lines  ')
+   expect(writes).not.toHaveBeenCalled();expect(getDocFromServer).not.toHaveBeenCalled()
+ })
+ it('rechecks an interrupted text save after reopening without writing a duplicate',async()=>{
+   vi.mocked(runTransaction).mockImplementationOnce((async(db:unknown,fn:(tx:unknown)=>Promise<void>)=>{await transaction(db,fn);throw Error('Lost confirmation')}) as never)
+   const first=show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'My note'}});save()
+   await screen.findByText('Check an interrupted save');first.unmount()
+   show();expect(screen.getByLabelText('Saved message')).toHaveValue('My note');expect(screen.getByRole('button',{name:'Save message'})).toBeDisabled()
+   expect(getDocFromServer).not.toHaveBeenCalled()
+   fireEvent.click(screen.getByRole('button',{name:'Check saved note'}))
+   await screen.findByText('This saved note is confirmed. Nothing was sent again.')
+   expect(writes).toHaveBeenCalledTimes(1);expect(getDocFromServer).toHaveBeenCalledTimes(1);expect(screen.getByLabelText('Saved message')).toHaveValue('')
+ })
+ it('does not recreate an absent interrupted note and only restores text by explicit choice',async()=>{
+   vi.mocked(runTransaction).mockRejectedValueOnce(Error('Offline'))
+   const first=show();fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Uncertain note'}});save()
+   await screen.findByText('Check an interrupted save');first.unmount()
+   show();fireEvent.click(screen.getByRole('button',{name:'Check saved note'}))
+   await screen.findByText(/No matching saved note exists/)
+   expect(writes).not.toHaveBeenCalled()
+   fireEvent.click(screen.getByRole('button',{name:'Restore text as draft'}))
+   expect(screen.getByLabelText('Saved message')).toHaveValue('Uncertain note');expect(writes).not.toHaveBeenCalled()
+ })
+ it('checks a committed uploaded file after reopening without having to reupload or resend',async()=>{
+   vi.mocked(runTransaction).mockImplementationOnce((async(db:unknown,fn:(tx:unknown)=>Promise<void>)=>{await transaction(db,fn);throw Error('Lost confirmation')}) as never)
+   const first=show();select([makeFile('test.txt')]);fireEvent.change(screen.getByLabelText('Saved message'),{target:{value:'Caption'}});save()
+   await screen.findByText('Lost confirmation');first.unmount()
+   show();expect(screen.getByText('test.txt')).toBeInTheDocument();expect(screen.getByLabelText('Saved message')).toHaveValue('Caption')
+   fireEvent.click(screen.getByRole('button',{name:'Check saved note'}))
+   await screen.findByText('This saved note is confirmed. Nothing was sent again.')
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1);expect(writes).toHaveBeenCalledTimes(1)
+ })
+ it('does not recreate a previously committed file removed before retry',async()=>{
+   vi.mocked(runTransaction).mockImplementationOnce((async(db:unknown,fn:(tx:unknown)=>Promise<void>)=>{await transaction(db,fn);throw Error('Lost confirmation')}) as never)
+   show();select([makeFile('test.txt')]);save()
+   await screen.findByText('Lost confirmation');records.delete('test-file')
+   save();await screen.findByText(/The original saved file was not found/)
+   expect(writes).toHaveBeenCalledTimes(1);expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1);expect(records.size).toBe(0)
  })
  it('uploads a selected file only after explicit Save and commits the exact owner and ticket',async()=>{
    show();const file=makeFile('test.txt')
@@ -104,7 +146,7 @@ describe('Saved messages',()=>{
    await screen.findByText('The existing saved file could not be verified.')
    expect(screen.getByText('Uploaded · retry saving')).toBeInTheDocument()
    save()
-   await waitFor(()=>expect(runTransaction).toHaveBeenCalledTimes(2))
+   await waitFor(()=>expect(getDocFromServer).toHaveBeenCalledTimes(1))
    expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
    expect(writes).not.toHaveBeenCalled()
    expect(records.get('test-file')?.text).toBe('Existing note')
