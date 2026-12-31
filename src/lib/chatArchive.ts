@@ -10,7 +10,7 @@ export const MAX_ARCHIVE_BYTES=MAX_TEXT+HEADER+TAG
 export const ARCHIVE_ROUNDS=600_000
 export const archivePassphraseValid=(secret:string)=>secret.length>=16&&secret.length<=256&&secret.trim().length>=16
 export const archiveCryptoAvailable=()=>!!globalThis.crypto?.subtle&&typeof globalThis.crypto.getRandomValues==='function'
-async function archiveKey(secret:string,salt:Uint8Array,usage:'encrypt'|'decrypt'){
+export async function archiveKey(secret:string,salt:Uint8Array,usage:'encrypt'|'decrypt'){
  if(!archiveCryptoAvailable()||!archivePassphraseValid(secret))throw Error('Use a separate passphrase of at least 16 characters.')
  const password=new TextEncoder().encode(secret)
  try{

@@ -3363,3 +3363,36 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - No server/rules change, upload limit increase or real production test
   upload. Long videos, other codec/device combinations and physical
   phone sharing QA remain; #20 stays partial.
+
+## R158 — Encrypted selected-media backup and local recovery
+
+- Private/group Media, links, and docs → Storage → Back up selected
+  files. Explicit selection from currently loaded visible files (filter
+  and search available); up to five supported files, 20 MB total. No
+  cached previews, hidden or retracted messages, or unconfirmed rows.
+  Exact selected records and current pair/group access plus server and
+  local hide/clear preferences checked before downloads and again
+  after encryption. Each private attachment is fetched with the
+  current account identity and exact selected message ID; full size
+  and immutable attachment metadata must match. Cancel, disconnection,
+  permission/identity or selection changes suppress the archive.
+- Separate .chatermedia format with authenticated version header,
+  random salt and IV, PBKDF2-HMAC-SHA256 600,000 rounds and AES-256-GCM.
+  File names, sizes and bytes are inside ciphertext; no chat IDs,
+  captions, ticket identifiers, plaintext download or automatic
+  upload. Separate 16-character minimum passphrase, bounded manifest,
+  safe names, authenticated contents and exact byte-length checks.
+  This is local encrypted backup, not messaging E2EE.
+- Settings → Help → Encrypted media archives opens a local file and
+  explicitly unlocks it. Individual original files can be downloaded
+  unencrypted, without rendering them as active content or restoring
+  messages into chats. Close/account change clears decoded buffers.
+  Real Chromium Android-sized synthetic encryption/unlock/download
+  recovered the exact original bytes and name; no plaintext in the
+  archive. Unit/component regressions cover corruption, mismatched
+  passphrase, limits, unsafe names, exact account/message authorization,
+  hidden/retracted/pending rows, selection cancellation and late
+  access loss. No real production file downloaded/uploaded in testing.
+- #33/#34 remain partial: no automatic/all-history media backup,
+  live-chat restoration or independent security review; physical
+  Android/iPhone download and real-file acceptance remain.

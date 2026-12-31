@@ -2,6 +2,7 @@ import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {useState,useSyncExternalStore} from 'react'
 import {Download,Wifi,WifiOff} from 'lucide-react'
 import {ChatArchiveReader} from './ChatArchiveDialogs'
+import {MediaArchiveReader} from './MediaArchivePanel'
 import ServiceDiagnostics from './ServiceDiagnostics'
 import MyReports from './MyReports'
 import AccountStorageUsage from './AccountStorageUsage'
@@ -43,6 +44,7 @@ export default function ChaterHelp({onNotifications,onBack,db=null,uid=''}:{onNo
   </section>
   {uid&&<AccountStorageUsage key={uid} uid={uid} online={online}/>}
   <ChatArchiveReader key={uid}/>
+  <MediaArchiveReader key={uid+":media"}/>
   {db&&uid&&<><MyReports db={db} uid={uid}/><MyReports db={db} uid={uid} moments/></>}
   <section className="theme-settings" aria-labelledby="chater-help-alerts">
    <div className="accent-settings-heading"><h3 id="chater-help-alerts">Notifications and calls</h3></div>
