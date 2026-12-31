@@ -8,7 +8,7 @@ const env={MEDIA:{
  async head(key){return objects.get(key)||null;},
  async get(key){const object=objects.get(key);return object?{...object,body:object.blob.stream()}:null;},
  async delete(key){for(const k of Array.isArray(key)?key:[key])objects.delete(k);},
- async list(options){listCalls.push(options);if(closeAfterList)profileExists=false;if(listOverride)return listOverride;return {objects:[...objects.entries()].filter(([key])=>key.startsWith(options.prefix)).map(([key,object])=>({key,size:object.size})),truncated:false}}
+ async list(options){listCalls.push(options);if(closeAfterList)profileExists=false;if(listOverride)return typeof listOverride==="function"?listOverride(options):listOverride;return {objects:[...objects.entries()].filter(([key])=>key.startsWith(options.prefix)).map(([key,object])=>({key,size:object.size})),truncated:false}}
 }};
 
 assert.equal(validAttachment({ticketId:'id',name:'test.txt',mime:'text/plain',size:4}),true);
@@ -120,8 +120,31 @@ listOverride={objects:[{key:'users/bob/attachments/one',size:10}],truncated:fals
 assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,502);
 listOverride={objects:[{key:'users/alice/attachments/one',size:10},{key:'users/alice/attachments/one',size:10}],truncated:false};
 assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,502);
+// Extended metadata scan is explicit and never accepts a caller cursor or owner.
+const listCount=listCalls.length;
+for(const query of ['?scan=extended&uid=bob','?scan=extended&scan=extended','?scan=6','?cursor=PRIVATE_CURSOR'])assert.equal((await Worker.fetch(request('/storage-usage'+query,alice),env)).status,400);
+assert.equal(listCalls.length,listCount);
+listOverride=options=>options.cursor?{objects:[{key:'users/alice/moments/b',size:20}],truncated:false}:{objects:[{key:'users/alice/attachments/a',size:10}],truncated:true,cursor:'PRIVATE_CURSOR'};
+response=await Worker.fetch(request('/storage-usage?scan=extended',alice),env);
+assert.equal(response.status,200);
+const extended=await response.json();
+assert.equal(extended.pages,2);assert.equal(extended.maxPages,5);assert.equal(extended.partial,false);assert.equal(extended.count,2);assert.equal(extended.bytes,30);
+assert.equal(extended.categories.attachments.bytes,10);assert.equal(extended.categories.moments.bytes,20);
+assert.deepEqual(listCalls.slice(-2),[{prefix:'users/alice/',limit:1000,include:[]},{prefix:'users/alice/',limit:1000,include:[],cursor:'PRIVATE_CURSOR'}]);
+assert.ok(!JSON.stringify(extended).includes('PRIVATE_CURSOR')&&!JSON.stringify(extended).includes('users/alice'));
+let pageNumber=0;
+listOverride=()=>({objects:Array.from({length:1000},(_,i)=>({key:'users/alice/attachments/'+pageNumber+'-'+i,size:1})),truncated:true,cursor:'PAGE_'+(++pageNumber)});
+response=await Worker.fetch(request('/storage-usage?scan=extended',alice),env);
+assert.equal(response.status,200);const capped=await response.json();assert.equal(capped.partial,true);assert.equal(capped.pages,5);assert.equal(capped.count,5000);assert.equal(capped.bytes,5000);assert.equal(pageNumber,5);
+for(const invalid of [
+ options=>({objects:[{key:'users/alice/attachments/repeat',size:1}],truncated:true,cursor:options.cursor?'different':'first'}),
+ options=>({objects:[{key:options.cursor?'users/bob/attachments/private':'users/alice/attachments/a',size:1}],truncated:!options.cursor,cursor:'first'}),
+ ()=>({objects:[],truncated:true,cursor:'same'}),
+ ()=>({objects:[],truncated:true})
+]){listOverride=invalid;assert.equal((await Worker.fetch(request('/storage-usage?scan=extended',alice),env)).status,502);}
 listOverride=null;closeAfterList=true;
 assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,403);
+assert.equal((await Worker.fetch(request('/storage-usage?scan=extended',alice),env)).status,403);
 closeAfterList=false;profileExists=true;
 assert.deepEqual([...objects.keys()],beforeUsage);
 assert.equal((await Worker.fetch(request('/delete-media',null,'POST'),env)).status,401);

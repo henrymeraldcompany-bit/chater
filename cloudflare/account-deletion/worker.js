@@ -228,37 +228,50 @@ async function deleteNoteAttachment(request,env,url) {
     return json({ok:true});
   }catch{return json({error:"The private file could not be removed."},502);}
 }
-// One explicitly requested metadata-only R2 list. Never expose keys,
+// Explicit, bounded metadata-only R2 listing. Never expose keys,
 // filenames, credentials, storage locations, or other accounts' totals.
 const STORAGE_USAGE_LIMIT=1000;
+const STORAGE_USAGE_EXTENDED_PAGES=5;
 const STORAGE_CATEGORIES=["attachments","moments","profile","wallpapers","groupAvatars","other"];
 async function accountStorageUsage(request,env,url) {
   const actor=await authenticateAttachment(request);
   if(!actor)return json({error:"Sign in to check account storage."},401);
-  if(url.search)return json({error:"This check does not accept account or object parameters."},400);
+  const scan=url.searchParams.get("scan");
+  if(url.search&&(scan!=="extended"||[...url.searchParams].length!==1))return json({error:"This check does not accept account or object parameters."},400);
+  const maxPages=scan==="extended"?STORAGE_USAGE_EXTENDED_PAGES:1;
   try {
     if(!env.MEDIA)return json({error:"Storage is not configured."},503);
     const profile=await readMemberDoc(actor.token,["users",actor.uid]);
     if(readString(profile,"uid")!==actor.uid)return json({error:"Account access could not be confirmed."},403);
     const prefix="users/"+actor.uid+"/";
-    const page=await env.MEDIA.list({prefix,limit:STORAGE_USAGE_LIMIT,include:[]});
-    if(!Array.isArray(page.objects)||page.objects.length>STORAGE_USAGE_LIMIT||typeof page.truncated!=="boolean")throw Error("Invalid storage response.");
+    const startedAt=Date.now();
     const categories=Object.fromEntries(STORAGE_CATEGORIES.map(category=>[category,{count:0,bytes:0}]));
-    let bytes=0;
-    const keys=new Set();
-    for(const object of page.objects){
-      if(typeof object.key!=="string"||!object.key.startsWith(prefix)||object.key===prefix||keys.has(object.key)||
-        !Number.isSafeInteger(object.size)||object.size<0||!Number.isSafeInteger(bytes+object.size))throw Error("Invalid storage metadata.");
-      keys.add(object.key);
-      const namespace=object.key.slice(prefix.length).split("/")[0];
-      const category=namespace==="attachments"?"attachments":namespace==="moments"||namespace==="private-moments"?"moments":
-        namespace==="profile"?"profile":namespace==="wallpapers"?"wallpapers":namespace==="groups"?"groupAvatars":"other";
-      categories[category].count++;categories[category].bytes+=object.size;bytes+=object.size;
+    let bytes=0,pages=0,partial=true,cursor;
+    const keys=new Set(),cursors=new Set();
+    while(partial&&pages<maxPages){
+      if(request.signal.aborted)throw Error("Storage check cancelled.");
+      const page=await env.MEDIA.list({prefix,limit:STORAGE_USAGE_LIMIT,include:[],...(cursor?{cursor}:{})});
+      if(!Array.isArray(page.objects)||page.objects.length>STORAGE_USAGE_LIMIT||typeof page.truncated!=="boolean")throw Error("Invalid storage response.");
+      pages++;
+      for(const object of page.objects){
+        if(typeof object.key!=="string"||!object.key.startsWith(prefix)||object.key===prefix||keys.has(object.key)||
+          !Number.isSafeInteger(object.size)||object.size<0||!Number.isSafeInteger(bytes+object.size))throw Error("Invalid storage metadata.");
+        keys.add(object.key);
+        const namespace=object.key.slice(prefix.length).split("/")[0];
+        const category=namespace==="attachments"?"attachments":namespace==="moments"||namespace==="private-moments"?"moments":
+          namespace==="profile"?"profile":namespace==="wallpapers"?"wallpapers":namespace==="groups"?"groupAvatars":"other";
+        categories[category].count++;categories[category].bytes+=object.size;bytes+=object.size;
+      }
+      partial=page.truncated;
+      if(partial&&pages<maxPages){
+        if(typeof page.cursor!=="string"||!page.cursor||cursors.has(page.cursor))throw Error("Invalid storage continuation.");
+        cursor=page.cursor;cursors.add(cursor);
+      }
     }
     // Confirm the account still exists before returning any totals.
     const current=await readMemberDoc(actor.token,["users",actor.uid]);
     if(readString(current,"uid")!==actor.uid)return json({error:"Account access could not be confirmed."},403);
-    return json({ok:true,scope:"account-r2-prefix",count:page.objects.length,bytes,categories,partial:page.truncated,checkedAt:Date.now()});
+    return json({ok:true,scope:"account-r2-prefix",count:keys.size,bytes,categories,partial,pages,maxPages,startedAt,checkedAt:Date.now()});
   }catch{return json({error:"Account storage could not be confirmed."},502);}
 }
 async function handleMediaDeletion(request, env) {
@@ -304,7 +317,7 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "chater-account-deletion", privateAttachments: Boolean(env.MEDIA), groupAttachments: Boolean(env.MEDIA), accountStorageUsage: Boolean(env.MEDIA), storage:"cloudflare-r2" });
+      return json({ ok: true, service: "chater-account-deletion", privateAttachments: Boolean(env.MEDIA), groupAttachments: Boolean(env.MEDIA), accountStorageUsage: Boolean(env.MEDIA), extendedStorageUsage: Boolean(env.MEDIA), storage:"cloudflare-r2" });
     }
     if(request.method==="GET"&&url.pathname==="/storage-usage")return accountStorageUsage(request,env,url);
     if(request.method==="POST"&&url.pathname==="/attachment-upload")return uploadAttachment(request,env,url);

@@ -15,6 +15,12 @@ describe('private account storage summary',()=>{
    expect(()=>parseAccountStorageUsage(bad)).toThrow()
   }
  })
+ it('requires confirmed bounded extended scans and rejects an inconsistent page count',()=>{
+  const scan={...valid,count:1001,bytes:1001,categories:{...counts,attachments:{count:1001,bytes:1001},moments:{count:0,bytes:0}},pages:2,maxPages:5,startedAt:valid.checkedAt-10}
+  expect(parseAccountStorageUsage(scan,true)).toMatchObject({count:1001,pages:2,maxPages:5})
+  for(const bad of [scan,{...scan,pages:1},{...scan,pages:6},{...scan,partial:true},{...scan,startedAt:valid.checkedAt+1}])expect(()=>parseAccountStorageUsage(bad,bad!==scan)).toThrow()
+  expect(()=>parseAccountStorageUsage(valid,true)).toThrow()
+ })
  it('requests only a signed verified account and discards late results when account changes',async()=>{
   const user={uid:'alice',emailVerified:true,getIdToken:vi.fn(async()=> 'tester-token')},auth={currentUser:user}
   vi.mocked(getAuth).mockReturnValue(auth as never)

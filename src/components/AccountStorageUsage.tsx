@@ -3,7 +3,8 @@ import {HardDrive} from 'lucide-react'
 import {fetchAccountStorageUsage,storageBytes,STORAGE_CATEGORIES,type AccountStorageUsage as Usage} from '../lib/accountStorageUsage'
 const labels={attachments:'Chat and saved files',moments:'Moments',profile:'Profile photos',wallpapers:'Chat wallpapers',groupAvatars:'Uploaded group images',other:'Other stored media'}
 export default function AccountStorageUsage({uid,online}:{uid:string;online:boolean}){
- const [result,setResult]=useState<Usage|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false)
+ const [scanResult,setResult]=useState<{uid:string;data:Usage}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false)
+ const result=scanResult?.uid===uid&&online?scanResult.data:null
  const operation=useRef<AbortController|null>(null)
  const owner=useRef(uid);owner.current=uid
  useEffect(()=>()=>{
@@ -13,12 +14,12 @@ export default function AccountStorageUsage({uid,online}:{uid:string;online:bool
   operation.current?.abort();operation.current=null;setBusy(false);setResult(null);setError(false)
  },[uid,online])
  const cancel=()=>{operation.current?.abort();operation.current=null;setBusy(false)}
- const run=async()=>{
+ const run=async(extended=false)=>{
   if(!uid||!online||operation.current)return
-  const request=new AbortController();operation.current=request;setBusy(true);setResult(null);setError(false)
+  const request=new AbortController();operation.current=request;setBusy(true);if(!extended)setResult(null);setError(false)
   try{
-   const data=await fetchAccountStorageUsage(uid,request.signal)
-   if(operation.current===request&&owner.current===uid&&!request.signal.aborted)setResult(data)
+   const data=await fetchAccountStorageUsage(uid,request.signal,extended)
+   if(operation.current===request&&owner.current===uid&&!request.signal.aborted)setResult({uid,data})
   }catch{if(operation.current===request&&owner.current===uid&&!request.signal.aborted)setError(true)}
   finally{if(operation.current===request){operation.current=null;setBusy(false)}}
  }
@@ -31,7 +32,9 @@ export default function AccountStorageUsage({uid,online}:{uid:string;online:bool
   {error&&<p role="alert" className="accent-help">Could not confirm account storage. Try again.</p>}
   {result&&<section role="status" aria-label="Storage usage results">
     <p><strong>{result.partial?'At least ':''}{storageBytes(result.bytes)}</strong> · {result.partial?'at least ':''}{result.count} stored object{result.count===1?'':'s'}</p>
-    {result.partial&&<p className="accent-help">Partial result: more objects exist beyond this bounded check. Each category below is a minimum, not the account total.</p>}
+    {result.partial&&<p className="accent-help">Partial result: more objects existed beyond this bounded check. Each category below is the amount observed, not the account total.</p>}
+    {result.partial&&result.maxPages!==5&&<button type="button" className="secondary-button" disabled={busy||!online} onClick={()=>void run(true)}>Check up to 5,000 objects</button>}
+    {result.maxPages===5&&<p className="accent-help">Extended check: {result.pages} of 5 metadata pages checked. {result.partial?'The scan reached its limit; more objects may exist.':'The end of the account listing was reached.'} Files may change during a scan.</p>}
     <ul className="service-diagnostics-list">{STORAGE_CATEGORIES.map(key=><li key={key}><strong>{labels[key]}</strong><span>{storageBytes(result.categories[key].bytes)} · {result.categories[key].count}</span></li>)}</ul>
     <p className="accent-help">Checked at {new Date(result.checkedAt).toLocaleString()}. This counts stored objects, including retained or unreferenced uploads, not messages or phone storage. Files owned by other members and shared group storage outside your account are excluded. It is not a billing estimate or quota.</p>
   </section>}

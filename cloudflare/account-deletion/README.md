@@ -11,7 +11,10 @@ No unauthenticated delivery route serves these attachment keys.
   requesting member's Firebase token and streams the R2 object.
 - GET /storage-usage returns only account-prefix object counts and byte totals
   by category, with the verified current user profile checked before and
-  after one bounded R2 metadata-only list (up to 1,000 objects). No object
+  after one bounded R2 metadata-only list (up to 1,000 objects). An explicit
+  GET /storage-usage?scan=extended starts a fresh scan of at most five pages
+  (5,000 objects); cursors stay server-side, and duplicate keys or stalled
+  cursors fail closed. Results are observations, not an atomic snapshot. No object
   names, cursor, object contents or other accounts' data are returned.
   A truncated result is labeled partial, not a quota or billing estimate.
 - POST /attachment-delete-note removes only the authenticated owner's note file.

@@ -3260,3 +3260,24 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   with another mention UID or silently strip mention bindings. No
   persistent cross-tab/device queue, media recovery or background send;
   task #43 remains partial.
+
+## R154 — Extended account storage usage checks
+
+- Settings → Help → Account storage still requests at most one page
+  (1,000 objects) normally. If the storage listing is truncated, the
+  user can explicitly start a fresh extended scan of up to five pages
+  (5,000 objects). Each subsequent cursor comes only from R2 within that
+  request; no client-provided cursor, account ID or object selector.
+- The Worker verifies the Firebase identity/current profile before and
+  after the bounded metadata-only scan and checks each object against
+  the authenticated account prefix, rejects duplicate object keys,
+  malformed sizes, missing or repeated cursors and mismatched totals.
+  The result is aggregated by existing categories; no keys, contents,
+  cursor or other account data are returned. No object deletion or
+  modification, automatic loop/poll, new bindings, services or billing.
+- The frontend validates scan bounds and mutually consistent aggregate
+  counts, replaces rather than adds results, preserves a previous small
+  result on failed/cancelled extended scan and hides data on account or
+  connectivity change. Results are observations (not atomic snapshots,
+  quota or billing figures), with the cap and partial status explicit.
+  Account totals beyond the bound and cleanup controls remain #21 partial.
