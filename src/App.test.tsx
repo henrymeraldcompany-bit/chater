@@ -3483,6 +3483,7 @@ describe('Chater application shell', () => {
     fireEvent.change(screen.getByLabelText('Time'),{target:{value:'10:00'}})
     fireEvent.click(screen.getByRole('button',{name:'Save call reminder'}))
     expect(await screen.findByRole('button',{name:'Remove reminder for Test peer'})).toBeInTheDocument()
+    expect(screen.getByText(/does not automatically ring, call or notify anyone/)).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('chater:scheduled-chater-calls:call-user')||'[]')[0]).toMatchObject({target:{uid:'peer-user'},kind:'video'})
     expect(localStorage.getItem(legacyKey)).toBe(legacy)
     expect(screen.queryByText('+1234567890')).not.toBeInTheDocument()

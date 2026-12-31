@@ -29,14 +29,15 @@ async function calendarUid(namespace:string,groupId:string,eventId:string){
 }
 export const calendarEventUid=(groupId:string,eventId:string)=>calendarUid('chater-event-v1',groupId,eventId)
 export const calendarTaskUid=(groupId:string,taskId:string)=>calendarUid('chater-task-v1',groupId,taskId)
-export function buildEventCalendar(event:Pick<GroupEvent,'title'|'startAt'|'cancelled'>,uid:string,lead:CalendarLead,now=Date.now(),kind:'event'|'task'='event'){
+export const calendarCallPlanUid=(owner:string,planId:string)=>calendarUid('chater-call-plan-v1',owner,planId)
+export function buildEventCalendar(event:Pick<GroupEvent,'title'|'startAt'|'cancelled'>,uid:string,lead:CalendarLead,now=Date.now(),kind:'event'|'task'|'call'='event'){
  if(event.cancelled||typeof event.title!=='string'||!event.title.trim()||event.title.length>120||!calendarLeadAvailable(lead,event.startAt,now)||!/^[a-f0-9]{64}@chater$/.test(uid))throw Error('This calendar reminder is no longer available.')
  const title=escapeText(event.title.trim())
  if(!title.trim())throw Error('The event title is invalid.')
  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//GOZIE//Chater Calendar//EN','CALSCALE:GREGORIAN','BEGIN:VEVENT','UID:'+uid,'DTSTAMP:'+utc(now),'DTSTART:'+utc(event.startAt),'SUMMARY:'+title,'CLASS:PRIVATE','TRANSP:TRANSPARENT']
  // Chater events have no end-time field; do not invent one. The reminder
  // is a display alarm, never an email/invite or a URL to private data.
- if(lead)lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-PT'+lead+'M','DESCRIPTION:Chater group '+kind+' reminder','END:VALARM')
+ if(lead)lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-PT'+lead+'M',kind==='call'?'DESCRIPTION:Chater personal call reminder':'DESCRIPTION:Chater group '+kind+' reminder','END:VALARM')
  lines.push('END:VEVENT','END:VCALENDAR')
  return lines.map(foldCalendarLine).join('\r\n')+'\r\n'
 }
@@ -53,7 +54,7 @@ export async function prepareVerifiedEventCalendar(db:Firestore,owner:string,gro
  if(!confirmed(group)||!confirmed(snapshot)||!group.exists()||!Array.isArray(members)||!members.includes(owner)||!snapshot.exists()||!event||event.cancelled||event.title!==shown.title||event.startAt!==shown.startAt)throw Error('Could not confirm the event or current membership. Reopen the event and try again.')
  return buildEventCalendar(event,uid,lead)
 }
-export function downloadEventCalendar(content:string,kind:'event'|'task'='event'){
+export function downloadEventCalendar(content:string,kind:'event'|'task'|'call'='event'){
  const url=URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'}))
  const link=document.createElement('a')
  try{link.href=url;link.download='chater-'+kind+'.ics';document.body.appendChild(link);link.click()}

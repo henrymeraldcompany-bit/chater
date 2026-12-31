@@ -314,6 +314,7 @@ describe('Group media composer',()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
   fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  expect(within(screen.getByRole('region',{name:'Group information permissions'})).getByText('This controls the group name and description only. Direct invitations, invite links, photos and posting have separate controls.')).toBeInTheDocument()
   const allow=screen.getByRole('button',{name:'Allow all members to edit'})
   await waitFor(()=>expect(allow).toBeEnabled())
   fireEvent.click(allow)
