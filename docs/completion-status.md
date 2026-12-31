@@ -3309,3 +3309,27 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   expiry, block/closure and ordinary signal compatibility. Component
   tests verify explicit create/check/start, failed final signal cleanup,
   and no automatic call. #25 built (scoped).
+
+## R156 — Local WAV attachment optimization
+
+- Private chat, group chat and Saved messages queues now offer Optimize
+  audio for ordinary PCM WAV attachments between 256 KB and 10 MB.
+  The user explicitly starts the optional conversion, with progress and
+  cancellation. Existing automatic JPEG handling is unchanged. An
+  optimized attachment can be previewed and restored to the untouched
+  original before upload; queued upload tickets remain immutable.
+- Validates RIFF PCM format, mono/stereo, sample rate, size and 1–30s
+  duration before decoding. Uses only an in-device Web Audio destination
+  and supported MediaRecorder audio encoder (Opus or AAC); never connects
+  to microphone, speakers, or a network service. Stops on cancellation,
+  backgrounding or lost permission. Verifies decoded output duration,
+  channels, and a basic signal sanity check; requires at least a 15%
+  size reduction. Non-supported, failed or cancelled files remain intact.
+  This is lossy encoding, not a guarantee of identical fidelity.
+- Real Chromium synthetic three-second stereo PCM test: 576,044 bytes
+  to 60,649 bytes, decoded 3.12s, separate 440/660 Hz channel signals
+  preserved, cancellation returned AbortError. Unit/component regressions
+  cover malformed headers, truncated/silent/missing-channel output,
+  explicit start, preview, original restoration and late cancellation.
+  Supported device/codec and physical phone sharing QA remain; no
+  upload limit increase or server/rules change. #20 remains partial.
