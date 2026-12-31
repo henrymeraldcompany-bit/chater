@@ -1,7 +1,7 @@
 import {textMomentPng} from './test/textMomentPng'
 import {addMomentTextMetadata,readMomentTextMetadata} from './lib/momentTextMetadata'
 import {readDirectAttachmentRecovery} from './lib/directAttachmentRecovery'
-import {readDirectRecovery,saveDirectRecovery} from './lib/directDraftRecovery'
+import {readDirectRecovery,saveDirectRecovery,readDirectCaption,saveDirectCaption} from './lib/directDraftRecovery'
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
 import {INTERFACE_LANGUAGE_KEY,InterfaceLanguageContext} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
@@ -535,6 +535,50 @@ describe('Chater direct-message rules', () => {
       expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['att_qa-b'])}),expect.objectContaining({text:'',attachment:expect.objectContaining({ticketId:'qa-b'})}))
     }finally{upload.mockRestore()}
   },20000)
+
+  it('restores an unsent private file caption only after chat access, and requires reselection or explicit text conversion',async()=>{
+    const uid='caption-owner',peer='caption-peer',key='chater:draft:'+uid+':'+createConversationId(uid,peer)
+    const props={currentUserId:uid,target:{uid:peer,username:peer,displayName:'Caption Peer',photoURL:''},isBlocked:false,onClose:vi.fn(),onBlock:vi.fn(async()=>undefined),onUnblock:vi.fn(async()=>undefined)}
+    const upload=vi.spyOn(attachmentApi,'uploadPrivateAttachment').mockRejectedValue(Error('Synthetic pre-commit upload failure'))
+    try{
+      const first=render(<ConversationScreen {...props}/>)
+      const textbox=screen.getByRole('textbox',{name:'Message'})
+      fireEvent.change(textbox,{target:{value:'My unsent caption'}})
+      expect(localStorage.getItem(key)).toBe('My unsent caption')
+      fireEvent.change(screen.getByLabelText('Choose private attachment'),{target:{files:[new File(['test'],'caption.txt',{type:'text/plain'})]}})
+      expect(localStorage.getItem(key)).toBeNull()
+      expect(readDirectCaption(uid,peer)?.text).toBe('My unsent caption')
+      fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+      await screen.findByText(/Synthetic pre-commit upload failure/)
+      expect(readDirectAttachmentRecovery(uid,peer)).toBeNull()
+      first.unmount()
+      const blocked=render(<ConversationScreen {...props} isBlocked/>)
+      expect(screen.queryByDisplayValue('My unsent caption')).not.toBeInTheDocument()
+      blocked.rerender(<ConversationScreen {...props}/>)
+      await screen.findByRole('region',{name:'Recovered attachment caption'})
+      expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('My unsent caption')
+      expect(screen.getByRole('button',{name:'Send message'})).toBeDisabled()
+      fireEvent.change(screen.getByLabelText('Choose private attachment'),{target:{files:[new File(['test'],'new.txt',{type:'text/plain'})]}})
+      expect(screen.getByRole('button',{name:'Send message'})).toBeEnabled()
+      fireEvent.click(screen.getByRole('button',{name:'Remove attachment new.txt'}))
+      expect(screen.getByRole('button',{name:'Send message'})).toBeDisabled()
+      fireEvent.click(screen.getByRole('button',{name:'Keep as text message'}))
+      expect(screen.getByRole('button',{name:'Send message'})).toBeEnabled()
+      expect(readDirectCaption(uid,peer)).toBeNull()
+      expect(localStorage.getItem(key)).toBe('My unsent caption')
+      expect(upload).toHaveBeenCalledOnce();expect(runTransaction).not.toHaveBeenCalled();expect(writeBatch).not.toHaveBeenCalled()
+    }finally{upload.mockRestore()}
+  })
+  it('does not let an old ordinary draft label override a recovered private caption',async()=>{
+    const uid='caption-old',peer='caption-friend',key='chater:draft:'+uid+':'+createConversationId(uid,peer)
+    localStorage.setItem(key,'Older ordinary text')
+    saveDirectCaption(uid,peer,'Confirmed caption intent')
+    render(<ConversationScreen currentUserId={uid} target={{uid:peer,username:peer,displayName:'Friend',photoURL:''}} isBlocked={false} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+    await screen.findByRole('region',{name:'Recovered attachment caption'})
+    expect(screen.getByRole('textbox',{name:'Message'})).toHaveValue('Confirmed caption intent')
+    expect(screen.getByRole('button',{name:'Send message'})).toBeDisabled()
+    expect(screen.queryByDisplayValue('Older ordinary text')).not.toBeInTheDocument()
+  })
 
   it('checks an interrupted direct attachment after remount without sending or uploading a second time',async()=>{
     const uid='file-owner',peer='file-peer',meta={fromCache:false,hasPendingWrites:false}

@@ -3689,3 +3689,10 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   canceled without changing ownership. No real production group was
   modified. #12 remains partial; physical two-device confirmation,
   member/posting history and trusted retention remain.
+
+
+## R169 — Unsent private attachment caption recovery
+
+- Private conversations now retain unsent attachment captions separately from the ordinary local text draft, including a caption typed before choosing a file. The bounded same-tab record is scoped to the account and peer (40 records, seven days). Reopening waits for confirmed chat access; a caption cannot be sent as text by mistake. Select the file again, or explicitly choose Keep as text message. Removing the last selected file preserves the caption with the same explicit choice.
+- The exact uploaded-ticket recovery from R164 remains authoritative once a message commit is attempted; the caption draft is cleared before the commit. No automatic message send, upload, original bytes or reply reconstruction. Sign-out and deletion clear the relevant caption records. Existing plain-text recovery and remaining multi-file queue semantics remain.
+- #43 remains partial; actual selected file bytes, other tabs/devices and background sync are not retained. Closed-app Moment push requires a privacy-safe current recipient authorization mechanism: the sender's Firebase token cannot read another user's private mute record. Do not expose recipients' mute choices through a caller-readable permission probe or rely solely on stale snapshots.

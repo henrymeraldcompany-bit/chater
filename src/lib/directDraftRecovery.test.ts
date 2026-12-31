@@ -1,5 +1,5 @@
 import {afterEach,it,expect,vi} from 'vitest'
-import {clearAccountDirectDrafts,clearDirectRecovery,readDirectRecovery,saveDirectRecovery} from './directDraftRecovery'
+import {clearAccountDirectDrafts,clearAccountDirectCaptions,readDirectCaption,clearDirectCaption,saveDirectCaption,clearDirectRecovery,readDirectRecovery,saveDirectRecovery} from './directDraftRecovery'
 const id='Aa1234567890Bb123456',uid='alice',peer='bob'
 const row=()=>({messageId:id,text:'hello',at:Date.now(),parentSeen:false})
 afterEach(()=>{vi.restoreAllMocks();sessionStorage.clear();localStorage.clear()})
@@ -49,4 +49,30 @@ it('preserves exact reply reference without storing original message content or 
  expect(saveDirectRecovery(uid,peer,{...r,replyToId:undefined})).toBe(false)
  expect(saveDirectRecovery(uid,'new',{...r,parentSeen:false})).toBe(false)
  for(const replyToId of ['../outside',id,'x'.repeat(201)])expect(saveDirectRecovery(uid,'new',{...r,replyToId})).toBe(false)
+})
+
+it('keeps exact unsent captions in a separate bounded same-tab owner/peer slot',()=>{
+ expect(saveDirectCaption(uid,peer,'  file caption\nwith spaces ')).toBe(true)
+ expect(readDirectCaption(uid,peer)?.text).toBe('  file caption\nwith spaces ')
+ expect(readDirectCaption(peer,uid)).toBeNull()
+ expect(readDirectRecovery(uid,peer)).toBeNull()
+ expect(localStorage.length).toBe(0)
+ expect(saveDirectCaption(uid,peer,'x'.repeat(4001))).toBe(false)
+ expect(readDirectCaption(uid,peer)?.text).toContain('file caption')
+ saveDirectCaption(peer,uid,'other owner')
+ clearAccountDirectCaptions(uid)
+ expect(readDirectCaption(uid,peer)).toBeNull()
+ expect(readDirectCaption(peer,uid)?.text).toBe('other owner')
+ expect(clearDirectCaption(peer,uid)).toBe(true)
+})
+it('prunes expired or malformed caption records and limits forty active drafts',()=>{
+ const k='chater:direct-caption-v1:alice:bob'
+ sessionStorage.setItem(k,'broken');expect(readDirectCaption(uid,peer)).toBeNull();expect(sessionStorage.getItem(k)).toBeNull()
+ sessionStorage.setItem(k,JSON.stringify({text:'expired',at:Date.now()-8*86400000}))
+ expect(readDirectCaption(uid,peer)).toBeNull()
+ for(let i=0;i<40;i++)expect(saveDirectCaption(uid,'p'+i,'draft')).toBe(true)
+ expect(saveDirectCaption(uid,'extra','draft')).toBe(false)
+ expect(saveDirectCaption(uid,'p0','')).toBe(true)
+ expect(saveDirectCaption(uid,'extra','draft')).toBe(true)
+ clearAccountDirectDrafts(uid);expect(readDirectCaption(uid,'extra')).toBeNull()
 })
