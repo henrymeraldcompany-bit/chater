@@ -27,7 +27,8 @@ async function testToken(uid) {
 }
 const alice=await testToken('alice'), stranger=await testToken('stranger'), bob=await testToken('bob');
 const str=stringValue=>({stringValue}),int=value=>({integerValue:String(value)});
-let groupMember=true,groupDeleted=false,groupAdminOnly=false,legacyGroup=false,malformedPolicy=false;
+let groupMember=true,groupDeleted=false,groupAdminOnly=false,legacyGroup=false,malformedPolicy=false,resumeExpired=false;
+const LARGE=5*1024*1024+17;
 const ticketFields={scope:str('notes'),targetUid:str('alice'),name:str('test.txt'),mime:str('text/plain'),size:int(4),createdAt:{timestampValue:new Date().toISOString()}};
 const attachmentFields={ticketId:str('test-ticket'),name:str('test.txt'),mime:str('text/plain'),size:int(4)};
 globalThis.fetch=async(input,init={})=>{
@@ -42,6 +43,10 @@ globalThis.fetch=async(input,init={})=>{
   if(url.endsWith('/documents/users/bob')&&init.headers.authorization==='Bearer '+bob)return Response.json({fields:{uid:str('bob')}});
   if(init.headers.authorization!=='Bearer '+alice)return new Response('',{status:403});
   if(url.endsWith('/groups/test-group'))return groupMember?Response.json({fields:{memberIds:{arrayValue:{values:[str('alice'),str('bob')]}},adminIds:{arrayValue:{values:[str('bob')]}},...(malformedPolicy?{adminOnly:{stringValue:'false'}}:legacyGroup?{onlyAdminsCanSend:{booleanValue:groupAdminOnly}}:{adminOnly:{booleanValue:groupAdminOnly}})}}):new Response('',{status:403});
+  if(/\/users\/alice\/attachmentTickets\/(resume-notes|resume-group|resume-conflict|resume-orphan)$/.test(url)){
+   const group=url.endsWith('resume-group');
+   return Response.json({fields:{scope:str(group?'group':'notes'),targetUid:str(group?'test-group':'alice'),conversationId:str(group?'test-group':''),name:str('large.txt'),mime:str('text/plain'),size:int(LARGE),createdAt:{timestampValue:new Date(Date.now()-(resumeExpired?16*60000:0)).toISOString()}}});
+  }
   if(url.endsWith('/users/alice/attachmentTickets/group-ticket'))return Response.json({fields:{...ticketFields,scope:str('group'),targetUid:str('test-group'),conversationId:str('test-group')}});
   if(url.endsWith('/users/alice/attachmentTickets/test-ticket'))return Response.json({fields:ticketFields});
   if(url.endsWith('/users/alice/notes/test-ticket'))return objects.has('users/alice/attachments/test-ticket.txt')?Response.json({fields:{text:str('note'),attachment:{mapValue:{fields:attachmentFields}}}}):new Response('',{status:404});
@@ -147,9 +152,52 @@ assert.equal((await Worker.fetch(request('/storage-usage',alice),env)).status,40
 assert.equal((await Worker.fetch(request('/storage-usage?scan=extended',alice),env)).status,403);
 closeAfterList=false;profileExists=true;
 assert.deepEqual([...objects.keys()],beforeUsage);
+// Resume an actual 5 MiB first part and 17-byte final part with exact SHA.
+const bytes=new Uint8Array(LARGE);bytes.fill(97,0,5*1024*1024);bytes.fill(122,5*1024*1024);
+const hash=Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
+const resumeReq=(op,ticket,token=alice,body,digest=hash)=>new Request('https://app.example/attachment-resume-'+op+'?ticket='+ticket,{method:op==='status'?'GET':'POST',headers:{...(token?{authorization:'Bearer '+token}:{}),'X-Chater-File-Sha256':digest},...(body?{body}:{})});
+const run=(op,ticket,token=alice,body,digest=hash)=>Worker.fetch(resumeReq(op,ticket,token,body,digest),env);
+const first=bytes.slice(0,5*1024*1024),last=bytes.slice(5*1024*1024);
+const stage='chater-resume-v1/alice/resume-notes/first',final='users/alice/attachments/resume-notes.txt';
+assert.equal((await run('status','resume-notes',null)).status,401);
+assert.equal((await run('status','resume-notes',stranger)).status,403);
+assert.equal((await run('status','resume-notes',alice,undefined,'bad')).status,400);
+assert.equal((await (await run('status','resume-notes')).json()).stage,'empty');
+assert.equal((await run('finish','resume-notes',alice,last)).status,409);
+assert.equal((await run('first','resume-notes',alice,last)).status,400);
+assert.equal((await (await run('first','resume-notes',alice,first)).json()).stage,'half');
+assert.equal(objects.get(stage).size,5*1024*1024);
+assert.equal(objects.has(final),false);
+assert.equal((await (await run('status','resume-notes')).json()).stage,'half');
+assert.equal((await run('status','resume-notes',alice,undefined,'0'.repeat(64))).status,409);
+const wrongFirst=first.slice();wrongFirst[0]=0;
+assert.equal((await run('first','resume-notes',alice,wrongFirst)).status,409);
+const wrongLast=last.slice();wrongLast[0]=0;
+assert.equal((await run('finish','resume-notes',alice,wrongLast)).status,409);
+assert.equal(objects.has(final),false);
+const complete=await run('finish','resume-notes',alice,last);
+assert.equal(complete.status,200);assert.equal((await complete.json()).stage,'complete');
+assert.equal(objects.has(stage),false);
+assert.deepEqual(new Uint8Array(await objects.get(final).blob.arrayBuffer()),bytes);
+assert.equal((await (await run('status','resume-notes')).json()).stage,'complete');
+assert.equal((await run('status','resume-notes',alice,undefined,'0'.repeat(64))).status,409);
+// No overwrite of a pre-existing legacy object, even if size matches.
+await env.MEDIA.put('users/alice/attachments/resume-conflict.txt',new Blob([bytes]),{customMetadata:{owner:'alice',category:'attachment'}});
+assert.equal((await run('status','resume-conflict')).status,409);
+assert.equal((await run('first','resume-group',alice,first)).status,200);
+groupAdminOnly=true;assert.equal((await run('finish','resume-group',alice,last)).status,403);groupAdminOnly=false;
+groupMember=false;assert.equal((await run('status','resume-group')).status,403);groupMember=true;
+profileExists=false;assert.equal((await run('finish','resume-group',alice,last)).status,403);profileExists=true;
+resumeExpired=true;assert.equal((await run('status','resume-group')).status,403);resumeExpired=false;
+assert.equal((await run('finish','resume-group',alice,last)).status,200);
+assert.equal((await run('first','resume-orphan',alice,first)).status,200);
+await env.MEDIA.put('chater-resume-v1/bob/other/first',new Blob(['other']),{});
+
 assert.equal((await Worker.fetch(request('/delete-media',null,'POST'),env)).status,401);
 const cleaned=await Worker.fetch(request('/delete-media',alice,'POST'),env);
 assert.equal(cleaned.status,200);
 assert.ok([...objects.keys()].every(key=>!key.startsWith('users/alice/')));
 assert.ok(objects.has('users/bob/profile/photo.png'));
+assert.ok([...objects.keys()].every(key=>!key.startsWith('chater-resume-v1/alice/')));
+assert.ok(objects.has('chater-resume-v1/bob/other/first'));
 console.log('Attachment worker tests passed: R2 upload, verified token, bounded body, authenticated upload, owner-only proxy and cleanup.');

@@ -9,7 +9,7 @@ function json(data, status = 200, origin = ALLOWED_ORIGIN) {
       "content-type": "application/json; charset=utf-8",
       "access-control-allow-origin": origin,
       "access-control-allow-methods": "POST, OPTIONS, GET",
-      "access-control-allow-headers": "Authorization, Content-Type",
+      "access-control-allow-headers": "Authorization, Content-Type, X-Chater-File-Sha256",
       "access-control-max-age": "86400",
       "vary": "Origin",
       "cache-control": "no-store",
@@ -177,6 +177,85 @@ async function uploadAttachment(request, env, url) {
     return json({ok:true,attachment:meta});
   }catch{return json({error:"Private attachment storage is temporarily unavailable."},502);}
 }
+// Two-part resumable transfer for an existing 5–10 MiB ticket. The
+// first confirmed 5 MiB is staged privately under a dedicated 24h lifecycle
+// prefix; the last part is joined only after full content SHA verification.
+// Final objects are immutable and retain the existing download contract.
+const RESUME_PART=5*1024*1024,RESUME_PREFIX="chater-resume-v1/";
+const stageKey=(uid,ticket)=>RESUME_PREFIX+uid+"/"+ticket+"/first";
+const validHash=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+async function sha256(blob){
+ return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function resumeTicket(actor,ticket){
+ const fields=await readMemberDoc(actor.token,["users",actor.uid,"attachmentTickets",ticket]);
+ const meta={ticketId:ticket,name:readString(fields,"name"),mime:readString(fields,"mime"),size:readNumber(fields,"size")};
+ const created=Date.parse(fields?.createdAt?.timestampValue||"");
+ const scope=readString(fields,"scope");
+ if(!fields||!validAttachment(meta)||meta.size<=RESUME_PART||!Number.isFinite(created)||Date.now()-created>15*60000||created>Date.now()+60000||!["notes","direct","group"].includes(scope))return null;
+ const profile=await readMemberDoc(actor.token,["users",actor.uid]);
+ if(!profile||readString(profile,"uid")!==actor.uid)return null;
+ if(scope==="notes"&&(readString(fields,"targetUid")!==actor.uid||readString(fields,"conversationId")!==""))return null;
+ if(scope==="group"){
+  const groupId=readString(fields,"conversationId");
+  if(!safeSegment(groupId)||groupId!==readString(fields,"targetUid"))return null;
+  const group=await readMemberDoc(actor.token,["groups",groupId]);
+  const members=group?.memberIds?.arrayValue?.values?.map(v=>v.stringValue)||[];
+  const admins=group?.adminIds?.arrayValue?.values?.map(v=>v.stringValue)||[];
+  const adminsOnly=group&&Object.hasOwn(group,"adminOnly")?group.adminOnly?.booleanValue!==false:group?.onlyAdminsCanSend?.booleanValue!==false;
+  if(!group||!members.includes(actor.uid)||(adminsOnly&&!admins.includes(actor.uid)))return null;
+ }
+ return meta;
+}
+async function resumableAttachment(request,env,url,action){
+ const actor=await authenticateAttachment(request);
+ if(!actor)return json({error:"Sign in to upload an attachment."},401);
+ const ticket=url.searchParams.get("ticket"),hash=request.headers.get("x-chater-file-sha256");
+ if(!safeSegment(ticket)||!validHash(hash))return json({error:"Invalid resumable attachment."},400);
+ if(!env.MEDIA)return json({error:"Private storage is not configured."},503);
+ try{
+  const meta=await resumeTicket(actor,ticket);
+  if(!meta)return json({error:"Attachment ticket expired or access ended. Remove and select the file again."},403);
+  const key=r2AttachmentKey(actor.uid,ticket,meta.name),stage=stageKey(actor.uid,ticket);
+  const finalMatches=obj=>obj?.size===meta.size&&obj.customMetadata?.owner===actor.uid&&obj.customMetadata?.category==="attachment"&&obj.customMetadata?.sha256===hash;
+  const firstMatches=obj=>obj?.size===RESUME_PART&&obj.customMetadata?.owner===actor.uid&&obj.customMetadata?.ticket===ticket&&obj.customMetadata?.sha256===hash&&validHash(obj.customMetadata?.partSha256);
+  const final=await env.MEDIA.head(key);
+  if(final){
+   if(!finalMatches(final))return json({error:"An existing attachment has different or unverified bytes."},409);
+   try{await env.MEDIA.delete(stage)}catch{/* dedicated lifecycle expires abandoned staging objects */}
+   return json({ok:true,stage:"complete",attachment:meta});
+  }
+  const first=await env.MEDIA.head(stage);
+  if(first&&!firstMatches(first))return json({error:"This upload belongs to different file bytes. Remove and select the file again."},409);
+  if(action==="status")return json({ok:true,stage:first?"half":"empty"});
+  const expected=action==="first"?RESUME_PART:meta.size-RESUME_PART;
+  let body;
+  try{body=await readBounded(request,expected)}catch{return json({error:"Invalid attachment part length."},413)}
+  if(body.size!==expected)return json({error:"Attachment part length does not match ticket."},400);
+  if(action==="first"){
+   const partSha256=await sha256(body);
+   if(first)return first.customMetadata.partSha256===partSha256?json({ok:true,stage:"half"}):json({error:"First part does not match saved bytes."},409);
+   const saved=await env.MEDIA.put(stage,body,{httpMetadata:{contentType:"application/octet-stream"},customMetadata:{owner:actor.uid,ticket,sha256:hash,partSha256},onlyIf:{etagDoesNotMatch:"*"}});
+   if(!saved){const existing=await env.MEDIA.head(stage);if(!firstMatches(existing)||existing.customMetadata.partSha256!==partSha256)return json({error:"First part does not match saved bytes."},409)}
+   return json({ok:true,stage:"half"});
+  }
+  if(!first)return json({error:"The first part is not stored. Retry from the beginning."},409);
+  const stored=await env.MEDIA.get(stage);
+  if(!firstMatches(stored)||!stored.body)return json({error:"The first part has expired. Check the upload again."},409);
+  const firstBytes=await new Response(stored.body).blob();
+  if(firstBytes.size!==RESUME_PART||await sha256(firstBytes)!==stored.customMetadata.partSha256)return json({error:"Stored part could not be verified."},409);
+  const file=new Blob([firstBytes,body],{type:"application/octet-stream"});
+  if(file.size!==meta.size||await sha256(file)!==hash)return json({error:"The assembled file did not match the selected file."},409);
+  // Revalidate current access after the inbound transfer and hashing before
+  // exposing a final immutable object. The message rules still check ticket.
+  const current=await resumeTicket(actor,ticket);
+  if(!current||current.name!==meta.name||current.mime!==meta.mime||current.size!==meta.size)return json({error:"Upload access ended before completion."},403);
+  const saved=await env.MEDIA.put(key,file,{httpMetadata:{contentType:"application/octet-stream"},customMetadata:{owner:actor.uid,category:"attachment",size:String(meta.size),sha256:hash},onlyIf:{etagDoesNotMatch:"*"}});
+  if(!saved&&!finalMatches(await env.MEDIA.head(key)))return json({error:"An existing attachment has different or unverified bytes."},409);
+  try{await env.MEDIA.delete(stage)}catch{/* dedicated lifecycle expiry */}
+  return json({ok:true,stage:"complete",attachment:meta});
+ }catch{return json({error:"Resumable attachment storage is temporarily unavailable. Retry the selected file."},502)}
+}
 async function lookupAttachment(actor,url) {
   const scope=url.searchParams.get("scope"),id=url.searchParams.get("id"),message=url.searchParams.get("message");
   if(scope==="notes"&&safeSegment(id)){
@@ -291,8 +370,9 @@ async function handleMediaDeletion(request, env) {
 
   try {
     if(!env.MEDIA)throw Error("R2 storage unavailable.");
-    const prefix="users/"+uid+"/";
-    let deleted=0,cursor;
+    let deleted=0;
+    for(const prefix of ["users/"+uid+"/",RESUME_PREFIX+uid+"/"]){
+    let cursor;
     do{
       const page=await env.MEDIA.list({prefix,cursor,limit:1000});
       const keys=page.objects.map(object=>object.key);
@@ -301,6 +381,7 @@ async function handleMediaDeletion(request, env) {
       cursor=page.truncated?page.cursor:undefined;
       if(page.truncated&&!cursor)throw Error("R2 did not return a continuation cursor.");
     }while(cursor);
+    }
     return json({ success: true, deleted });
   } catch (error) {
     return json({
@@ -317,8 +398,11 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "chater-account-deletion", privateAttachments: Boolean(env.MEDIA), groupAttachments: Boolean(env.MEDIA), accountStorageUsage: Boolean(env.MEDIA), extendedStorageUsage: Boolean(env.MEDIA), storage:"cloudflare-r2" });
+      return json({ ok: true, service: "chater-account-deletion", privateAttachments: Boolean(env.MEDIA), groupAttachments: Boolean(env.MEDIA), accountStorageUsage: Boolean(env.MEDIA), extendedStorageUsage: Boolean(env.MEDIA), resumableAttachments: Boolean(env.MEDIA), storage:"cloudflare-r2" });
     }
+    if(request.method==="GET"&&url.pathname==="/attachment-resume-status")return resumableAttachment(request,env,url,"status");
+    if(request.method==="POST"&&url.pathname==="/attachment-resume-first")return resumableAttachment(request,env,url,"first");
+    if(request.method==="POST"&&url.pathname==="/attachment-resume-finish")return resumableAttachment(request,env,url,"finish");
     if(request.method==="GET"&&url.pathname==="/storage-usage")return accountStorageUsage(request,env,url);
     if(request.method==="POST"&&url.pathname==="/attachment-upload")return uploadAttachment(request,env,url);
     if(request.method==="GET"&&url.pathname==="/attachment-download")return downloadAttachment(request,env,url);
