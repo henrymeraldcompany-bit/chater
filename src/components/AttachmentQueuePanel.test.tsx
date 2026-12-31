@@ -87,7 +87,7 @@ it('optimizes WAV only on explicit click, previews the output and restores the u
  expect(optimizeWaveAudio).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button',{name:'Optimize audio'}))
  await screen.findByText(/Optimized audio · originally/)
- expect(screen.getByLabelText('Preview optimized audio')).toBeInTheDocument()
+ expect(await screen.findByLabelText('Preview optimized audio')).toBeInTheDocument()
  fireEvent.click(screen.getByRole('button',{name:'Send audio fixture'}))
  expect(send.mock.calls[0][0][0].file).toBe(encoded)
  fireEvent.click(screen.getByRole('button',{name:'Use original'}))
