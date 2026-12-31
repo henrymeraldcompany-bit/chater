@@ -1882,7 +1882,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
             onFindPeople={()=>setDialog('search')}
           />}
         </>}
-        {activeTab==='Moments'&&<><h1 className="a11y-heading">Moments</h1><p className="a11y-heading">Share photos and videos that disappear after 24 hours.</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
+        {activeTab==='Moments'&&<><h1 className="a11y-heading">{t("Moments")}</h1><p className="a11y-heading">{t("Share photos and videos that disappear after 24 hours.")}</p><MomentsScreen onPrivacy={authUser?()=>setDialog('moment-audience'):undefined} dataSaver={dataSaver} groups={visibleMomentGroups} seenIds={seenMomentIds} mutedCount={activeMutedCount} showingMuted={showMutedMoments} onShowMuted={()=>setShowMutedMoments(value=>!value)} userId={authUser?.uid || ''} photoURL={profilePhotoUrl} displayName={authUser?.displayName || 'My Moments'} onAdd={()=>{setMomentNotice('');setDialog(authUser ? 'moment' : 'login')}} onView={groupIndex=>{setMomentViewerUid(authUser?.uid||'');setMomentViewerIndex(groupIndex)}}/></>}
         {activeTab==='Groups'&&(authUser?<DeferredSection key={'groups-tab:'+authUser.uid} label="Groups"><GroupsScreen key={authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} groupReads={groupReads} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<FeatureEmpty data={pageCopy.Groups} onAction={()=>setDialog('login')}/>)}
         {activeTab==='Calls'&&<CallsScreen key={(authUser?.uid||'guest')+':'+callRecentEpoch} uid={authUser?.uid} blocked={blockedUserIds} onCall={(target,kind)=>setCallRequest({target,kind,requestId:Date.now()})} scheduledCalls={scheduledCalls} scheduledOwner={scheduledCallUid} onRemoveScheduled={removeScheduledCall} onStartCall={()=>setDialog('call')} onScheduleCall={()=>setDialog('schedule')} favoritesBlocksReady={directAlerts.blockReady} favoritesBlocked={[...new Set([...blockedUserIds,...directAlerts.blocked])]} onManageFavorites={()=>{setCustomList(null);setFilter('All');openTab('Chats')}}/>}
         {activeTab==='You'&&<ProfileScreen detailsReady={profileDetailsReady} profileSyncPending={profileSyncPending} user={authUser} photoURL={profilePhotoUrl} username={profileUsername} details={profileDetails} onShowQr={()=>{setQrCopied(false);setQrDisplayOpen(true)}} onUsernameChange={handleUsernameChange} onDisplayNameChange={handleDisplayNameChange} onDetailsChange={handleProfileDetailsChange} onPhotoUpload={handleProfilePhotoUpload} photoBusy={photoBusy} photoNotice={photoNotice} onSettings={()=>{setSecurityPanel(false);setDialog('settings')}} onSecurity={()=>{setSecurityPanel(true);setSecurityNotice('');setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setDialog('settings')}} onRegister={()=>{setRegistrationNotice('');setDialog('register')}} onLogin={()=>{setLoginNotice('');setDialog('login')}}/>}
@@ -2172,20 +2172,21 @@ function FeatureEmpty({data,onAction}:{data:{eyebrow:string;title:string;descrip
   const Icon=data.icon
   return <div className="empty-state feature-empty"><EmptyIllustration icon={Icon}/><p className="eyebrow">{data.eyebrow}</p><h1>{data.title}</h1><p className="empty-description">{data.description}</p><button className="primary-button" onClick={onAction}><Plus size={17}/>{data.action}</button></div>
 }
-function formatMomentTime(timestamp: number) {
-  if (!timestamp) return 'Recently'
+function formatMomentTime(timestamp: number,language:InterfaceLanguage,t:(label:"Recently"|"Yesterday")=>string) {
+  if (!timestamp) return t("Recently")
   const date = new Date(timestamp)
   const now = new Date()
   if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return date.toLocaleTimeString(language==='fr'?'fr-FR':[], { hour: 'numeric', minute: '2-digit' })
   }
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  if (date.toDateString() === yesterday.toDateString()) return t('Yesterday')
+  return date.toLocaleDateString(language==='fr'?'fr-FR':[], { month: 'short', day: 'numeric' })
 }
 
 export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,seenIds,mutedCount,showingMuted,onShowMuted,onPrivacy,dataSaver=false}:{onPrivacy?:()=>void;dataSaver?:boolean;groups:MomentGroup[];userId:string;photoURL:string;displayName:string;onAdd:()=>void;onView:(groupIndex:number)=>void;seenIds:string[];mutedCount:number;showingMuted:boolean;onShowMuted:()=>void}) {
+  const {t}=useInterfaceLanguage()
   const myGroup = groups.find(group => group.uid === userId)
   const people = groups.filter(group => group.uid !== userId)
   const ownCount = myGroup?.moments.length || 0
@@ -2193,8 +2194,8 @@ export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,s
   return <div className="moments-screen">
     <section className="moments-rail-section" aria-labelledby="moments-rail-title">
       <div className="moments-section-heading">
-        <h2 id="moments-rail-title">Moments</h2>{onPrivacy&&<button type="button" className="text-button moment-privacy-entry" onClick={onPrivacy}><ShieldCheck size={16}/> Privacy</button>}
-        <span className="moments-expiry-note">{dataSaver?'Data saver · 24 hours':'Visible for 24 hours'}</span>{mutedCount>0&&<button type="button" className="text-button" onClick={onShowMuted}>{showingMuted?'Hide muted':'Muted ('+mutedCount+')'}</button>}
+        <h2 id="moments-rail-title">{t("Moments")}</h2>{onPrivacy&&<button type="button" className="text-button moment-privacy-entry" onClick={onPrivacy}><ShieldCheck size={16}/> {t("Privacy")}</button>}
+        <span className="moments-expiry-note">{dataSaver?t('Data saver · 24 hours'):t('Visible for 24 hours')}</span>{mutedCount>0&&<button type="button" className="text-button" onClick={onShowMuted}>{showingMuted?t('Hide muted'):t('Muted')+' ('+mutedCount+')'}</button>}
       </div>
       <div className="moment-card-rail">
         <button type="button" className="moment-person-card my-moment-person-card" onClick={()=>ownCount ? onView(0) : onAdd()}>
@@ -2202,9 +2203,9 @@ export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,s
             {myGroup&&ownCount>0&&(dataSaver||!!privateMomentParts(previewOf(myGroup).mediaUrl)) ? <MomentDataPlaceholder type={previewOf(myGroup).mediaType}/> : myGroup?.previewURL ? <img src={myGroup.previewURL} alt=""/> : photoURL ? <img src={resolveChaterMedia(photoURL)} alt=""/> : <ProfileAvatar displayName={displayName}/>}
           </span>
           <span className="moment-card-shade"/>
-          <span className="moment-person-name">My Moments</span>
-          <span className="moment-card-add" onClick={event=>{event.stopPropagation();onAdd()}} aria-label="Add a Moment"><Plus size={19}/></span>
-          <span className="moment-card-count">{ownCount ? ownCount + (ownCount===1?' Moment':' Moments') : 'Share a Moment'}</span>
+          <span className="moment-person-name">{t("My Moments")}</span>
+          <span className="moment-card-add" onClick={event=>{event.stopPropagation();onAdd()}} aria-label={t("Add a Moment")}><Plus size={19}/></span>
+          <span className="moment-card-count">{ownCount ? ownCount+' '+t(ownCount===1?'Moment':'Moments') : t('Share a Moment')}</span>
         </button>
         {people.map(group=>{
           const latest=previewOf(group)
@@ -2220,7 +2221,7 @@ export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,s
             <span className="moment-card-shade"/>
             <span className={'moment-person-ring '+(group.moments.every(item=>seenIds.includes(item.id))?'moment-seen':'')}><span>{group.displayName.slice(0,1).toUpperCase()}</span></span>
             <span className="moment-person-name">{group.displayName}</span>
-            <span className="moment-card-count">{group.moments.length} {group.moments.length===1?'Moment':'Moments'}</span>
+            <span className="moment-card-count">{group.moments.length} {t(group.moments.length===1?'Moment':'Moments')}</span>
           </button>
         })}
       </div>
@@ -2230,11 +2231,13 @@ export function MomentsScreen({groups,userId,photoURL,displayName,onAdd,onView,s
 }
 
 function MomentDataPlaceholder({type}:{type:MomentEntry['mediaType']}){
+  const {t}=useInterfaceLanguage()
   const Icon=type==='video'?Video:type==='audio'?Mic:ImagePlus
-  return <span className="moment-data-placeholder" aria-hidden="true"><Icon size={30}/><small>{type==='image'?'Photo':type==='video'?'Video':'Audio'}</small></span>
+  return <span className="moment-data-placeholder" aria-hidden="true"><Icon size={30}/><small>{t(type==='image'?'Photo':type==='video'?'Video':'Audio')}</small></span>
 }
 
 export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null,onClose,onSeen,onToggleMute,mutedOwners,dataSaver=false}:{dataSaver?:boolean;groups:MomentGroup[];initialGroupIndex:number;viewerUid:string;viewerUser?:Pick<User,'uid'|'getIdToken'>|null;onClose:()=>void;onSeen:(id:string)=>void;onToggleMute:(owner:string)=>Promise<void>;mutedOwners:string[]}) {
+  const {language,t,systemNotice}=useInterfaceLanguage()
   const [groupUid,setGroupUid] = useState(groups[initialGroupIndex]?.uid||'')
   const [momentId,setMomentId] = useState(groups[initialGroupIndex]?.moments[0]?.id||'')
   const groupIndex=groups.findIndex(item=>item.uid===groupUid)
@@ -2506,7 +2509,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
   }, [])
 
   if (!group || !moment) return null
-  return <div className="moment-story-overlay" role="dialog" aria-modal="true" aria-label={`Moment from ${group.displayName}`} data-paused={paused ? 'true' : 'false'}
+  return <div className="moment-story-overlay" role="dialog" aria-modal="true" aria-label={t('Moment from ')+group.displayName} data-paused={paused ? 'true' : 'false'}
     onTouchStart={event=>{if(reporting||reading)return;if(event.target instanceof Element&&event.target.closest('.moment-controls,.moment-audio-playback')){touchStart.current=null;return}const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
     onTouchEnd={event=>{
       const start=touchStart.current
@@ -2518,13 +2521,13 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
       if(Math.abs(dx)>65 && Math.abs(dx)>Math.abs(dy)*1.2){if(dx<0)nextStory();else previousStory()}
       else if(dy>90 && Math.abs(dy)>Math.abs(dx))onClose()
     }}>
-    <div className="moment-story-progress" aria-label={`Moment ${momentIndex+1} of ${group.moments.length}`}>
+    <div className="moment-story-progress" aria-label={t('Moment')+' '+(momentIndex+1)+' '+t('of')+' '+group.moments.length}>
       {group.moments.map((item,index)=><span className="moment-story-track" key={item.id}><i style={{width:index<momentIndex?'100%':index===momentIndex?`${progress}%`:'0%'}}/></span>)}
     </div>
     <header className="moment-story-header">
       <span className="moment-story-avatar">{avatarURL ? <img src={avatarURL} alt=""/> : <ProfileAvatar displayName={group.displayName}/>}</span>
-      <span className="moment-story-identity"><strong>{group.displayName}</strong><small>{formatMomentTime(moment.createdAt)}</small></span>
-      <button type="button" className="moment-story-close" onClick={onClose} aria-label="Close Moments viewer"><X size={25}/></button>
+      <span className="moment-story-identity"><strong>{group.displayName}</strong><small>{formatMomentTime(moment.createdAt,language,t)}</small></span>
+      <button type="button" className="moment-story-close" onClick={onClose} aria-label={t("Close Moments viewer")}><X size={25}/></button>
     </header>
     <div className="moment-story-media">
       {mediaAttached&&(moment.mediaType==='video'
@@ -2536,30 +2539,30 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
           ? <div className="moment-audio-playback"><audio ref={audioRef} key={mediaKey} src={mediaSource} autoPlay controls onPlaying={event=>{if(reporting){event.currentTarget.pause();return}confirmMediaReady()}} onError={failMedia} onTimeUpdate={event=>{
               const audio=event.currentTarget
               if(audio.duration>0)setProgress((audio.currentTime/audio.duration)*100)
-            }} onEnded={nextStory}/><span>Audio Moment</span></div>
-          : <img key={mediaKey} src={mediaSource} alt={reading?'':accessibleText || moment.caption || `Moment from ${group.displayName}`} onLoad={confirmMediaReady} onError={failMedia}/>)}
+            }} onEnded={nextStory}/><span>{t("Audio Moment")}</span></div>
+          : <img key={mediaKey} src={mediaSource} alt={reading?'':accessibleText || moment.caption || t('Moment from ')+group.displayName} onLoad={confirmMediaReady} onError={failMedia}/>)}
       {(!mediaAttached||!mediaReady)&&<div className="moment-load-card">
         <MomentDataPlaceholder type={moment.mediaType}/>
-        <strong>{currentMedia?.error?'Could not load this Moment':mediaRequested?'Loading Moment…':'Data saver is on'}</strong>
-        <p>{currentMedia?.error?'Check your connection and try again.':mediaRequested?'You can skip this Moment at any time.':'Media is not downloaded until you choose to load it.'}</p>
-        {!mediaRequested?<button type="button" className="primary-button" onClick={loadMedia}>{currentMedia?.error?'Retry':moment.mediaType==='image'?'Load photo':moment.mediaType==='video'?'Load and play video':'Load and play audio'}</button>:<>
-          {mediaAttached&&moment.mediaType!=='image'&&<button type="button" className="primary-button" onClick={playMedia}>Play</button>}
-          {dataSaver&&<button type="button" className="secondary-button" onClick={cancelMedia}>Cancel load</button>}
+        <strong>{t(currentMedia?.error?'Could not load this Moment':mediaRequested?'Loading Moment…':'Data saver is on')}</strong>
+        <p>{t(currentMedia?.error?'Check your connection and try again.':mediaRequested?'You can skip this Moment at any time.':'Media is not downloaded until you choose to load it.')}</p>
+        {!mediaRequested?<button type="button" className="primary-button" onClick={loadMedia}>{t(currentMedia?.error?'Retry':moment.mediaType==='image'?'Load photo':moment.mediaType==='video'?'Load and play video':'Load and play audio')}</button>:<>
+          {mediaAttached&&moment.mediaType!=='image'&&<button type="button" className="primary-button" onClick={playMedia}>{t("Play")}</button>}
+          {dataSaver&&<button type="button" className="secondary-button" onClick={cancelMedia}>{t("Cancel load")}</button>}
         </>}
       </div>}
     </div>
-    <button type="button" className="moment-story-tap moment-story-tap-left" aria-label="Previous Moment" disabled={reporting||reading} onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
-    <button type="button" className="moment-story-tap moment-story-tap-right" aria-label="Next Moment" disabled={reporting||reading} onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
+    <button type="button" className="moment-story-tap moment-story-tap-left" aria-label={t("Previous Moment")} disabled={reporting||reading} onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(previousStory)}/>
+    <button type="button" className="moment-story-tap moment-story-tap-right" aria-label={t("Next Moment")} disabled={reporting||reading} onPointerDown={beginPress} onPointerUp={()=>endPress()} onPointerCancel={()=>endPress(true)} onContextMenu={event=>event.preventDefault()} onClick={zoneClick(nextStory)}/>
     {moment.caption && <div className="moment-story-caption">{moment.caption}</div>}
     <div className="moment-controls">
-      {storyNotice&&<p role="status">{storyNotice}</p>}
-      {accessibleText&&mediaReady&&!reporting&&!replyOpen&&!showViewers&&!removeConfirm&&<div className="moment-action-row"><button type="button" ref={textTriggerRef} aria-expanded={reading} onClick={()=>reading?closeReadText():setReadTextKey(mediaKey)}>{reading?'Close text':'Read text'}</button></div>}
-      {reading?<section className="moment-viewer-sheet moment-readable-text" aria-label="Moment text"><h3 ref={textHeadingRef} tabIndex={-1}>Moment text</h3><p>{accessibleText}</p><button type="button" onClick={closeReadText}>Resume Moment</button></section>:reporting?<MomentReport key={mediaKey} momentId={moment.id} ownerUid={moment.uid} viewerUid={viewerUid} onClose={()=>setReportKey('')} onReported={notice=>{setReportKey('');setStoryNotice(notice)}}/>:isOwn? <div className="moment-action-row"><button type="button" onClick={()=>{setShowViewers(true);setIsPaused(true)}}>Viewers ({viewerRows.length})</button><button type="button" onClick={()=>{setRemoveConfirm(true);setIsPaused(true)}}>Remove Moment</button></div>:
-       <div className="moment-action-row"><button type="button" aria-label={liked?'Unlike Moment':'Like Moment'} aria-pressed={liked} disabled={storyBusy||!mediaReady} onClick={()=>void toggleLike()}><Heart size={21} fill={liked?'currentColor':'none'}/> {liked?'Liked':'Like'}</button><button type="button" disabled={!mediaReady} onClick={()=>{setReplyOpen(true);setIsPaused(true)}}>Reply privately</button><button type="button" disabled={storyBusy} onClick={()=>{setStoryBusy(true);void onToggleMute(moment.uid).then(onClose).catch(()=>setStoryNotice('Could not change the muted setting.')).finally(()=>setStoryBusy(false))}}>{mutedOwners.includes(moment.uid)?'Unmute':'Mute'}</button>{viewerUid&&<button type="button" disabled={storyBusy||!(mediaReady||moment.caption.trim())} aria-label="Report Moment" onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false);setStoryNotice('');setReportKey(mediaKey)}}><Flag size={17}/> Report</button>}</div>}
-      {replyOpen&&<form className="moment-reply-form" onSubmit={sendReply}><textarea autoFocus aria-label="Private Moment reply" maxLength={4000} placeholder="Write a private reply…" value={replyText} onChange={event=>setReplyText(event.target.value)}/><button type="submit" disabled={storyBusy||!isValidChatMessage(replyText)}>Send</button><button type="button" onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false)}}>Cancel</button></form>}
-      {showViewers&&<section className="moment-viewer-sheet" aria-label="Moment viewers"><h3>{viewerRows.length} {viewerRows.length===1?'viewer':'viewers'}</h3>{viewerRows.map(item=><div key={item.id}><span>{item.name}</span>{item.liked&&<Heart size={17} fill="currentColor"/>}</div>)}<button type="button" onClick={()=>{setShowViewers(false);setIsPaused(false)}}>Close viewers</button></section>}
-      {removeConfirm&&<div className="moment-viewer-sheet" role="group" aria-label="Confirm remove Moment"><h3>Remove this Moment?</h3><p>It will no longer appear in Chater.</p><div className="moment-action-row"><button type="button" disabled={storyBusy} onClick={()=>void removeOwn()}>Remove</button><button type="button" onClick={()=>{setRemoveConfirm(false);setIsPaused(false)}}>Cancel</button></div></div>}
-      <div className="moment-story-footer"><span>{momentIndex+1} of {group.moments.length}</span><span>Available for 24 hours after sharing</span></div>
+      {storyNotice&&<p role="status">{systemNotice(storyNotice)}</p>}
+      {accessibleText&&mediaReady&&!reporting&&!replyOpen&&!showViewers&&!removeConfirm&&<div className="moment-action-row"><button type="button" ref={textTriggerRef} aria-expanded={reading} onClick={()=>reading?closeReadText():setReadTextKey(mediaKey)}>{t(reading?'Close text':'Read text')}</button></div>}
+      {reading?<section className="moment-viewer-sheet moment-readable-text" aria-label={t("Moment text")}><h3 ref={textHeadingRef} tabIndex={-1}>{t("Moment text")}</h3><p>{accessibleText}</p><button type="button" onClick={closeReadText}>{t("Resume Moment")}</button></section>:reporting?<MomentReport key={mediaKey} momentId={moment.id} ownerUid={moment.uid} viewerUid={viewerUid} onClose={()=>setReportKey('')} onReported={notice=>{setReportKey('');setStoryNotice(notice)}}/>:isOwn? <div className="moment-action-row"><button type="button" onClick={()=>{setShowViewers(true);setIsPaused(true)}}>{t('Viewers')} ({viewerRows.length})</button><button type="button" onClick={()=>{setRemoveConfirm(true);setIsPaused(true)}}>{t("Remove Moment")}</button></div>:
+       <div className="moment-action-row"><button type="button" aria-label={t(liked?'Unlike Moment':'Like Moment')} aria-pressed={liked} disabled={storyBusy||!mediaReady} onClick={()=>void toggleLike()}><Heart size={21} fill={liked?'currentColor':'none'}/> {t(liked?'Liked':'Like')}</button><button type="button" disabled={!mediaReady} onClick={()=>{setReplyOpen(true);setIsPaused(true)}}>{t("Reply privately")}</button><button type="button" disabled={storyBusy} onClick={()=>{setStoryBusy(true);void onToggleMute(moment.uid).then(onClose).catch(()=>setStoryNotice('Could not change the muted setting.')).finally(()=>setStoryBusy(false))}}>{language==='fr'?t(mutedOwners.includes(moment.uid)?'Unmute Moments':'Mute Moments'):t(mutedOwners.includes(moment.uid)?'Unmute':'Mute')}</button>{viewerUid&&<button type="button" disabled={storyBusy||!(mediaReady||moment.caption.trim())} aria-label={t("Report Moment")} onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false);setStoryNotice('');setReportKey(mediaKey)}}><Flag size={17}/> {t("Report")}</button>}</div>}
+      {replyOpen&&<form className="moment-reply-form" onSubmit={sendReply}><textarea autoFocus aria-label={t("Private Moment reply")} maxLength={4000} placeholder={t("Write a private reply…")} value={replyText} onChange={event=>setReplyText(event.target.value)}/><button type="submit" disabled={storyBusy||!isValidChatMessage(replyText)}>{t("Send")}</button><button type="button" onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false)}}>{t("Cancel")}</button></form>}
+      {showViewers&&<section className="moment-viewer-sheet" aria-label={t("Moment viewers")}><h3>{viewerRows.length} {t(viewerRows.length===1?'viewer':'viewers')}</h3>{viewerRows.map(item=><div key={item.id}><span>{item.name}</span>{item.liked&&<Heart size={17} fill="currentColor"/>}</div>)}<button type="button" onClick={()=>{setShowViewers(false);setIsPaused(false)}}>{t("Close viewers")}</button></section>}
+      {removeConfirm&&<div className="moment-viewer-sheet" role="group" aria-label={t("Confirm remove Moment")}><h3>{t("Remove this Moment?")}</h3><p>{t("It will no longer appear in Chater.")}</p><div className="moment-action-row"><button type="button" disabled={storyBusy} onClick={()=>void removeOwn()}>{t("Remove")}</button><button type="button" onClick={()=>{setRemoveConfirm(false);setIsPaused(false)}}>{t("Cancel")}</button></div></div>}
+      <div className="moment-story-footer"><span>{momentIndex+1} {t('of')} {group.moments.length}</span><span>{t("Available for 24 hours after sharing")}</span></div>
     </div>
   </div>
 }
@@ -2590,9 +2593,10 @@ function CallsScreen({uid,blocked,onCall,scheduledCalls,scheduledOwner,onRemoveS
   </div>
 }
 export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;online?:boolean;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {
+  const {t,systemNotice}=useInterfaceLanguage()
   const uploadPercent=stage?.match(/^Uploading to storage… (\d+)%$/)?.[1]
   const confirming=stage==='Confirming Moment…'||stage==='Waiting for confirmation…'
-  const sharingLabel=confirming&&!online?'Sharing… waiting for connection':stage==='Waiting for confirmation…'?'Sharing… waiting for confirmation':uploadPercent===undefined?'Sharing…':`Sharing… ${uploadPercent}%`
+  const sharingLabel=confirming&&!online?t('Sharing… waiting for connection'):stage==='Waiting for confirmation…'?t('Sharing… waiting for confirmation'):uploadPercent===undefined?t('Sharing…'):t('Sharing…')+' '+uploadPercent+'%'
   const [mode,setMode]=useState<'gallery'|'text'|'layout'|'music'|'voice'|'trim'|'photoMusic'>('gallery')
   const [file,setFile]=useState<File|null>(null)
   const [originalPhoto,setOriginalPhoto]=useState<File|null>(null)
@@ -2679,7 +2683,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const renderAudioPreview=(item:File)=><div className="moment-local-audio">
     <span className="moment-local-audio-icon"><Mic size={30}/></span>
     <strong>{item.name}</strong>
-    <audio key={previewURL} src={previewURL||undefined} controls preload="metadata" aria-label="Preview audio Moment" onError={()=>setLocalNotice('This browser could not play the selected audio. Try another supported file or recording.')}/>
+    <audio key={previewURL} src={previewURL||undefined} controls preload="metadata" aria-label={t("Preview audio Moment")} onError={()=>setLocalNotice('This browser could not play the selected audio. Try another supported file or recording.')}/>
   </div>
   const shareFile=(nextFile:File,nextCaption=caption)=>{
     if(!composerMounted.current||busy||photoController.current||(mode==='gallery'&&framingDirty))return
@@ -2706,102 +2710,102 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     finally{compiling.current=false;if(composerMounted.current)setTextPreparing(false)}
   }
   const actions=[
-    {id:'text' as const,label:'Text',icon:Type},
-    {id:'music' as const,label:'Music',icon:Music2},
-    {id:'layout' as const,label:'Layout',icon:LayoutGrid},
-    {id:'voice' as const,label:'Voice',icon:Mic}
+    {id:'text' as const,label:'Text' as const,icon:Type},
+    {id:'music' as const,label:'Music' as const,icon:Music2},
+    {id:'layout' as const,label:'Layout' as const,icon:LayoutGrid},
+    {id:'voice' as const,label:'Voice' as const,icon:Mic}
   ]
-  return <div className="moment-create-overlay" role="dialog" aria-modal="true" aria-label="Add Moments">
+  return <div className="moment-create-overlay" role="dialog" aria-modal="true" aria-label={t("Add Moments")}>
     <header className="moment-create-header">
-      <button type="button" className="moment-create-close" disabled={busy} onClick={onClose} aria-label="Close"><X size={23}/></button>
-      <div><strong>{mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':mode==='trim'?'Trim video':mode==='photoMusic'?'Photo with audio':'Add Moments'}</strong><small>Share something from your day</small></div>
-      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy||editingPhoto||textPreparing} onClick={()=>setMode(mode==='photoMusic'?'music':'gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
+      <button type="button" className="moment-create-close" disabled={busy} onClick={onClose} aria-label={t("Close")}><X size={23}/></button>
+      <div><strong>{t(mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':mode==='trim'?'Trim video':mode==='photoMusic'?'Photo with audio':'Add Moments')}</strong><small>{t("Share something from your day")}</small></div>
+      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy||editingPhoto||textPreparing} onClick={()=>setMode(mode==='photoMusic'?'music':'gallery')} aria-label={t("Back")}><ArrowLeft size={20}/></button>}
     </header>
     {mode==='gallery' && <>
       <div className="moment-create-actions">
-        {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" disabled={busy||editingPhoto} onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{label}</strong></button>)}
+        {actions.map(({id,label,icon:Icon})=><button type="button" key={id} className="moment-create-action" disabled={busy||editingPhoto} onClick={()=>{setMode(id);setLocalNotice('')}}><span><Icon size={21}/></span><strong>{t(label)}</strong></button>)}
       </div>
-      <div className="moment-gallery-heading"><strong>Recent</strong><button type="button" disabled={busy||editingPhoto} onClick={()=>galleryInput.current?.click()}>Choose from gallery <ChevronRight size={15}/></button></div>
+      <div className="moment-gallery-heading"><strong>{t("Recent")}</strong><button type="button" disabled={busy||editingPhoto} onClick={()=>galleryInput.current?.click()}>{t("Choose from gallery")}<ChevronRight size={15}/></button></div>
       <input ref={galleryInput} className="moment-hidden-input" disabled={busy||editingPhoto} type="file" accept="image/*,video/*,audio/*" onChange={event=>{selectGallery(event.target.files?.[0]);event.currentTarget.value=''}}/>
       <div className="moment-gallery-grid">
-        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy||editingPhoto} onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>Gallery</strong><small>Select a photo or video</small></button>
-        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy||editingPhoto} onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>Camera</strong><small>Take a new photo</small></button>
-        {file && <button type="button" className="moment-gallery-tile moment-selected-tile" disabled={busy||editingPhoto} onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:file.type.startsWith('audio/')?<Mic size={30}/>:<img src={previewURL||undefined} alt="Selected Moment"/>}<strong>Selected</strong></button>}
+        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy||editingPhoto} onClick={()=>galleryInput.current?.click()}><ImagePlus size={28}/><strong>{t("Gallery")}</strong><small>{t("Select a photo or video")}</small></button>
+        <button type="button" className="moment-gallery-tile moment-camera-tile" disabled={busy||editingPhoto} onClick={()=>{const input=document.getElementById('moment-camera-capture') as HTMLInputElement|null;input?.click()}}><Camera size={28}/><strong>{t("Camera")}</strong><small>{t("Take a new photo")}</small></button>
+        {file && <button type="button" className="moment-gallery-tile moment-selected-tile" disabled={busy||editingPhoto} onClick={()=>setMode('gallery')}>{file.type.startsWith('video/')?<Video size={30}/>:file.type.startsWith('audio/')?<Mic size={30}/>:<img src={previewURL||undefined} alt={t("Selected Moment")}/>}<strong>{t("Selected")}</strong></button>}
       </div>
       <input id="moment-camera-capture" className="moment-hidden-input" disabled={busy||editingPhoto} type="file" accept="image/*" capture="environment" onChange={event=>{selectGallery(event.target.files?.[0]);event.currentTarget.value=''}}/>
       {file && <div className="moment-selected-preview">
-        {file.type.startsWith('video/')?<video src={previewURL||undefined} controls playsInline/>:file.type.startsWith('audio/')?renderAudioPreview(file):<img src={previewURL||undefined} alt="Selected Moment"/>}
-        {file.type.startsWith('video/')&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>{setMode('trim');setLocalNotice('')}}>Trim video</button>}
-        {originalPhoto&&<div className="moment-photo-edit" aria-label="Edit photo">
+        {file.type.startsWith('video/')?<video src={previewURL||undefined} controls playsInline/>:file.type.startsWith('audio/')?renderAudioPreview(file):<img src={previewURL||undefined} alt={t("Selected Moment")}/>}
+        {file.type.startsWith('video/')&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>{setMode('trim');setLocalNotice('')}}>{t("Trim video")}</button>}
+        {originalPhoto&&<div className="moment-photo-edit" aria-label={t("Edit photo")}>
           <div className="moment-photo-toolbar">
-            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> Rotate left</button>
-            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> Rotate right</button>
-            <button type="button" disabled={busy||editingPhoto||(!framingDirty&&isOriginalMomentPhoto(photoEdit)&&sameMomentFraming(committedFraming,CENTER_MOMENT_FRAMING))} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>Reset</button>
+            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> {t("Rotate left")}</button>
+            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> {t("Rotate right")}</button>
+            <button type="button" disabled={busy||editingPhoto||(!framingDirty&&isOriginalMomentPhoto(photoEdit)&&sameMomentFraming(committedFraming,CENTER_MOMENT_FRAMING))} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>{t("Reset")}</button>
           </div>
-          <div className="moment-photo-toolbar" aria-label="Photo crop">
-            {(['original','square','portrait','landscape'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||framingDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':'Wide 16:9'}</button>)}
+          <div className="moment-photo-toolbar" aria-label={t("Photo crop")}>
+            {(['original','square','portrait','landscape'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||framingDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{t(crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':'Wide 16:9')}</button>)}
           </div>
           <details className="moment-framing">
-            <summary>Adjust framing{framingDirty?' · unapplied':''}</summary>
+            <summary>{t('Adjust framing')}{framingDirty?t(' · unapplied'):''}</summary>
             <div className="moment-framing-controls">
-              <label>Zoom <span>{framingDraft.zoom}%</span><input aria-label="Zoom" type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
-              <label>Horizontal position <span>{framingDraft.x}%</span><input aria-label="Horizontal position" type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
-              <label>Vertical position <span>{framingDraft.y}%</span><input aria-label="Vertical position" type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
+              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
+              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
+              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
               <div className="moment-photo-toolbar">
-                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>Apply framing</button>
-                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>{setFramingDraft(committedFraming);setLocalNotice('')}}>Discard changes</button>
+                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
+                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>{setFramingDraft(committedFraming);setLocalNotice('')}}>{t("Discard changes")}</button>
               </div>
-              <small>Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.</small>
+              <small>{t("Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.")}</small>
             </div>
           </details>
-          {framingDirty&&!editingPhoto&&<small role="status">Apply or discard framing changes before sharing.</small>}
-          {editingPhoto?<div className="moment-edit-progress"><small role="status">Preparing photo…</small><button type="button" onClick={cancelPhotoEdit}>Cancel edit</button></div>:<small>Edits stay on this device until you share.</small>}
+          {framingDirty&&!editingPhoto&&<small role="status">{t("Apply or discard framing changes before sharing.")}</small>}
+          {editingPhoto?<div className="moment-edit-progress"><small role="status">{t("Preparing photo…")}</small><button type="button" onClick={cancelPhotoEdit}>{t("Cancel edit")}</button></div>:<small>{t("Edits stay on this device until you share.")}</small>}
         </div>}
-        <label>Caption (optional)<textarea disabled={busy||editingPhoto} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto||framingDirty} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        <label>{t('Caption (optional)')}<textarea disabled={busy||editingPhoto} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder={t("Add a caption…")}/></label>
+        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto||framingDirty} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:t('Share Moment')}</span> {!busy&&<Check size={17}/>}</button>
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">
-      <div className="moment-text-canvas" style={{background,color:foreground}}><textarea aria-label="Text Moment" disabled={busy||textPreparing} value={textDraft} onChange={event=>setTextDraft(event.target.value)} maxLength={500} placeholder="Type a Moment" style={{fontFamily:fontStyle==='serif'?'Georgia,serif':'Arial,sans-serif',fontWeight:fontStyle==='bold'?700:500,textAlign,color:foreground}}/></div>
-      <small className="accent-help">{textDraft.length} / 500 characters · Preview to check final layout and text size. Viewers can read the text using a screen reader or Read text.</small>
+      <div className="moment-text-canvas" style={{background,color:foreground}}><textarea aria-label={t("Text Moment")} disabled={busy||textPreparing} value={textDraft} onChange={event=>setTextDraft(event.target.value)} maxLength={500} placeholder={t("Type a Moment")} style={{fontFamily:fontStyle==='serif'?'Georgia,serif':'Arial,sans-serif',fontWeight:fontStyle==='bold'?700:500,textAlign,color:foreground}}/></div>
+      <small className="accent-help">{textDraft.length} / 500 {t('characters · Preview to check final layout and text size. Viewers can read the text using a screen reader or Read text.')}</small>
       <div className="moment-editor-toolbar">
-        <div className="moment-color-palette" aria-label="Moment background colours">{MOMENT_TEXT_COLORS.map(color=><button type="button" key={color} disabled={busy||textPreparing} style={{background:color}} aria-label={'Background '+color} aria-pressed={background===color} onClick={()=>setBackground(color)}/>)}</div>
-        <label className="moment-custom-color">Custom background <input type="color" aria-label="Custom background" disabled={busy||textPreparing} value={background} onChange={e=>{if(/^#[\da-f]{6}$/i.test(e.target.value))setBackground(e.target.value)}}/></label>
-        <div className="moment-editor-tools" aria-label="Text font"><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='clean'} className={fontStyle==='clean'?'selected':''} onClick={()=>setFontStyle('clean')}>Aa</button><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='serif'} className={fontStyle==='serif'?'selected':''} onClick={()=>setFontStyle('serif')}>Serif</button><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='bold'} className={fontStyle==='bold'?'selected':''} onClick={()=>setFontStyle('bold')}>Bold</button></div>
-        <div className="moment-editor-tools" aria-label="Text alignment">{(['left','center','right'] as const).map(align=><button type="button" key={align} disabled={busy||textPreparing} aria-label={'Align '+align} aria-pressed={textAlign===align} className={textAlign===align?'selected':''} onClick={()=>setTextAlign(align)}>{align[0].toUpperCase()+align.slice(1)}</button>)}</div>
+        <div className="moment-color-palette" aria-label={t("Moment background colours")}>{MOMENT_TEXT_COLORS.map(color=><button type="button" key={color} disabled={busy||textPreparing} style={{background:color}} aria-label={t('Background ')+color} aria-pressed={background===color} onClick={()=>setBackground(color)}/>)}</div>
+        <label className="moment-custom-color">{t("Custom background")} <input type="color" aria-label={t("Custom background")} disabled={busy||textPreparing} value={background} onChange={e=>{if(/^#[\da-f]{6}$/i.test(e.target.value))setBackground(e.target.value)}}/></label>
+        <div className="moment-editor-tools" aria-label={t("Text font")}><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='clean'} className={fontStyle==='clean'?'selected':''} onClick={()=>setFontStyle('clean')}>Aa</button><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='serif'} className={fontStyle==='serif'?'selected':''} onClick={()=>setFontStyle('serif')}>{t("Serif")}</button><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='bold'} className={fontStyle==='bold'?'selected':''} onClick={()=>setFontStyle('bold')}>{t("Bold")}</button></div>
+        <div className="moment-editor-tools" aria-label={t("Text alignment")}>{(['left','center','right'] as const).map(align=><button type="button" key={align} disabled={busy||textPreparing} aria-label={t(align==='left'?'Align left':align==='center'?'Align center':'Align right')} aria-pressed={textAlign===align} className={textAlign===align?'selected':''} onClick={()=>setTextAlign(align)}>{t(align==='left'?'Left':align==='center'?'Center':'Right')}</button>)}</div>
         <div className="moment-emoji-row">{['😊','❤️','🙏','😂','✨','🔥','👍'].map(emoji=><button type="button" key={emoji} disabled={busy||textPreparing||textDraft.length+emoji.length>500} onClick={()=>setTextDraft(value=>value.length+emoji.length<=500?value+emoji:value)}>{emoji}</button>)}</div>
-        {previewMatches&&textPreviewUrl&&<div className="moment-text-final-preview"><p>Final design · the same PNG is shared</p><img src={textPreviewUrl} alt="Final text Moment preview"/></div>}
-        <button type="button" className="secondary-button" disabled={!textDraft.trim()||busy||textPreparing} onClick={()=>void prepareTextMoment(true)}>{textPreparing?'Preparing design…':previewMatches?'Refresh preview':'Preview design'}</button>
-        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy||textPreparing} onClick={()=>void prepareTextMoment(false)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        {previewMatches&&textPreviewUrl&&<div className="moment-text-final-preview"><p>{t("Final design · the same PNG is shared")}</p><img src={textPreviewUrl} alt={t("Final text Moment preview")}/></div>}
+        <button type="button" className="secondary-button" disabled={!textDraft.trim()||busy||textPreparing} onClick={()=>void prepareTextMoment(true)}>{t(textPreparing?'Preparing design…':previewMatches?'Refresh preview':'Preview design')}</button>
+        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy||textPreparing} onClick={()=>void prepareTextMoment(false)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:t('Share Moment')}</span> {!busy&&<Check size={17}/>}</button>
       </div>
     </div>}
     {mode==='trim'&&file&&<MomentVideoEditor key={file.name+file.lastModified} file={file} caption={caption} busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}
     {mode==='layout' && <MomentLayoutEditor busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}
     {mode==='voice' && <div className="moment-audio-editor">
-      <h3>Record a Voice Moment</h3>
-      <p className="accent-help">Record, pause and listen before sharing. Your microphone is used only when you start recording.</p>
-      {!voiceFile?<DeferredSection label="Voice recorder"><MomentVoiceRecorder forMoment onReady={recording=>selectMedia(recording,setVoiceFile,true)} onCancel={()=>{setMode('gallery');setLocalNotice('')}}/></DeferredSection>:<>
+      <h3>{t("Record a Voice Moment")}</h3>
+      <p className="accent-help">{t("Record, pause and listen before sharing. Your microphone is used only when you start recording.")}</p>
+      {!voiceFile?<DeferredSection label={t("Voice recorder")}><MomentVoiceRecorder forMoment onReady={recording=>selectMedia(recording,setVoiceFile,true)} onCancel={()=>{setMode('gallery');setLocalNotice('')}}/></DeferredSection>:<>
         {renderAudioPreview(voiceFile)}
-        <button type="button" className="secondary-button" disabled={busy} onClick={()=>{setVoiceFile(null);setLocalNotice('')}}>Record again</button>
-        <label>Caption (optional)<textarea disabled={busy} value={voiceCaption} maxLength={180} onChange={event=>setVoiceCaption(event.target.value)} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(voiceFile,voiceCaption)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        <button type="button" className="secondary-button" disabled={busy} onClick={()=>{setVoiceFile(null);setLocalNotice('')}}>{t("Record again")}</button>
+        <label>{t('Caption (optional)')}<textarea disabled={busy} value={voiceCaption} maxLength={180} onChange={event=>setVoiceCaption(event.target.value)} placeholder={t("Add a caption…")}/></label>
+        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(voiceFile,voiceCaption)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:t('Share Moment')}</span> {!busy&&<Check size={17}/>}</button>
       </>}
     </div>}
     {mode==='music' && <div className="moment-audio-editor">
-      <h3>Share an audio Moment</h3>
-      <p className="accent-help">Choose an audio file you have permission to share. Share it as standalone audio or combine it with a photo.</p>
-      <input ref={musicInput} className="moment-hidden-input" type="file" accept="audio/*" aria-label="Choose audio file" disabled={busy} onChange={event=>{selectMedia(event.target.files?.[0],setMusicFile,true);event.currentTarget.value=''}}/>
-      <button type="button" className="secondary-button" disabled={busy} onClick={()=>musicInput.current?.click()}>{musicFile?'Choose another audio file':'Choose audio file'}</button>
+      <h3>{t("Share an audio Moment")}</h3>
+      <p className="accent-help">{t("Choose an audio file you have permission to share. Share it as standalone audio or combine it with a photo.")}</p>
+      <input ref={musicInput} className="moment-hidden-input" type="file" accept="audio/*" aria-label={t("Choose audio file")} disabled={busy} onChange={event=>{selectMedia(event.target.files?.[0],setMusicFile,true);event.currentTarget.value=''}}/>
+      <button type="button" className="secondary-button" disabled={busy} onClick={()=>musicInput.current?.click()}>{t(musicFile?'Choose another audio file':'Choose audio file')}</button>
       {musicFile&&<>
         {renderAudioPreview(musicFile)}
-        <button type="button" className="secondary-button" disabled={busy} onClick={()=>{setMode('photoMusic');setLocalNotice('')}}><ImagePlus size={18}/> Add photo to audio</button>
-        <label>Caption (optional)<textarea disabled={busy} value={musicCaption} maxLength={180} onChange={event=>setMusicCaption(event.target.value)} placeholder="Add a caption…"/></label>
-        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(musicFile,musicCaption)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        <button type="button" className="secondary-button" disabled={busy} onClick={()=>{setMode('photoMusic');setLocalNotice('')}}><ImagePlus size={18}/> {t("Add photo to audio")}</button>
+        <label>{t('Caption (optional)')}<textarea disabled={busy} value={musicCaption} maxLength={180} onChange={event=>setMusicCaption(event.target.value)} placeholder={t("Add a caption…")}/></label>
+        <button type="button" className="moment-publish-button" disabled={busy} onClick={()=>shareFile(musicFile,musicCaption)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:t('Share Moment')}</span> {!busy&&<Check size={17}/>}</button>
       </>}
     </div>}
     {mode==='photoMusic'&&musicFile&&<MomentPhotoAudioEditor key={musicFile.name+musicFile.lastModified} sound={musicFile} caption={musicCaption} busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}
-    {allowStop&&<button type="button" className="secondary-button moment-stop-upload" onClick={onStop}>Stop upload</button>}
-    {(notice||localNotice) && <p className="moment-create-notice" role="alert">{localNotice||notice}</p>}
+    {allowStop&&<button type="button" className="secondary-button moment-stop-upload" onClick={onStop}>{t("Stop upload")}</button>}
+    {(notice||localNotice) && <p className="moment-create-notice" role="alert">{systemNotice(localNotice||notice)}</p>}
   </div>
 }
 function CallComposer({uid,blocked,onCall}:{uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void}) {

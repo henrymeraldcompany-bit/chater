@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {Flag} from 'lucide-react'
 import {doc,runTransaction,serverTimestamp} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
@@ -10,6 +11,7 @@ const reasons=[
 type Reason=typeof reasons[number][0]
 type Props={momentId:string;ownerUid:string;viewerUid:string;onClose:()=>void;onReported:(message:string)=>void}
 export default function MomentReport({momentId,ownerUid,viewerUid,onClose,onReported}:Props){
+ const {t,systemNotice}=useInterfaceLanguage()
  const [reason,setReason]=useState<Reason|''>('')
  const [busy,setBusy]=useState(false)
  const [notice,setNotice]=useState('')
@@ -46,13 +48,13 @@ export default function MomentReport({momentId,ownerUid,viewerUid,onClose,onRepo
   }catch{if(active.current)setNotice('Could not submit the report. This Moment may have expired or access may have changed. Check your connection and try again.')}
   finally{pending.current=false;if(active.current)setBusy(false)}
  }
- return <section className="moment-viewer-sheet moment-report-sheet" role="group" aria-label="Report Moment">
+ return <section className="moment-viewer-sheet moment-report-sheet" role="group" aria-label={t("Report Moment")}>
   <form onSubmit={save}>
-   <h3><Flag size={17}/> Report Moment</h3>
-   <p>Your report is private. The person who posted this Moment is not notified. Only the reason and report identifiers are stored, not a copy of the photo, video, audio or caption. Reporting does not remove the Moment. You can find its receipt in Settings → Help.</p>
-   <label>Reason<select autoFocus aria-label="Moment report reason" value={reason} onChange={e=>setReason(reasons.some(([id])=>id===e.target.value)?e.target.value as Reason:'')} required disabled={busy}><option value="">Choose a reason</option>{reasons.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-   {notice&&<p role="alert">{notice}</p>}
-   <div className="moment-action-row"><button type="button" onClick={onClose}>Cancel</button><button type="submit" disabled={!reason||busy}>{busy?'Submitting…':'Submit report'}</button></div>
+   <h3><Flag size={17}/> {t("Report Moment")}</h3>
+   <p>{t("Your report is private. The person who posted this Moment is not notified. Only the reason and report identifiers are stored, not a copy of the photo, video, audio or caption. Reporting does not remove the Moment. You can find its receipt in Settings → Help.")}</p>
+   <label>{t("Reason")}<select autoFocus aria-label={t("Moment report reason")} value={reason} onChange={e=>setReason(reasons.some(([id])=>id===e.target.value)?e.target.value as Reason:'')} required disabled={busy}><option value="">{t("Choose a reason")}</option>{reasons.map(([id,label])=><option key={id} value={id}>{t(label)}</option>)}</select></label>
+   {notice&&<p role="alert">{systemNotice(notice)}</p>}
+   <div className="moment-action-row"><button type="button" onClick={onClose}>{t("Cancel")}</button><button type="submit" disabled={!reason||busy}>{t(busy?'Submitting…':'Submit report')}</button></div>
   </form>
  </section>
 }

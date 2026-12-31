@@ -1,6 +1,7 @@
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {getDocFromServer,getDocsFromServer,runTransaction} from 'firebase/firestore'
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import MomentAudienceSettings from './MomentAudienceSettings'
 const txSet=vi.hoisted(()=>vi.fn())
 const getCurrent=vi.hoisted(()=>vi.fn())
@@ -98,5 +99,22 @@ it('focuses and wraps the privacy dialog without saving when Escape closes it',a
  expect(close).toHaveFocus()
  fireEvent.keyDown(window,{key:'Escape'})
  expect(onClose).toHaveBeenCalledTimes(1)
+ expect(runTransaction).not.toHaveBeenCalled()
+})
+
+it('keeps French privacy choices and keyboard focus independent of stored audience identifiers',async()=>{
+ const close=vi.fn()
+ const view=render(<InterfaceLanguageContext.Provider value="fr"><MomentAudienceSettings uid="alice" onClose={close}/></InterfaceLanguageContext.Provider>)
+ expect(await screen.findByRole('radio',{name:/Toutes mes discussions/})).toBeChecked()
+ expect(screen.getByRole('button',{name:'Fermer la confidentialité des Moments'})).toHaveFocus()
+ fireEvent.click(screen.getByRole('radio',{name:/Partager uniquement avec/}))
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Sélectionner Peer bob'}))
+ expect(screen.getByRole('button',{name:'Enregistrer la confidentialité'})).toBeEnabled()
+ expect(runTransaction).not.toHaveBeenCalled()
+ view.rerender(<InterfaceLanguageContext.Provider value="en"><MomentAudienceSettings uid="alice" onClose={close}/></InterfaceLanguageContext.Provider>)
+ expect(screen.getByRole('checkbox',{name:'Select Peer bob'})).toBeChecked()
+ expect(screen.getByRole('radio',{name:/Only share with/})).toBeChecked()
+ fireEvent.keyDown(document.activeElement||document.body,{key:'Escape'})
+ expect(close).toHaveBeenCalledOnce()
  expect(runTransaction).not.toHaveBeenCalled()
 })

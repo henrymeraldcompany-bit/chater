@@ -2,13 +2,15 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowLeft,ShieldCheck} from 'lucide-react'
 import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,runTransaction,serverTimestamp,startAfter,where} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
+import {useInterfaceLanguage,type InterfaceLabel} from '../lib/interfaceLanguage'
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {audienceEqual,defaultMomentAudience,MOMENT_AUDIENCE_MAX,readMomentAudience,type MomentAudience,type MomentAudienceMode} from '../lib/momentAudience'
 
 const PAGE=40
 type Choice={uid:string;name:string;username:string}
-const labels:Record<MomentAudienceMode,string>={contacts:'All my chats',except:'My chats except…',only:'Only share with…'}
+const labels:Record<MomentAudienceMode,InterfaceLabel>={contacts:'All my chats',except:'My chats except…',only:'Only share with…'}
 export default function MomentAudienceSettings({uid,onClose}:{uid:string;onClose:()=>void}){
+ const {t,systemNotice}=useInterfaceLanguage()
  const [saved,setSaved]=useState<MomentAudience|null>(null)
  const [draft,setDraft]=useState<MomentAudience>(defaultMomentAudience)
  const [choices,setChoices]=useState<Choice[]>([])
@@ -77,27 +79,27 @@ export default function MomentAudienceSettings({uid,onClose}:{uid:string;onClose
   }catch(error){if(alive.current)setNotice(error instanceof Error?error.message:'Could not confirm your privacy change. Try again.')}
   finally{savingRef.current=false;if(alive.current)setSaving(false)}
  }
- const modalRef=useModalKeyboardFocus(true,'[aria-label="Close Moment privacy"]',onClose)
+ const modalRef=useModalKeyboardFocus(true,'[data-moment-privacy-close]',onClose)
  const filtered=choices.filter(p=>(p.name+' '+p.username).toLowerCase().includes(search.trim().toLowerCase()))
  const unknown=draft.peerUids.filter(id=>!choices.some(p=>p.uid===id))
- return <section ref={modalRef} tabIndex={-1} className="moment-audience-dialog" role="dialog" aria-modal="true" aria-label="Moment privacy">
-  <header className="moment-audience-header"><button type="button" className="icon-button" aria-label="Close Moment privacy" onClick={onClose}><ArrowLeft size={21}/></button><div><strong>Moment privacy</strong><small>Choose who can see your Moments</small></div><ShieldCheck size={22}/></header>
+ return <section ref={modalRef} tabIndex={-1} className="moment-audience-dialog" role="dialog" aria-modal="true" aria-label={t("Moment privacy")}>
+  <header className="moment-audience-header"><button type="button" className="icon-button" data-moment-privacy-close aria-label={t("Close Moment privacy")} onClick={onClose}><ArrowLeft size={21}/></button><div><strong>{t("Moment privacy")}</strong><small>{t("Choose who can see your Moments")}</small></div><ShieldCheck size={22}/></header>
   <div className="moment-audience-body">
-   <p className="accent-help">Only people with an existing direct chat can view your Moments. Blocking always takes priority. Changes apply to current and future Moments, but cannot retract files already downloaded or old public media links.</p>
-   {!saved?<><p role="status">{loadError?notice:'Checking your saved privacy…'}</p>{loadError&&<button className="secondary-button" type="button" onClick={()=>setAttempt(n=>n+1)}>Retry</button>}</>:<>
-    <fieldset className="moment-audience-modes" disabled={saving}><legend>Who can view my Moments?</legend>{(['contacts','except','only'] as const).map(mode=><label key={mode}><input type="radio" name="moment-audience" checked={draft.mode===mode} onChange={()=>changeMode(mode)}/><span>{labels[mode]}<small>{mode==='contacts'?'All established chats (excluding blocks)':mode==='except'?'Hide from the people you select':'Visible only to the people you select'}</small></span></label>)}</fieldset>
-    {draft.mode!=='contacts'&&<section aria-label="Choose Moment viewers">
-     <div className="moment-audience-count"><strong>{draft.peerUids.length} selected</strong>{draft.peerUids.length>0&&<button type="button" className="text-button" disabled={saving} onClick={()=>setDraft(prev=>({...prev,peerUids:[]}))}>Clear selection</button>}</div>
-     {draft.mode==='only'&&draft.peerUids.length===0&&<p className="accent-help">Only you will be able to view your Moments.</p>}
-     {unknown.length>0&&<p className="accent-help">{unknown.length} previously selected {unknown.length===1?'chat is':'chats are'} not in the loaded list. Their selections are preserved until you clear them or change the mode.</p>}
-     <label className="search-box"><input type="search" aria-label="Search loaded chats" placeholder="Search loaded chats" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-     <div className="moment-audience-choices">{filtered.map(peer=><label key={peer.uid}><span><strong>{peer.name}</strong><small>{peer.username?'@'+peer.username:'Chater member'}</small></span><input type="checkbox" aria-label={'Select '+peer.name} checked={draft.peerUids.includes(peer.uid)} disabled={saving} onChange={()=>toggle(peer.uid)}/></label>)}</div>
-     {!filtered.length&&!loading&&!more&&<p className="accent-help">No matching chats.</p>}
-     {listError&&<p role="alert">Could not load chats. Try again.</p>}
-     {more&&<button type="button" className="secondary-button" disabled={loading||saving} onClick={()=>void loadChats()}>{loading?'Loading chats…':listError?'Retry loading chats':choices.length?'Load more chats':'Load chats'}</button>}
+   <p className="accent-help">{t("Only people with an existing direct chat can view your Moments. Blocking always takes priority. Changes apply to current and future Moments, but cannot retract files already downloaded or old public media links.")}</p>
+   {!saved?<><p role="status">{loadError?systemNotice(notice):t('Checking your saved privacy…')}</p>{loadError&&<button className="secondary-button" type="button" onClick={()=>setAttempt(n=>n+1)}>{t("Retry")}</button>}</>:<>
+    <fieldset className="moment-audience-modes" disabled={saving}><legend>{t("Who can view my Moments?")}</legend>{(['contacts','except','only'] as const).map(mode=><label key={mode}><input type="radio" name="moment-audience" checked={draft.mode===mode} onChange={()=>changeMode(mode)}/><span>{t(labels[mode])}<small>{t(mode==='contacts'?'All established chats (excluding blocks)':mode==='except'?'Hide from the people you select':'Visible only to the people you select')}</small></span></label>)}</fieldset>
+    {draft.mode!=='contacts'&&<section aria-label={t("Choose Moment viewers")}>
+     <div className="moment-audience-count"><strong>{draft.peerUids.length} {t("selected")}</strong>{draft.peerUids.length>0&&<button type="button" className="text-button" disabled={saving} onClick={()=>setDraft(prev=>({...prev,peerUids:[]}))}>{t("Clear selection")}</button>}</div>
+     {draft.mode==='only'&&draft.peerUids.length===0&&<p className="accent-help">{t("Only you will be able to view your Moments.")}</p>}
+     {unknown.length>0&&<p className="accent-help">{unknown.length} {t(unknown.length===1?'previously selected chat is':'previously selected chats are')} {t('not in the loaded list. Their selections are preserved until you clear them or change the mode.')}</p>}
+     <label className="search-box"><input type="search" aria-label={t("Search loaded chats")} placeholder={t("Search loaded chats")} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+     <div className="moment-audience-choices">{filtered.map(peer=><label key={peer.uid}><span><strong>{peer.name}</strong><small>{peer.username?'@'+peer.username:'Chater member'}</small></span><input type="checkbox" aria-label={t('Select ')+peer.name} checked={draft.peerUids.includes(peer.uid)} disabled={saving} onChange={()=>toggle(peer.uid)}/></label>)}</div>
+     {!filtered.length&&!loading&&!more&&<p className="accent-help">{t("No matching chats.")}</p>}
+     {listError&&<p role="alert">{t("Could not load chats. Try again.")}</p>}
+     {more&&<button type="button" className="secondary-button" disabled={loading||saving} onClick={()=>void loadChats()}>{t(loading?'Loading chats…':listError?'Retry loading chats':choices.length?'Load more chats':'Load chats')}</button>}
     </section>}
-    {notice&&<p role="status" className="accent-help">{notice}</p>}
-    <div className="moment-audience-actions"><button className="secondary-button" type="button" disabled={saving} onClick={()=>setAttempt(n=>n+1)}>Refresh saved choice</button><button className="primary-button" type="button" disabled={saving||audienceEqual(saved,draft)} onClick={()=>void save()}>{saving?'Saving…':'Save privacy'}</button></div>
+    {notice&&<p role="status" className="accent-help">{systemNotice(notice)}</p>}
+    <div className="moment-audience-actions"><button className="secondary-button" type="button" disabled={saving} onClick={()=>setAttempt(n=>n+1)}>{t("Refresh saved choice")}</button><button className="primary-button" type="button" disabled={saving||audienceEqual(saved,draft)} onClick={()=>void save()}>{t(saving?'Saving…':'Save privacy')}</button></div>
    </>}
   </div>
  </section>

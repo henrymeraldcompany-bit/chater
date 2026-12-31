@@ -3888,3 +3888,44 @@ it('makes a loaded private text Moment readable, pauses for reading, restores fo
   expect(fetch).toHaveBeenCalledTimes(1)
  }finally{view.unmount();vi.unstubAllGlobals()}
 })
+
+describe('French Moments interface',()=>{
+ it('localizes the rail and Data Saver controls without changing names, captions or view tracking',()=>{
+  const item={id:'photo-1',uid:'friend',displayName:'English Name',mediaType:'image' as const,mediaUrl:'https://media.example/photo',caption:'Keep this exact English caption',createdAt:0,expiresAt:Date.now()+86400000}
+  const groups=[{uid:'friend',displayName:'English Name',photoURL:'',previewURL:item.mediaUrl,moments:[item]}]
+  const onView=vi.fn(),onSeen=vi.fn()
+  const rail=render(<InterfaceLanguageContext.Provider value="fr"><MomentsScreen groups={groups} userId="me" photoURL="" displayName="Me" onAdd={vi.fn()} onView={onView} seenIds={[]} mutedCount={1} showingMuted={false} onShowMuted={vi.fn()} onPrivacy={vi.fn()} dataSaver/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('button',{name:'Confidentialité'})).toBeInTheDocument()
+  expect(screen.getByText('Économie de données · 24 heures')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:/English Name/}))
+  expect(onView).toHaveBeenCalledWith(0)
+  rail.unmount()
+  const props={groups,initialGroupIndex:0,viewerUid:'me',onClose:vi.fn(),onSeen,onToggleMute:vi.fn(async()=>{}),mutedOwners:[],dataSaver:true}
+  const view=render(<InterfaceLanguageContext.Provider value="fr"><MomentViewer {...props}/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('dialog',{name:'Moment de English Name'})).toBeInTheDocument()
+  expect(screen.getByText('Keep this exact English caption')).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Charger la photo'})).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Aimer le Moment'})).toBeDisabled()
+  expect(onSeen).not.toHaveBeenCalled()
+  expect(view.container.querySelector('img[src*="media.example"]')).toBeNull()
+  view.rerender(<InterfaceLanguageContext.Provider value="en"><MomentViewer {...props}/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('button',{name:'Load photo'})).toBeInTheDocument()
+  expect(screen.getByText('Keep this exact English caption')).toBeInTheDocument()
+  expect(onSeen).not.toHaveBeenCalled()
+ })
+ it('translates the text composer and its sharing status without altering the draft or publishing',()=>{
+  const onShare=vi.fn(),props={busy:false,stage:null,allowStop:false,onStop:vi.fn(),notice:'',onClose:vi.fn(),onShare}
+  const view=render(<InterfaceLanguageContext.Provider value="fr"><MomentComposer {...props}/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('button',{name:'Texte'})).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Texte'}))
+  fireEvent.change(screen.getByRole('textbox',{name:'Moment texte'}),{target:{value:'Unchanged personal draft'}})
+  expect(screen.getByRole('button',{name:'Prévisualiser le design'})).toBeEnabled()
+  expect(screen.getByRole('button',{name:'Partager le Moment'})).toBeEnabled()
+  view.rerender(<InterfaceLanguageContext.Provider value="fr"><MomentComposer {...props} busy stage="Uploading to storage… 42%"/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByText('Partage… 42%')).toBeInTheDocument()
+  view.rerender(<InterfaceLanguageContext.Provider value="en"><MomentComposer {...props}/></InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('textbox',{name:'Text Moment'})).toHaveValue('Unchanged personal draft')
+  expect(screen.getByRole('button',{name:'Share Moment'})).toBeEnabled()
+  expect(onShare).not.toHaveBeenCalled()
+ })
+})
