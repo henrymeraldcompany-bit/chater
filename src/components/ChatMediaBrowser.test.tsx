@@ -1,8 +1,9 @@
-import {cleanup,fireEvent,render,screen,within} from '@testing-library/react'
+import {cleanup,fireEvent,render,screen,within,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
+import {useState} from 'react'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import {collectSharedItems,knownSharedFileSize,largestSharedFiles,summarizeSharedFiles} from '../lib/sharedMedia'
-vi.mock('./PrivateAttachment',()=>({default:({scope,id,message}:{scope:string;id:string;message:string})=><p>Private preview: {scope}/{id}/{message}</p>}))
+vi.mock('./PrivateAttachment',()=>({default:({scope,id,message,onOpenGallery}:{scope:string;id:string;message:string;onOpenGallery:()=>void})=><><p>Private preview: {scope}/{id}/{message}</p><button type="button" onClick={()=>onOpenGallery()}>Open fixture gallery</button></>}))
 const message=(id:string,text='',name='',mime='',extra:Record<string,unknown>={})=>({id,senderId:'alice',text,createdAt:1700000000000,...(name?{attachment:{name,mime,size:1024,ticketId:id}}:{}),...extra})
 const msgs=[
  message('pic','','campus.jpg','image/jpeg'),
@@ -38,6 +39,29 @@ describe('Shared media browser',()=>{
   fireEvent.click(screen.getByRole('button',{name:/Links 1/}))
   const link=screen.getByRole('link',{name:'https://example.org/guide'})
   expect(link).toHaveAttribute('rel','noopener noreferrer')
+ })
+ it('closes just the top gallery with Escape and restores both opener levels',async()=>{
+  function Fixture(){
+   const [open,setOpen]=useState(false)
+   return <><button onClick={()=>setOpen(true)}>Shared files</button>{open&&<ChatMediaBrowser scope="direct" id="direct-a" messages={[msgs[2]]} memberName={()=> 'Alice'} onClose={()=>setOpen(false)} onJump={()=>{}}/>}</>
+  }
+  render(<Fixture/>)
+  const outer=screen.getByRole('button',{name:'Shared files'})
+  outer.focus();fireEvent.click(outer)
+  expect(screen.getByRole('button',{name:'Close media browser'})).toHaveFocus()
+  fireEvent.click(screen.getByRole('button',{name:'Docs 1'}))
+  fireEvent.click(screen.getByRole('button',{name:'lecture.pdf'}))
+  const inner=screen.getByRole('button',{name:'Open fixture gallery'})
+  inner.focus();fireEvent.click(inner)
+  const close=screen.getByRole('button',{name:'Close media'})
+  expect(close).toHaveFocus()
+  fireEvent.keyDown(close,{key:'Escape'})
+  await waitFor(()=>expect(inner).toHaveFocus())
+  expect(screen.queryByRole('dialog',{name:'Chat attachment viewer'})).toBeNull()
+  expect(screen.getByRole('dialog',{name:'Media, links, and docs'})).toBeInTheDocument()
+  fireEvent.keyDown(inner,{key:'Escape'})
+  await waitFor(()=>expect(outer).toHaveFocus())
+  expect(screen.queryByRole('dialog')).toBeNull()
  })
  it('bounds the rendered history and responds to message retraction',()=>{
   const photos=Array.from({length:33},(_,i)=>message(String(i),'','photo-'+i+'.jpg','image/jpeg'))

@@ -55,13 +55,13 @@ export default function ChatAttachmentGallery({items,selection,scope,id,onClose,
  const close=useRef(onClose);close.current=onClose
  const go=(direction:number)=>{const next=items[index+direction];if(next)setSelected(next.id)}
  const navigate=useRef(go);navigate.current=go
- const modalRef=useModalKeyboardFocus(true,'[aria-label="Close media"]')
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Close media"]',onClose)
  useEffect(()=>{
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();close.current()}else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!(e.target instanceof HTMLElement&&e.target.closest('video,audio,input,textarea'))){e.preventDefault();navigate.current(e.key==='ArrowLeft'?-1:1)}}
+  const key=(e:KeyboardEvent)=>{if(!e.defaultPrevented&&modalRef.current?.contains(document.activeElement)&&(e.key==='ArrowLeft'||e.key==='ArrowRight')&&!(e.target instanceof HTMLElement&&e.target.closest('video,audio,input,textarea'))){e.preventDefault();navigate.current(e.key==='ArrowLeft'?-1:1)}}
   const back=(e:Event)=>{e.preventDefault();close.current()}
   window.addEventListener('keydown',key,true);window.addEventListener('chater:android-back',back,true)
   return()=>{window.removeEventListener('keydown',key,true);window.removeEventListener('chater:android-back',back,true)}
- },[])
+ },[modalRef])
  useEffect(()=>{if(!item)close.current()},[item])
  if(!item)return null
  const root=document.getElementById('chater-group-overlay-root')||document.body

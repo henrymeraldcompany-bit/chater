@@ -3396,3 +3396,10 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - #33/#34 remain partial: no automatic/all-history media backup,
   live-chat restoration or independent security review; physical
   Android/iPhone download and real-file acceptance remain.
+
+
+## Release 159 — accessible message details, safe confirmation and attachment navigation
+
+- Direct and group receipt/reaction sheets now receive focus, constrain Tab, close on Escape, and restore the exact opener when still visible. Group editing focuses the text field; group and direct delete-for-everyone confirmations focus Cancel, not the destructive action. During a submitted deletion, Escape/Android Back do not dismiss its pending status. No automatic deletion or change to data access.
+- Shared files and attachment viewers now use the same scoped modal stack for Escape; closing a nested gallery does not close the parent, and arrow navigation ignores an independently focused dialog. Standalone private photo/video previews also receive focus and restore the opener. Existing touch and Android Back paths preserved.
+- Actual Chromium at 390 × 844 verified a synthetic document gallery, arrow navigation, reverse Tab wrapping, two separate Escape closes and exact two-level opener restoration without network access. Regression coverage includes direct/group message actions and cancelling an interrupted deletion. #45 remains partial; complete screen-reader and physical-phone accessibility QA remain outstanding.

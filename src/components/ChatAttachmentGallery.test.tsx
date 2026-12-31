@@ -51,6 +51,16 @@ describe('Private chat attachment gallery',()=>{
   view.rerender(<ChatAttachmentGallery {...props} items={[]}/>)
   expect(close).toHaveBeenCalled();expect(screen.queryByRole('dialog',{name:'Chat attachment viewer'})).toBeNull()
  })
+ it('does not navigate or close when an independent dialog owns focus',async()=>{
+  const close=vi.fn()
+  render(<ChatAttachmentGallery items={items} selection={{id:'a'}} scope="direct" id="chat" onClose={close}/>)
+  await screen.findByAltText('first.jpg')
+  const other=document.createElement('section');other.setAttribute('role','dialog')
+  const control=document.createElement('button');other.append(control);document.body.append(other)
+  try{control.focus();fireEvent.keyDown(control,{key:'ArrowRight'});fireEvent.keyDown(control,{key:'Escape'});expect(screen.getByText('1 of 3')).toBeInTheDocument();expect(close).not.toHaveBeenCalled()}finally{other.remove()}
+  const viewerClose=screen.getByRole('button',{name:'Close media'})
+  viewerClose.focus();fireEvent.keyDown(viewerClose,{key:'Escape'});expect(close).toHaveBeenCalledOnce()
+ })
  it('closes on Android Back without closing the parent and loads older history only explicitly',()=>{
   const close=vi.fn(),load=vi.fn()
   render(<ChatAttachmentGallery items={items} selection={{id:'a'}} scope="direct" id="chat" onClose={close} hasOlder canLoadOlder onLoadOlder={load}/>)

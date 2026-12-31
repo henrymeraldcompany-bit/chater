@@ -1,7 +1,7 @@
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import ChatAttachmentGallery from './ChatAttachmentGallery'
 import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useMemo,useState} from 'react'
 import {ArrowUpRight,File,Image,Link2,Music2,Search,X} from 'lucide-react'
 import {fileSizeLabel} from '../lib/attachments'
 import {chatDayLabel} from '../lib/chat'
@@ -18,10 +18,7 @@ export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,o
  const [limit,setLimit]=useState(PAGE)
  const [opened,setOpened]=useState<string>('')
  const [gallery,setGallery]=useState<GallerySelection|null>(null)
- const modalRef=useModalKeyboardFocus(true,'[aria-label="Close media browser"]')
- const closeRef=useRef(onClose)
- useEffect(()=>{closeRef.current=onClose},[onClose])
- useEffect(()=>{const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.private-media-viewer')){e.preventDefault();closeRef.current()}};window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true)},[])
+ const modalRef=useModalKeyboardFocus(true,'[aria-label="Close media browser"]',onClose)
  const entries=useMemo(()=>collectSharedItems(messages),[messages])
  const usage=useMemo(()=>summarizeSharedFiles(entries),[entries])
  const largest=useMemo(()=>largestSharedFiles(entries),[entries])
