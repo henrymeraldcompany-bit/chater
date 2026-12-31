@@ -3608,3 +3608,42 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   No production Moment was posted. No backend change. Actual TalkBack,
   VoiceOver, physical Android/iPhone and real sender/recipient acceptance
   remain pending. Roadmap #17 and #45 remain partial.
+
+## Release 167 — verified group role history
+
+- Explicit owner promotions, demotions and transfers of group ownership
+  now commit the role transition and one immutable metadata-only event
+  in the same atomic batch. The event contains kind, acting owner UID,
+  affected member UID and the commit timestamp; no names, content or
+  permission payloads are copied. Both parent and child rule checks bind
+  the fresh event ID to the exact before/after role and owner sets, the
+  current owner's authority, the target's existing membership and the
+  server timestamp. No standalone event, false subject, extra event,
+  unrelated field change, event replacement or deletion is permitted.
+- Both modern and original legacy group schemas remain compatible. Until
+  the first recorded role change, older clients retain their previous
+  explicit role behavior; the upgraded client always records its changes.
+  Once a group's role history starts, subsequent explicit promotions,
+  demotions and transfers without a fresh matching event fail. Ordinary
+  member departure, join, messages, group edits and other permissions
+  keep their existing behavior; departures are not explicit role events.
+  Closing an audit-bearing group seals its parent even when it never had
+  messages, preventing a recycled group ID from re-exposing old records.
+  Trusted retention and closure of historical records remain separate.
+- Group settings → Admin activity merges up to 20 recent role events
+  with existing bounded join decisions, report reviews and announcements.
+  The server limits reads to current verified admins; the view confirms
+  that access before and after querying, and does not resolve former
+  members' profiles. No background scan. The screen explicitly states
+  that this history begins with the first recorded action and excludes
+  earlier changes, departures and other permission edits. It is not a
+  complete historical moderation or compliance audit.
+- Isolated Firestore tests cover modern/legacy compatibility, actual role
+  history and exact marker, atomicity, forgery and duplicate denial,
+  old-client denial after first event, transfer, demotion, revoked read
+  access, bounded queries, ordinary messages, departure and nonrecycling
+  of a closed audit-bearing group. Frontend tests exercise the one-batch
+  write and server-confirmed activity view. No real group or member
+  permissions were changed in production. #12 remains partial; actual
+  handset role changes/visibility, member/permission history and retention
+  remain.

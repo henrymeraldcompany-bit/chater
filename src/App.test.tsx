@@ -1913,18 +1913,18 @@ describe('Chater Groups', () => {
     }) as never)
     const snapshot={metadata:meta,exists:()=>true,data:()=>group} as never
     vi.mocked(getDocFromServer).mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot)
-    for(let i=0;i<4;i++)vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[]} as never)
+    for(let i=0;i<5;i++)vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[]} as never)
     render(<GroupsScreen uid="admin"/>)
     fireEvent.click(await screen.findByRole('button',{name:'Open group Study'}))
     fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
     const button=await screen.findByRole('button',{name:'Load recent activity'})
     expect(getDocsFromServer).not.toHaveBeenCalled()
     fireEvent.click(button)
-    expect(await screen.findByText('No recorded decisions in these recent results.')).toBeInTheDocument()
-    expect(getDocsFromServer).toHaveBeenCalledTimes(4)
+    expect(await screen.findByText('No recorded activity in these recent results.')).toBeInTheDocument()
+    expect(getDocsFromServer).toHaveBeenCalledTimes(5)
     act(()=>groupList({metadata:meta,docs:[docRow({...group,adminIds:['owner']})]}))
     expect(screen.queryByRole('region',{name:'Group administration activity'})).not.toBeInTheDocument()
-    expect(screen.queryByText('No recorded decisions in these recent results.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No recorded activity in these recent results.')).not.toBeInTheDocument()
   })
   it('opens an alerted group and offers private mute settings without changing membership',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,options:unknown,onNext?:(s:unknown)=>void)=>{

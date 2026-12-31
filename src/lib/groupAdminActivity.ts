@@ -1,26 +1,30 @@
 import {collection,doc,getDocFromServer,getDocsFromServer,limit,orderBy,query,Timestamp,type Firestore} from 'firebase/firestore'
 
 const CAP=20
-type ActivityKind='joinApproved'|'joinDeclined'|'reportReviewed'|'reportDismissed'|'announcementPublished'|'announcementArchived'
+type ActivityKind='joinApproved'|'joinDeclined'|'reportReviewed'|'reportDismissed'|'announcementPublished'|'announcementArchived'|'adminPromoted'|'adminDemoted'|'ownershipTransferred'
 export type AdminActivity={key:string;kind:ActivityKind;actorId:string;subjectId?:string;at:number}
 export type AdminActivityResult={rows:AdminActivity[];possiblyMore:boolean}
-type Source='joinRequests'|'reports'|'announcements'
-type Spec={source:Source;stamp:'respondedAt'|'reviewedAt'|'createdAt'|'archivedAt';actor:'respondedBy'|'reviewedBy'|'createdBy'|'archivedBy'}
+type Source='joinRequests'|'reports'|'announcements'|'roleHistory'
+type Spec={source:Source;stamp:'respondedAt'|'reviewedAt'|'createdAt'|'archivedAt';actor:'respondedBy'|'reviewedBy'|'createdBy'|'archivedBy'|'actorId'}
 const specs:Spec[]=[
  {source:'joinRequests',stamp:'respondedAt',actor:'respondedBy'},
  {source:'reports',stamp:'reviewedAt',actor:'reviewedBy'},
  {source:'announcements',stamp:'createdAt',actor:'createdBy'},
- {source:'announcements',stamp:'archivedAt',actor:'archivedBy'}
+ {source:'announcements',stamp:'archivedAt',actor:'archivedBy'},
+ {source:'roleHistory',stamp:'createdAt',actor:'actorId'}
 ]
 const confirmed=(snapshot:{metadata:{fromCache:boolean;hasPendingWrites:boolean}})=>snapshot.metadata.fromCache===false&&snapshot.metadata.hasPendingWrites===false
 const validId=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
 function kindFor(spec:Spec,data:Record<string,unknown>):ActivityKind|undefined{
+ if(spec.source==='roleHistory')return dRoleKind(data.kind)
  if(spec.source==='joinRequests')return data.status==='approved'?'joinApproved':data.status==='declined'?'joinDeclined':undefined
  if(spec.source==='reports')return data.status==='reviewed'?'reportReviewed':data.status==='dismissed'?'reportDismissed':undefined
  return spec.stamp==='createdAt'?'announcementPublished':data.archived===true?'announcementArchived':undefined
 }
 
-/** Existing rule-validated records only; not a new immutable audit ledger.
+const dRoleKind=(kind:unknown):ActivityKind=>{if(kind==='adminPromoted'||kind==='adminDemoted'||kind==='ownershipTransferred')return kind;throw Error('Role activity is invalid.')}
+
+/** Existing rule-validated decisions plus append-only explicit role events.
  * Current administrators are checked before and after the explicit bounded
  * queries. No message, report reason, invitation code or announcement body
  * is returned or retained by the activity view. */
@@ -51,7 +55,9 @@ export async function fetchGroupAdminActivity(db:Firestore,uid:string,groupId:st
    if(spec.source==='joinRequests'&&(!validId(d.requesterId)||d.requesterId!==row.id))throw Error('Join activity record is invalid.')
    // Existing current member profile cache supplies display names. Former
    // members/applicants are anonymized instead of fetching extra profiles.
-   const subjectId=spec.source==='joinRequests'&&current.has(d.requesterId)?d.requesterId:undefined
+   if(spec.source==='roleHistory'&&(!/^[a-f0-9-]{36}$/.test(row.id)||!validId(d.subjectId)||d.subjectId===actor))throw Error('Role activity is invalid.')
+   const subject=spec.source==='joinRequests'?d.requesterId:spec.source==='roleHistory'?d.subjectId:undefined
+   const subjectId=typeof subject==='string'&&current.has(subject)?subject:undefined
    rows.push({key:spec.stamp+':'+rows.length,kind,actorId:current.has(actor)?actor:'',...(subjectId?{subjectId}:{}),at:stamp.toMillis()})
   }
  }

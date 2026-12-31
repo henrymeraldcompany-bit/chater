@@ -962,7 +962,7 @@ service cloud.firestore {
       }
       function validShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId'])
           && (!('lastMessageOrigin' in g) || (g.lastMessageOrigin is map && g.lastMessageOrigin.keys().hasOnly(['id','senderId']) && g.lastMessageOrigin.keys().hasAll(['id','senderId']) && g.lastMessageOrigin.id is string && g.lastMessageOrigin.senderId is string))
           && g.get('memberEditInfo',false) is bool
           && g.get('memberPinMessages',false) is bool
@@ -970,6 +970,7 @@ service cloud.firestore {
           && g.get('memberCreatePolls',true) is bool
           && g.get('memberCreateEvents',true) is bool
           && g.get('memberCreateTasks',true) is bool
+          && (!('lastRoleEventId' in g) || (g.lastRoleEventId is string && g.lastRoleEventId.matches('^[a-f0-9-]{36}$')))
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -985,7 +986,7 @@ service cloud.firestore {
       }
       function validLegacyShape(g) {
         return g.keys().hasAll(['name','description','ownerId','adminIds','memberIds','createdAt','updatedAt','lastMessageText','lastMessageAt'])
-          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
+          && g.keys().hasOnly(['name','description','ownerId','adminIds','memberIds','adminOnly','createdAt','updatedAt','lastMessageText','lastMessageAt','lastMessageId','avatarKey','memberEditInfo','memberPinMessages','memberInvitePeople','memberCreatePolls','memberCreateEvents','memberCreateTasks','lastMessageOrigin','lastRoleEventId','onlyAdminsCanSend','lastMessageSenderId','photoURL','photoUpdatedAt'])
           && 'onlyAdminsCanSend' in g
           && g.get('adminOnly',g.get('onlyAdminsCanSend',null)) is bool
           && g.get('onlyAdminsCanSend',false) is bool
@@ -1000,6 +1001,7 @@ service cloud.firestore {
           && g.get('memberCreatePolls',true) is bool
           && g.get('memberCreateEvents',true) is bool
           && g.get('memberCreateTasks',true) is bool
+          && (!('lastRoleEventId' in g) || (g.lastRoleEventId is string && g.lastRoleEventId.matches('^[a-f0-9-]{36}$')))
           && g.get('avatarKey','') is string
           && (g.get('avatarKey','') == '' || g.avatarKey.matches('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](jpg|png|webp)$'))
           && g.name is string && g.name.size() > 0 && g.name.size() <= 80
@@ -1049,18 +1051,58 @@ service cloud.firestore {
           && changed.hasOnly(['memberCreatePolls','memberCreateEvents','memberCreateTasks','updatedAt'])
           && changed.hasAny(['memberCreatePolls','memberCreateEvents','memberCreateTasks']);
       }
+      // Atomic, append-only, owner-at-commit role events. The marker
+      // binds exactly one new event to the group's actual transition.
+      // Untracked legacy clients may change roles only before the first
+      // audited event. Once initialized, no explicit role/ownership change
+      // may omit or reuse a marker. Member departure is a separate transition.
+      function validRoleEvent(b, a, e) {
+        let oldAdmins = b.adminIds.toSet();
+        let newAdmins = a.adminIds.toSet();
+        return verified() && b.ownerId == request.auth.uid
+          && request.auth.uid in b.memberIds
+          && e.keys().hasAll(['kind','actorId','subjectId','createdAt'])
+          && e.keys().hasOnly(['kind','actorId','subjectId','createdAt'])
+          && e.actorId == request.auth.uid && e.createdAt == request.time
+          && e.subjectId is string && e.subjectId != b.ownerId && e.subjectId in b.memberIds
+          && a.memberIds == b.memberIds && a.updatedAt == request.time
+          && a.diff(b).affectedKeys().hasOnly(['ownerId','adminIds','lastRoleEventId','updatedAt'])
+          && ((e.kind == 'adminPromoted' && a.ownerId == b.ownerId
+              && !(e.subjectId in oldAdmins) && newAdmins == oldAdmins.union([e.subjectId].toSet()))
+            || (e.kind == 'adminDemoted' && a.ownerId == b.ownerId
+              && e.subjectId in oldAdmins && newAdmins == oldAdmins.difference([e.subjectId].toSet()))
+            || (e.kind == 'ownershipTransferred' && a.ownerId == e.subjectId
+              && newAdmins == oldAdmins.union([e.subjectId].toSet())));
+      }
+      function roleEventPath(eventId) {
+        return /databases/$(database)/documents/groups/$(groupId)/roleHistory/$(eventId);
+      }
+      function matchingNewRoleEvent(eventId) {
+        let p = roleEventPath(eventId);
+        return !exists(p) && validRoleEvent(resource.data,request.resource.data,getAfter(p).data);
+      }
+      function recordedRoleChange() {
+        let eventId = request.resource.data.get('lastRoleEventId','');
+        return (eventId == '' && !('lastRoleEventId' in resource.data) && !('lastRoleEventId' in request.resource.data))
+          || (eventId is string && eventId.matches('^[a-f0-9-]{36}$')
+            && eventId != resource.data.get('lastRoleEventId','')
+            && matchingNewRoleEvent(eventId));
+      }
       function changeRole() {
         let before = resource.data.adminIds.toSet();
         let after = request.resource.data.adminIds.toSet();
         return verified() && resource.data.ownerId == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminIds','updatedAt'])
-          && after.difference(before).size() + before.difference(after).size() == 1;
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminIds','updatedAt','lastRoleEventId'])
+          && after.difference(before).size() + before.difference(after).size() == 1
+          && recordedRoleChange();
       }
       function transferOwner() {
         return verified() && resource.data.ownerId == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerId','adminIds','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerId','adminIds','updatedAt','lastRoleEventId'])
+          && request.resource.data.ownerId != resource.data.ownerId
           && request.resource.data.ownerId in resource.data.memberIds
-          && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().union([request.resource.data.ownerId].toSet());
+          && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().union([request.resource.data.ownerId].toSet())
+          && recordedRoleChange();
       }
       function removeMember() {
         let removed = resource.data.memberIds.toSet().difference(request.resource.data.memberIds.toSet());
@@ -1144,6 +1186,7 @@ service cloud.firestore {
         && request.resource.data.get('memberPinMessages',false) == false
         && request.resource.data.get('memberInvitePeople',false) == false
         && !('lastMessageOrigin' in request.resource.data)
+        && !('lastRoleEventId' in request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == [request.auth.uid]
         && request.resource.data.createdAt == request.time
@@ -1161,7 +1204,7 @@ service cloud.firestore {
             || (changed.hasAny(['memberIds']) && (request.auth.uid in resource.data.memberIds
               ? (removeMember() || approveLinkJoin()) : acceptInvite()))
             || (changed.hasAny(['ownerId']) && transferOwner())
-            || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
+            || (changed.hasOnly(['adminIds','updatedAt','lastRoleEventId']) && changeRole())
             || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
             || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
             || (changed.hasOnly(['memberInvitePeople','updatedAt']) && editMemberInvitePermission())
@@ -1185,7 +1228,7 @@ service cloud.firestore {
             || (changed.hasAny(['memberIds']) && (request.auth.uid in resource.data.memberIds
               ? (removeMember() || approveLinkJoin()) : acceptInvite()))
             || (changed.hasAny(['ownerId']) && transferOwner())
-            || (changed.hasOnly(['adminIds','updatedAt']) && changeRole())
+            || (changed.hasOnly(['adminIds','updatedAt','lastRoleEventId']) && changeRole())
             || (changed.hasOnly(['memberEditInfo','updatedAt']) && editMemberInfoPermission())
             || (changed.hasOnly(['memberPinMessages','updatedAt']) && editMemberPinPermission())
             || (changed.hasOnly(['memberInvitePeople','updatedAt']) && editMemberInvitePermission())
@@ -1204,7 +1247,22 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if verified() && resource.data.ownerId == request.auth.uid
         && resource.data.memberIds == [request.auth.uid]
-        && !resource.data.keys().hasAny(legacyGroupFields()) && resource.data.lastMessageId == '';
+        && !resource.data.keys().hasAny(legacyGroupFields()) && !('lastRoleEventId' in resource.data) && resource.data.lastMessageId == '';
+
+      match /roleHistory/{eventId} {
+        function newRoleEvent() {
+          let b = groupData();
+          let a = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+          return eventId.matches('^[a-f0-9-]{36}$')
+            && a.get('lastRoleEventId','') == eventId
+            && b.get('lastRoleEventId','') != eventId
+            && validRoleEvent(b,a,request.resource.data);
+        }
+        allow get: if member() && request.auth.uid in groupData().adminIds;
+        allow list: if member() && request.auth.uid in groupData().adminIds && request.query.limit <= 20;
+        allow create: if newRoleEvent();
+        allow update, delete: if false;
+      }
 
       // The current link is admin-only, never exposed in the group document.
       match /inviteSettings/{settingId} {

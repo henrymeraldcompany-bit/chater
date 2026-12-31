@@ -1,3 +1,4 @@
+import {commitGroupRoleChange} from '../lib/groupRoleHistory'
 import {readGroupAttachmentRecovery,saveGroupAttachmentRecovery,clearGroupAttachmentRecovery,retainGroupAttachmentRecoveries,checkGroupAttachmentRecovery,type GroupAttachmentRecovery} from '../lib/groupAttachmentRecovery'
 import MyReports from './MyReports'
 import {useInterfaceLanguage,type InterfaceLanguage} from '../lib/interfaceLanguage'
@@ -65,14 +66,14 @@ import { firebaseApp, firestoreDb } from '../lib/firebase'
 import { isValidChatMessage, normalizeChatMessage, timestampToMillis, REACTION_EMOJIS, chatDayLabel } from '../lib/chat'
 
 import {GROUP_ACTIVITY_FIELDS,groupActivityAllowed,type GroupActivityField} from '../lib/groupActivityPermissions'
-type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; memberEditInfo:boolean; memberPinMessages:boolean; memberInvitePeople:boolean;memberCreatePolls:boolean;memberCreateEvents:boolean;memberCreateTasks:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
+type Group = { id:string; name:string; description:string; ownerId:string; adminIds:string[]; memberIds:string[]; adminOnly:boolean; legacyMetadata:boolean; roleHistoryStarted:boolean; memberEditInfo:boolean; memberPinMessages:boolean; memberInvitePeople:boolean;memberCreatePolls:boolean;memberCreateEvents:boolean;memberCreateTasks:boolean; lastMessageText:string; lastMessageAt:unknown; lastMessageId:string; avatarKey:string;readSummary:GroupReadSummary }
 type Invite = { id:string; groupId:string; name:string; invitedBy:string; recipientId:string; status:string }
 type Message = GroupHistoryMessage
 type Member = {id:string; name:string; username:string; photo?:string}
 const readGroup = (id:string,data:Record<string,unknown>):Group => ({
   id,readSummary:groupReadSummary(id,data),name:typeof data.name==='string'?data.name:'Group',description:typeof data.description==='string'?data.description:'',
   ownerId:String(data.ownerId||''),adminIds:Array.isArray(data.adminIds)?data.adminIds:[],memberIds:Array.isArray(data.memberIds)?data.memberIds:[],
-  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
+  adminOnly:groupAdminsOnly(data),legacyMetadata:hasLegacyGroupMetadata(data),roleHistoryStarted:typeof data.lastRoleEventId==='string'&&!!data.lastRoleEventId,memberEditInfo:data.memberEditInfo===true,memberPinMessages:data.memberPinMessages===true,memberInvitePeople:data.memberInvitePeople===true,memberCreatePolls:groupActivityAllowed(data,'memberCreatePolls'),memberCreateEvents:groupActivityAllowed(data,'memberCreateEvents'),memberCreateTasks:groupActivityAllowed(data,'memberCreateTasks'),lastMessageText:String(data.lastMessageText||''),lastMessageAt:data.lastMessageAt,lastMessageId:String(data.lastMessageId||''),avatarKey:isGroupAvatarKey(data.avatarKey)?data.avatarKey:''
 })
 function timeLabel(value:unknown,language:InterfaceLanguage="en") {
  const millis=timestampToMillis(value)
@@ -747,12 +748,12 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   const next=!group[field]
   return execute(()=>updateDoc(doc(db,'groups',group.id),{[field]:next,updatedAt:serverTimestamp()}),'Group activity permission updated.')
  }
- const changeAdmin=(id:string,makeAdmin:boolean)=>db&&execute(()=>updateDoc(doc(db,'groups',group.id),{adminIds:makeAdmin?arrayUnion(id):arrayRemove(id),updatedAt:serverTimestamp()}),makeAdmin?'Admin promoted.':'Admin removed.')
+ const changeAdmin=(id:string,makeAdmin:boolean)=>{if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isOwner||busy)return;return execute(()=>commitGroupRoleChange(db,uid,group.id,id,makeAdmin?'adminPromoted':'adminDemoted'),makeAdmin?'Admin promoted.':'Admin removed.')}
  const confirmChange=()=>{if(!db||!confirm)return;const change=confirm;void execute(async()=>{
   if(change.kind==='close'){
-   if(!group.lastMessageId&&!group.legacyMetadata)await deleteDoc(doc(db,'groups',group.id))
+   if(!group.lastMessageId&&!group.legacyMetadata&&!group.roleHistoryStarted)await deleteDoc(doc(db,'groups',group.id))
    else await updateDoc(doc(db,'groups',group.id),{memberIds:[],adminIds:[],updatedAt:serverTimestamp()})
-  }else if(change.kind==='transfer')await updateDoc(doc(db,'groups',group.id),{ownerId:change.member,adminIds:arrayUnion(change.member),updatedAt:serverTimestamp()})
+  }else if(change.kind==='transfer'){if(!groupListConfirmed||!authorized||!history.confirmed||!isOwner)throw Error('Owner access is not confirmed.');await commitGroupRoleChange(db,uid,group.id,change.member,'ownershipTransferred')}
   else await updateDoc(doc(db,'groups',group.id),{memberIds:arrayRemove(change.member),adminIds:arrayRemove(change.member),updatedAt:serverTimestamp()})
   setConfirm(null);if(change.kind==='leave'||change.kind==='close')onClose()
  },'Group updated.')}
