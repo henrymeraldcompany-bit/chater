@@ -1,9 +1,10 @@
+import {readGroupAttachmentRecovery} from '../lib/groupAttachmentRecovery'
 import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import {readGroupDraft} from '../lib/groupDraftRecovery'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import GroupsScreen from './GroupsScreen'
-import {Timestamp,updateDoc,getDocFromServer,getDocsFromServer,doc} from 'firebase/firestore'
+import {Timestamp,updateDoc,getDocFromServer,getDocsFromServer,doc,runTransaction} from 'firebase/firestore'
 import {changeGroupAvatar} from '../lib/groupAvatar'
 import {uploadPrivateAttachment} from '../lib/attachments'
 const f=vi.hoisted(()=>({set:vi.fn(),update:vi.fn(),commit:vi.fn(async()=>undefined),messages:[] as Array<{id:string;data:()=>unknown}>,groupErrors:[] as Array<(e:unknown)=>void>,groupStops:[] as Array<ReturnType<typeof vi.fn>>,pin:null as null|{messageId:string;pinnedBy:string;pinnedAt:number},memberEditInfo:undefined as boolean|undefined,memberPinMessages:undefined as boolean|undefined,readSummary:{} as Record<string,unknown>,adminIds:['alice'],exportDownload:vi.fn()}))
@@ -350,6 +351,7 @@ describe('Group media composer',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
   const panel=screen.getByRole('region',{name:'Group invitation permissions'})
   expect(within(panel).getByText('Admins only')).toBeInTheDocument()
+  expect(within(panel).getByText(/It does not cancel invitations/)).toBeInTheDocument()
   const allow=within(panel).getByRole('button',{name:'Allow all members to invite'})
   await waitFor(()=>expect(allow).toBeEnabled())
   fireEvent.click(allow)
@@ -547,6 +549,95 @@ describe('Group media composer',()=>{
   await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',recipientIds:['bob'],text:'',attachment:{ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4}})))
   expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'alice','group','test-group','test-group',expect.anything(),expect.anything())
   expect(f.update).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({lastMessageText:'Attachment: qa.txt'}))
+ })
+ it('retains a group attachment caption across Back and requires reselect or explicit text conversion',async()=>{
+  render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  const field=screen.getByRole('textbox',{name:'Group message'})
+  fireEvent.change(field,{target:{value:'Before file'}})
+  fireEvent.change(screen.getByLabelText('Choose group attachment'),{target:{files:[new File(['test'],'qa.txt',{type:'text/plain'})]}})
+  fireEvent.change(field,{target:{value:'Edited group caption'}})
+  expect(readGroupDraft('alice','test-group')).toMatchObject({kind:'draft',text:'Edited group caption',attachmentRequired:true})
+  fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  await screen.findByText('Unsent attachment caption')
+  expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Edited group caption')
+  expect(screen.getByRole('button',{name:'Send group message'})).toBeDisabled()
+  expect(uploadPrivateAttachment).not.toHaveBeenCalled();expect(f.set).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Choose group attachment'),{target:{files:[new File(['test'],'qa.txt',{type:'text/plain'})]}})
+  expect(screen.getByRole('button',{name:'Send group message'})).toBeEnabled()
+  fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Keep as text message'}))
+  expect(screen.getByRole('button',{name:'Send group message'})).toBeEnabled()
+  expect(readGroupDraft('alice','test-group')).not.toHaveProperty('attachmentRequired')
+  expect(uploadPrivateAttachment).not.toHaveBeenCalled();expect(f.set).not.toHaveBeenCalled()
+ })
+ it('keeps the unsent group caption when Back interrupts an upload before the ticket is returned',async()=>{
+  let rejectUpload:(error:Error)=>void=()=>{}
+  vi.mocked(uploadPrivateAttachment).mockImplementationOnce(()=>new Promise((_resolve,reject)=>{rejectUpload=reject}))
+  render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.change(screen.getByLabelText('Choose group attachment'),{target:{files:[new File(['test'],'qa.txt',{type:'text/plain'})]}})
+  fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:'Before upload completes'}})
+  fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+  await waitFor(()=>expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1))
+  fireEvent.click(screen.getByRole('button',{name:'Back to groups'}));rejectUpload(Error('Upload interrupted'))
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  await screen.findByText('Unsent attachment caption')
+  expect(screen.getByRole('textbox',{name:'Group message'})).toHaveValue('Before upload completes')
+  expect(screen.getByRole('button',{name:'Send group message'})).toBeDisabled()
+  expect(f.set).not.toHaveBeenCalled()
+ })
+ it('does not send a group file until its exact journal can be stored',async()=>{
+  render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.change(screen.getByLabelText('Choose group attachment'),{target:{files:[new File(['test'],'qa.txt',{type:'text/plain'})]}})
+  fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:'Caption before commit'}})
+  const original=Storage.prototype.setItem
+  const spy=vi.spyOn(Storage.prototype,'setItem').mockImplementation(function(this:Storage,key:string,value:string){
+    if(key.startsWith('chater:group-file-recovery-v1:'))throw Error('Storage full')
+    return original.call(this,key,value)
+  })
+  try{
+   fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+   await screen.findByText(/Could not retain the file recovery record/)
+   expect(f.set).not.toHaveBeenCalled();expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+  }finally{spy.mockRestore()}
+  fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+  await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({text:'Caption before commit'})))
+  expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1)
+ })
+ it('checks a lost group file acknowledgment after reopening following membership change with no duplicate send',async()=>{
+  const attachment={ticketId:'lost-group-file',name:'lost.txt',mime:'text/plain',size:4},metadata={fromCache:false,hasPendingWrites:false}
+  const originalGet=vi.mocked(getDocFromServer).getMockImplementation()
+  vi.mocked(uploadPrivateAttachment).mockResolvedValueOnce(attachment)
+  vi.mocked(runTransaction).mockImplementationOnce((async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>{
+   await fn({get:async(ref:{path:unknown[]})=>ref.path.includes('messages')?{exists:()=>false}:{exists:()=>true,data:()=>({memberIds:['alice','bob'],adminIds:['alice']})},set:f.set,update:f.update})
+   throw Error('Lost group file confirmation')
+  }) as never)
+  try{
+   render(<GroupsScreen uid="alice" readReceiptsEnabled={false}/>)
+   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+   fireEvent.change(screen.getByLabelText('Choose group attachment'),{target:{files:[new File(['test'],'lost.txt',{type:'text/plain'})]}})
+   fireEvent.change(screen.getByRole('textbox',{name:'Group message'}),{target:{value:'Original caption'}})
+   fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
+   await screen.findByText('Check an interrupted group file send')
+   expect(readGroupAttachmentRecovery('alice','test-group')).toMatchObject({attachment,text:'Original caption',members:['alice','bob']})
+   expect(f.set).toHaveBeenCalledTimes(1)
+   fireEvent.click(screen.getByRole('button',{name:'Back to groups'}))
+   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+   await screen.findByText('Check an interrupted group file send')
+   expect(screen.getByRole('button',{name:'Attach group file'})).toBeDisabled()
+   vi.mocked(getDocFromServer).mockImplementation((async (ref:unknown)=>{
+    const parts=(ref as {path:unknown[]}).path
+    return {metadata,exists:()=>true,data:()=>parts.at(-1)==='att_lost-group-file'?{senderId:'alice',text:'Original caption',recipientIds:['bob'],attachment,createdAt:Timestamp.fromMillis(Date.now()-1000)}:{memberIds:['alice','carol'],adminOnly:true,adminIds:['carol']}}
+   }) as never)
+   fireEvent.click(screen.getByRole('button',{name:'Check file message'}))
+   await screen.findByText('The original group file message is confirmed. Nothing was sent again.')
+   expect(readGroupAttachmentRecovery('alice','test-group')).toBeNull()
+   expect(uploadPrivateAttachment).toHaveBeenCalledTimes(1);expect(f.set).toHaveBeenCalledTimes(1);expect(f.update).toHaveBeenCalledTimes(1)
+  }finally{vi.mocked(getDocFromServer).mockReset();if(originalGet)vi.mocked(getDocFromServer).mockImplementation(originalGet)}
  })
  it('queues multiple group files, preserves caption once, and retries only remaining files',async()=>{
   const upload=vi.mocked(uploadPrivateAttachment)

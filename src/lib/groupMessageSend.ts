@@ -38,7 +38,7 @@ export async function sendGroupMessage(db:Firestore,groupId:string,uid:string,te
   tx.set(ref,{senderId:uid,text,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp(),...(attachment?{attachment}:{}),...(replyToId?{replyToId}:{}),...(forwarded?{forwarded:true}:verifiedBindings(text,uid,ids,mentions))})
   tx.update(groupRef,{lastMessageText:summary.replace(/\s+/g,' ').slice(0,180),lastMessageAt:serverTimestamp(),lastMessageId:ref.id,lastMessageOrigin:{id:ref.id,senderId:uid},updatedAt:serverTimestamp()})
   return ids.length-1
- })
+ },attachment?{maxAttempts:1}:undefined)
  if(recipientCount>0)notifyMessageForAccount(uid,'group',groupId,ref.id,recipientCount)
 }
 

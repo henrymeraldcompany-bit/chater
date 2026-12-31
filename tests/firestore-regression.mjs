@@ -1082,8 +1082,25 @@ try {
  await assertFails(getDoc(qMsg(bob,'forward-copy-two')));
  console.log('Multi-file forwarding: paced distinct scoped tickets, captions, two true markers, retry and outsider denial passed.');
  await assertFails(getDoc(qMsg(bob,'q-first')));
+ // R165: a server-only check may confirm an older sent file with its original
+ // recipient and mention identities even after another member joins or
+ // posting rights change. It must never create or rewrite a message.
+ await assertSucceeds(updateDoc(qRef(qOwnerDb),{adminOnly:true,updatedAt:serverTimestamp()}));
+ const qParentConfirmed=await assertSucceeds(getDocFromServer(qRef(qdb)));
+ const qFileConfirmed=await assertSucceeds(getDocFromServer(qMsg(qdb,'q-first')));
+ if(qParentConfirmed.metadata.fromCache||qFileConfirmed.metadata.hasPendingWrites||qFileConfirmed.data().recipientIds.join(',')!==qOwner||qFileConfirmed.data().mentionBindings[0].uid!==qOwner||qFileConfirmed.data().attachment.ticketId!=='q-first')throw Error('Group exact file recovery mismatch');
+ const qMissing=await assertSucceeds(getDocFromServer(qMsg(qdb,'missing-file')));
+ if(qMissing.exists())throw Error('Absent group file falsely present');
+ await assertFails(getDocFromServer(qMsg(bob,'q-first')));
+ await assertFails(getDocFromServer(qMsg(guest,'q-first')));
+ await assertSucceeds(updateDoc(qRef(qOwnerDb),{adminOnly:false,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(qMsg(qdb,'q-first'),{text:'',deletedAt:serverTimestamp(),deletedBy:qSender,reactions:{},attachment:deleteField(),mentionBindings:deleteField()}));
+ const qRetracted=await assertSucceeds(getDocFromServer(qMsg(qdb,'q-first')));
+ if(!qRetracted.data().deletedAt||qRetracted.data().attachment)throw Error('Retracted group file wrongly available');
  await assertSucceeds(updateDoc(qRef(qOwnerDb),{memberIds:arrayRemove(qSender),updatedAt:serverTimestamp()}));
- await assertFails(getDoc(qMsg(qdb,'q-first')));
+ await assertFails(getDocFromServer(qRef(qdb)));
+ await assertFails(getDocFromServer(qMsg(qdb,'q-first')));
+ console.log('R165 group file recovery: exact server recipients/mentions, changed posting rights, missing/retracted and removed-member denial passed.');
  console.log('Queued group files: rate guard, changed membership stop, admin-only deny, immutable recipients, idempotent retry and removed member denial passed.');
 
  console.log('Group regression: invitation-only admission, role enforcement, real group messages and immediate removal passed.');

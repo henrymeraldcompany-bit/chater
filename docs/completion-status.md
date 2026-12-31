@@ -3522,3 +3522,49 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   conversion, direct recovery reload, offline lock and dismissal. No backend
   change. #43 remains partial; group file recovery, persistent file bytes
   and physical cross-device tests remain.
+
+
+## Release 165 — interrupted group attachments and caption drafts
+
+- Group selected files and voice recordings retain a bounded same-tab
+  uploaded-ticket recovery record (40 groups per account, seven days)
+  with the original caption, attachment name/MIME/size, reply ID,
+  exact member snapshot and explicitly selected mention UID bindings.
+  The record is stored before a single-attempt message transaction;
+  failure to retain it stops the transaction, leaving the current
+  uploaded queue for explicit retry. No bytes or credentials are stored.
+- After uncertain acknowledgment, the current member can explicitly
+  check the original group message. The confirmed parent and message
+  are read from the server; the original recipient set and selected
+  mentions are compared without looking up current usernames. Changes
+  in other group membership or posting permissions do not invalidate
+  an otherwise exact past message. A missing, changed, edited or
+  retracted message is not recreated or resent. Checking never sends a
+  notification or changes the latest summary, and does not certify
+  playback, recipient delivery/read or an entire batch. Dismissal
+  changes only the current account/tab composer and journal.
+- A confirmed group-list removal prunes that group's journal. Access is
+  confirmed before displaying the recovery record; sign-out and account
+  deletion clear the account's file journals. Group file captions now
+  survive close/reload before upload completion once current access is
+  confirmed and the draft is stored, with explicit reselection or conversion to an unsent text message; old reply selections and file
+  bytes are not restored. Existing text draft and exact-ID send
+  recovery remain intact.
+- The invitation preference now explains in English and French that
+  making a sender ineligible pauses acceptance of pending invitations
+  rather than cancelling them. No invitation behavior or permissions
+  were changed. Group recovery controls also include French labels.
+- Tests cover caption edit and Back before saving/during upload, journal
+  storage failure and exact ticket reuse before a write, lost commit
+  acknowledgment, former/mismatched recipients and unreadable records.
+  The actual isolated Firestore regression verifies server-only reads
+  under unchanged rules with original recipients and mention identity,
+  changed posting rights, missing/retracted messages and removed-member
+  denial. A real 390 × 844 Chromium fixture with the isolated Firestore
+  emulator verified stored caption Back/reopen/reload and explicit text
+  conversion, then reopened the group journal and confirmed its exact
+  synthetic server message. External networks were blocked; the isolated
+  group retained exactly one original synthetic message. No backend
+  change. #43 is still partial; private pre-upload
+  caption distinction, cross-device/media-byte queues and handset QA
+  remain.

@@ -2,7 +2,7 @@
 // Persist exact text, selected mention identities and outgoing ID before send.
 import {readMentionBindings,remainingMentionBindings,type MentionBinding} from "./groupMentions"
 export type GroupDraftRecovery =
- | {kind:'draft';text:string;at:number;mentions?:MentionBinding[]}
+ | {kind:'draft';text:string;at:number;mentions?:MentionBinding[];attachmentRequired?:true}
  | {kind:'pending';text:string;at:number;messageId:string;members:string[];replyToId?:string;mentions?:MentionBinding[]}
 const PREFIX='chater:group-draft-v1:'
 const MAX_AGE=7*24*60*60*1000
@@ -17,7 +17,7 @@ function valid(row:unknown,uid:string,now:number):row is GroupDraftRecovery{
  if(typeof r.text!=='string'||!r.text.trim()||r.text.length>4000||typeof r.at!=='number'||!Number.isFinite(r.at)||r.at>now+60000||now-r.at>MAX_AGE)return false
  const mentions=readMentionBindings(r.mentions)
  if(r.mentions!==undefined&&(!Array.isArray(r.mentions)||mentions.length!==r.mentions.length||remainingMentionBindings(r.text,mentions).length!==mentions.length||mentions.some(b=>b.uid===uid)))return false
- if(r.kind==='draft')return true
+ if(r.kind==='draft')return r.attachmentRequired===undefined||r.attachmentRequired===true
  if(r.kind!=='pending'||!validRecoveredMessageId(r.messageId)||(r.replyToId!==undefined&&(!validRecoveredReplyId(r.replyToId)||r.replyToId===r.messageId))||!Array.isArray(r.members)||r.members.length<1||r.members.length>256)return false
  return r.members.every(id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/'))&&new Set(r.members).size===r.members.length&&r.members.includes(uid)&&mentions.every(b=>r.members!.includes(b.uid))
 }
