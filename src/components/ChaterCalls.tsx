@@ -228,7 +228,7 @@ export default function ChaterCalls({uid,request,consume,blocked,selfPhoto='',se
    const pc=await prepare(req.kind,epoch)
    const offer=await gatheredDescription(pc,'offer')
    if(epoch!==generation.current)return
-   const id=await createCallSignal(db,uid,req.target.uid,req.kind,offer)
+   const id=await (req.inviteCode?createCallSignal(db,uid,req.target.uid,req.kind,offer,req.inviteCode):createCallSignal(db,uid,req.target.uid,req.kind,offer))
    if(epoch!==generation.current){void endCallSignal(db,id).catch(()=>undefined);return}
    patch({id,phase:'ringing'});track(id,true);clearTimer();timer.current=setTimeout(timeoutRing,CALL_RING_MS+250);notifyRef.current?.(id)
   }catch(error){if(epoch===generation.current)finish(error instanceof Error?error.message:'Unable to make this call.')}

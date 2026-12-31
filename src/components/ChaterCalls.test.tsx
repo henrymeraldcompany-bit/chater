@@ -65,6 +65,14 @@ describe('Chater call controls',()=>{
   expect(track.stop).toHaveBeenCalled()
   expect(endCallSignal).toHaveBeenCalledWith({},'qa-call','ended')
  })
+ it('passes the exact invitation to the signaling write and never rings when that write is denied',async()=>{
+  const inviteCode='a'.repeat(48),notifyCall=vi.fn()
+  vi.mocked(createCallSignal).mockRejectedValueOnce(Error('Invitation expired or revoked.'))
+  render(<ChaterCalls uid="alice" blocked={[]} request={{target,kind:'voice',requestId:1,inviteCode}} consume={vi.fn()} notifyCall={notifyCall}/>)
+  await screen.findByText('Invitation expired or revoked.')
+  expect(createCallSignal).toHaveBeenCalledWith({},'alice','peer','voice','v=0 synthetic SDP',inviteCode)
+  expect(notifyCall).not.toHaveBeenCalled();expect(track.stop).toHaveBeenCalled()
+ })
  it('routes connected call playback only, without restarting capture or signaling',async()=>{
   const sinks=new WeakMap<HTMLMediaElement,string>()
   const route=vi.fn(async function(this:HTMLMediaElement,id:string){sinks.set(this,id)})

@@ -36,9 +36,12 @@ export const firebaseApp: FirebaseApp | null = isFirebaseConfigured
 
 export const firestoreDb: Firestore | null = firebaseApp ? getFirestore(firebaseApp) : null
 
+// Invitation URLs contain private identifiers. Do not initialize optional
+// page analytics during a deep-link visit.
+const privateDeepLink = typeof window!=='undefined' && /(?:^#|&)(?:call|invite)=/.test(window.location.hash)
 // Analytics is optional and is enabled only in browsers supported by Firebase.
 const app = firebaseApp
-export const firebaseAnalytics: Promise<Analytics | null> = app
+export const firebaseAnalytics: Promise<Analytics | null> = app && !privateDeepLink
   ? isSupported()
       .then((supported) => (supported ? getAnalytics(app) : null))
       .catch(() => null)

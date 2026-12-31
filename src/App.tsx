@@ -28,6 +28,8 @@ import MessageNotificationSettings from './components/MessageNotificationSetting
 import {useMessageQuiet} from './lib/messageQuiet'
 import ChaterCalls from './components/ChaterCalls'
 import ChaterCallPicker from './components/ChaterCallPicker'
+import {CallInvitations,ReceivedCallInvitation} from './components/CallInvitations'
+import {callLinkFromHash} from './lib/callInvitations'
 import type { CallKind, CallRequest } from './lib/calls'
 import AccountSwitcher from './components/AccountSwitcher'
 import { accountSlotStore } from './lib/accountSlots'
@@ -303,6 +305,9 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
   const profileEditVersion=useRef(0)
   const [savedMessagesOpen,setSavedMessagesOpen]=useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('Chats')
+  const [callLinkCode,setCallLinkCode]=useState(()=>callLinkFromHash(window.location.hash))
+  useEffect(()=>{const read=()=>setCallLinkCode(callLinkFromHash(window.location.hash));window.addEventListener('hashchange',read);return()=>window.removeEventListener('hashchange',read)},[])
+  const dismissCallLink=()=>{const url=new URL(window.location.href);if(callLinkFromHash(url.hash)){url.hash='';window.history.replaceState(window.history.state,'',url.href)}setCallLinkCode('')}
   const [inviteLinkCode,setInviteLinkCode]=useState(()=>inviteCodeFromHash(window.location.hash))
   useEffect(()=>{const read=()=>setInviteLinkCode(inviteCodeFromHash(window.location.hash));window.addEventListener('hashchange',read);return()=>window.removeEventListener('hashchange',read)},[])
   const dismissInviteLink=()=>{const url=new URL(window.location.href);if(inviteCodeFromHash(url.hash)){url.hash='';window.history.replaceState(window.history.state,'',url.href)}setInviteLinkCode('')}
@@ -1887,6 +1892,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     </section>
     {activeTab==='Chats'&&<button className="compose-button" lang={language} aria-label={t('Start a new chat')} onClick={()=>setDialog('new-chat')}><Plus size={25}/></button>}
     {activeTab==='Moments'&&<button className="compose-button compose-moment" lang={language} aria-label={t('Add a moment')} onClick={()=>{setMomentNotice('');setDialog(authUser?'moment':'login')}}><Camera size={24}/><span className="compose-plus"><Plus size={15}/></span></button>}
+    {callLinkCode&&!dialog&&<ReceivedCallInvitation key={callLinkCode+':'+(authUser?.uid||'guest')} code={callLinkCode} uid={authUser?.emailVerified?authUser.uid:null} blocked={blockedUserIds} onClose={dismissCallLink} onSignIn={()=>setDialog('login')} onCall={(target,kind,code)=>{dismissCallLink();openTab('Calls');setCallRequest({target,kind,requestId:Date.now(),inviteCode:code})}}/>}
     {inviteLinkCode&&!dialog&&<GroupJoinLink key={inviteLinkCode+':'+(authUser?.uid||'guest')} code={inviteLinkCode} uid={authUser?.uid||null} onClose={dismissInviteLink} onSignIn={()=>setDialog('login')} onOpen={()=>{dismissInviteLink();openTab('Groups')}}/>}
     {dialog==='moment-audience' && authUser && <MomentAudienceSettings key={'moment-audience:'+authUser.uid} uid={authUser.uid} onClose={()=>setDialog(null)}/>}
     {dialog==='moment' && authUser && <MomentComposer key={authUser.uid} busy={momentBusy} stage={momentStage} online={networkOnline} allowStop={momentBusy&&!!momentStage&&!momentSession.current?.hasCommitAttempted()} onStop={cancelMomentUpload} notice={momentNotice} onClose={closeMomentComposer} onShare={handleShareMoment}/>}
@@ -2548,10 +2554,11 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
 }
 function CallsScreen({uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStartCall,onScheduleCall,favoritesBlocksReady,favoritesBlocked,onManageFavorites}:{uid?:string;blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;scheduledCalls:ScheduledCall[];onRemoveScheduled:(id:string)=>void;onStartCall:()=>void;onScheduleCall:()=>void;favoritesBlocksReady:boolean;favoritesBlocked:string[];onManageFavorites:()=>void}) {
   const [showFavorites,setShowFavorites]=useState(false)
+  const [showLinks,setShowLinks]=useState(false)
   const actions = [
     {label:'Call',icon:PhoneCall,action:onStartCall},
     {label:'Schedule',icon:CalendarDays,action:onScheduleCall},
-    {label:'Favorites',icon:Heart,action:()=>setShowFavorites(true)}
+    {label:'Favorites',icon:Heart,action:()=>{setShowFavorites(true);setShowLinks(false)}}
   ]
   return <div className="calls-screen">
     <section className="call-shortcuts" aria-label="Call shortcuts">
@@ -2559,14 +2566,15 @@ function CallsScreen({uid,blocked,onCall,scheduledCalls,onRemoveScheduled,onStar
         <span><Icon size={28} strokeWidth={2}/></span><strong>{label}</strong>
       </button>)}
     </section>
-    <section className="recent-calls" aria-labelledby="recent-calls-heading">
+    {uid&&<button type="button" className="secondary-button" onClick={()=>{setShowLinks(v=>!v);setShowFavorites(false)}}>{showLinks?'Back to calls':'Private call links'}</button>}
+    {showLinks&&uid?<CallInvitations key={uid} uid={uid} blocked={blocked}/>:<section className="recent-calls" aria-labelledby="recent-calls-heading">
       <div className="recent-calls-heading"><h2 id="recent-calls-heading">{showFavorites?'Favorites':'Recent'}</h2>{showFavorites&&<button type="button" className="text-button" onClick={()=>setShowFavorites(false)}>Back to recent</button>}</div>
       {showFavorites
         ? (uid?<CallFavorites uid={uid} blocked={favoritesBlocked} blocksReady={favoritesBlocksReady} onCall={onCall} onManage={onManageFavorites}/>:<p className="accent-help">Sign in to see your favorites.</p>)
         : <>{uid?<ChaterCallHistory key={uid} uid={uid} blocked={blocked} onCall={onCall} onStartCall={onStartCall}/>:<p className="accent-help">Sign in to see your call history.</p>}
           {scheduledCalls.length>0&&<div className="scheduled-calls-list"><h3>Scheduled calls</h3>{scheduledCalls.map(item=><div className="scheduled-call-item" key={item.id}><span><strong>{item.target.displayName}</strong><small>{item.kind==='voice'?'Voice':'Video'} · {new Date(item.at).toLocaleString()}</small></span><div className="scheduled-call-actions"><button className="icon-button" type="button" disabled={blocked.includes(item.target.uid)} aria-label={`Call ${item.target.displayName}`} onClick={()=>onCall(item.target,item.kind)}>{item.kind==='video'?<Video size={19}/>:<Phone size={19}/>}</button><button className="icon-button" type="button" aria-label={`Remove reminder for ${item.target.displayName}`} onClick={()=>onRemoveScheduled(item.id)}><X size={18}/></button></div></div>)}</div>}
         </>}
-    </section>
+    </section>}
   </div>
 }
 export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,onClose,onShare}:{busy:boolean;stage:MomentStage|null;online?:boolean;allowStop:boolean;onStop:()=>void;notice:string;onClose:()=>void;onShare:(file:File,caption:string)=>void}) {

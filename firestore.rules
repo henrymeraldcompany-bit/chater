@@ -736,6 +736,77 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    // One active, recipient-bound call invitation per account. The code is
+    // not authority to open a chat or start media; every use checks the
+    // current pointer, time, established conversation and both blocks.
+    function callLinkPath(code) {
+      return /databases/$(database)/documents/callInviteLinks/$(code);
+    }
+    function callLinkPointer(uid) {
+      return /databases/$(database)/documents/callInviteSettings/$(uid);
+    }
+    function validCallLinkCode(code) {
+      return code is string && code.matches('^[a-f0-9]{48}$');
+    }
+    function callLinkProfiles(l) {
+      return exists(/databases/$(database)/documents/users/$(l.ownerUid))
+        && exists(/databases/$(database)/documents/users/$(l.recipientUid));
+    }
+    function callLinkContact(l) {
+      let conversation = get(/databases/$(database)/documents/conversations/$(l.conversationId)).data;
+      return l.ownerUid != l.recipientUid && conversation.participants.size() == 2
+        && l.ownerUid in conversation.participants && l.recipientUid in conversation.participants
+        && canMessage(l.ownerUid,l.recipientUid);
+    }
+    function currentCallLink(code,l) {
+      return get(callLinkPointer(l.ownerUid)).data.code == code;
+    }
+    function liveCallLink(code,l) {
+      return currentCallLink(code,l) && request.time < l.createdAt + duration.value(3600,'s')
+        && callLinkProfiles(l) && callLinkContact(l);
+    }
+    function callFromLink(c) {
+      let l = get(callLinkPath(c.inviteCode)).data;
+      return validCallLinkCode(c.inviteCode) && l.recipientUid == c.callerId
+        && l.ownerUid == c.calleeId && l.kind == c.kind && l.conversationId == c.conversationId
+        && liveCallLink(c.inviteCode,l);
+    }
+    match /callInviteSettings/{ownerUid} {
+      function validPointer() {
+        let d = request.resource.data;
+        return verified() && request.auth.uid == ownerUid
+          && exists(/databases/$(database)/documents/users/$(ownerUid))
+          && d.keys().hasOnly(['code','updatedAt']) && d.keys().hasAll(['code','updatedAt'])
+          && d.updatedAt == request.time && (d.code == '' || (
+            validCallLinkCode(d.code)
+            && getAfter(callLinkPath(d.code)).data.ownerUid == ownerUid
+            && getAfter(callLinkPath(d.code)).data.createdAt == request.time));
+      }
+      allow get: if verified() && request.auth.uid == ownerUid
+        && exists(/databases/$(database)/documents/users/$(ownerUid));
+      allow create: if validPointer() && request.resource.data.code != '';
+      allow update: if validPointer() && (request.resource.data.code == ''
+        || request.time >= resource.data.updatedAt + duration.value(10,'s'));
+      allow list, delete: if false;
+    }
+    match /callInviteLinks/{code} {
+      allow get: if verified() && (
+        (request.auth.uid == resource.data.ownerUid
+          && currentCallLink(code, resource.data)
+          && exists(/databases/$(database)/documents/users/$(resource.data.ownerUid)))
+        || (request.auth.uid == resource.data.recipientUid && liveCallLink(code,resource.data)));
+      allow create: if verified() && validCallLinkCode(code)
+        && request.resource.data.keys().hasOnly(['ownerUid','recipientUid','conversationId','kind','createdAt'])
+        && request.resource.data.keys().hasAll(['ownerUid','recipientUid','conversationId','kind','createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.recipientUid is string && request.resource.data.conversationId is string
+        && request.resource.data.kind in ['voice','video'] && request.resource.data.createdAt == request.time
+        && callLinkProfiles(request.resource.data) && callLinkContact(request.resource.data)
+        && getAfter(callLinkPointer(request.auth.uid)).data.code == code
+        && getAfter(callLinkPointer(request.auth.uid)).data.updatedAt == request.time;
+      allow list, update, delete: if false;
+    }
+
     // Private WebRTC signaling. Only established chat participants can call.
     match /calls/{callId} {
       function party(c) {
@@ -753,11 +824,12 @@ service cloud.firestore {
           && c.get('iceRestartAccepted',false) == true
           && c.keys().hasAll(['callerConnectedAt','calleeConnectedAt']) && established(c);
       }
-      allow create: if verified() && request.resource.data.keys().hasOnly(['callerId','calleeId','conversationId','kind','state','offer','createdAt','iceRestart'])
+      allow create: if verified() && request.resource.data.keys().hasOnly(['callerId','calleeId','conversationId','kind','state','offer','createdAt','iceRestart','inviteCode'])
         && request.resource.data.keys().hasAll(['callerId','calleeId','conversationId','kind','state','offer','createdAt'])
         && request.resource.data.callerId == request.auth.uid
         && request.resource.data.calleeId is string && request.resource.data.conversationId is string
         && established(request.resource.data) && request.resource.data.kind in ['voice','video']
+        && (!request.resource.data.keys().hasAny(['inviteCode']) || callFromLink(request.resource.data))
         && request.resource.data.state == 'ringing' && validSdp(request.resource.data.offer)
         && (!request.resource.data.keys().hasAny(['iceRestart']) || request.resource.data.iceRestart == true)
         && request.resource.data.createdAt == request.time

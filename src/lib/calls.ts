@@ -3,7 +3,7 @@ import {createConversationId,timestampToMillis,type ChatUser} from './chat'
 export type CallKind='voice'|'video'
 export type CallSignalState='ringing'|'accepted'|'ended'|'declined'
 export type CallSignal={id:string;callerId:string;calleeId:string;conversationId:string;kind:CallKind;state:CallSignalState;createdAt:unknown;answeredAt?:unknown;endedAt?:unknown;endReason?:'timeout';callerConnectedAt?:unknown;calleeConnectedAt?:unknown;offer?:string;answer?:string;iceRestart?:true;iceRestartAccepted?:true;restartRequestedAt?:unknown;restartOfferAt?:unknown;restartAnsweredAt?:unknown}
-export type CallRequest={target:ChatUser;kind:CallKind;requestId:number}
+export type CallRequest={target:ChatUser;kind:CallKind;requestId:number;inviteCode?:string}
 export const CALL_RING_MS=90000
 export function callIsFresh(call:CallSignal,now=Date.now()){
  const stamp=timestampToMillis(call.createdAt)
@@ -13,11 +13,11 @@ export function readCall(id:string,data:Record<string,unknown>):CallSignal|null{
  if(typeof data.callerId!=='string'||typeof data.calleeId!=='string'||typeof data.conversationId!=='string'||!['voice','video'].includes(String(data.kind))||!['ringing','accepted','ended','declined'].includes(String(data.state)))return null
  return {id,callerId:data.callerId,calleeId:data.calleeId,conversationId:data.conversationId,kind:data.kind as CallKind,state:data.state as CallSignalState,createdAt:data.createdAt,answeredAt:data.answeredAt,endedAt:data.endedAt,endReason:data.endReason==='timeout'?'timeout':undefined,callerConnectedAt:data.callerConnectedAt,calleeConnectedAt:data.calleeConnectedAt,offer:typeof data.offer==='string'?data.offer:undefined,answer:typeof data.answer==='string'?data.answer:undefined,iceRestart:data.iceRestart===true?true:undefined,iceRestartAccepted:data.iceRestartAccepted===true?true:undefined,restartRequestedAt:data.restartRequestedAt,restartOfferAt:data.restartOfferAt,restartAnsweredAt:data.restartAnsweredAt}
 }
-export async function createCallSignal(db:Firestore,callerId:string,calleeId:string,kind:CallKind,offer:string){
+export async function createCallSignal(db:Firestore,callerId:string,calleeId:string,kind:CallKind,offer:string,inviteCode?:string){
  const ref=doc(collection(db,'calls'))
  const batch=writeBatch(db)
  batch.set(doc(db,'users',callerId,'settings','callRate'),{lastAt:serverTimestamp(),callId:ref.id})
- batch.set(ref,{callerId,calleeId,conversationId:createConversationId(callerId,calleeId),kind,state:'ringing',offer,iceRestart:true,createdAt:serverTimestamp()})
+ batch.set(ref,{callerId,calleeId,conversationId:createConversationId(callerId,calleeId),kind,state:'ringing',offer,iceRestart:true,createdAt:serverTimestamp(),...(inviteCode?{inviteCode}:{})})
  await batch.commit()
  return ref.id
 }

@@ -3281,3 +3281,31 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   connectivity change. Results are observations (not atomic snapshots,
   quota or billing figures), with the cap and partial status explicit.
   Account totals beyond the bound and cleanup controls remain #21 partial.
+
+## R155 — Private revocable call invitation links
+
+- Calls → Private call links: explicitly check the current link, select
+  an established direct contact and voice/video. A 192-bit random code
+  is created atomically with one current owner pointer. Replacing or
+  revoking the pointer disables previous links. The server's creation
+  time defines a one-hour expiry; a ten-second creation interval protects
+  against repeated rotation. Only the intended verified contact can
+  inspect the current live invitation; neither collection is listable.
+- Opening the URL only exposes a signed-in, explicit Check invitation
+  action, followed by Start voice/video call. It never starts a call
+  automatically, requests media on open, changes membership or creates
+  a conversation. The final existing call signal and rate-record batch
+  also checks current pointer, exact caller/callee/kind/conversation,
+  time, both blocks and profiles. A revoked or expired invitation cannot
+  create a new call, while revocation does not terminate existing calls
+  or prevent ordinary already-authorized contact calls.
+- Owner management and recipient details are server-confirmed. Analytics
+  initialization is skipped on initial invitation URL visits. No external
+  delivery, public rooms, phone-number dialing or paid service. Old link
+  records remain inaccessible to recipients after revoke/expiry; trusted
+  retention cleanup and physical two-device verification remain.
+- Isolated emulator covers atomic creation, current link, recipient and
+  unverified/outsider denial, kind/identity checks, rotation, revoke,
+  expiry, block/closure and ordinary signal compatibility. Component
+  tests verify explicit create/check/start, failed final signal cleanup,
+  and no automatic call. #25 built (scoped).
