@@ -599,6 +599,15 @@ const french={
  "Restrict to admins":"Réserver aux administrateurs",
  "Allow all members to edit":"Autoriser tous les membres à modifier",
  "Only the group owner can change this permission.":"Seul le propriétaire du groupe peut modifier cette permission.",
+ "Group posting permissions":"Permissions de publication du groupe",
+ "Who can send messages?":"Qui peut envoyer des messages ?",
+ "Admin-only posting also restricts creating polls, events and tasks. Direct invitations and participation in existing activities use separate permissions.":"La publication réservée aux administrateurs limite aussi la création de sondages, d’événements et de tâches. Les invitations directes et la participation aux activités existantes ont des permissions distinctes.",
+ "Only admins can send messages":"Seuls les administrateurs peuvent envoyer des messages",
+ "Save posting permission":"Enregistrer la permission de publication",
+ "Only admins can now send messages and create group activities.":"Seuls les administrateurs peuvent maintenant envoyer des messages et créer des activités.",
+ "Group posting is open to all members. Separate activity permissions still apply.":"La publication est ouverte à tous les membres. Les permissions distinctes des activités restent applicables.",
+ "Posting permission changed":"Permission de publication modifiée",
+ "Send messages":"Envoyer des messages",
 } as const
 export type InterfaceLabel=keyof typeof french
 export function translateInterface(language:InterfaceLanguage,label:InterfaceLabel):string{return language==='fr'?french[label]:label}

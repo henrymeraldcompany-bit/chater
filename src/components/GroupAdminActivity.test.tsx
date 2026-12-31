@@ -60,3 +60,11 @@ describe('private admin activity panel',()=>{
   expect(fetchGroupAdminActivity).toHaveBeenCalledTimes(1)
  })
 })
+
+it('renders posting restriction and reopening distinctly from member permissions',async()=>{
+ vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:[{key:'posting',kind:'postingChanged',actorId:'owner',postingChange:{before:false,after:true},at:1000},{key:'reopen',kind:'postingChanged',actorId:'owner',postingChange:{before:true,after:false},at:2000}],possiblyMore:false})
+ render(<GroupAdminActivity {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+ expect(await screen.findByText('Send messages: All members → Admins only')).toBeInTheDocument()
+ expect(screen.getByText('Send messages: Admins only → All members')).toBeInTheDocument()
+})

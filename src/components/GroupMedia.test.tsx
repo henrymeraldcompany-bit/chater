@@ -454,6 +454,26 @@ describe('Group media composer',()=>{
   expect(screen.getByLabelText('Only admins can send messages')).toBeInTheDocument()
   expect(screen.queryByRole('button',{name:'Restrict to admins'})).not.toBeInTheDocument()
  })
+ it('lets a current non-owner admin save an independent exact posting transition',async()=>{
+  f.adminIds=['alice','bob'];f.readSummary={adminOnly:false}
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const panel=screen.getByRole('region',{name:'Group posting permissions'})
+  const checkbox=within(panel).getByLabelText('Only admins can send messages')
+  const save=within(panel).getByRole('button',{name:'Save posting permission'})
+  expect(save).toBeDisabled()
+  fireEvent.click(checkbox);expect(save).toBeEnabled()
+  fireEvent.click(save)
+  await waitFor(()=>expect(f.commit).toHaveBeenCalled())
+  const update=f.update.mock.calls.find(([ref,value])=>ref.path?.at(-1)==='test-group'&&value.adminOnly===true)
+  expect(update).toBeDefined()
+  const marker=update![1].lastPostingEventId
+  expect(update![1]).toEqual({adminOnly:true,lastPostingEventId:expect.stringMatching(/^[a-f0-9-]{36}$/),updatedAt:'SERVER_TIMESTAMP'})
+  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:expect.arrayContaining(['groups','test-group','postingHistory',marker])}),{actorId:'bob',before:false,after:true,createdAt:'SERVER_TIMESTAMP'})
+  expect(await screen.findByText('Only admins can now send messages and create group activities.')).toBeInTheDocument()
+  expect(vi.mocked(updateDoc).mock.calls.some(([,v])=>Object.prototype.hasOwnProperty.call(v,'adminOnly'))).toBe(false)
+ })
  it('opens group polls from the conversation and returns without changing the draft',async()=>{
   render(<GroupsScreen uid="alice"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
