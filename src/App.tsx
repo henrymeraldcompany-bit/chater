@@ -46,7 +46,7 @@ import { createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, onAuthSt
 import { firebaseApp, firestoreDb } from './lib/firebase'
 import { collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, orderBy, query as firestoreQuery, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import MomentReport from './components/MomentReport'
-import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react'
+import { ListPlus, Flag, MessageCircle, CirclePlay, Users, Phone, PhoneCall, CalendarDays, Heart, Camera, UserRound, Search, Plus, MoreHorizontal, ChevronRight, Pencil, Settings, ShieldCheck, ShieldBan, HelpCircle, Bell, X, Type, Music2, LayoutGrid, Mic, ImagePlus, Video, Check, WifiOff, ArrowLeft, QrCode, RotateCcw, RotateCw, Pause, Play, type LucideIcon } from 'lucide-react'
 import {clearInboxProfileCache} from './lib/inboxProfiles'
 import ConversationList from './components/ConversationList'
 import DeferredSection from './components/DeferredSection'
@@ -2257,6 +2257,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
 
   const [progress,setProgress] = useState(0)
   const [isPaused,setIsPaused] = useState(false)
+  const [manualPauseKey,setManualPauseKey]=useState('')
   const touchStart = useRef<{x:number;y:number}|null>(null)
   const imageElapsedRef = useRef(0)
   const imageStartedAtRef = useRef<number|null>(null)
@@ -2282,7 +2283,9 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
   const mediaReady=mediaAttached&&!!currentMedia?.ready
   const accessibleText=moment?.mediaType==='image'&&mediaAttached?privateMedia.text:''
   const reading=!!accessibleText&&mediaReady&&readTextKey===mediaKey
-  const paused=isPaused||reporting||reading
+  // Image playback has an explicit, story-scoped pause independent of holds and sheets.
+  const manuallyPaused=moment?.mediaType==='image'&&!!mediaKey&&manualPauseKey===mediaKey
+  const paused=isPaused||reporting||reading||manuallyPaused
   // Let a long text Moment remain visible for a reasonable reading pace.
   // Read text also pauses the story until the viewer explicitly closes it.
   const imageDuration=accessibleText?Math.max(12000,Math.min(45000,accessibleText.length*90)):6000
@@ -2465,8 +2468,8 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
       window.clearTimeout(holdTimerRef.current)
       holdTimerRef.current = null
     }
-    setIsPaused(false)
-  }, [currentMomentId])
+    setIsPaused(false);setManualPauseKey('')
+  }, [mediaKey])
 
   useEffect(() => {
     if (!currentMomentId || currentMomentType !== 'image' || paused || !mediaReady) return
@@ -2510,7 +2513,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
 
   if (!group || !moment) return null
   return <div className="moment-story-overlay" role="dialog" aria-modal="true" aria-label={t('Moment from ')+group.displayName} data-paused={paused ? 'true' : 'false'}
-    onTouchStart={event=>{if(reporting||reading)return;if(event.target instanceof Element&&event.target.closest('.moment-controls,.moment-audio-playback')){touchStart.current=null;return}const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
+    onTouchStart={event=>{if(reporting||reading)return;if(event.target instanceof Element&&event.target.closest('.moment-controls,.moment-audio-playback,.moment-story-header')){touchStart.current=null;return}const touch=event.touches[0];touchStart.current={x:touch.clientX,y:touch.clientY}}}
     onTouchEnd={event=>{
       const start=touchStart.current
       touchStart.current=null
@@ -2527,6 +2530,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
     <header className="moment-story-header">
       <span className="moment-story-avatar">{avatarURL ? <img src={avatarURL} alt=""/> : <ProfileAvatar displayName={group.displayName}/>}</span>
       <span className="moment-story-identity"><strong>{group.displayName}</strong><small>{formatMomentTime(moment.createdAt,language,t)}</small></span>
+      {moment.mediaType==='image'&&<button type="button" className="moment-story-pause" aria-label={t(manuallyPaused?'Resume Moment':'Pause Moment')} disabled={reporting||reading||replyOpen||showViewers||removeConfirm} onClick={()=>setManualPauseKey(manuallyPaused?'':mediaKey)}>{manuallyPaused?<Play size={19} aria-hidden="true"/>:<Pause size={19} aria-hidden="true"/>}<span>{t(manuallyPaused?'Resume':'Pause')}</span></button>}
       <button type="button" className="moment-story-close" onClick={onClose} aria-label={t("Close Moments viewer")}><X size={25}/></button>
     </header>
     <div className="moment-story-media">
@@ -2557,7 +2561,7 @@ export function MomentViewer({groups,initialGroupIndex,viewerUid,viewerUser=null
     <div className="moment-controls">
       {storyNotice&&<p role="status">{systemNotice(storyNotice)}</p>}
       {accessibleText&&mediaReady&&!reporting&&!replyOpen&&!showViewers&&!removeConfirm&&<div className="moment-action-row"><button type="button" ref={textTriggerRef} aria-expanded={reading} onClick={()=>reading?closeReadText():setReadTextKey(mediaKey)}>{t(reading?'Close text':'Read text')}</button></div>}
-      {reading?<section className="moment-viewer-sheet moment-readable-text" aria-label={t("Moment text")}><h3 ref={textHeadingRef} tabIndex={-1}>{t("Moment text")}</h3><p>{accessibleText}</p><button type="button" onClick={closeReadText}>{t("Resume Moment")}</button></section>:reporting?<MomentReport key={mediaKey} momentId={moment.id} ownerUid={moment.uid} viewerUid={viewerUid} onClose={()=>setReportKey('')} onReported={notice=>{setReportKey('');setStoryNotice(notice)}}/>:isOwn? <div className="moment-action-row"><button type="button" onClick={()=>{setShowViewers(true);setIsPaused(true)}}>{t('Viewers')} ({viewerRows.length})</button><button type="button" onClick={()=>{setRemoveConfirm(true);setIsPaused(true)}}>{t("Remove Moment")}</button></div>:
+      {reading?<section className="moment-viewer-sheet moment-readable-text" aria-label={t("Moment text")}><h3 ref={textHeadingRef} tabIndex={-1}>{t("Moment text")}</h3><p>{accessibleText}</p><button type="button" onClick={closeReadText}>{t(manuallyPaused?"Done reading":"Resume Moment")}</button></section>:reporting?<MomentReport key={mediaKey} momentId={moment.id} ownerUid={moment.uid} viewerUid={viewerUid} onClose={()=>setReportKey('')} onReported={notice=>{setReportKey('');setStoryNotice(notice)}}/>:isOwn? <div className="moment-action-row"><button type="button" onClick={()=>{setShowViewers(true);setIsPaused(true)}}>{t('Viewers')} ({viewerRows.length})</button><button type="button" onClick={()=>{setRemoveConfirm(true);setIsPaused(true)}}>{t("Remove Moment")}</button></div>:
        <div className="moment-action-row"><button type="button" aria-label={t(liked?'Unlike Moment':'Like Moment')} aria-pressed={liked} disabled={storyBusy||!mediaReady} onClick={()=>void toggleLike()}><Heart size={21} fill={liked?'currentColor':'none'}/> {t(liked?'Liked':'Like')}</button><button type="button" disabled={!mediaReady} onClick={()=>{setReplyOpen(true);setIsPaused(true)}}>{t("Reply privately")}</button><button type="button" disabled={storyBusy} onClick={()=>{setStoryBusy(true);void onToggleMute(moment.uid).then(onClose).catch(()=>setStoryNotice('Could not change the muted setting.')).finally(()=>setStoryBusy(false))}}>{language==='fr'?t(mutedOwners.includes(moment.uid)?'Unmute Moments':'Mute Moments'):t(mutedOwners.includes(moment.uid)?'Unmute':'Mute')}</button>{viewerUid&&<button type="button" disabled={storyBusy||!(mediaReady||moment.caption.trim())} aria-label={t("Report Moment")} onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false);setStoryNotice('');setReportKey(mediaKey)}}><Flag size={17}/> {t("Report")}</button>}</div>}
       {replyOpen&&<form className="moment-reply-form" onSubmit={sendReply}><textarea autoFocus aria-label={t("Private Moment reply")} maxLength={4000} placeholder={t("Write a private reply…")} value={replyText} onChange={event=>setReplyText(event.target.value)}/><button type="submit" disabled={storyBusy||!isValidChatMessage(replyText)}>{t("Send")}</button><button type="button" onClick={()=>{setReplyOpen(false);setReplyText('');setIsPaused(false)}}>{t("Cancel")}</button></form>}
       {showViewers&&<section className="moment-viewer-sheet" aria-label={t("Moment viewers")}><h3>{viewerRows.length} {t(viewerRows.length===1?'viewer':'viewers')}</h3>{viewerRows.map(item=><div key={item.id}><span>{item.name}</span>{item.liked&&<Heart size={17} fill="currentColor"/>}</div>)}<button type="button" onClick={()=>{setShowViewers(false);setIsPaused(false)}}>{t("Close viewers")}</button></section>}

@@ -3736,3 +3736,10 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Core Moments rail, data-saving/explicit loading, viewer navigation, reaction/reply/remove/report controls, captions and exact user content, gallery and text-mode composer, photo controls, voice/music entry, sharing progress, and selected fixed notices are available in English and French. Time formatting follows the selected language. Language switches do not change Moment IDs, selected media, drafts, published content, viewer tracking or permission checks.
 - Moment privacy audience choices, consent wording, verified-only load/save controls, report reasons and privacy notice, and foreground Moment notification settings are translated. Keyboard initial focus and Escape continue using a stable nonlocalized selector. Raw server errors and some advanced editor/recorder controls remain English; no translation service or extra remote reads.
 - #42 remains partial: advanced editors, other panels, additional languages and physical Android/iPhone accessibility and language QA remain.
+
+
+## R176 — Explicit photo and text Moment playback pause
+
+- A visible, labeled, keyboard-accessible Pause/Resume button is available for still-image and text Moments, before loading as well as during playback. Pausing does not request media or mark an unloaded item seen; Data Saver still requires Load photo. The countdown stops at the elapsed position, and explicit resume continues from that point.
+- Manual pause belongs to the exact story/account/media identity and survives closing a report, reply or readable-text panel. Opening a readable-text panel while already paused offers Done reading instead of implying playback will resume. Manual navigation resets pause for each newly selected Moment. Existing native video/audio controls are unchanged. English/French labels, 44px target, visible focus.
+- #45 remains partial; physical phone, keyboard and screen-reader acceptance remain.

@@ -185,6 +185,63 @@ describe('Moments Data Saver',()=>{
     }finally{unmount();await Promise.resolve();plays.mockRestore();pauses.mockRestore();loads.mockRestore();vi.useRealTimers()}
   })
 
+  it('pauses the photo countdown explicitly before loading and resumes only the remaining time',()=>{
+    vi.useFakeTimers()
+    const onClose=vi.fn()
+    const view=render(<MomentViewer groups={[own,other]} initialGroupIndex={1} viewerUid="my-user" onClose={onClose} onSeen={vi.fn()} onToggleMute={vi.fn(async()=>{})} mutedOwners={[]} dataSaver/>)
+    try{
+      const pause=screen.getByRole('button',{name:'Pause Moment'})
+      pause.focus()
+      fireEvent.click(pause)
+      expect(screen.getByRole('button',{name:'Resume Moment'})).toHaveFocus()
+      expect(view.container.querySelector('img[src*="media.example"]')).toBeNull()
+      expect(setDoc).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button',{name:'Load photo'}))
+      fireEvent.load(screen.getByAltText('other-photo'))
+      act(()=>vi.advanceTimersByTime(60000))
+      expect(screen.getByText('1 of 3')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Resume Moment'}))
+      act(()=>vi.advanceTimersByTime(2400))
+      const width=()=>view.container.querySelector<HTMLElement>('.moment-story-track i')!.style.width
+      expect(width()).toBe('40%')
+      fireEvent.click(screen.getByRole('button',{name:'Pause Moment'}))
+      act(()=>vi.advanceTimersByTime(60000))
+      expect(width()).toBe('40%')
+      fireEvent.click(screen.getByRole('button',{name:'Report Moment'}))
+      expect(screen.getByRole('button',{name:'Resume Moment'})).toBeDisabled()
+      fireEvent.keyDown(window,{key:'Escape'})
+      expect(screen.getByRole('dialog')).toHaveAttribute('data-paused','true')
+      fireEvent.click(screen.getByRole('button',{name:'Resume Moment'}))
+      act(()=>vi.advanceTimersByTime(3500))
+      expect(screen.getByText('1 of 3')).toBeInTheDocument()
+      act(()=>vi.advanceTimersByTime(160))
+      expect(screen.getByText('2 of 3')).toBeInTheDocument()
+      expect(screen.getByRole('button',{name:'Load and play video'})).toBeInTheDocument()
+      expect(screen.queryByRole('button',{name:'Pause Moment'})).toBeNull()
+      expect(onClose).not.toHaveBeenCalled()
+    }finally{view.unmount();vi.useRealTimers()}
+  })
+
+  it('keeps manual pause independent of a reply, and resets it on manual photo navigation',()=>{
+    vi.useFakeTimers()
+    const twoPhotos={...other,moments:[other.moments[0],{...other.moments[0],id:'photo2',caption:'Second photo',mediaUrl:'https://media.example/photo2'}]}
+    const view=render(<MomentViewer groups={[twoPhotos]} initialGroupIndex={0} viewerUid="my-user" onClose={vi.fn()} onSeen={vi.fn()} onToggleMute={vi.fn(async()=>{})} mutedOwners={[]}/>)
+    try{
+      fireEvent.load(screen.getByAltText('other-photo'))
+      fireEvent.click(screen.getByRole('button',{name:'Pause Moment'}))
+      fireEvent.click(screen.getByRole('button',{name:'Reply privately'}))
+      expect(screen.getByRole('button',{name:'Resume Moment'})).toBeDisabled()
+      fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+      expect(screen.getByRole('dialog')).toHaveAttribute('data-paused','true')
+      fireEvent.keyDown(window,{key:'ArrowRight'})
+      expect(screen.getByText('2 of 2')).toBeInTheDocument()
+      expect(screen.getByRole('button',{name:'Pause Moment'})).toBeEnabled()
+      expect(screen.getByRole('dialog')).toHaveAttribute('data-paused','false')
+      fireEvent.keyDown(window,{key:'ArrowLeft'})
+      expect(screen.getByRole('button',{name:'Pause Moment'})).toBeEnabled()
+    }finally{view.unmount();vi.useRealTimers()}
+  })
+
   it('never previews private media by URL and authenticates only after explicit Data Saver request',async()=>{
     const base='https://chater-media.henrymeraldcompany.workers.dev/moment-media/'
     const item={...other.moments[0],mediaUrl:base+other.uid+'/'+other.moments[0].id+'/12345678-1234-1234-1234-123456789abc.jpg'}
@@ -3867,7 +3924,9 @@ it('makes a loaded private text Moment readable, pauses for reading, restores fo
   expect(img.getAttribute('alt')).toBe(text)
   fireEvent.load(img)
   const read=screen.getByRole('button',{name:'Read text'})
+  fireEvent.click(screen.getByRole('button',{name:'Pause Moment'}))
   fireEvent.click(read)
+  expect(screen.getByRole('button',{name:'Done reading'})).toBeInTheDocument()
   expect(screen.getByRole('heading',{name:'Moment text'})).toHaveFocus()
   expect(screen.getByRole('dialog').getAttribute('data-paused')).toBe('true')
   expect(view.container.querySelector('.moment-readable-text p')?.textContent).toBe(text)
@@ -3877,6 +3936,7 @@ it('makes a loaded private text Moment readable, pauses for reading, restores fo
   fireEvent.keyDown(window,{key:'Escape'})
   expect(screen.queryByRole('heading',{name:'Moment text'})).toBeNull()
   expect(read).toHaveFocus()
+  expect(screen.getByRole('dialog')).toHaveAttribute('data-paused','true')
   fireEvent.click(read)
   const back=new Event('chater:android-back',{cancelable:true})
   act(()=>window.dispatchEvent(back));expect(back.defaultPrevented).toBe(true)
@@ -3905,6 +3965,8 @@ describe('French Moments interface',()=>{
   expect(screen.getByRole('dialog',{name:'Moment de English Name'})).toBeInTheDocument()
   expect(screen.getByText('Keep this exact English caption')).toBeInTheDocument()
   expect(screen.getByRole('button',{name:'Charger la photo'})).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Mettre le Moment en pause'}))
+  expect(screen.getByRole('button',{name:'Reprendre le Moment'})).toBeInTheDocument()
   expect(screen.getByRole('button',{name:'Aimer le Moment'})).toBeDisabled()
   expect(onSeen).not.toHaveBeenCalled()
   expect(view.container.querySelector('img[src*="media.example"]')).toBeNull()

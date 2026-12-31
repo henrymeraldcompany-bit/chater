@@ -721,6 +721,10 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-story-identity strong{overflow:hidden;font-size:13px;text-overflow:ellipsis;white-space:nowrap}
 .moment-story-identity small{color:#ffffffb8;font-size:10px}
 .moment-story-close{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;margin-left:auto;border:0;border-radius:50%;background:#0005;color:#fff}
+.moment-story-pause{min-width:44px;min-height:44px;flex:0 0 auto;margin-left:auto;display:flex;gap:4px;align-items:center;justify-content:center;padding:5px 9px;border:1px solid #ffffff70;border-radius:22px;background:#101618e8;color:white;font-size:12px;font-weight:650}
+.moment-story-pause+.moment-story-close{margin-left:0}
+.moment-story-pause:focus-visible,.moment-story-close:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.moment-story-pause:disabled{opacity:.55}
 .moment-story-tap{position:absolute;z-index:3;top:calc(env(safe-area-inset-top) + 80px);bottom:calc(env(safe-area-inset-bottom) + 82px);border:0;background:transparent}
 .moment-story-tap-left{left:0;width:31%}
 .moment-story-tap-right{right:0;width:69%}
