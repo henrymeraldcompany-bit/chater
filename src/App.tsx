@@ -17,6 +17,7 @@ import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_F
 import MomentLayoutEditor from './components/MomentLayoutEditor'
 import MomentVideoEditor from './components/MomentVideoEditor'
 import MomentPhotoAudioEditor from './components/MomentPhotoAudioEditor'
+import {MOMENT_TEXT_COLORS,momentTextForeground,renderMomentText,type MomentTextAlign,type MomentTextFont} from './lib/momentText'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
 import {deleteHiddenCallPreferences} from './lib/hiddenCallHistory'
@@ -2597,7 +2598,21 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const [caption,setCaption]=useState('')
   const [textDraft,setTextDraft]=useState('')
   const [background,setBackground]=useState('#9dba3d')
-  const [fontStyle,setFontStyle]=useState<'clean'|'serif'|'bold'>('clean')
+  const [fontStyle,setFontStyle]=useState<MomentTextFont>('clean')
+  const [textAlign,setTextAlign]=useState<MomentTextAlign>('center')
+  const [textPreparing,setTextPreparing]=useState(false)
+  const [textPreview,setTextPreview]=useState<{key:string;file:File}|null>(null)
+  const [textPreviewState,setTextPreviewState]=useState<{file:File;url:string}|null>(null)
+  const textKey=JSON.stringify([textDraft,background,fontStyle,textAlign])
+  const foreground=momentTextForeground(background)
+  const previewMatches=textPreview?.key===textKey
+  const textPreviewUrl=previewMatches&&textPreviewState?.file===textPreview?.file?textPreviewState?.url||'':''
+  useEffect(()=>{
+    if(!previewMatches||!textPreview){setTextPreviewState(null);return}
+    const url=URL.createObjectURL(textPreview.file)
+    setTextPreviewState({file:textPreview.file,url})
+    return ()=>URL.revokeObjectURL(url)
+  },[textPreview,previewMatches])
   const [localNotice,setLocalNotice]=useState('')
   const [previewState,setPreviewState]=useState<{file:File;url:string}|null>(null)
   const galleryInput=useRef<HTMLInputElement|null>(null)
@@ -2660,44 +2675,24 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     setLocalNotice('')
     onShare(nextFile,nextCaption)
   }
-  const createTextMoment=()=>{
-    if(compiling.current||busy)return
+  const prepareTextMoment=async(previewOnly:boolean)=>{
+    if(compiling.current||busy||!composerMounted.current)return
     if(!textDraft.trim()){setLocalNotice('Write something before sharing your text Moment.');return}
-    const key=JSON.stringify([textDraft,background,fontStyle])
-    if(generatedDraft.current?.key===key){shareFile(generatedDraft.current.file,'');return}
-    const canvas=document.createElement('canvas')
-    canvas.width=1080
-    canvas.height=1920
-    const context=canvas.getContext('2d')
-    if(!context){setLocalNotice('This device could not prepare the text Moment.');return}
-    context.fillStyle=background
-    context.fillRect(0,0,canvas.width,canvas.height)
-    const family=fontStyle==='serif'?'Georgia, serif':'Arial, sans-serif'
-    const weight=fontStyle==='bold'?'700':'500'
-    const fontSize=fontStyle==='bold'?82:74
-    context.font=weight+' '+fontSize+'px '+family
-    context.fillStyle='#ffffff'
-    context.textAlign='center'
-    context.textBaseline='middle'
-    const maxWidth=850
-    const words=textDraft.trim().split(/\s+/)
-    const lines:string[]=[]
-    let line=''
-    words.forEach(word=>{
-      const candidate=line ? line+' '+word : word
-      if(context.measureText(candidate).width>maxWidth && line){lines.push(line);line=word}else line=candidate
-    })
-    if(line)lines.push(line)
-    const lineHeight=fontSize*1.3
-    const startY=(canvas.height-(lines.length*lineHeight))/2+lineHeight/2
-    lines.forEach((item,index)=>context.fillText(item,canvas.width/2,startY+index*lineHeight,maxWidth))
-    compiling.current=true
-    canvas.toBlob(blob=>{
-      compiling.current=false
+    const key=textKey
+    if(generatedDraft.current?.key===key){
+      if(previewOnly)setTextPreview(generatedDraft.current)
+      else shareFile(generatedDraft.current.file,'')
+      return
+    }
+    compiling.current=true;setTextPreparing(true);setLocalNotice('')
+    try{
+      const generated=await renderMomentText({text:textDraft,background,font:fontStyle,align:textAlign})
       if(!composerMounted.current)return
-      if(!blob){setLocalNotice('Could not prepare your text Moment. Try again.');return}
-      const generated=new File([blob],'chater-text-moment.png',{type:'image/png'});generatedDraft.current={key,file:generated};shareFile(generated,'')
-    },'image/png')
+      generatedDraft.current={key,file:generated}
+      if(previewOnly)setTextPreview(generatedDraft.current)
+      else shareFile(generated,'')
+    }catch(error){if(composerMounted.current)setLocalNotice(error instanceof Error?error.message:'Could not prepare your text Moment. Try again.')}
+    finally{compiling.current=false;if(composerMounted.current)setTextPreparing(false)}
   }
   const actions=[
     {id:'text' as const,label:'Text',icon:Type},
@@ -2709,7 +2704,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     <header className="moment-create-header">
       <button type="button" className="moment-create-close" disabled={busy} onClick={onClose} aria-label="Close"><X size={23}/></button>
       <div><strong>{mode==='text'?'Text Moment':mode==='layout'?'Moments layout':mode==='music'?'Music Moment':mode==='voice'?'Voice Moment':mode==='trim'?'Trim video':mode==='photoMusic'?'Photo with audio':'Add Moments'}</strong><small>Share something from your day</small></div>
-      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy||editingPhoto} onClick={()=>setMode(mode==='photoMusic'?'music':'gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
+      {mode!=='gallery' && <button type="button" className="moment-create-back" disabled={busy||editingPhoto||textPreparing} onClick={()=>setMode(mode==='photoMusic'?'music':'gallery')} aria-label="Back"><ArrowLeft size={20}/></button>}
     </header>
     {mode==='gallery' && <>
       <div className="moment-create-actions">
@@ -2756,12 +2751,17 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">
-      <div className="moment-text-canvas" style={{background}}><textarea disabled={busy} value={textDraft} onChange={event=>setTextDraft(event.target.value)} maxLength={500} placeholder="Type a Moment" style={{fontFamily:fontStyle==='serif'?'Georgia,serif':'Arial,sans-serif',fontWeight:fontStyle==='bold'?800:500}}/></div>
+      <div className="moment-text-canvas" style={{background,color:foreground}}><textarea aria-label="Text Moment" disabled={busy||textPreparing} value={textDraft} onChange={event=>setTextDraft(event.target.value)} maxLength={500} placeholder="Type a Moment" style={{fontFamily:fontStyle==='serif'?'Georgia,serif':'Arial,sans-serif',fontWeight:fontStyle==='bold'?700:500,textAlign,color:foreground}}/></div>
+      <small className="accent-help">{textDraft.length} / 500 characters · Preview to check final layout and text size.</small>
       <div className="moment-editor-toolbar">
-        <div className="moment-color-palette" aria-label="Moment background colours">{['#9dba3d','#c18b49','#8f79c6','#cc7782','#287b82','#253b62','#101619'].map(color=><button type="button" key={color} style={{background:color}} aria-label={'Background '+color} aria-pressed={background===color} onClick={()=>setBackground(color)}/>)}</div>
-        <div className="moment-editor-tools"><button type="button" className={fontStyle==='clean'?'selected':''} onClick={()=>setFontStyle('clean')}>Aa</button><button type="button" className={fontStyle==='serif'?'selected':''} onClick={()=>setFontStyle('serif')}>Serif</button><button type="button" className={fontStyle==='bold'?'selected':''} onClick={()=>setFontStyle('bold')}>Bold</button></div>
-        <div className="moment-emoji-row">{['😊','❤️','🙏','😂','✨','🔥','👍'].map(emoji=><button type="button" key={emoji} onClick={()=>setTextDraft(value=>value+emoji)}>{emoji}</button>)}</div>
-        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy} onClick={createTextMoment}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
+        <div className="moment-color-palette" aria-label="Moment background colours">{MOMENT_TEXT_COLORS.map(color=><button type="button" key={color} disabled={busy||textPreparing} style={{background:color}} aria-label={'Background '+color} aria-pressed={background===color} onClick={()=>setBackground(color)}/>)}</div>
+        <label className="moment-custom-color">Custom background <input type="color" aria-label="Custom background" disabled={busy||textPreparing} value={background} onChange={e=>{if(/^#[\da-f]{6}$/i.test(e.target.value))setBackground(e.target.value)}}/></label>
+        <div className="moment-editor-tools" aria-label="Text font"><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='clean'} className={fontStyle==='clean'?'selected':''} onClick={()=>setFontStyle('clean')}>Aa</button><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='serif'} className={fontStyle==='serif'?'selected':''} onClick={()=>setFontStyle('serif')}>Serif</button><button type="button" disabled={busy||textPreparing} aria-pressed={fontStyle==='bold'} className={fontStyle==='bold'?'selected':''} onClick={()=>setFontStyle('bold')}>Bold</button></div>
+        <div className="moment-editor-tools" aria-label="Text alignment">{(['left','center','right'] as const).map(align=><button type="button" key={align} disabled={busy||textPreparing} aria-label={'Align '+align} aria-pressed={textAlign===align} className={textAlign===align?'selected':''} onClick={()=>setTextAlign(align)}>{align[0].toUpperCase()+align.slice(1)}</button>)}</div>
+        <div className="moment-emoji-row">{['😊','❤️','🙏','😂','✨','🔥','👍'].map(emoji=><button type="button" key={emoji} disabled={busy||textPreparing||textDraft.length+emoji.length>500} onClick={()=>setTextDraft(value=>value.length+emoji.length<=500?value+emoji:value)}>{emoji}</button>)}</div>
+        {previewMatches&&textPreviewUrl&&<div className="moment-text-final-preview"><p>Final design · the same PNG is shared</p><img src={textPreviewUrl} alt="Final text Moment preview"/></div>}
+        <button type="button" className="secondary-button" disabled={!textDraft.trim()||busy||textPreparing} onClick={()=>void prepareTextMoment(true)}>{textPreparing?'Preparing design…':previewMatches?'Refresh preview':'Preview design'}</button>
+        <button type="button" className="moment-publish-button" disabled={!textDraft.trim()||busy||textPreparing} onClick={()=>void prepareTextMoment(false)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:'Share Moment'}</span> {!busy&&<Check size={17}/>}</button>
       </div>
     </div>}
     {mode==='trim'&&file&&<MomentVideoEditor key={file.name+file.lastModified} file={file} caption={caption} busy={busy} sharingLabel={sharingLabel} onShare={shareFile}/>}

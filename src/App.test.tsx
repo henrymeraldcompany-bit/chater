@@ -3658,6 +3658,33 @@ describe('Moment composer single sharing indicator',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
   expect(share).toHaveBeenCalledWith(audio,'')
  })
+ it('previews the exact locally prepared text PNG, invalidates on style changes, and reuses the final preview on sharing',async()=>{
+  const share=vi.fn()
+  const ctx={fillRect:vi.fn(),fillText:vi.fn(),measureText:(value:string)=>({width:value.length*30}),font:'',textAlign:'',fillStyle:''}
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
+  const encoder=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(new Blob(['rendered PNG'],{type:'image/png'})))
+  const url=vi.fn<(file:Blob)=>string>(()=> 'blob:text-preview')
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=url;static revokeObjectURL=vi.fn()})
+  const view=render(<MomentComposer {...props} onShare={share}/>)
+  try{
+   fireEvent.click(screen.getByRole('button',{name:'Text'}))
+   fireEvent.change(screen.getByPlaceholderText('Type a Moment'),{target:{value:'First\nLast'}})
+   fireEvent.click(screen.getByRole('button',{name:'Align right'}))
+   fireEvent.click(screen.getByRole('button',{name:'Preview design'}))
+   expect(await screen.findByAltText('Final text Moment preview')).toHaveAttribute('src','blob:text-preview')
+   const first=url.mock.calls[0][0]
+   expect(share).not.toHaveBeenCalled()
+   fireEvent.click(screen.getByRole('button',{name:'Align left'}))
+   expect(screen.queryByAltText('Final text Moment preview')).toBeNull()
+   fireEvent.click(screen.getByRole('button',{name:'Preview design'}))
+   await screen.findByAltText('Final text Moment preview')
+   const second=url.mock.calls[1][0]
+   expect(first).not.toBe(second)
+   fireEvent.click(screen.getByRole('button',{name:'Share Moment'}))
+   expect(share).toHaveBeenCalledWith(second,'')
+   expect(encoder).toHaveBeenCalledTimes(2)
+  }finally{view.unmount();vi.restoreAllMocks();vi.unstubAllGlobals()}
+ })
  it('uses the identical single sharing label when publishing a text Moment',()=>{
   const view=render(<MomentComposer {...props}/>)
   fireEvent.click(screen.getByRole('button',{name:'Text'}))
