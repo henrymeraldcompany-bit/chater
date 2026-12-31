@@ -1,9 +1,11 @@
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {Volume2} from 'lucide-react'
 import {audioOutputChoices,audioOutputError,type AudioSinkElement,type AudioOutputChoice,type AudioOutputDevices} from '../lib/callAudioOutput'
 
 type Props={mediaRef:RefObject<HTMLMediaElement|null>;enabled:boolean}
 export default function CallAudioOutput({mediaRef,enabled}:Props){
+ const {language,t,systemNotice}=useInterfaceLanguage()
  const [open,setOpen]=useState(false)
  const [choices,setChoices]=useState<AudioOutputChoice[]>([])
  const [busy,setBusy]=useState(false)
@@ -49,20 +51,20 @@ export default function CallAudioOutput({mediaRef,enabled}:Props){
  })
  const choose=(choice:AudioOutputChoice)=>void run((element,current)=>apply(element,choice,current))
  if(!enabled)return null
- return <div className="chater-audio-output">
-  <button type="button" className="text-button chater-audio-output-toggle" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><Volume2 size={17}/>Audio output</button>
-  {open&&<div className="chater-audio-output-panel" role="group" aria-label="Call audio output">
-   {!canRoute?<p>Use your device's audio controls to choose a speaker or headset. This browser does not support in-app output selection.</p>:<>
-    <p>Browser output: <strong>{selected.label}</strong></p>
+ return <div className="chater-audio-output" lang={language}>
+  <button type="button" className="text-button chater-audio-output-toggle" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><Volume2 size={17}/>{t("Audio output")}</button>
+  {open&&<div className="chater-audio-output-panel" role="group" aria-label={t("Call audio output")}>
+   {!canRoute?<p>{t("Use your device's audio controls to choose a speaker or headset. This browser does not support in-app output selection.")}</p>:<>
+    <p>{t("Browser output: ")}<strong>{selected.id=== ''&&selected.label==='System default'?t('System default'):selected.label}</strong></p>
     <div className="chater-audio-output-buttons">
-     {canPick&&<button className="secondary-button" type="button" disabled={busy} onClick={pick}>Choose output</button>}
-     {canList&&<button className="secondary-button" type="button" disabled={busy} onClick={list}>{choices.length?'Refresh outputs':'Show available outputs'}</button>}
-     <button className="secondary-button" type="button" disabled={busy||selected.label==='System default'} onClick={()=>choose({id:'',label:'System default'})}>Use system default</button>
+     {canPick&&<button className="secondary-button" type="button" disabled={busy} onClick={pick}>{t("Choose output")}</button>}
+     {canList&&<button className="secondary-button" type="button" disabled={busy} onClick={list}>{choices.length?t("Refresh outputs"):t("Show available outputs")}</button>}
+     <button className="secondary-button" type="button" disabled={busy||selected.label==='System default'} onClick={()=>choose({id:'',label:'System default'})}>{t("Use system default")}</button>
     </div>
     {choices.length>1&&<div className="chater-audio-output-devices">{choices.filter(c=>c.id!=='').map(c=><button key={c.id} className="secondary-button" type="button" aria-pressed={selected.id===c.id} disabled={busy} onClick={()=>choose(c)}>{c.label}</button>)}</div>}
-    <p>Only the browser's permitted outputs can be selected. On some phones, use the device audio controls.</p>
-    {busy&&<p role="status">Waiting for the browser…</p>}
-    {notice&&<p role="status">{notice}</p>}
+    <p>{t("Only the browser's permitted outputs can be selected. On some phones, use the device audio controls.")}</p>
+    {busy&&<p role="status">{t("Waiting for the browser…")}</p>}
+    {notice&&<p role="status">{systemNotice(notice)}</p>}
    </>}
   </div>}
  </div>

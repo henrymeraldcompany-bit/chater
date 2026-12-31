@@ -1,3 +1,4 @@
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {resolveChaterMedia} from '../lib/media'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {ArrowDownLeft,ArrowUpRight,Phone,Video,UserRound,Trash2} from 'lucide-react'
@@ -21,6 +22,7 @@ function isLaterCutoff(cutoff:Timestamp,previousKey:string){
  return cutoff.seconds>seconds||(cutoff.seconds===seconds&&cutoff.nanoseconds>nanos)
 }
 function PersonalCallHistory(props:HistoryProps){
+ const {language,t,systemNotice}=useInterfaceLanguage()
  const {uid}=props
  const [preference,setPreference]=useState<ClearPreference|null>(null)
  const [error,setError]=useState('')
@@ -81,22 +83,23 @@ function PersonalCallHistory(props:HistoryProps){
   }catch{setAwaitingCutoff(null);setWriteNotice('Could not clear history. Reconnect and try again.')}
   finally{busy.current=false;setClearing(false)}
  }
- if(error)return <div className="recent-calls-empty"><p role="alert">{error}</p><button className="secondary-button" type="button" onClick={()=>{setError('');setPreference(null);setReload(n=>n+1)}}>Retry</button></div>
- if(!preference)return <div className="recent-calls-empty"><p className="accent-help" role="status">{waitingForServer?'Connect to verify your current call history…':'Loading recent calls…'}</p>{waitingForServer&&<button className="secondary-button" type="button" onClick={()=>setReload(n=>n+1)}>Retry</button>}</div>
+ if(error)return <div className="recent-calls-empty" lang={language}><p role="alert">{systemNotice(error)}</p><button className="secondary-button" type="button" onClick={()=>{setError('');setPreference(null);setReload(n=>n+1)}}>{t("Retry")}</button></div>
+ if(!preference)return <div className="recent-calls-empty" lang={language}><p className="accent-help" role="status">{waitingForServer?t("Connect to verify your current call history…"):t("Loading recent calls…")}</p>{waitingForServer&&<button className="secondary-button" type="button" onClick={()=>setReload(n=>n+1)}>{t("Retry")}</button>}</div>
  return <>
-  <div className="call-clear-tools">
-   <button type="button" className="text-button" disabled={!preference.confirmed||clearing||awaitingCutoff!==null||confirm} onClick={()=>{setWriteNotice('');setConfirm(true)}}>Clear call history</button>
-   {confirm&&<section className="call-clear-confirm" aria-label="Confirm clearing call history">
-    <strong>Clear your call history?</strong>
-    <p className="accent-help">Calls started before confirmation will be hidden from your call list on all your devices. Other participants' records, active calls and scheduled calls are unchanged. This does not erase shared call records.</p>
-    <div className="call-history-filters"><button type="button" disabled={clearing} onClick={()=>{setConfirm(false);setWriteNotice('')}}>Cancel</button><button type="button" disabled={clearing||!preference.confirmed} onClick={()=>void clearHistory()}>{clearing?'Clearing…':'Clear for me'}</button></div>
+  <div className="call-clear-tools" lang={language}>
+   <button type="button" className="text-button" disabled={!preference.confirmed||clearing||awaitingCutoff!==null||confirm} onClick={()=>{setWriteNotice('');setConfirm(true)}}>{t("Clear call history")}</button>
+   {confirm&&<section className="call-clear-confirm" aria-label={t("Confirm clearing call history")}>
+    <strong>{t("Clear your call history?")}</strong>
+    <p className="accent-help">{t("Calls started before confirmation will be hidden from your call list on all your devices. Other participants' records, active calls and scheduled calls are unchanged. This does not erase shared call records.")}</p>
+    <div className="call-history-filters"><button type="button" disabled={clearing} onClick={()=>{setConfirm(false);setWriteNotice('')}}>{t("Cancel")}</button><button type="button" disabled={clearing||!preference.confirmed} onClick={()=>void clearHistory()}>{clearing?t("Clearing…"):t("Clear for me")}</button></div>
    </section>}
-   {writeNotice&&<p className="accent-help" role="status">{writeNotice}</p>}
+   {writeNotice&&<p className="accent-help" role="status">{systemNotice(writeNotice)}</p>}
   </div>
-  {clearing||awaitingCutoff!==null?<p className="accent-help" role="status">Updating your call history…</p>:<CallHistoryPage key={cutoffKey} {...props} cutoff={cutoff??null} preferencesConfirmed={preference.confirmed}/>}
+  {clearing||awaitingCutoff!==null?<p className="accent-help" role="status" lang={language}>{t("Updating your call history…")}</p>:<CallHistoryPage key={cutoffKey} {...props} cutoff={cutoff??null} preferencesConfirmed={preference.confirmed}/>}
  </>
 }
 function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff,preferencesConfirmed}:HistoryProps&{cutoff:Timestamp|null;preferencesConfirmed:boolean}){
+ const {language,t,systemNotice}=useInterfaceLanguage()
  const [streams,setStreams]=useState<[HistoryStream|null,HistoryStream|null]>([null,null])
  const [cursors,setCursors]=useState<(CallCursor|null)[]>([null])
  const cursor=cursors[cursors.length-1]
@@ -171,31 +174,31 @@ function CallHistoryPage({uid,blocked,onCall,onStartCall,cutoff,preferencesConfi
   return()=>{alive=false}
  },[ids,profiles])
  const visible=shown.filter(c=>!onlyUnanswered||(c.calleeId===uid&&['Not answered','Declined'].includes(callHistoryStatus(c,uid,now))))
- if(hidden.error)return <div className="recent-calls-empty"><p role="alert">Could not verify removed calls. Your history is hidden until it syncs.</p><button type="button" className="secondary-button" onClick={()=>{setReload(n=>n+1);setHideReceipt(null);setHideTarget(null)}}>Retry</button></div>
- if(notice)return <div className="recent-calls-empty"><p role="alert">{notice}</p><button type="button" className="secondary-button" onClick={()=>{setStreams([null,null]);setNotice('');setReload(n=>n+1)}}>Retry</button>{pageNumber>1&&<button type="button" className="text-button" onClick={()=>jump([null])}>Back to recent calls</button>}</div>
- if(streams.some(s=>s===null))return <div className="recent-calls-empty"><p className="accent-help" role="status">{pageNumber===1?'Loading recent calls…':'Loading older calls…'}</p>{pageNumber>1&&<button type="button" className="text-button" onClick={()=>jump([null])}>Back to recent calls</button>}</div>
- if(!rowsReady)return <div className="recent-calls-empty"><p className="accent-help" role="status">Verifying your private call history…</p><button type="button" className="secondary-button" onClick={()=>{setReload(n=>n+1);setHideTarget(null);setHideReceipt(null);setHideNotice('')}}>Retry</button></div>
- if(!page.rows.length&&pageNumber===1&&confirmed)return <div className="recent-calls-empty"><div className="recent-calls-icon"><Phone size={26}/></div><strong>No recent calls</strong><p>Voice and video calls with Chater contacts will appear here.</p><button type="button" className="secondary-button" onClick={onStartCall}>Make a call</button></div>
- return <div className="call-history">
-  <div className="call-history-filters" role="group" aria-label="Filter call history"><button type="button" aria-pressed={!onlyUnanswered} onClick={()=>setOnlyUnanswered(false)}>All</button><button type="button" aria-pressed={onlyUnanswered} onClick={()=>setOnlyUnanswered(true)}>Unanswered incoming</button></div>
-  {hideNotice&&<p className="accent-help" role="status">{hideNotice}</p>}
-  {hideTarget&&<section className="call-clear-confirm" aria-label="Confirm removing call"><strong>Remove this call from your history?</strong><p className="accent-help">It will be hidden on all your devices. Other participants' history and the shared call record stay unchanged.</p><div className="call-history-filters"><button type="button" disabled={!!pendingHide} onClick={()=>{setHideTarget(null);setHideNotice('')}}>Cancel</button><button type="button" disabled={!confirmed||!hidden.ready||!!pendingHide||!shown.some(c=>c.id===hideTarget&&removableCall(c,uid))} onClick={()=>void removeCall()}>{pendingHide?'Removing…':'Remove for me'}</button></div></section>}
-  {!visible.length?<p className="accent-help">{onlyUnanswered?'No unanswered incoming calls on this page.':'No visible calls on this page.'}</p>:visible.map(c=>{
+ if(hidden.error)return <div className="recent-calls-empty" lang={language}><p role="alert">{t("Could not verify removed calls. Your history is hidden until it syncs.")}</p><button type="button" className="secondary-button" onClick={()=>{setReload(n=>n+1);setHideReceipt(null);setHideTarget(null)}}>{t("Retry")}</button></div>
+ if(notice)return <div className="recent-calls-empty" lang={language}><p role="alert">{systemNotice(notice)}</p><button type="button" className="secondary-button" onClick={()=>{setStreams([null,null]);setNotice('');setReload(n=>n+1)}}>{t("Retry")}</button>{pageNumber>1&&<button type="button" className="text-button" onClick={()=>jump([null])}>{t("Back to recent calls")}</button>}</div>
+ if(streams.some(s=>s===null))return <div className="recent-calls-empty" lang={language}><p className="accent-help" role="status">{pageNumber===1?t("Loading recent calls…"):t("Loading older calls…")}</p>{pageNumber>1&&<button type="button" className="text-button" onClick={()=>jump([null])}>{t("Back to recent calls")}</button>}</div>
+ if(!rowsReady)return <div className="recent-calls-empty" lang={language}><p className="accent-help" role="status">{t("Verifying your private call history…")}</p><button type="button" className="secondary-button" onClick={()=>{setReload(n=>n+1);setHideTarget(null);setHideReceipt(null);setHideNotice('')}}>{t("Retry")}</button></div>
+ if(!page.rows.length&&pageNumber===1&&confirmed)return <div className="recent-calls-empty" lang={language}><div className="recent-calls-icon"><Phone size={26}/></div><strong>{t("No recent calls")}</strong><p>{t("Voice and video calls with Chater contacts will appear here.")}</p><button type="button" className="secondary-button" onClick={onStartCall}>{t("Make a call")}</button></div>
+ return <div className="call-history" lang={language}>
+  <div className="call-history-filters" role="group" aria-label={t("Filter call history")}><button type="button" aria-pressed={!onlyUnanswered} onClick={()=>setOnlyUnanswered(false)}>{language==='fr'?'Tous':t("All")}</button><button type="button" aria-pressed={onlyUnanswered} onClick={()=>setOnlyUnanswered(true)}>{t("Unanswered incoming")}</button></div>
+  {hideNotice&&<p className="accent-help" role="status">{systemNotice(hideNotice)}</p>}
+  {hideTarget&&<section className="call-clear-confirm" aria-label={t("Confirm removing call")}><strong>{t("Remove this call from your history?")}</strong><p className="accent-help">{t("It will be hidden on all your devices. Other participants' history and the shared call record stay unchanged.")}</p><div className="call-history-filters"><button type="button" disabled={!!pendingHide} onClick={()=>{setHideTarget(null);setHideNotice('')}}>{t("Cancel")}</button><button type="button" disabled={!confirmed||!hidden.ready||!!pendingHide||!shown.some(c=>c.id===hideTarget&&removableCall(c,uid))} onClick={()=>void removeCall()}>{pendingHide?t("Removing…"):t("Remove for me")}</button></div></section>}
+  {!visible.length?<p className="accent-help">{onlyUnanswered?t("No unanswered incoming calls on this page."):t("No visible calls on this page.")}</p>:visible.map(c=>{
    const incoming=c.calleeId===uid;const id=incoming?c.callerId:c.calleeId;const profile=profiles[id]
    const name=profile?.displayName||'Chater member';const Direction=incoming?ArrowDownLeft:ArrowUpRight;const Kind=c.kind==='video'?Video:Phone
    const label=callHistoryStatus(c,uid,now);const stamp=timestampToMillis(c.createdAt)
    return <div className="call-history-row" key={c.id}>
     <span className="profile-avatar">{profile?.photoURL?<img src={resolveChaterMedia(profile.photoURL)} alt=""/>:<UserRound size={20}/>}</span>
-    <span className="call-history-copy"><strong>{name}</strong><small><Direction size={15} aria-hidden="true"/>{incoming?'Incoming':'Outgoing'} · {c.kind==='video'?'Video':'Voice'} · {label}</small><small>{stamp?new Date(stamp).toLocaleString(): 'Time pending'}</small></span>
-    <button type="button" className="icon-button" aria-label={`Return ${c.kind} call to ${name}`} title={`Call ${name}`} disabled={!profile||blocked.includes(id)||label==='Ringing'} onClick={()=>{if(profile&&!blocked.includes(id))onCall(profile,c.kind)}}><Kind size={20}/></button>
-    {removableCall(c,uid)&&<button type="button" className="icon-button call-hide-button" aria-label={`Remove ${incoming?'incoming':'outgoing'} ${c.kind} call with ${name} from history`} title="Remove from history" disabled={!confirmed||!hidden.ready||!!pendingHide||!!hideReceipt||!!hideTarget} onClick={()=>{setHideTarget(c.id);setHideNotice('')}}><Trash2 size={18}/></button>}
+    <span className="call-history-copy"><strong>{name}</strong><small><Direction size={15} aria-hidden="true"/>{incoming?t("Incoming"):t("Outgoing")} · {c.kind==='video'?t("Video"):t("Voice")} · {t(label)}</small><small>{stamp?new Date(stamp).toLocaleString(language==='fr'?'fr-FR':undefined): t('Time pending')}</small></span>
+    <button type="button" className="icon-button" aria-label={t(c.kind==='video'?'Return video call to ':'Return voice call to ')+name} title={t('Call ')+name} disabled={!profile||blocked.includes(id)||label==='Ringing'} onClick={()=>{if(profile&&!blocked.includes(id))onCall(profile,c.kind)}}><Kind size={20}/></button>
+    {removableCall(c,uid)&&<button type="button" className="icon-button call-hide-button" aria-label={t(incoming?(c.kind==='video'?'Remove incoming video call with ':'Remove incoming voice call with '):(c.kind==='video'?'Remove outgoing video call with ':'Remove outgoing voice call with '))+name+t(' from history')} title={t("Remove from history")} disabled={!confirmed||!hidden.ready||!!pendingHide||!!hideReceipt||!!hideTarget} onClick={()=>{setHideTarget(c.id);setHideNotice('')}}><Trash2 size={18}/></button>}
    </div>
   })}
-  <nav className="call-history-filters" aria-label="Call history pages">
-   {pageNumber>1&&<button type="button" disabled={!!pendingHide||!!hideReceipt} onClick={()=>jump(cursors.slice(0,-1))}>Newer calls</button>}
-   {pageNumber>1&&<button type="button" disabled={!!pendingHide||!!hideReceipt} onClick={()=>jump([null])}>Back to recent calls</button>}
-   {page.hasOlder&&<button type="button" disabled={!confirmed||!page.cursor||!!pendingHide||!!hideReceipt} onClick={()=>{if(confirmed&&page.cursor)jump([...cursors,{id:page.cursor.id,createdAt:page.cursor.data().createdAt}])}}>Older calls</button>}
+  <nav className="call-history-filters" aria-label={t("Call history pages")}>
+   {pageNumber>1&&<button type="button" disabled={!!pendingHide||!!hideReceipt} onClick={()=>jump(cursors.slice(0,-1))}>{t("Newer calls")}</button>}
+   {pageNumber>1&&<button type="button" disabled={!!pendingHide||!!hideReceipt} onClick={()=>jump([null])}>{t("Back to recent calls")}</button>}
+   {page.hasOlder&&<button type="button" disabled={!confirmed||!page.cursor||!!pendingHide||!!hideReceipt} onClick={()=>{if(confirmed&&page.cursor)jump([...cursors,{id:page.cursor.id,createdAt:page.cursor.data().createdAt}])}}>{t("Older calls")}</button>}
    </nav>
-   <p className="accent-help" role="status">Page {pageNumber} · Up to {PAGE} calls{confirmed?'':' · Waiting for server confirmation'}. Connection is confirmed only when both devices reported it.</p>
+   <p className="accent-help" role="status">{t('Page')} {pageNumber}{t(' · Up to ')}{PAGE}{t(' calls')}{confirmed?'':t(' · Waiting for server confirmation')}{t('. Connection is confirmed only when both devices reported it.')}</p>
  </div>
 }

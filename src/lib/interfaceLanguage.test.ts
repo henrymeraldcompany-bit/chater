@@ -1,5 +1,5 @@
 import {afterEach,describe,it,expect,vi} from 'vitest'
-import {INTERFACE_LANGUAGE_KEY,normalizeInterfaceLanguage,translateInterface,readInterfaceLanguage,writeInterfaceLanguage} from './interfaceLanguage'
+import {INTERFACE_LANGUAGE_KEY,normalizeInterfaceLanguage,translateInterface,translateSystemNotice,readInterfaceLanguage,writeInterfaceLanguage} from './interfaceLanguage'
 afterEach(()=>{vi.restoreAllMocks();localStorage.clear()})
 describe('device interface preference',()=>{
  it('defaults to English and accepts only the two supported languages',()=>{
@@ -22,4 +22,11 @@ describe('device interface preference',()=>{
   expect(readInterfaceLanguage()).toBe('en')
   expect(writeInterfaceLanguage('fr')).toBe(false)
  })
+})
+
+it('translates only known exact system notices and preserves unknown browser strings',()=>{
+ expect(translateSystemNotice('fr','Call declined.')).toBe('Appel refusé.')
+ expect(translateSystemNotice('en','Call declined.')).toBe('Call declined.')
+ expect(translateSystemNotice('fr','constructor')).toBe('constructor')
+ expect(translateSystemNotice('fr','Unrecognized browser error')).toBe('Unrecognized browser error')
 })

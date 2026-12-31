@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from "../lib/interfaceLanguage"
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import ChaterCalls from './ChaterCalls'
@@ -63,6 +64,26 @@ describe('Chater call controls',()=>{
   fireEvent.click(screen.getByRole('button',{name:'End call'}))
   await screen.findByText('Call ended.')
   expect(track.stop).toHaveBeenCalled()
+  expect(endCallSignal).toHaveBeenCalledWith({},'qa-call','ended')
+ })
+ it('localizes active calling without initiating another call when language changes',async()=>{
+  const props={uid:'alice',blocked:[],request:{target,kind:'voice' as const,requestId:1},consume:vi.fn()}
+  const node=<ChaterCalls {...props}/>
+  const view=render(<InterfaceLanguageContext.Provider value="fr">{node}</InterfaceLanguageContext.Provider>)
+  await screen.findByText('Appel en cours…')
+  expect(createCallSignal).toHaveBeenCalledTimes(1)
+  act(()=>state.signal?.(signal({...call('accepted'),callerId:'alice',calleeId:'peer',answer:'v=0 answer'})))
+  await screen.findByText('Connexion…')
+  act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
+  await screen.findByText('0:00')
+  fireEvent.click(screen.getByRole('button',{name:'Couper le micro'}))
+  expect(track.enabled).toBe(false)
+  view.rerender(<InterfaceLanguageContext.Provider value="en">{node}</InterfaceLanguageContext.Provider>)
+  expect(screen.getByRole('button',{name:'Unmute microphone'})).toBeInTheDocument()
+  expect(createCallSignal).toHaveBeenCalledTimes(1)
+  expect(media).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button',{name:'End call'}))
+  await screen.findByText('Call ended.')
   expect(endCallSignal).toHaveBeenCalledWith({},'qa-call','ended')
  })
  it('passes the exact invitation to the signaling write and never rings when that write is denied',async()=>{

@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from "../lib/interfaceLanguage"
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import ChaterCallHistory from './ChaterCallHistory'
@@ -178,4 +179,27 @@ it('waits for server markers and never flashes a cached or pending hidden entry'
  expect(screen.queryByText(/Answered · connection unconfirmed/)).not.toBeInTheDocument()
  act(()=>listeners.get('hidden:old')?.({docs:[{id:'old'}],metadata:{fromCache:false,hasPendingWrites:false}}))
  expect(await screen.findByText('No visible calls on this page.')).toBeInTheDocument()
+})
+
+it('localizes the history and confirmation without changing the actual unanswered predicate or callback contact',async()=>{
+ const callback=vi.fn()
+ const node=<ChaterCallHistory uid="alice" blocked={[]} onCall={callback} onStartCall={vi.fn()}/>
+ const view=render(<InterfaceLanguageContext.Provider value="fr">{node}</InterfaceLanguageContext.Provider>)
+ act(()=>listeners.get('callerId')?.(snap([row('answered',base)])))
+ act(()=>listeners.get('calleeId')?.(snap([row('unanswered',{...base,callerId:'peer',calleeId:'alice',answeredAt:undefined})])))
+ await screen.findByText(/Décroché · connexion non confirmée/)
+ expect(screen.getByText(/Entrant · Vocal · Sans réponse/)).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Entrants sans réponse'}))
+ expect(screen.queryByText(/Décroché · connexion non confirmée/)).not.toBeInTheDocument()
+ await screen.findByText('Test peer')
+ expect(callback).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Rappeler en vocal Test peer'}))
+ expect(callback).toHaveBeenCalledWith(expect.objectContaining({uid:'peer'}),'voice')
+ fireEvent.click(screen.getByRole('button',{name:'Effacer l’historique d’appels'}))
+ expect(screen.getByText('Effacer votre historique d’appels ?')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Annuler'}))
+ expect(txSet).not.toHaveBeenCalled()
+ view.rerender(<InterfaceLanguageContext.Provider value="en">{node}</InterfaceLanguageContext.Provider>)
+ expect(screen.getByRole('button',{name:'Unanswered incoming'})).toHaveAttribute('aria-pressed','true')
+ expect(screen.getByText(/Incoming · Voice · Not answered/)).toBeInTheDocument()
 })

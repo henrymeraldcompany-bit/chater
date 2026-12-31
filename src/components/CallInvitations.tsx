@@ -34,7 +34,7 @@ export function CallInvitations({uid,blocked}:{uid:string;blocked:string[]}){
   catch{setNotice('Could not copy automatically. Select and copy the link below.')}
  }
  const expired=!!link&&Date.now()-link.createdAt>=CALL_LINK_MS
- return <section className="theme-settings" aria-label="Private call invitations">
+ return <section className="theme-settings" lang="en" aria-label="Private call invitations">
   <h3>Private call links</h3>
   <p className="accent-help">Choose one existing contact and voice or video. Only that account can use the link for one hour. Creating another or revoking it prevents new calls using the old link, not calls already started.</p>
   <button type="button" className="secondary-button" disabled={busy} onClick={()=>void refresh()}>{busy?'Checking…':ready?'Refresh current link':'Check current link'}</button>

@@ -1,3 +1,4 @@
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {useEffect,useRef,useState} from 'react'
 import {Heart,Phone,Video,UserRound} from 'lucide-react'
 import {collection,doc,documentId,getDocFromServer,limit,onSnapshot,orderBy,query,runTransaction,serverTimestamp,startAfter,where} from 'firebase/firestore'
@@ -14,6 +15,7 @@ export default function CallFavorites(props:Props){
  return <FavoriteList key={props.uid} {...props}/>
 }
 function FavoriteList({uid,blocked,blocksReady,onCall,onManage}:Props){
+ const {language,t,systemNotice}=useInterfaceLanguage()
  const db=firestoreDb
  const [cursors,setCursors]=useState<string[]>([''])
  const cursor=cursors.at(-1)||''
@@ -94,23 +96,23 @@ function FavoriteList({uid,blocked,blocksReady,onCall,onManage}:Props){
   }catch{if(owner.current===uid)setWriteNotice('Could not remove this favorite. Check your connection.')}
   finally{pending.current=false;if(owner.current===uid)setBusy('')}
  }
- return <section className="call-favorites" aria-label="Favorite call contacts">
-  <p className="accent-help">Favorites are shared with your Chats list and synced to your Chater account.</p>
-  <button type="button" className="secondary-button" onClick={onManage}><Heart size={17}/>Choose favorites in Chats</button>
-  {notice&&<div className="call-favorites-notice"><p role="status">{notice}</p><button type="button" className="text-button" onClick={()=>{jump(['']);setRetry(n=>n+1)}}>Retry</button></div>}
-  {writeNotice&&<p role="status" className="accent-help">{writeNotice}</p>}
-  {!usable&&!notice&&<p role="status" className="accent-help">{waiting||page&&!page.confirmed||!blocksReady?'Waiting for server confirmation…':'Loading favorites…'}</p>}
-  {usable&&rows.length===0&&!notice&&<div className="recent-calls-empty"><div className="recent-calls-icon"><Heart size={26}/></div><strong>{cursors.length===1&&!page.ids.length?'No favorite contacts yet':'No available favorite contacts on this page'}</strong><p>In Chats, open a chat's options and select Add to favorites.</p></div>}
+ return <section className="call-favorites" lang={language} aria-label={t("Favorite call contacts")}>
+  <p className="accent-help">{t("Favorites are shared with your Chats list and synced to your Chater account.")}</p>
+  <button type="button" className="secondary-button" onClick={onManage}><Heart size={17}/>{t("Choose favorites in Chats")}</button>
+  {notice&&<div className="call-favorites-notice"><p role="status">{systemNotice(notice)}</p><button type="button" className="text-button" onClick={()=>{jump(['']);setRetry(n=>n+1)}}>{t("Retry")}</button></div>}
+  {writeNotice&&<p role="status" className="accent-help">{systemNotice(writeNotice)}</p>}
+  {!usable&&!notice&&<p role="status" className="accent-help">{waiting||page&&!page.confirmed||!blocksReady?t("Waiting for server confirmation…"):t("Loading favorites…")}</p>}
+  {usable&&rows.length===0&&!notice&&<div className="recent-calls-empty"><div className="recent-calls-icon"><Heart size={26}/></div><strong>{cursors.length===1&&!page.ids.length?t("No favorite contacts yet"):t("No available favorite contacts on this page")}</strong><p>{t("In Chats, open a chat's options and select Add to favorites.")}</p></div>}
   {rows.map(p=><div key={p.uid} className="chater-call-picker-row">
    <span className="profile-avatar">{p.photoURL?<img src={resolveChaterMedia(p.photoURL)} alt=""/>:<UserRound size={18}/>}</span>
    <span className="account-switch-copy"><strong>{p.displayName}</strong><small>@{p.username}</small></span>
-   <button className="icon-button" type="button" disabled={!!busy} aria-label={'Voice call '+p.displayName} onClick={()=>{if(canAct(p.uid))onCall(p,'voice')}}><Phone size={19}/></button>
-   <button className="icon-button" type="button" disabled={!!busy} aria-label={'Video call '+p.displayName} onClick={()=>{if(canAct(p.uid))onCall(p,'video')}}><Video size={19}/></button>
-   <button className="icon-button favorite-remove" type="button" disabled={!!busy} aria-label={'Remove '+p.displayName+' from favorites'} onClick={()=>void remove(p.uid)}><Heart size={19} fill="currentColor"/></button>
+   <button className="icon-button" type="button" disabled={!!busy} aria-label={t('Voice call ')+p.displayName} onClick={()=>{if(canAct(p.uid))onCall(p,'voice')}}><Phone size={19}/></button>
+   <button className="icon-button" type="button" disabled={!!busy} aria-label={t('Video call ')+p.displayName} onClick={()=>{if(canAct(p.uid))onCall(p,'video')}}><Video size={19}/></button>
+   <button className="icon-button favorite-remove" type="button" disabled={!!busy} aria-label={t('Remove ')+p.displayName+t(' from favorites')} onClick={()=>void remove(p.uid)}><Heart size={19} fill="currentColor"/></button>
   </div>)}
-  <nav className="call-history-filters" aria-label="Favorite contact pages">
-   {cursors.length>1&&<button type="button" disabled={!!busy} onClick={()=>jump(cursors.slice(0,-1))}>Previous favorites</button>}
-   {page?.hasMore&&<button type="button" disabled={!usable||!!busy} onClick={()=>{if(page.confirmed&&page.cursor)jump([...cursors,page.cursor])}}>More favorites</button>}
+  <nav className="call-history-filters" aria-label={t("Favorite contact pages")}>
+   {cursors.length>1&&<button type="button" disabled={!!busy} onClick={()=>jump(cursors.slice(0,-1))}>{t("Previous favorites")}</button>}
+   {page?.hasMore&&<button type="button" disabled={!usable||!!busy} onClick={()=>{if(page.confirmed&&page.cursor)jump([...cursors,page.cursor])}}>{t("More favorites")}</button>}
   </nav>
  </section>
 }

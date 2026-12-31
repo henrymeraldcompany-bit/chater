@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from "../lib/interfaceLanguage"
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {getDocFromServer,limit,startAfter,where} from 'firebase/firestore'
@@ -91,4 +92,16 @@ it('removes stale choices whenever block or connection confirmation changes',asy
  emit(['bob'],true)
  expect(screen.queryByRole('button',{name:'Voice call Friend bob'})).not.toBeInTheDocument()
  await waitFor(()=>expect(screen.getByText('Waiting for server confirmation…')).toBeInTheDocument())
+})
+
+it('uses French accessible call and management labels but never translates contact names',async()=>{
+ const props=base()
+ render(<InterfaceLanguageContext.Provider value="fr"><CallFavorites {...props}/></InterfaceLanguageContext.Provider>)
+ emit(['bob'])
+ await screen.findByText('Friend bob')
+ expect(props.onCall).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Appel vidéo avec Friend bob'}))
+ expect(props.onCall).toHaveBeenCalledWith(expect.objectContaining({uid:'bob',displayName:'Friend bob'}),'video')
+ fireEvent.click(screen.getByRole('button',{name:'Choisir les favoris dans Discussions'}))
+ expect(props.onManage).toHaveBeenCalledTimes(1)
 })

@@ -1,8 +1,10 @@
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {useLayoutEffect,useRef,useState} from 'react'
 import {Wifi} from 'lucide-react'
 import {captureVideoLimits,configureVideoLimits,videoLimitsMatch} from '../lib/callVideoData'
 
 export default function CallVideoDataSaver({sender,enabled}:{sender:RTCRtpSender;enabled:boolean}){
+ const {language,t,systemNotice}=useInterfaceLanguage()
  const baseline=useRef<ReturnType<typeof captureVideoLimits>|null>(null)
  const mounted=useRef(false)
  const pending=useRef(false)
@@ -37,9 +39,9 @@ export default function CallVideoDataSaver({sender,enabled}:{sender:RTCRtpSender
    setNotice('Could not change video data usage. Try again or turn off your camera.')
   }finally{pending.current=false;if(mounted.current)setBusy(false)}
  }
- return <div className="chater-video-data">
-  <button className="text-button chater-audio-output-toggle" type="button" aria-pressed={mode==='low'} disabled={!enabled||busy} onClick={()=>void change()}><Wifi size={17}/>{busy?'Changing video quality…':mode==='uncertain'?'Restore normal video':mode==='low'?'Low-data video: On':'Low-data video: Off'}</button>
-  {mode==='low'&&!notice&&<p role="status">Your outgoing video uses a lower bitrate. Audio and incoming video are unchanged.</p>}
-  {notice&&<p role="status">{notice}</p>}
+ return <div className="chater-video-data" lang={language}>
+  <button className="text-button chater-audio-output-toggle" type="button" aria-pressed={mode==='low'} disabled={!enabled||busy} onClick={()=>void change()}><Wifi size={17}/>{busy?t("Changing video quality…"):mode==='uncertain'?t("Restore normal video"):mode==='low'?t("Low-data video: On"):t("Low-data video: Off")}</button>
+  {mode==='low'&&!notice&&<p role="status">{t("Your outgoing video uses a lower bitrate. Audio and incoming video are unchanged.")}</p>}
+  {notice&&<p role="status">{systemNotice(notice)}</p>}
  </div>
 }

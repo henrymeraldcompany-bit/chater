@@ -6,7 +6,7 @@ export default function InterfaceLanguageSettings({onChange,saveFailed}:{onChang
   <select aria-labelledby="interface-language-title" id="interface-language" className="theme-select" value={language} onChange={e=>onChange(normalizeInterfaceLanguage(e.target.value))}>
    <option value="en" lang="en">English</option><option value="fr" lang="fr">Français</option>
   </select>
-  <p className="accent-help" lang={language}>{t('This device only. French covers navigation, inbox, core private and group chats, and main settings labels. Some advanced panels and notices remain English. Message content is unchanged.')}</p>
+  <p className="accent-help" lang={language}>{t('This device only. French covers navigation, inbox, core private and group chats, main settings and core calling controls. Some advanced panels and notices remain English. Message content is unchanged.')}</p>
   {saveFailed&&<p role="status" className="accent-help" lang={language}>{t('Could not save the language preference on this device.')}</p>}
  </section>
 }

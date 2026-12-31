@@ -3410,3 +3410,25 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - Text Moments retain existing font/palette controls and add custom background, automatic higher-contrast black/white text and left/center/right alignment. Internal newlines remain, long words wrap on grapheme boundaries where supported, and font size fits the full text within a bounded portrait safe area rather than stretching/clipping. Extremely line-heavy layouts that cannot fit are refused with a visible explanation. Emoji shortcuts respect the 500-character limit.
 - Optional Preview design generates the exact local 1080 × 1920 PNG; subsequent Share reuses that same File and the existing private Moment upload/retry path. Changing text/style hides stale preview; generation cannot overlap, no upload occurs on preview. No network dependency for rendering or new Firestore/Worker changes.
 - Android-sized Chromium verified 500 characters of wide glyphs fit entirely in the safe area (ink bounds x143–973, y176–1737), custom white background with readable black text, exact PNG preview/shared bytes (193,347 bytes) and separate lines with a preserved blank line. All requests outside the local fixture were blocked. Physical device preview/upload remains QA, #17 partial.
+
+
+## Release 161 — French calling interface
+
+- The existing optional, device-local French interface now includes the
+  Calls home, recent call history, filters, history clear/remove
+  confirmations, favorites, contact selection, and call reminder forms.
+  The displayed history/reminder dates follow French formatting when
+  selected; English keeps existing formatting.
+- Core incoming, outgoing and connected call labels and controls
+  (microphone, camera, screen sharing, hang up, audio routing and
+  lower-data video), known connection and camera notices are localized.
+  The actual call phases, connection evidence, contact names, IDs,
+  signaling, media capture and reminder actions stay unchanged.
+  Unknown browser-provided notices are left as supplied. Private link
+  management and some advanced settings/notices remain English.
+- Tests verify French history filtering and an explicit callback to the
+  original UID, cancelling history clearing without a write, French
+  favorite controls, live locale switching without re-creating a call
+  or acquisition, and English fallback. No backend or security rules
+  change. #42 remains partial pending further advanced screen
+  translations and physical Android/iPhone QA.
