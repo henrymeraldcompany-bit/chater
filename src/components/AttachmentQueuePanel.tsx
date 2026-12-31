@@ -6,10 +6,10 @@ import {voiceName} from '../lib/mediaPresentation'
 import {canMakeSmallerPhoto} from '../lib/photoCompression'
 import type {PhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 
-function AudioPreview({file}:{file:File}){
+function MediaPreview({file,video}:{file:File;video:boolean}){
  const [preview,setPreview]=useState<{source:File;url:string}|null>(null)
  useEffect(()=>{const url=URL.createObjectURL(file);setPreview({source:file,url});return()=>URL.revokeObjectURL(url)},[file])
- return preview?.source===file?<audio controls preload="metadata" src={preview.url} aria-label="Preview optimized audio" style={{width:'100%',maxWidth:300}}/>:null
+ return preview?.source===file?(video?<video controls playsInline preload="metadata" src={preview.url} aria-label="Preview optimized video" style={{width:'100%',maxWidth:300,maxHeight:180}}/>:<audio controls preload="metadata" src={preview.url} aria-label="Preview optimized audio" style={{width:'100%',maxWidth:300}}/>):null
 }
 type Props={items:QueuedAttachment[];busy:boolean;progress:number|null;stage:string;onStop:()=>void;onRemove:(entry:QueuedAttachment,index:number)=>void;photo:PhotoPreparation;mode?:'send'|'save'}
 export default function AttachmentQueuePanel({items,busy,progress,stage,onStop,onRemove,photo,mode='send'}:Props){
@@ -21,10 +21,11 @@ export default function AttachmentQueuePanel({items,busy,progress,stage,onStop,o
   {bytes.unuploaded!==bytes.total&&<small className="accent-help">{fileSizeLabel(bytes.unuploaded)} still to upload</small>}
   {items.map((entry,index)=><div key={entry.id} className="queue-file-item">
    <div className="chat-composer-context"><span>{voiceName.test(entry.file.name)?'Voice message':entry.file.name}<small>{index===0&&busy?(progress!==null?'Uploading '+progress+'%':stage||'Preparing…'):entry.attachment?(mode==='save'?'Uploaded · retry saving':'Uploaded · retry sending'):fileSizeLabel(entry.file.size)+' · Private attachment'}</small></span><button type="button" disabled={busy||preparing} aria-label={'Remove attachment '+entry.file.name} onClick={()=>onRemove(entry,index)}><X size={18}/></button></div>
-   {(!entry.audioOptimized&&(canMakeSmallerPhoto(entry)||entry.originalFile))&&<div className="queue-photo-options">
+   {(!entry.audioOptimized&&!entry.videoOptimized&&(canMakeSmallerPhoto(entry)||entry.originalFile))&&<div className="queue-photo-options">
     <small>{entry.originalFile?'Optimized JPEG · originally '+fileSizeLabel(entry.originalFile.size):photo.busyId===entry.id?'Optimizing photo…':entry.photoPreparationDone?'Original quality retained':'Queued for automatic optimization'}</small>
    </div>}
-   {photo.audioJob?.id===entry.id?<small role="status">Optimizing audio… {photo.audioJob.progress}%</small>:entry.audioOptimized?<><div className="queue-photo-options"><small>Optimized audio · originally {fileSizeLabel(entry.originalFile!.size)}</small>{!entry.attachment&&<button type="button" className="text-button" disabled={busy||preparing} onClick={()=>photo.restoreAudio(entry)}>Use original</button>}</div>{!busy&&!entry.attachment&&<AudioPreview file={entry.file}/>}</>:photo.canOptimizeAudio(entry)&&<div className="queue-photo-options"><small>Local WAV optimization · 1–30 seconds</small><button type="button" className="text-button" disabled={busy||preparing} onClick={()=>void photo.optimizeAudio(entry)}>Optimize audio</button></div>}
+   {photo.mediaJob?.id===entry.id?<small role="status">Optimizing {photo.mediaJob.kind}… {photo.mediaJob.progress}%</small>:entry.audioOptimized||entry.videoOptimized?<><div className="queue-photo-options"><small>Optimized {entry.videoOptimized?'video':'audio'} · originally {fileSizeLabel(entry.originalFile!.size)}</small>{!entry.attachment&&<button type="button" className="text-button" disabled={busy||preparing} onClick={()=>photo.restoreMedia(entry)}>Use original</button>}</div>{!busy&&!entry.attachment&&<MediaPreview file={entry.file} video={!!entry.videoOptimized}/>}</>:photo.canOptimizeVideo(entry)?<div className="queue-photo-options"><small>Local video optimization · 1–20 seconds</small><button type="button" className="text-button" disabled={busy||preparing} onClick={()=>void photo.optimizeVideo(entry)}>Optimize video</button></div>:photo.canOptimizeAudio(entry)&&<div className="queue-photo-options"><small>Local WAV optimization · 1–30 seconds</small><button type="button" className="text-button" disabled={busy||preparing} onClick={()=>void photo.optimizeAudio(entry)}>Optimize audio</button></div>}
+
   </div>)}
   {photo.notice&&<small className="accent-help" role="status">{photo.notice}</small>}
   {items.length>1&&<small className="accent-help">{mode==='save'?'Files save separately; your note text goes with the first file.':'Files send separately; your caption and reply go with the first file.'}</small>}

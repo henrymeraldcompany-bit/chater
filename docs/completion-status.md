@@ -3333,3 +3333,33 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
   explicit start, preview, original restoration and late cancellation.
   Supported device/codec and physical phone sharing QA remain; no
   upload limit increase or server/rules change. #20 remains partial.
+
+## R157 — Local short-video attachment optimization
+
+- Private chats, groups and Saved messages now offer optional Optimize
+  video on eligible selected MP4/WebM attachments (512 KB–10 MB,
+  1–20 seconds, up to 1920×1080 or portrait equivalent). One local media
+  job at a time; existing automatic JPEG and optional WAV behavior
+  remain. User can preview and restore the unchanged original before
+  upload; cancellation, hidden page or access loss discard late results.
+- Inspects bounded MP4/WebM track headers and requires exactly one
+  video track, at most one audio track and no unsupported alternate
+  tracks. Decoded capture must match the declared track counts.
+  Whole clip encoded at a conservative bitrate with a supported
+  MediaRecorder codec, no cropping or resizing, no mic, camera,
+  speaker or remote service. Verifies the output container and decoded
+  dimensions, complete duration, audio track count and, when sound is
+  present, genuine decoded channels/duration/signal; output must save at
+  least 15%. Compact or unsupported originals stay intact. This is
+  lossy encoding, not a guarantee of unchanged perceptual quality.
+- Chromium synthetic three-second 640×480 WebM with stereo audio:
+  2,263,940 to 1,025,841 bytes; MP4 with stereo audio: 3,430,280 to
+  1,028,171 bytes. Both decoded output channel tones independently
+  at 440/660 Hz and 3.06 seconds, with actual cancellation verified.
+  Silent WebM: 2,187,101 to 951,763 bytes, no added audio track.
+  Android-sized local queue harness confirmed Send lock, viewer and
+  original restoration; regression tests cover invalid headers,
+  dimensions, track counts, duration, size and late result.
+- No server/rules change, upload limit increase or real production test
+  upload. Long videos, other codec/device combinations and physical
+  phone sharing QA remain; #20 stays partial.

@@ -6,6 +6,8 @@ import {queueAttachment,sendAttachmentQueue} from '../lib/attachmentQueue'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import {makeSmallerPhoto} from '../lib/photoCompression'
 import {audioCompressionMime,optimizeWaveAudio} from '../lib/audioCompression'
+import {videoCompressionMime,optimizeVideo} from '../lib/videoCompression'
+vi.mock('../lib/videoCompression',async original=>({...await original<typeof import('../lib/videoCompression')>(),videoCompressionMime:vi.fn(),optimizeVideo:vi.fn()}))
 vi.mock('../lib/audioCompression',async original=>({...await original<typeof import('../lib/audioCompression')>(),audioCompressionMime:vi.fn(),optimizeWaveAudio:vi.fn()}))
 import type {QueuedAttachment} from '../lib/attachmentQueue'
 vi.mock('../lib/photoCompression',async original=>({...await original<typeof import('../lib/photoCompression')>(),makeSmallerPhoto:vi.fn()}))
@@ -106,5 +108,42 @@ it('cancels an in-flight audio job and never installs a late result after permis
  rerender(<AudioFixture enabled={false}/>)
  await act(async()=>complete(encoded))
  expect(screen.queryByText(/Optimized audio · originally/)).not.toBeInTheDocument()
+ expect(screen.getByText(/Original retained/)).toBeInTheDocument()
+})
+
+const videoOriginal=new File([new Uint8Array(2000000)],'clip.mp4',{type:'video/mp4'})
+const videoOptimized=new File([new Uint8Array(800000)],'clip.webm',{type:'video/webm'})
+function VideoFixture({enabled=true,onSend=()=>undefined}:{enabled?:boolean;onSend?:(items:QueuedAttachment[])=>void}){
+ const [items,setItems]=useState([queueAttachment(videoOriginal)])
+ const photo=useAttachmentPhotoPreparation(items,setItems,enabled)
+ return <><AttachmentQueuePanel items={items} photo={photo} busy={false} progress={null} stage="" onStop={()=>{}} onRemove={()=>{}}/><button disabled={!!photo.busyId} onClick={()=>{if(!photo.isPreparing())onSend(items)}}>Send video fixture</button></>
+}
+it('optimizes video only on request, previews playable output and restores the original',async()=>{
+ vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:video-preview');static revokeObjectURL=vi.fn()})
+ vi.mocked(videoCompressionMime).mockReturnValue('video/webm;codecs=vp8,opus')
+ vi.mocked(optimizeVideo).mockResolvedValueOnce(videoOptimized)
+ const send=vi.fn()
+ render(<VideoFixture onSend={send}/>)
+ expect(optimizeVideo).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Optimize video'}))
+ expect(await screen.findByLabelText('Preview optimized video')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Send video fixture'}))
+ expect(send.mock.calls[0][0][0].file).toBe(videoOptimized)
+ fireEvent.click(screen.getByRole('button',{name:'Use original'}))
+ expect(screen.queryByLabelText('Preview optimized video')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Send video fixture'}))
+ expect(send.mock.calls[1][0][0].file).toBe(videoOriginal)
+})
+it('cancels a video job and ignores a late result when permission is lost',async()=>{
+ vi.mocked(videoCompressionMime).mockReturnValue('video/webm;codecs=vp8,opus')
+ let complete!:(file:File)=>void
+ vi.mocked(optimizeVideo).mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+ const {rerender}=render(<VideoFixture/>)
+ fireEvent.click(screen.getByRole('button',{name:'Optimize video'}))
+ expect(screen.getByRole('button',{name:'Send video fixture'})).toBeDisabled()
+ fireEvent.click(screen.getByRole('button',{name:'Stop optimization'}))
+ rerender(<VideoFixture enabled={false}/>)
+ await act(async()=>complete(videoOptimized))
+ expect(screen.queryByText(/Optimized video · originally/)).not.toBeInTheDocument()
  expect(screen.getByText(/Original retained/)).toBeInTheDocument()
 })
