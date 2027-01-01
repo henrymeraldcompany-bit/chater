@@ -152,7 +152,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 138 | Implement retry and cancellation. | Verified increment | R6 cancel and retry, R94 pre-commit forward Stop, R95 Moment pre-commit Stop and prepared upload retry; R96 stalled-upload recovery without automatic retransmission |
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
-| 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending |
+| 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending; R148/R154 account R2 aggregate scans and R199 separate local browser-origin storage estimate/protection readback. Cloud quotas and authorized cleanup remain. |
 | 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R82 automatic eligible JPEG optimization in direct and group queues without a prompt; R95 also optimizes eligible Moment JPEGs; R156 local WAV, R157 local short-video optimization and R172/R174 bounded resumable attachments; R196 extends optional local optimization to bounded MP3, validates actual audio and preserves original; device QA and broader formats remain. |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
@@ -217,7 +217,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 14 — PWA AND DEVICE SUPPORT** | | |
 | 198 | Complete installable PWA functionality. | Partial | R85 installable manifest with standard raster/maskable icons, native install prompt and platform fallback; physical device installation pending. |
 | 199 | Add proper application icons. | Verified increment | R85 existing Chater artwork exported to 192/512px standard, 512px maskable and 180px Apple Touch icons. |
-| 200 | Improve offline access. | Partial | Existing cached app shell; R85–R86 offline connection notice, early startup recovery, one reconnect retry while auth awaits confirmation; no false claim of offline message sync. |
+| 200 | Improve offline access. | Partial | Existing cached app shell; R85–R86 offline connection notice, early startup recovery, one reconnect retry while auth awaits confirmation; no false claim of offline message sync.; R199 explicit exact app-shell cache/entry verification and optional browser persistence request, no offline-login or history claim. |
 | 201 | Add reliable background synchronization. | Open | Not yet verified as implemented. |
 | 202 | Improve Android notification support. | Partial | R84 notification controls and background Web Push; real Android notification delivery and OS sound require device QA. |
 | 203 | Test on different Android devices. | Open | Not yet verified as implemented. |

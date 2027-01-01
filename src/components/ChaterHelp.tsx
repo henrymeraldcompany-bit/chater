@@ -6,6 +6,7 @@ import {MediaArchiveReader} from './MediaArchivePanel'
 import ServiceDiagnostics from './ServiceDiagnostics'
 import MyReports from './MyReports'
 import AccountStorageUsage from './AccountStorageUsage'
+import DeviceStorageCheck from './DeviceStorageCheck'
 import MediaReferenceAudit from './MediaReferenceAudit'
 import type {Firestore} from 'firebase/firestore'
 import {useOnlineStatus} from '../lib/networkStatus'
@@ -43,6 +44,7 @@ export default function ChaterHelp({onNotifications,onBack,db=null,uid=''}:{onNo
    <p className="accent-help">If sending, syncing, or calling stalls, check your connection and try again. The installed app can reopen its cached interface offline; live messages, media and calls still need internet.</p>
    <ServiceDiagnostics key={uid} db={db} uid={uid} online={online}/>
   </section>
+  <DeviceStorageCheck key={uid+":device"}/>
   {uid&&<AccountStorageUsage key={uid} uid={uid} online={online}/>}
   {db&&uid&&<MediaReferenceAudit key={uid} db={db} uid={uid} online={online}/>}
   <ChatArchiveReader key={uid}/>
