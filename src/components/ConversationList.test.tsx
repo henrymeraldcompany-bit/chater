@@ -173,6 +173,65 @@ describe('ConversationList saved contacts', () => {
     expect(screen.queryByRole('region',{name:'Unread review'})).not.toBeInTheDocument()
     expect(screen.queryByText('2 unread messages')).not.toBeInTheDocument()
   })
+  it('shows only explicitly checked positive or manual unread rows, displays lower bounds and invalidates without additional reads',async()=>{
+    const metadata={fromCache:false,hasPendingWrites:false}
+    let threads:(s:unknown)=>void=()=>undefined
+    const row=(id:string,stamp:number)=>({id:'alice__'+id,data:()=>({participants:['alice',id],lastMessageId:'m'+stamp,lastMessageSenderId:'alice',lastMessageText:'My reply',lastMessageAt:stamp})})
+    vi.mocked(getDoc).mockImplementation(async ref=>({exists:()=>true,data:()=>({displayName:(ref as unknown as {path:string}).path.split('/').at(-1),username:'member'})}) as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(ref.path==='conversations'){threads=next;next({metadata,docs:[row('bob',20),row('zero',15)]})}
+      else next({metadata,docs:[]})
+      return vi.fn()
+    }) as never)
+    vi.mocked(checkUnreadCount).mockImplementation(async(_db,_uid,target)=>target.id==='bob'?{count:3,limited:true,manualUnread:false}:target.id==='g1'?{count:2,limited:false,manualUnread:false}:{count:0,limited:true,manualUnread:false})
+    const props={userId:'alice',search:'',filter:'Unread' as const,onOpen:vi.fn(),onOpenGroup:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn(),groupsReady:true,memberGroups:[{id:'g1',name:'Class group',messageId:'gmsg',stamp:10,senderId:'alice'}],groupReads:{ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}}
+    const view=render(<ConversationList {...props}/>)
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Review unread counts'})).toBeEnabled())
+    const check=async()=>{
+      fireEvent.click(screen.getByRole('button',{name:'Review unread counts'}))
+      fireEvent.click(screen.getByRole('button',{name:'Check this page'}))
+      fireEvent.click(await screen.findByRole('button',{name:'Show checked counts in inbox'}))
+    }
+    expect(checkUnreadCount).not.toHaveBeenCalled()
+    await check()
+    expect(screen.getByLabelText('Checked unread count: At least 3')).toHaveTextContent('3+')
+    expect(screen.getByLabelText('Checked unread count: 2')).toHaveTextContent('2')
+    expect(screen.queryByRole('button',{name:'Open conversation with zero'})).not.toBeInTheDocument()
+    expect(screen.getByText('Checked counts only · expire after one minute')).toBeInTheDocument()
+    expect(checkUnreadCount).toHaveBeenCalledTimes(3)
+    act(()=>threads({metadata,docs:[row('bob',21),row('zero',15)]}))
+    expect(screen.queryByLabelText('Checked unread count: At least 3')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Checked unread count: 2')).not.toBeInTheDocument()
+    await check()
+    act(()=>window.dispatchEvent(new Event('offline')))
+    expect(screen.queryByText('Checked counts only · expire after one minute')).not.toBeInTheDocument()
+    await check()
+    view.rerender(<ConversationList {...props} filter="All"/>)
+    expect(screen.queryByLabelText('Checked unread count: 2')).not.toBeInTheDocument()
+    view.rerender(<ConversationList {...props}/>)
+    expect(screen.queryByLabelText('Checked unread count: At least 3')).not.toBeInTheDocument()
+    expect(checkUnreadCount).toHaveBeenCalledTimes(9)
+    // A page that took too long cannot be promoted to a fresh badge.
+    const now=Date.now(),clock=vi.spyOn(Date,'now').mockReturnValue(now)
+    try{
+      fireEvent.click(screen.getByRole('button',{name:'Review unread counts'}))
+      fireEvent.click(screen.getByRole('button',{name:'Check this page'}))
+      const show=await screen.findByRole('button',{name:'Show checked counts in inbox'})
+      clock.mockReturnValue(now+60000)
+      fireEvent.click(show)
+      expect(screen.getByText('Check expired. Refresh this page.')).toBeInTheDocument()
+      expect(screen.queryByLabelText('Checked unread count: 2')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Refresh this page'}))
+      fireEvent.click(await screen.findByRole('button',{name:'Show checked counts in inbox'}))
+      expect(screen.getByLabelText('Checked unread count: 2')).toBeInTheDocument()
+      clock.mockReturnValue(now+120000)
+      view.rerender(<ConversationList {...props} search="Class"/>)
+      expect(screen.queryByLabelText('Checked unread count: 2')).not.toBeInTheDocument()
+    }finally{clock.mockRestore()}
+    expect(checkUnreadCount).toHaveBeenCalledTimes(15)
+    expect(props.onOpen).not.toHaveBeenCalled();expect(props.onOpenGroup).not.toHaveBeenCalled()
+    expect(runTransaction).not.toHaveBeenCalled()
+  })
   it('includes only confirmed unread groups in Chats Unread without reading each group',async()=>{
     vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_opts:unknown,next:(s:unknown)=>void)=>{next({metadata:{fromCache:false,hasPendingWrites:false},docs:[]});return vi.fn()}) as never)
     const props={userId:'alice',search:'',filter:'Unread' as const,onOpen:vi.fn(),onOpenGroup:vi.fn(),onStartConversation:vi.fn(),onFindPeople:vi.fn(),groupsReady:true,memberGroups:[{id:'g1',name:'New group activity',messageId:'m',stamp:1000,senderId:'bob'},{id:'g2',name:'My own group message',messageId:'m2',stamp:1000,senderId:'alice'}],groupReads:{ready:true,rows:{},pendingIds:[],change:vi.fn(async()=>true)}}

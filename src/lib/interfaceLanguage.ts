@@ -73,6 +73,8 @@ const french={
  'unread message':'message non lu','unread messages':'messages non lus','Marked unread':'Marquée comme non lue','Open reviewed chat ':'Ouvrir la discussion vérifiée ','Open chat':'Ouvrir',
  'Check cancelled. No counts retained.':'Vérification annulée. Aucun résultat conservé.','checked':'vérifiés','Results at the time of this check. Refresh to check again.':'Résultats au moment de la vérification. Actualisez pour vérifier de nouveau.',
  'Cancel check':'Annuler la vérification','Refresh this page':'Actualiser cette page','Check this page':'Vérifier cette page',
+ 'Check expired. Refresh this page.':'Vérification expirée. Actualisez cette page.',
+ 'Show checked counts in inbox':'Afficher les nombres vérifiés dans la messagerie','Checked unread count':'Nombre de non-lus vérifié','Checked counts only · expire after one minute':'Nombres vérifiés uniquement · expiration après une minute','Clear checked counts':'Effacer les nombres vérifiés',
  'Previous page':'Page précédente','Next page':'Page suivante','Connect to confirm your chats before checking counts.':'Connectez-vous pour confirmer vos discussions avant de vérifier les nombres.',
  'Add to lists':'Ajouter aux listes','Connect to sync chat organization.':'Connectez-vous pour synchroniser vos discussions.',
  "You're offline. New messages and calls need a connection.":'Vous êtes hors ligne. Les nouveaux messages et les appels nécessitent une connexion.',

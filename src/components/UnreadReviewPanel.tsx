@@ -5,9 +5,10 @@ import {type UnreadCount} from '../lib/unreadCount'
 import {checkUnreadReviewPage,orderedUnreadReviewTargets,UNREAD_REVIEW_PAGE_SIZE,unreadReviewKey,type UnreadReviewTarget} from '../lib/unreadReview'
 import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 
-export default function UnreadReviewPanel({db,uid,targets,onClose,onOpen}:{db:Firestore;uid:string;targets:UnreadReviewTarget[];onClose:()=>void;onOpen:(target:UnreadReviewTarget)=>void}){
+export default function UnreadReviewPanel({db,uid,targets,onClose,onOpen,onShowCounts}:{db:Firestore;uid:string;targets:UnreadReviewTarget[];onClose:()=>void;onOpen:(target:UnreadReviewTarget)=>void;onShowCounts?:(results:Record<string,UnreadCount|null>,checkedAt:number)=>boolean}){
  const {language,t}=useInterfaceLanguage()
  const [page,setPage]=useState(0),[results,setResults]=useState<Record<string,UnreadCount|null>>({})
+ const [checkedAt,setCheckedAt]=useState(0),[expired,setExpired]=useState(false)
  const [busy,setBusy]=useState(false),[cancelled,setCancelled]=useState(false)
  const active=useRef(false),operation=useRef<{cancelled:boolean}|null>(null),panel=useRef<HTMLElement>(null)
  const ordered=orderedUnreadReviewTargets(targets)
@@ -20,15 +21,16 @@ export default function UnreadReviewPanel({db,uid,targets,onClose,onOpen}:{db:Fi
  },[onClose])
  const run=async()=>{
   if(!active.current||operation.current||!visible.length)return
-  const token={cancelled:false};operation.current=token;setBusy(true);setCancelled(false);setResults({})
+  const token={cancelled:false};operation.current=token;setBusy(true);setCancelled(false);setResults({});setCheckedAt(Date.now());setExpired(false)
   const current=()=>active.current&&operation.current===token&&!token.cancelled
   try{await checkUnreadReviewPage(db,uid,visible,current,({target,result})=>{if(current())setResults(old=>({...old,[unreadReviewKey(target)]:result}))})}
   finally{if(operation.current===token){operation.current=null;if(active.current)setBusy(false)}}
  }
  const stop=()=>{if(operation.current){operation.current.cancelled=true;setCancelled(true);setResults({})}}
- const navigate=(next:number)=>{if(busy||next<0||next>=pages)return;setPage(next);setResults({});setCancelled(false)}
+ const navigate=(next:number)=>{if(busy||next<0||next>=pages)return;setPage(next);setResults({});setCancelled(false);setExpired(false)}
  const completed=visible.filter(target=>Object.prototype.hasOwnProperty.call(results,unreadReviewKey(target))).length
  const hasResult=completed>0
+ const hasUnread=visible.some(target=>{const result=results[unreadReviewKey(target)];return !!result&&(result.count>0||result.manualUnread)})
  return <section ref={panel} tabIndex={-1} className="group-editor unread-review" aria-label={t('Unread review')} lang={language}>
   <div className="groups-heading"><div><p className="eyebrow">{t('UNREAD MESSAGES')}</p><h2>{t('Review unread counts')}</h2></div><button type="button" className="icon-button" aria-label={t('Close unread review')} onClick={onClose}><X size={18}/></button></div>
   <p className="accent-help">{t('Check non-archived chats and groups, including chats whose latest message is yours. Nothing is marked as read.')}</p>
@@ -49,8 +51,9 @@ export default function UnreadReviewPanel({db,uid,targets,onClose,onOpen}:{db:Fi
      </div></li>
     })}
    </ul>
-   <div role="status" aria-live="polite">{cancelled?t('Check cancelled. No counts retained.'):busy?completed+' / '+visible.length+' '+t('checked'):hasResult?t('Results at the time of this check. Refresh to check again.'):' '}</div>
+   <div role="status" aria-live="polite">{expired?t('Check expired. Refresh this page.'):cancelled?t('Check cancelled. No counts retained.'):busy?completed+' / '+visible.length+' '+t('checked'):hasResult?t('Results at the time of this check. Refresh to check again.'):' '}</div>
    {busy?<button type="button" className="secondary-button" disabled={cancelled} onClick={stop}>{t('Cancel check')}</button>:<button type="button" className="primary-button" onClick={()=>void run()}>{hasResult?t('Refresh this page'):t('Check this page')}</button>}
+   {onShowCounts&&!busy&&!cancelled&&!expired&&completed===visible.length&&hasUnread&&<button type="button" className="secondary-button" onClick={()=>{if(!onShowCounts(results,checkedAt))setExpired(true)}}>{t('Show checked counts in inbox')}</button>}
    {pages>1&&<div className="moment-photo-toolbar"><button type="button" disabled={busy||page===0} onClick={()=>navigate(page-1)}>{t('Previous page')}</button><button type="button" disabled={busy||page+1>=pages} onClick={()=>navigate(page+1)}>{t('Next page')}</button></div>}
   </>}
  </section>
