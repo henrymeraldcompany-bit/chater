@@ -55,3 +55,40 @@ it('withholds completed encrypted output after access, identity or server visibi
  vi.mocked(encryptMediaArchive).mockImplementationOnce(async()=>{auth.currentUser.uid='other';return Uint8Array.of(8)})
  await expect(run()).rejects.toThrow()
 })
+
+const notes:MediaArchiveContext={db:{} as never,uid:'a',id:'a',scope:'notes'}
+const saved:MediaArchiveTarget={id:'saved-ticket',senderId:'a',attachment:{ticketId:'saved-ticket',name:'saved.txt',mime:'text/plain',size:3}}
+const noteSnap=(extra:Record<string,unknown>={},metadata={fromCache:false,hasPendingWrites:false},exists=true)=>({id:saved.id,exists:()=>exists,metadata,data:()=>({text:'private caption',createdAt:stamp,attachment:saved.attachment,...extra})}) as never
+const saveRun=(context=notes,targets=[saved],visible=()=>true)=>prepareMediaArchive(context,targets,'long separate passphrase',new AbortController().signal,visible,()=>{})
+it('backs up only immutable owner notes, using the exact notes download route and existing archive format',async()=>{
+ vi.mocked(getDocFromServer).mockResolvedValue(noteSnap())
+ expect(await saveRun()).toEqual(Uint8Array.of(8))
+ expect(getDocFromServer).toHaveBeenCalledTimes(2)
+ expect(getDocFromServer).toHaveBeenCalledWith([notes.db,'users','a','notes',saved.id])
+ expect(fetchPrivateAttachment).toHaveBeenCalledWith('notes',saved.id,undefined,expect.any(AbortSignal),'a')
+ expect(fetchChatExportPrivacy).not.toHaveBeenCalled();expect(fetchGroupExportPrivacy).not.toHaveBeenCalled()
+ expect(encryptMediaArchive).toHaveBeenCalledWith([{name:'saved.txt',bytes:Uint8Array.of(1,2,3)}],'long separate passphrase',expect.any(AbortSignal))
+})
+it('rejects other owner, mismatched note identity and noncurrent/invalid records before fetching',async()=>{
+ for(const [context,targets] of [[{...notes,id:'other'},[saved]],[notes,[{...saved,senderId:'other'}]],[notes,[{...saved,id:'wrong'}]],[{...notes,peer:'b'},[saved]]] as [MediaArchiveContext,MediaArchiveTarget[]][]){
+  await expect(saveRun(context,targets)).rejects.toThrow()
+ }
+ expect(getDocFromServer).not.toHaveBeenCalled()
+ for(const record of [noteSnap({},undefined,false),noteSnap({createdAt:0}),noteSnap({text:null}),noteSnap({deletedAt:stamp}),noteSnap({attachment:{...saved.attachment,size:4}}),noteSnap({attachment:{...saved.attachment,ticketId:'other'}}),noteSnap({},{fromCache:true,hasPendingWrites:false}),noteSnap({},{fromCache:false,hasPendingWrites:true})]){
+  vi.mocked(getDocFromServer).mockResolvedValueOnce(record)
+  await expect(saveRun()).rejects.toThrow()
+ }
+ expect(fetchPrivateAttachment).not.toHaveBeenCalled()
+})
+it('does not return encrypted saved output if the note disappears, account changes, or file size mismatches',async()=>{
+ vi.mocked(getDocFromServer).mockResolvedValueOnce(noteSnap()).mockResolvedValueOnce(noteSnap({},undefined,false))
+ await expect(saveRun()).rejects.toThrow()
+ expect(encryptMediaArchive).toHaveBeenCalledTimes(1)
+ vi.mocked(getDocFromServer).mockResolvedValue(noteSnap())
+ vi.mocked(encryptMediaArchive).mockImplementationOnce(async()=>{auth.currentUser.uid='other';return Uint8Array.of(8)})
+ await expect(saveRun()).rejects.toThrow()
+ auth.currentUser.uid='a'
+ vi.mocked(fetchPrivateAttachment).mockResolvedValueOnce({size:2,arrayBuffer:async()=>new ArrayBuffer(2)} as Blob)
+ await expect(saveRun()).rejects.toThrow()
+ expect(encryptMediaArchive).toHaveBeenCalledTimes(2)
+})

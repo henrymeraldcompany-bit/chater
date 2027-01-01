@@ -8,13 +8,14 @@ import {fileSizeLabel} from '../lib/attachments'
 export function MediaArchivePanel({context,allowed,targets}:{context:MediaArchiveContext;allowed:boolean;targets:MediaArchiveTarget[]}){
  const [open,setOpen]=useState(false),[selected,setSelected]=useState<MediaArchiveTarget[]>([]),[secret,setSecret]=useState(''),[confirm,setConfirm]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const [progress,setProgress]=useState(0)
+ const [search,setSearch]=useState('')
  const current=useRef({allowed,targets,context});current.current={allowed,targets,context}
  const op=useRef<AbortController|null>(null)
  const available=archiveCryptoAvailable()
  const visible=(list:MediaArchiveTarget[])=>list.every(a=>current.current.targets.some(b=>sameArchiveTarget(a,b)))
  const valid=selected.length>0&&visible(selected)&&archivePassphraseValid(secret)&&secret===confirm
  const total=selected.reduce((n,t)=>n+t.attachment.size,0)
- const stop=()=>{op.current?.abort();op.current=null;setBusy(false);setProgress(0);setSelected([]);setSecret('');setConfirm('');setOpen(false)}
+ const stop=()=>{op.current?.abort();op.current=null;setBusy(false);setProgress(0);setSelected([]);setSecret('');setConfirm('');setSearch('');setOpen(false)}
  useLayoutEffect(()=>()=>{op.current?.abort();op.current=null},[])
  useEffect(()=>{if(!allowed){if(open||selected.length||op.current){stop();setNotice('')}}else if(!visible(selected)){stop();setNotice('Selection changed. Choose current visible files again.')}},[allowed,targets,selected,open])
  const toggle=(target:MediaArchiveTarget)=>{
@@ -31,17 +32,19 @@ export function MediaArchivePanel({context,allowed,targets}:{context:MediaArchiv
   const active=()=>op.current===job&&!job.signal.aborted&&current.current.allowed&&current.current.context.uid===identity.uid&&current.current.context.id===identity.id&&current.current.context.scope===identity.scope&&current.current.context.peer===identity.peer&&visible(list)
   try{
    const sealed=await prepareMediaArchive(identity,list,password,job.signal,active,(done)=>{if(active())setProgress(done)})
-   if(active()){downloadMediaArchive(sealed);setSelected([]);setOpen(false);setNotice('Encrypted media archive prepared. Open it in Help with your passphrase.')}
+   if(active()){downloadMediaArchive(sealed);setSelected([]);setSearch('');setOpen(false);setNotice('Encrypted media archive prepared. Open it in Help with your passphrase.')}
   }catch{if(active())setNotice('Could not verify, download or encrypt every selected file. No archive was downloaded.')}
   finally{if(op.current===job){op.current=null;setBusy(false)}}
  }
  const eligible=targets.filter(t=>validMediaArchiveMeta(t.attachment))
+ const matching=context.scope==='notes'?eligible.filter(t=>t.attachment.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())):eligible
  return <section className="shared-storage-review media-archive-panel" aria-label="Encrypted media backup">
-  {!open?<button type="button" className="secondary-button" disabled={!allowed||!available||!eligible.length} onClick={()=>{setOpen(true);setNotice('')}}><LockKeyhole size={16}/> Back up selected files</button>:<>
+  {!open?<button type="button" className="secondary-button" disabled={!allowed||!available||!eligible.length} onClick={()=>{setOpen(true);setNotice('')}}><LockKeyhole size={16}/> {context.scope==='notes'?'Back up saved files':'Back up selected files'}</button>:<>
    <p className="accent-help">Select up to five loaded files, 20 MB total. Chater downloads only your selections after checking your access, then encrypts them on this device. No automatic upload or live-chat restore.</p>
    <div className="group-row-actions"><small>{selected.length} selected · {fileSizeLabel(total)}</small><button type="button" className="text-button" onClick={stop}>{busy?'Cancel backup':'Close backup'}</button></div>
-   <div className="media-archive-files" role="group" aria-label="Files to back up">{eligible.slice(0,100).map(t=><label key={t.id} className="media-archive-option"><input type="checkbox" checked={selected.some(x=>sameArchiveTarget(x,t))} disabled={busy} onChange={()=>toggle(t)}/><span>{t.attachment.name} · {fileSizeLabel(t.attachment.size)}</span></label>)}</div>
-   {eligible.length>100&&<p className="accent-help">Only the first 100 loaded files are offered here; use search or the file-type filter to narrow the list.</p>}
+   {context.scope==='notes'&&<label>Find saved files<input type="search" value={search} maxLength={160} disabled={busy} onChange={e=>setSearch(e.target.value)} placeholder="Search filenames"/></label>}
+   <div className="media-archive-files" role="group" aria-label="Files to back up">{matching.slice(0,100).map(t=><label key={t.id} className="media-archive-option"><input type="checkbox" checked={selected.some(x=>sameArchiveTarget(x,t))} disabled={busy} onChange={()=>toggle(t)}/><span>{t.attachment.name} · {fileSizeLabel(t.attachment.size)}</span></label>)}</div>
+   {matching.length>100&&<p className="accent-help">{context.scope==='notes'?'Only the first 100 matching saved files are offered here; search filenames to narrow the list.':'Only the first 100 loaded files are offered here; use search or the file-type filter to narrow the list.'}</p>}{context.scope==='notes'&&!matching.length&&<p className="accent-help">No saved files match this search.</p>}
    <label>Media archive passphrase<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
    <label>Confirm media archive passphrase<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={confirm} onChange={e=>setConfirm(e.target.value)}/></label>
    <p className="accent-help">Use a separate passphrase of at least 16 characters. Chater cannot recover it.</p>

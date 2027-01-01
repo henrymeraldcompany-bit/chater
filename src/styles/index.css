@@ -2712,7 +2712,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .signin-security-alert .secondary-button{flex:none;padding:7px 10px;font-size:.8rem}
 .signin-security-alert .icon-button{flex:none;width:28px}
 .media-archive-panel>label,.archive-reader>label{display:grid;gap:4px;min-width:0}
-.media-archive-panel input[type=password],.archive-reader input[type=password]{width:100%;min-width:0;padding:9px 10px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--text)}
+.media-archive-panel input[type=password],.media-archive-panel input[type=search],.archive-reader input[type=password]{width:100%;min-width:0;padding:9px 10px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--text)}
 .media-archive-files{max-height:190px;overflow:auto;display:grid;gap:4px;border:1px solid var(--border);border-radius:10px;padding:4px}
 .media-archive-option{display:flex;gap:9px;align-items:center;min-width:0;padding:8px;cursor:pointer}
 .media-archive-option input{flex:none;accent-color:var(--accent)}

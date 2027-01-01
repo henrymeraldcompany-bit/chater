@@ -1,13 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runTransaction,getDocFromServer } from 'firebase/firestore'
+import { runTransaction,getDocFromServer,onSnapshot } from 'firebase/firestore'
 import { uploadPrivateAttachment } from '../lib/attachments'
 import SavedMessagesScreen from './SavedMessagesScreen'
+import {prepareMediaArchive} from '../lib/mediaArchiveExport'
+vi.mock('../lib/chatArchive',async actual=>({...await actual<typeof import('../lib/chatArchive')>(),archiveCryptoAvailable:()=>true}))
+vi.mock('../lib/mediaArchiveExport',async actual=>({...await actual<typeof import('../lib/mediaArchiveExport')>(),prepareMediaArchive:vi.fn()}))
 const {records,writes}=vi.hoisted(()=>({records:new Map<string,Record<string,unknown>>(),writes:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
 vi.mock('firebase/firestore',()=>({
  collection:vi.fn((...parts:unknown[])=>({parts})),doc:vi.fn((...parts:unknown[])=>({parts,id:'abcdefghijklmnopqrst'})),
- onSnapshot:vi.fn((_ref:unknown,next:(snapshot:unknown)=>void)=>{next({docs:[]});return vi.fn()}),
+ onSnapshot:vi.fn((_ref:unknown,_options:unknown,next:(snapshot:unknown)=>void)=>{next({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}),
  orderBy:vi.fn(),query:vi.fn(),getDocFromServer:vi.fn(async(ref:{parts:unknown[]})=>{const id=String(ref.parts.at(-1));return {exists:()=>records.has(id),data:()=>{const r=records.get(id);return r?{...r,createdAt:12345}:undefined},metadata:{fromCache:false,hasPendingWrites:false}}}),deleteDoc:vi.fn(async()=>undefined),
  serverTimestamp:vi.fn(()=> 'SERVER_TIMESTAMP'),
  runTransaction:vi.fn()
@@ -30,6 +33,7 @@ function save(){fireEvent.click(screen.getByRole('button',{name:'Save message'})
 describe('Saved messages',()=>{
  beforeEach(()=>{
   records.clear();sessionStorage.clear();vi.clearAllMocks()
+  vi.mocked(onSnapshot).mockImplementation(((_ref:unknown,_options:unknown,next:(snapshot:unknown)=>void)=>{next({docs:[],metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()}) as never)
   vi.mocked(runTransaction).mockReset().mockImplementation(transaction as never)
   vi.mocked(uploadPrivateAttachment).mockReset().mockResolvedValue(metadata('test.txt','test-file'))
  })
@@ -218,4 +222,27 @@ describe('Saved messages',()=>{
    expect(signal?.aborted).toBe(true)
    expect(writes).not.toHaveBeenCalled()
  })
+})
+
+it('only offers confirmed saved attachments for explicit backup and cancels on stale snapshot',async()=>{
+ vi.clearAllMocks();sessionStorage.clear()
+ const meta={fromCache:false,hasPendingWrites:false}
+ let emit!:(snapshot:unknown)=>void
+ vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,_options:unknown,next:(snapshot:unknown)=>void)=>{emit=next;return vi.fn()}) as never)
+ const row=(id:string,attachment:unknown,metadata=meta)=>({id,metadata,data:()=>({text:'caption',createdAt:12345,...(attachment?{attachment}:{})})})
+ const confirmed=row('saved',metadata('backup.txt','saved')),pending=row('pending',metadata('pending.txt','pending'),{...meta,hasPendingWrites:true}),mismatch=row('wrong',metadata('wrong.txt','different'))
+ const view=show()
+ expect(screen.getByRole('button',{name:'Back up saved files'})).toBeDisabled()
+ act(()=>emit({metadata:{...meta,fromCache:true},docs:[confirmed]}))
+ expect(screen.getByRole('button',{name:'Back up saved files'})).toBeDisabled()
+ act(()=>emit({metadata:meta,docs:[confirmed,pending,mismatch,row('text',null)]}))
+ fireEvent.click(screen.getByRole('button',{name:'Back up saved files'}))
+ expect(screen.getByRole('checkbox',{name:/backup.txt/})).toBeInTheDocument()
+ expect(screen.queryByRole('checkbox',{name:/pending.txt|wrong.txt/})).not.toBeInTheDocument()
+ expect(prepareMediaArchive).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('checkbox',{name:/backup.txt/}))
+ act(()=>emit({metadata:{...meta,hasPendingWrites:true},docs:[confirmed]}))
+ expect(screen.queryByRole('button',{name:'Encrypt selected files'})).not.toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Back up saved files'})).toBeDisabled()
+ view.unmount()
 })

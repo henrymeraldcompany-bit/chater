@@ -1,3 +1,6 @@
+import {MediaArchivePanel} from './MediaArchivePanel'
+import {useOnlineStatus} from '../lib/networkStatus'
+import type {MediaArchiveTarget} from '../lib/mediaArchiveExport'
 import ChatAttachmentGallery from './ChatAttachmentGallery'
 import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -16,6 +19,9 @@ type Note={id:string;text:string;attachment?:ChatAttachment}
 export default function SavedMessagesScreen(props:{uid:string;onClose:()=>void}){return <SavedNotes key={props.uid} {...props}/>}
 function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  const [notes,setNotes]=useState<Note[]>([])
+ const [backupTargets,setBackupTargets]=useState<MediaArchiveTarget[]>([])
+ const [notesConfirmed,setNotesConfirmed]=useState(false)
+ const online=useOnlineStatus()
  const [initial]=useState(()=>readSavedNoteRecovery(uid))
  const [text,setText]=useState(initial?.text||'')
  const [needsAttachment,setNeedsAttachment]=useState(initial?.kind==='draft'&&initial.attachmentRequired===true)
@@ -67,7 +73,17 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  }
  useEffect(()=>{
   if(!firestoreDb)return
-  return onSnapshot(query(collection(firestoreDb,'users',uid,'notes'),orderBy('createdAt','asc')),snapshot=>setNotes(snapshot.docs.map(item=>({...item.data(),id:item.id} as Note))),()=>setNotice('Could not load saved messages.'))
+  return onSnapshot(query(collection(firestoreDb,'users',uid,'notes'),orderBy('createdAt','asc')),{includeMetadataChanges:true},snapshot=>{
+   const rows=snapshot.docs.map(item=>({...item.data(),id:item.id} as Note))
+   setNotes(rows)
+   const confirmed=snapshot.metadata?.fromCache===false&&snapshot.metadata?.hasPendingWrites===false
+   setNotesConfirmed(confirmed)
+   setBackupTargets(confirmed?snapshot.docs.slice().reverse().flatMap(item=>{
+    const note=item.data(),a=note.attachment as ChatAttachment|undefined
+    if(item.metadata?.fromCache!==false||item.metadata?.hasPendingWrites!==false||!a||a.ticketId!==item.id)return []
+    return [{id:item.id,senderId:uid,attachment:{ticketId:a.ticketId,name:a.name,mime:a.mime,size:a.size}}]
+   }):[])
+  },()=>{setNotesConfirmed(false);setBackupTargets([]);setNotice('Could not load saved messages.')})
  },[uid])
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;controller.current?.abort()}},[])
  useEffect(()=>{
@@ -162,7 +178,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  }
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen" role="dialog" aria-modal="true" aria-label="Saved messages">
   <header className="conversation-entry-toolbar public-profile-toolbar"><button className="icon-button" type="button" aria-label="Back to chats" onClick={()=>{if(gallery)setGallery(null);else if(confirm&&!deletingRef.current)setConfirm(null);else onClose()}}><ArrowLeft size={20}/></button><div><strong>Saved messages</strong><span>Only you can see these notes and files</span></div></header>
-  <div className="conversation-thread" role="log" aria-label="Saved notes">{!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id} onOpenGallery={blob=>setGallery({id:note.id,blob})}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy||!!recovery} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
+  <div className="conversation-thread" role="log" aria-label="Saved notes">{firestoreDb&&<MediaArchivePanel context={{db:firestoreDb,uid,id:uid,scope:'notes'}} allowed={online&&notesConfirmed&&!busy&&!confirm&&!recovery&&!gallery} targets={backupTargets}/>} {!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id} onOpenGallery={blob=>setGallery({id:note.id,blob})}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy||!!recovery} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
   {recovery&&<section className="conversation-block-confirm" aria-label="Interrupted saved note">
    <strong>Check an interrupted save</strong>
    <p className="accent-help">{recovery.attachment?'An uploaded file may already have been saved. The original file is not retained after reload.':'Your exact note may already have been saved.'} Check its server record without creating a duplicate or restoring a deleted note.</p>
