@@ -1,3 +1,4 @@
+import {setForegroundMessageMode,useForegroundMessageMode} from './foregroundMessageAlerts'
 import {act,cleanup,renderHook,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {newGroupAlertCandidates,useGroupNotifications} from './groupNotifications'
@@ -108,4 +109,23 @@ describe('group notifications',()=>{
   await waitFor(()=>expect(result.current.alert?.messageId).toBe('after'))
  })
 
+})
+
+it('foreground off hides verified group alerts without removing membership or replaying messages',async()=>{
+ const now=Date.now(),{result}=renderHook(()=>useGroupNotifications('alice','',useForegroundMessageMode('alice')==='off'))
+ act(()=>f.pref?.(snap([])))
+ act(()=>f.group?.(snap([summary('old',now-4000)])))
+ f.get.mockResolvedValueOnce(msg('bob',now-3000))
+ act(()=>f.group?.(snap([summary('before',now-3000)])))
+ await waitFor(()=>expect(result.current.alert?.messageId).toBe('before'))
+ act(()=>{setForegroundMessageMode('alice','off')})
+ expect(result.current.alert).toBeNull()
+ act(()=>f.group?.(snap([summary('hidden',now-2000)])))
+ expect(f.get).toHaveBeenCalledTimes(1);expect(result.current.memberGroups.map(g=>g.id)).toEqual(['g'])
+ act(()=>{setForegroundMessageMode('alice','named')})
+ expect(result.current.alert).toBeNull();expect(f.get).toHaveBeenCalledTimes(1)
+ f.get.mockResolvedValueOnce(msg('bob',now-1000))
+ act(()=>f.group?.(snap([summary('new',now-1000)])))
+ await waitFor(()=>expect(result.current.alert?.messageId).toBe('new'))
+ localStorage.clear()
 })

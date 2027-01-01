@@ -2743,3 +2743,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 
 .inbox-checked-count{display:block;width:max-content;min-width:21px;padding:2px 5px;margin:4px 0 0 auto;border-radius:999px;text-align:center;font-weight:700;font-size:11px;background:var(--accent);color:var(--accent-contrast,#071719)}
 .unread-review-snapshot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;color:var(--muted);font-size:12px}
+
+.foreground-alert-options{display:grid;gap:8px;margin-block:8px}
+.foreground-alert-options .secondary-button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.foreground-alert-preview{display:grid;gap:4px;border:1px solid var(--border);border-radius:12px;padding:10px;margin-block:8px;overflow-wrap:anywhere}
+.foreground-alert-preview small{color:var(--text-muted)}

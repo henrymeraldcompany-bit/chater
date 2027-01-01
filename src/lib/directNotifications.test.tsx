@@ -1,3 +1,4 @@
+import {setForegroundMessageMode,useForegroundMessageMode} from './foregroundMessageAlerts'
 import {act,cleanup,renderHook,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {directCandidates,directMuted,useDirectNotifications} from './directNotifications'
@@ -95,4 +96,24 @@ describe('private chat foreground alerts',()=>{
   await waitFor(()=>expect(result.current.alert?.messageId).toBe('after'))
  })
 
+})
+
+it('foreground off clears existing and pending direct notifications without hiding peers or replaying hidden arrivals',async()=>{
+ const now=Date.now(),{result}=renderHook(()=>useDirectNotifications('alice','',useForegroundMessageMode('alice')==='off'))
+ ready();emit('conversations',[summary(row('old',now-5000))])
+ let complete!:(v:unknown)=>void
+ f.get.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+ emit('conversations',[summary(row('pending',now-4000))])
+ expect(f.get).toHaveBeenCalledTimes(1)
+ act(()=>{setForegroundMessageMode('alice','off')})
+ await act(async()=>complete(msg('bob',now-4000)))
+ expect(result.current.alert).toBeNull();expect(f.get).toHaveBeenCalledTimes(1)
+ emit('conversations',[summary(row('while-off',now-3000))])
+ expect(f.get).toHaveBeenCalledTimes(1);expect(result.current.recentPeers).toEqual(['bob'])
+ act(()=>{setForegroundMessageMode('alice','private')})
+ expect(result.current.alert).toBeNull()
+ f.get.mockResolvedValueOnce(msg('bob',now-2000)).mockResolvedValueOnce(profile)
+ emit('conversations',[summary(row('new',now-2000))])
+ await waitFor(()=>expect(result.current.alert?.messageId).toBe('new'))
+ localStorage.clear()
 })

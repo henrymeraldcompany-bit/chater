@@ -37,6 +37,8 @@ import CallNotificationSettings from './components/CallNotificationSettings'
 import {reconcileCallPush,deactivateCallPush,notifyIncomingCall,notifyMissedCall,syncMessagePushPreferences,notifyMessageForAccount} from './lib/callPush'
 import MessageNotificationSettings from './components/MessageNotificationSettings'
 import {useMessageQuiet} from './lib/messageQuiet'
+import {useForegroundMessageMode,clearForegroundMessageMode} from './lib/foregroundMessageAlerts'
+import MessageAlertToast from './components/MessageAlertToast'
 import ChaterCalls from './components/ChaterCalls'
 import ChaterCallPicker from './components/ChaterCallPicker'
 import {CallInvitations,ReceivedCallInvitation} from './components/CallInvitations'
@@ -431,9 +433,11 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
   const [activeGroupId,setActiveGroupId]=useState('')
   const [groupRequest,setGroupRequest]=useState<{uid:string;id:string}|null>(null)
   const messageQuiet=useMessageQuiet(authUser?.emailVerified&&!accountSwitching?authUser.uid:'')
-  const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId,messageQuiet.quiet)
+  const foregroundMessageMode=useForegroundMessageMode(authUser?.emailVerified&&!accountSwitching?authUser.uid:'')
+  const suppressForegroundMessages=messageQuiet.quiet||foregroundMessageMode==='off'
+  const groupAlerts=useGroupNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',activeGroupId,suppressForegroundMessages)
   const groupReads=useGroupReadStates(firestoreDb,authUser?.emailVerified&&!accountSwitching?authUser.uid:'')
-  const directAlerts=useDirectNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',conversationTarget?.uid||'',messageQuiet.quiet)
+  const directAlerts=useDirectNotifications(authUser?.emailVerified&&!accountSwitching?authUser.uid:'',conversationTarget?.uid||'',suppressForegroundMessages)
   const messagePushPrefs=JSON.stringify({
     mutedDirect:[...new Set([...directAlerts.mutedIds,...(directAlerts.pendingPeer?[directAlerts.pendingPeer]:[])])].sort(),
     mutedGroups:[...new Set([...groupAlerts.mutedIds,...(groupAlerts.pendingId?[groupAlerts.pendingId]:[])])].sort(),
@@ -1537,7 +1541,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     catch { setClosureNotice('Your profile records were removed. Your sign-in account still exists. Enter your current password to finish closing it.');return }
     try {
       await accountSlotStore(firebaseAuth)?.forget(user.uid).catch(()=>undefined)
-      clearInboxProfileCache(user.uid);clearAccountGroupDrafts(user.uid);clearAccountGroupAttachmentRecoveries(user.uid);clearAccountDirectDrafts(user.uid);try{window.localStorage.removeItem('chater:scheduled-chater-calls:'+user.uid)}catch{/* optional device data */}clearAccountDirectAttachmentRecovery(user.uid);clearSavedNoteRecovery(user.uid);clearAccountPendingWallpapers(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
+      clearInboxProfileCache(user.uid);clearAccountGroupDrafts(user.uid);clearAccountGroupAttachmentRecoveries(user.uid);clearAccountDirectDrafts(user.uid);try{window.localStorage.removeItem('chater:scheduled-chater-calls:'+user.uid)}catch{/* optional device data */}clearAccountDirectAttachmentRecovery(user.uid);clearSavedNoteRecovery(user.uid);clearAccountPendingWallpapers(user.uid);clearForegroundMessageMode(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
       window.localStorage.removeItem(`chater:inbox:${user.uid}`)
       for(const key of Object.keys(window.localStorage))if(key.startsWith('chater:hidden-pending:'+user.uid+':'))window.localStorage.removeItem(key)
       window.localStorage.removeItem(`chater:profile:username:${user.uid}`)
@@ -2172,8 +2176,8 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     </section>}
     {activeTab==='Moments' && momentViewerIndex !== null && momentViewerUid===(authUser?.uid||'') && <MomentViewer key={'moment-viewer:'+(authUser?.uid||'guest')} dataSaver={dataSaver} groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} viewerUser={authUser} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}
     {missedAlerts.alert&&authUser&&<MissedCallToast alert={missedAlerts.alert} onDismiss={missedAlerts.dismiss} onOpen={!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId?()=>{setCallRecentEpoch(n=>n+1);openTab('Calls');missedAlerts.dismiss()}:undefined}/>}
-    {!missedAlerts.alert&&directAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New message</strong><small>{directAlerts.alert.user.displayName}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=directAlerts.alert;if(target){openTab('Chats');setConversationTarget(target.user);directAlerts.dismiss()}}}>Open chat</button>}<button type="button" className="icon-button" aria-label="Dismiss message alert" onClick={directAlerts.dismiss}><X size={18}/></button></aside>}
-    {!missedAlerts.alert&&!directAlerts.alert&&groupAlerts.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>New group message</strong><small>{groupAlerts.alert.name}</small></div>{!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{const target=groupAlerts.alert;if(target){setGroupRequest({uid:authUser.uid,id:target.id});openTab('Groups');groupAlerts.dismiss()}}}>Open group</button>}<button type="button" className="icon-button" aria-label="Dismiss group alert" onClick={groupAlerts.dismiss}><X size={18}/></button></aside>}
+    {!missedAlerts.alert&&directAlerts.alert&&authUser&&<MessageAlertToast scope="direct" name={directAlerts.alert.user.displayName} mode={foregroundMessageMode} onDismiss={directAlerts.dismiss} onOpen={!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId?()=>{const target=directAlerts.alert;if(target){openTab('Chats');setConversationTarget(target.user);directAlerts.dismiss()}}:undefined}/>}
+    {!missedAlerts.alert&&!directAlerts.alert&&groupAlerts.alert&&authUser&&<MessageAlertToast scope="group" name={groupAlerts.alert.name} mode={foregroundMessageMode} onDismiss={groupAlerts.dismiss} onOpen={!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId?()=>{const target=groupAlerts.alert;if(target){setGroupRequest({uid:authUser.uid,id:target.id});openTab('Groups');groupAlerts.dismiss()}}:undefined}/>}
     {!missedAlerts.alert&&!directAlerts.alert&&!groupAlerts.alert&&momentAlerts.alert&&authUser&&<MomentAlertToast onDismiss={momentAlerts.dismiss} onOpen={!conversationTarget&&!publicProfile&&!savedMessagesOpen&&!dialog&&momentViewerIndex===null&&!qrScannerOpen&&!activeGroupId?()=>{openTab('Moments');momentAlerts.dismiss()}:undefined}/>}
     {eventReminders.alert&&authUser&&<aside className="group-alert-toast" role="status" aria-live="polite"><Bell size={21}/><div><strong>Group event reminder</strong><small>An event you selected starts soon.</small></div>{!conversationTarget&&!activeGroupId&&<button type="button" className="secondary-button" onClick={()=>{openTab('Groups');eventReminders.dismiss()}}>Open Groups</button>}<button type="button" className="icon-button" aria-label="Dismiss event reminder" onClick={eventReminders.dismiss}><X size={18}/></button></aside>}
   </main>{accountSwitching&&<div className="account-switching-overlay" role="status" aria-live="polite"><span>Switching account…</span></div>}</MediaDataSaverContext.Provider>

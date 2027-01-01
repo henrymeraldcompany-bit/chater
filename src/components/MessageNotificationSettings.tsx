@@ -1,3 +1,4 @@
+import ForegroundMessageAlertSettings from './ForegroundMessageAlertSettings'
 import {useEffect,useRef,useState} from 'react'
 import {Bell,BellOff,Moon} from 'lucide-react'
 import type {User} from 'firebase/auth'
@@ -46,6 +47,7 @@ export default function MessageNotificationSettings({user}:{user:User|null}){
   <div className="call-notification-heading"><span>{status==='on'?<Bell size={22}/>:<BellOff size={22}/>}</span><div><strong>Message notifications</strong><p>{status==='on'?'Private alerts for new direct and group messages, even when Chater is closed.':status==='repair'?'Your preference is saved. Waiting for notification and privacy sync.':'Get notified about new direct and group messages outside Chater.'}</p></div></div>
   {user&&supported?<><button type="button" className="secondary-button" disabled={busy||!status} onClick={()=>void change(status==='on')}>{busy?'Updating…':!status?'Checking notifications…':status==='on'?'Turn off message notifications':status==='repair'?'Repair message notifications':'Enable message notifications'}</button>{status==='repair'&&<button type="button" className="text-button" disabled={busy} onClick={()=>void change(true)}>Turn off message notifications</button>}</>:<p className="accent-help">{user?'On iPhone, install Chater on the Home Screen first. On Android, use a supported browser and allow notifications.':'Sign in to enable message notifications.'}</p>}
   <p className="accent-help">Only this device and active account. Muted and blocked chats are excluded. Notification text never shows private message contents.</p>
+  {user&&<ForegroundMessageAlertSettings key={user.uid} uid={user.uid}/>}
   {user&&canUseMessageQuiet()&&<div className="call-missed-setting" aria-label="Quiet message alerts">
    <div className="call-notification-heading"><span><Moon size={20}/></span><div><strong>Quiet message alerts</strong><p>{quiet.temporaryQuiet?'Quiet until '+new Date(quiet.until).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+'.':quiet.scheduledQuiet?t('Daily quiet hours are active.'):quiet.failed?'Quiet settings could not be read.':quiet.ready?'Message alerts use normal sound settings.':'Checking quiet settings…'}</p></div></div>
    <p className="accent-help">Temporarily hide in-app message banners and request silent background message alerts. Messages and unread counts still arrive. Incoming calls and other alerts are unchanged. Your device controls notification sound.</p>

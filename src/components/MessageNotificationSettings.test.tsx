@@ -2,6 +2,8 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import type {User} from 'firebase/auth'
 import MessageNotificationSettings from './MessageNotificationSettings'
+import {enableMessagePush,disableMessagePush} from '../lib/callPush'
+import {readForegroundMessageMode} from '../lib/foregroundMessageAlerts'
 vi.mock('../lib/callPush',()=>({callPushSupported:()=>true,getMessagePushStatus:vi.fn(async()=> 'on'),enableMessagePush:vi.fn(),disableMessagePush:vi.fn()}))
 const records=new Map<string,string>()
 const put=vi.fn(async(key:string,response:Response)=>{records.set(key,await response.text())})
@@ -55,4 +57,31 @@ describe('quiet message settings UI',()=>{
   await screen.findByText('Could not save the quiet period. Try again.')
   expect(screen.queryByRole('button',{name:'Resume normal message alerts'})).not.toBeInTheDocument()
  })
+})
+
+it('selects named/private/hidden foreground banners independently of quiet or background push, by account',async()=>{
+ const {rerender}=render(<MessageNotificationSettings user={alice}/>)
+ expect(screen.getByRole('button',{name:'Show sender and group names',pressed:true})).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Hide sender and group names'}))
+ expect(screen.getByRole('button',{name:'Hide sender and group names',pressed:true})).toBeInTheDocument()
+ expect(screen.queryByText('Example contact')).not.toBeInTheDocument()
+ expect(readForegroundMessageMode('alice')).toBe('private')
+ fireEvent.click(screen.getByRole('button',{name:'Hide in-app message banners'}))
+ expect(screen.getByText('No in-app message banner')).toBeInTheDocument()
+ expect(readForegroundMessageMode('alice')).toBe('off')
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Turn off message notifications'})).toBeEnabled())
+ expect(put).not.toHaveBeenCalled();expect(enableMessagePush).not.toHaveBeenCalled();expect(disableMessagePush).not.toHaveBeenCalled()
+ rerender(<MessageNotificationSettings user={bob}/>)
+ expect(screen.getByRole('button',{name:'Show sender and group names',pressed:true})).toBeInTheDocument()
+ rerender(<MessageNotificationSettings user={alice}/>)
+ expect(screen.getByRole('button',{name:'Hide in-app message banners',pressed:true})).toBeInTheDocument()
+})
+it('reports failed foreground mode writes rather than claiming the requested private choice',()=>{
+ const spy=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('denied')})
+ try{
+  render(<MessageNotificationSettings user={alice}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Hide sender and group names'}))
+  expect(screen.getByText('Could not save this alert style. Your confirmed choice is shown above.')).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Show sender and group names',pressed:true})).toBeInTheDocument()
+ }finally{spy.mockRestore()}
 })
