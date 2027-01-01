@@ -47,18 +47,25 @@ self.addEventListener('push',event=>{
   // Quiet periods affect only authenticated message alerts. A separate
   // account-keyed cache record survives registration refresh and expires
   // automatically. Keep the notification visible; omit vibration when silent.
-  let quiet=false;
+  let quiet=false,quietEntry=null,quietSchedule=null,quietReadFailed=false;
   try{
    const url=new URL('__message_quiet__',CHATER_CALL_SCOPE);
    url.searchParams.set('account',state.uid);
-   const saved=await cache.match(url.href),entry=saved?await saved.json().catch(()=>null):null;
-   const now=Date.now();
-   quiet=entry?.uid===state.uid&&Number.isSafeInteger(entry.until)&&entry.until>now&&entry.until<=now+8*60*60*1000;
-  }catch{/* If the quiet record cannot be read, avoid an unwanted sound. */quiet=true}
+   const scheduled=new URL('__message_quiet_schedule__',CHATER_CALL_SCOPE);
+   scheduled.searchParams.set('account',state.uid);
+   const [saved,schedule]=await Promise.all([cache.match(url.href),cache.match(scheduled.href)]);
+   quietEntry=saved?await saved.json().catch(()=>null):null;
+   quietSchedule=schedule?await schedule.json().catch(()=>null):null;
+  }catch{/* If the quiet record cannot be read, avoid an unwanted sound. */quietReadFailed=true}
   // Re-check owner and preferences after the asynchronous local lookup.
   const latestResponse=await cache.match(CHATER_CALL_STATE),latest=latestResponse?await latestResponse.json().catch(()=>null):null;
   const latestPrefs=latest?.messagePrefs;
   if(payload.expiresAt<=Date.now()||latest?.uid!==payload.recipient||latest.messageEnabled!==true||latest.messageReady!==true||!Array.isArray(latestPrefs?.mutedDirect)||!Array.isArray(latestPrefs?.mutedGroups)||!Array.isArray(latestPrefs?.blocked)||latestPrefs.blocked.includes(payload.sender)||(payload.scope==='direct'?latestPrefs.mutedDirect.includes(payload.sender):latestPrefs.mutedGroups.includes(payload.id)))return;
+  const now=Date.now(),clock=new Date(now),minute=clock.getHours()*60+clock.getMinutes();
+  const validMinute=value=>Number.isInteger(value)&&value>=0&&value<1440;
+  const start=quietSchedule?.start,end=quietSchedule?.end;
+  const scheduledQuiet=quietSchedule?.uid===latest.uid&&validMinute(start)&&validMinute(end)&&start!==end&&(start<end?minute>=start&&minute<end:minute>=start||minute<end);
+  quiet=quietReadFailed||scheduledQuiet||(quietEntry?.uid===latest.uid&&Number.isSafeInteger(quietEntry.until)&&quietEntry.until>now&&quietEntry.until<=now+8*60*60*1000);
   const mentioned=payload.scope==='group'&&payload.mentioned===true;
   await self.registration.showNotification(mentioned?'Chater group mention':'New Chater message',{
    body:mentioned?'You were mentioned in a group. Open Chater to read your message.':'Open Chater to read your message.',

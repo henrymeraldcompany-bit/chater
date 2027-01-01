@@ -191,9 +191,10 @@ sqlite.close();
 // Service worker test exercises the visible notification, expiry, inactive
 // account filtering, and click-to-open without sending a real contact a call.
 const handlers={},shown=[],opened=[];
-let state={uid:'bob',enabled:true},quietEntry=null,quietReadFails=false,switchOnQuiet=false,focused=0;
+let state={uid:'bob',enabled:true},quietEntry=null,scheduleEntry=null,quietReadFails=false,switchOnQuiet=false,focused=0;
+let workerClock=null;class WorkerDate extends Date{constructor(...args){super(...(args.length?args:[WorkerDate.now()]))}static now(){return workerClock??Date.now()}}
 const sw={registration:{scope:'https://henrymeraldcompany-bit.github.io/chater/',showNotification:async(title,options)=>shown.push({title,options})},addEventListener:(name,fn)=>{handlers[name]=fn},clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)}};
-vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url),'utf8'),{self:sw,URL,Date,caches:{open:async()=>({match:async key=>{if(key.includes('__message_quiet__')){if(switchOnQuiet)state={...state,uid:'alice'};if(quietReadFails)throw Error('cache unavailable');return quietEntry?{json:async()=>quietEntry}:null}return {json:async()=>state}}})}});
+vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url),'utf8'),{self:sw,URL,Date:WorkerDate,caches:{open:async()=>({match:async key=>{if(key.includes('__message_quiet_schedule__')){if(quietReadFails)throw Error('cache unavailable');return scheduleEntry?{json:async()=>scheduleEntry}:null}if(key.includes('__message_quiet__')){if(switchOnQuiet)state={...state,uid:'alice'};if(quietReadFails)throw Error('cache unavailable');return quietEntry?{json:async()=>quietEntry}:null}return {json:async()=>state}}})}});
 const fire=async(type,event)=>{let promise;handlers[type]({...event,waitUntil:p=>{promise=p}});await promise};
 await fire('push',{data:{json:()=>payload}});
 assert.equal(shown.length,1);assert.equal(shown[0].title,'Incoming Chater video call');
@@ -237,6 +238,27 @@ quietEntry={uid:'bob',until:Date.now()-1};await fire('push',{data:{json:()=>mp}}
 quietEntry={uid:'bob',until:Date.now()+9*3600000};await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,false);
 quietReadFails=true;await fire('push',{data:{json:()=>mp}});assert.equal(shown.at(-1).options.silent,true);quietReadFails=false;
 quietEntry={uid:'bob',until:Date.now()+3600000};switchOnQuiet=true;const beforeSwitch=shown.length;await fire('push',{data:{json:()=>mp}});assert.equal(shown.length,beforeSwitch);switchOnQuiet=false;
+// The exact background script checks the daily device-local clock for both
+// direct and group mentions, independently from temporary quiet and calls.
+state={uid:'bob',enabled:true,messageEnabled:true,messageReady:true,messagePrefs:{mutedDirect:[],mutedGroups:[],blocked:[]}};
+quietEntry=null;
+const wall=new Date(),m=wall.getHours()*60+wall.getMinutes();
+scheduleEntry={uid:'bob',start:m,end:(m+2)%1440};
+await fire('push',{data:{json:()=>({...mp,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,true);assert(!('vibrate' in shown.at(-1).options));
+await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,true);
+await fire('push',{data:{json:()=>({...payload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,false);
+scheduleEntry={uid:'alice',start:m,end:(m+2)%1440};await fire('push',{data:{json:()=>({...mp,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,false);
+scheduleEntry={uid:'bob',start:(m+2)%1440,end:(m+4)%1440};await fire('push',{data:{json:()=>({...mp,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,false);
+scheduleEntry={uid:'bob',start:0,end:0};await fire('push',{data:{json:()=>({...mp,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,false);
+// Deterministic wall-clock boundaries in the actual service worker.
+scheduleEntry={uid:'bob',start:1320,end:420};
+for(const [hour,minute,expected] of [[21,59,false],[22,0,true],[0,0,true],[6,59,true],[7,0,false]]){
+ workerClock=new Date(2027,0,1,hour,minute).getTime();
+ await fire('push',{data:{json:()=>({...mp,expiresAt:workerClock+10000})}});
+ assert.equal(shown.at(-1).options.silent,expected);
+}
+workerClock=null;
+scheduleEntry=null;
 // Missed cards cannot show for an inactive/disabled/visible device or open a stale ring.
 const missedPayload={type:'missed-call',callId:'qa-missed',recipient:'bob',sender:'alice',kind:'voice',expiresAt:Date.now()+50000};
 let beforeMissed=shown.length;state={uid:'bob',enabled:true,missedEnabled:true};sw.clients.matchAll=async()=>[];

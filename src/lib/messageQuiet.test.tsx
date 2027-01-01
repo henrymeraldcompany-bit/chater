@@ -1,6 +1,7 @@
+import {setImmediate} from 'node:timers'
 import {act,cleanup,renderHook,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
-import {activeMessageQuiet,readMessageQuiet,setMessageQuiet,useMessageQuiet} from './messageQuiet'
+import {activeMessageQuiet,readMessageQuiet,setMessageQuiet,useMessageQuiet,parseQuietTime,validMessageQuietSchedule,inDailyMessageQuiet,readMessageQuietSchedule,setMessageQuietSchedule} from './messageQuiet'
 const HOUR=3600000
 const saved=new Map<string,string>()
 const cache={match:vi.fn(async(key:string)=>saved.has(key)?new Response(saved.get(key)):undefined),put:vi.fn(async(key:string,response:Response)=>{saved.set(key,await response.text())})}
@@ -11,6 +12,56 @@ describe('device quiet message alerts',()=>{
   const now=Date.now()
   expect(activeMessageQuiet({uid:'alice',until:now+HOUR},'alice',now)).toBe(now+HOUR)
   for(const record of [{uid:'bob',until:now+HOUR},{uid:'alice',until:now},{uid:'alice',until:now+9*HOUR},{uid:'alice',until:String(now+HOUR)},{uid:'alice',until:Infinity},null])expect(activeMessageQuiet(record,'alice',now)).toBe(0)
+ })
+ it('uses exact local clock boundaries, including overnight and same-day windows',()=>{
+  const at=(h:number,m:number)=>new Date(2027,0,1,h,m)
+  const overnight={start:22*60,end:7*60}
+  expect(inDailyMessageQuiet(overnight,at(21,59))).toBe(false)
+  expect(inDailyMessageQuiet(overnight,at(22,0))).toBe(true)
+  expect(inDailyMessageQuiet(overnight,at(0,0))).toBe(true)
+  expect(inDailyMessageQuiet(overnight,at(6,59))).toBe(true)
+  expect(inDailyMessageQuiet(overnight,at(7,0))).toBe(false)
+  expect(inDailyMessageQuiet({start:480,end:540},at(8,0))).toBe(true)
+  expect(inDailyMessageQuiet({start:480,end:540},at(9,0))).toBe(false)
+  expect(parseQuietTime('00:00')).toBe(0);expect(parseQuietTime('23:59')).toBe(1439)
+  for(const time of ['24:00','8:00','00:60','', '10:00:00'])expect(parseQuietTime(time)).toBeNull()
+  for(const value of [{uid:'bob',...overnight},{uid:'alice',start:0,end:0},{uid:'alice',start:-1,end:0},{uid:'alice',start:10.5,end:30},{uid:'alice',start:0,end:1440},{uid:'alice',start:'10',end:30},null])expect(validMessageQuietSchedule(value,'alice')).toBeNull()
+ })
+ it('keeps daily and temporary records independent, including switching accounts and disable',async()=>{
+  const schedule={start:1320,end:420}
+  await setMessageQuietSchedule('alice',schedule)
+  const until=await setMessageQuiet('alice',1)
+  await setMessageQuietSchedule('bob',{start:60,end:120})
+  expect(await readMessageQuietSchedule('alice')).toEqual(schedule)
+  expect(await readMessageQuiet('alice')).toBe(until)
+  await setMessageQuiet('alice',0)
+  expect(await readMessageQuietSchedule('alice')).toEqual(schedule)
+  await setMessageQuiet('alice',8)
+  await setMessageQuietSchedule('alice',null)
+  expect(await readMessageQuietSchedule('alice')).toBeNull()
+  expect(await readMessageQuiet('alice')).toBeGreaterThan(Date.now())
+  expect(await readMessageQuietSchedule('bob')).toEqual({start:60,end:120})
+  await expect(setMessageQuietSchedule('alice',{start:0,end:0})).rejects.toThrow()
+ })
+ it('changes foreground quiet state on the actual clock boundary without polling storage',async()=>{
+  vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
+  vi.setSystemTime(new Date(2027,0,1,21,59,59,500))
+  await setMessageQuietSchedule('alice',{start:1320,end:420})
+  const a=renderHook(()=>useMessageQuiet('alice'))
+  await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
+  // Response.json completes asynchronously, so use a real short event-loop yield.
+  for(let i=0;i<10&&!a.result.current.ready;i++)await act(async()=>{await new Promise(r=>setImmediate(r))})
+  expect(a.result.current.ready).toBe(true)
+  expect(a.result.current.quiet).toBe(false)
+  const reads=cache.match.mock.calls.length
+  act(()=>vi.advanceTimersByTime(600))
+  expect(a.result.current.scheduledQuiet).toBe(true)
+  expect(a.result.current.quiet).toBe(true)
+  expect(cache.match.mock.calls.length).toBe(reads)
+  vi.setSystemTime(new Date(2027,0,2,6,59,59,500))
+  act(()=>vi.advanceTimersByTime(60100))
+  expect(a.result.current.quiet).toBe(false)
+  expect(cache.match.mock.calls.length).toBe(reads)
  })
  it('persists only selected local durations and preserves another account and the owner marker',async()=>{
   const now=Date.now()
@@ -34,6 +85,18 @@ describe('device quiet message alerts',()=>{
   await act(async()=>{await setMessageQuiet('alice',0)})
   await waitFor(()=>expect(b.result.current.quiet).toBe(false))
   expect(a.result.current.quiet).toBe(false)
+ })
+ it('retains the known active preference on a read failure without claiming confirmation',async()=>{
+  const m=new Date().getHours()*60+new Date().getMinutes()
+  await setMessageQuietSchedule('alice',{start:m,end:(m+5)%1440})
+  const hook=renderHook(()=>useMessageQuiet('alice'))
+  await waitFor(()=>expect(hook.result.current.ready).toBe(true))
+  expect(hook.result.current.scheduledQuiet).toBe(true)
+  cache.match.mockRejectedValueOnce(Error('temporary read failed')).mockRejectedValueOnce(Error('daily read failed'))
+  await act(async()=>{window.dispatchEvent(new Event('focus'))})
+  await waitFor(()=>expect(hook.result.current.failed).toBe(true))
+  expect(hook.result.current.ready).toBe(false)
+  expect(hook.result.current.quiet).toBe(true)
  })
  it('does not acknowledge a failed write, and never shows an expired saved quiet period',async()=>{
   cache.put.mockRejectedValueOnce(Error('quota'))
