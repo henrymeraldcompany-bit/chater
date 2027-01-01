@@ -21,20 +21,20 @@ function valid(r:unknown):r is SavedNoteRecovery{
  if(row.kind!=='pending'||typeof row.id!=='string'||!/^[A-Za-z0-9_-]{1,160}$/.test(row.id)||row.text!==normalizeChatMessage(row.text))return false
  return row.attachment===undefined?!!row.text&&/^[A-Za-z0-9]{20}$/.test(row.id):validAttachment(row.attachment,row.id)
 }
-export function readSavedNoteRecovery(uid:string):SavedNoteRecovery|null{
+export function readSavedNoteRecovery(uid:string,prune=true):SavedNoteRecovery|null{
  if(!uid)return null
  try{
   const k=key(uid),raw=sessionStorage.getItem(k)
   if(!raw)return null
-  if(raw.length>30000){sessionStorage.removeItem(k);return null}
+  if(raw.length>30000){if(prune)sessionStorage.removeItem(k);return null}
   const r:unknown=JSON.parse(raw)
   if(valid(r)){
    if(r.kind==='draft')return {kind:'draft',text:r.text,at:r.at,...(r.attachmentRequired?{attachmentRequired:true}:{})}
    const a=r.attachment
    return {kind:'pending',id:r.id,text:r.text,at:r.at,...(a?{attachment:{ticketId:a.ticketId,name:a.name,mime:a.mime,size:a.size}}:{})}
   }
-  sessionStorage.removeItem(k)
- }catch{try{sessionStorage.removeItem(key(uid))}catch{/* storage unavailable */}}
+  if(prune)sessionStorage.removeItem(k)
+ }catch{try{if(prune)sessionStorage.removeItem(key(uid))}catch{/* storage unavailable */}}
  return null
 }
 function samePending(a:Extract<SavedNoteRecovery,{kind:'pending'}>,b:Extract<SavedNoteRecovery,{kind:'pending'}>){

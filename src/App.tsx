@@ -81,7 +81,7 @@ const SavedMessagesScreen=lazy(()=>import('./components/SavedMessagesScreen'))
 const MomentVoiceRecorder=lazy(()=>import('./components/VoiceRecorder'))
 
 type Tab = 'Chats' | 'Moments' | 'Groups' | 'Calls' | 'You'
-type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived'
+type Filter = 'All' | 'Unread' | 'Favorites' | 'Groups' | 'Archived' | 'Drafts'
 type MomentEntry = { id: string; uid: string; displayName: string; mediaUrl: string; mediaType: 'image' | 'video' | 'audio'; caption: string; createdAt: number; expiresAt: number }
 type MomentGroup = { uid: string; displayName: string; photoURL: string; previewURL: string; moments: MomentEntry[] }
 type UsernameSearchResult = { uid: string; username: string; displayName: string; photoURL: string }
@@ -163,7 +163,7 @@ const tabs: { label: Tab; icon: typeof MessageCircle }[] = [
   { label: 'Chats', icon: MessageCircle }, { label: 'Moments', icon: CirclePlay },
   { label: 'Groups', icon: Users }, { label: 'Calls', icon: Phone }, { label: 'You', icon: UserRound }
 ]
-const filters: Filter[] = ['All', 'Unread', 'Favorites', 'Groups', 'Archived']
+const filters: Filter[] = ['All', 'Unread', 'Favorites', 'Groups', 'Archived', 'Drafts']
 const accentPresets = [
   { name: 'Cyan', value: '#00fdff8b' },
   { name: 'Ocean blue', value: '#3b82f6' },
@@ -423,6 +423,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
   const registrationInProgress = useRef(false)
   const loginInProgress = useRef(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
+  useEffect(()=>{if(filter==='Drafts'&&(!authUser?.emailVerified||accountSwitching))setFilter('All')},[filter,authUser?.emailVerified,accountSwitching])
   const activeCustomList=customList?.uid===authUser?.uid?customList?.id??null:null
   const [listRetry,setListRetry]=useState(0)
   const [listManagerOwner,setListManagerOwner]=useState<string|null>(null)
@@ -1876,7 +1877,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       </div>}
       <div key={activeTab} className={`content-wrap tab-slide tab-slide-${slideDirection}`}>
         {activeTab==='Chats' && <>
-          <div className="filter-row unified-chat-filters" role="group" lang={language} aria-label={t('Chat filters')}>{filters.map(item=><button key={item} aria-pressed={!activeCustomList&&filter===item} className={!activeCustomList&&filter===item?'filter-chip selected':'filter-chip'} onClick={()=>{setListManagerOpen(false);setCustomList(null);setFilter(item)}} lang={language}>{t(item)}</button>)}{authUser&&<>{sharedLists.ready&&sharedLists.lists.map(list=><button type="button" key={'custom:'+list.key} className={activeCustomList===list.key?'filter-chip selected':'filter-chip'} aria-pressed={activeCustomList===list.key} onClick={()=>{setListManagerOpen(false);chooseCustomList(activeCustomList===list.key?null:list.key)}}>{list.name}</button>)}<button type="button" className="filter-chip chat-list-manage" aria-expanded={listManagerOpen} onClick={()=>{if(filter==='Groups'){setFilter('All');setCustomList(null)}setListManagerOpen(!listManagerOpen)}}><ListPlus size={15}/> <span lang={language}>{t('My lists')}</span></button></>}</div>
+          <div className="filter-row unified-chat-filters" role="group" lang={language} aria-label={t('Chat filters')}>{filters.filter(item=>item!=='Drafts'||authUser?.emailVerified&&!accountSwitching).map(item=><button key={item} aria-pressed={!activeCustomList&&filter===item} className={!activeCustomList&&filter===item?'filter-chip selected':'filter-chip'} onClick={()=>{setListManagerOpen(false);setCustomList(null);setFilter(item)}} lang={language}>{t(item)}</button>)}{authUser&&<>{sharedLists.ready&&sharedLists.lists.map(list=><button type="button" key={'custom:'+list.key} className={activeCustomList===list.key?'filter-chip selected':'filter-chip'} aria-pressed={activeCustomList===list.key} onClick={()=>{setListManagerOpen(false);chooseCustomList(activeCustomList===list.key?null:list.key)}}>{list.name}</button>)}<button type="button" className="filter-chip chat-list-manage" aria-expanded={listManagerOpen} onClick={()=>{if(filter==='Groups'||filter==='Drafts'){setFilter('All');setCustomList(null)}setListManagerOpen(!listManagerOpen)}}><ListPlus size={15}/> <span lang={language}>{t('My lists')}</span></button></>}</div>
           {authUser&&filter==='All'&&!activeCustomList&&<button type="button" className="secondary-button saved-messages-entry" onClick={()=>setSavedMessagesOpen(true)}><span lang={language}>{t('Saved messages · Just for you')}</span></button>}
           {filter==='Groups'&&authUser?<DeferredSection key={'groups-filter:'+authUser.uid} label="Groups"><GroupsScreen key={'filter:'+authUser.uid} uid={authUser.uid} readReceiptsEnabled={readReceiptsEnabled} onOpenInvite={()=>openQRScanner(true)} groupMutes={groupAlerts} groupReads={groupReads} reminders={eventReminders} onActiveGroup={setActiveGroupId} requestedGroup={groupRequest?.uid===authUser.uid?groupRequest.id:undefined} onRequestConsumed={consumeGroupRequest}/></DeferredSection>:<ConversationList
             key={authUser?.uid||'guest'}
@@ -1892,6 +1893,9 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
             groupReads={groupReads}
             onOpenGroup={authUser?id=>{if(groupAlerts.membershipReady&&groupAlerts.memberGroups.some(g=>g.id===id)){setGroupRequest({uid:authUser.uid,id});openTab('Groups')}}:undefined}
             directMutes={directAlerts}
+            verifiedDrafts={!!authUser?.emailVerified&&!accountSwitching}
+            draftsVisible={!conversationTarget&&!savedMessagesOpen&&!dialog}
+            onOpenSaved={authUser?()=>setSavedMessagesOpen(true):undefined}
             userId={authUser?.uid || null}
             search={query}
             onOpen={user=>setConversationTarget(user)}

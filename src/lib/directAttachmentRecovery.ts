@@ -21,14 +21,14 @@ function sanitized(r:DirectAttachmentRecovery):DirectAttachmentRecovery{
 function same(a:DirectAttachmentRecovery,b:DirectAttachmentRecovery){
  return a.text===b.text&&a.replyToId===b.replyToId&&JSON.stringify(sanitized(a).attachment)===JSON.stringify(sanitized(b).attachment)
 }
-export function readDirectAttachmentRecovery(uid:string,peer:string):DirectAttachmentRecovery|null{
+export function readDirectAttachmentRecovery(uid:string,peer:string,prune=true):DirectAttachmentRecovery|null{
  if(!uid||!peer||uid===peer)return null
  try{
   const k=key(uid,peer),raw=sessionStorage.getItem(k)
   if(!raw)return null
   if(raw.length<=30000){const r:unknown=JSON.parse(raw);if(valid(r))return sanitized(r)}
-  sessionStorage.removeItem(k)
- }catch{try{sessionStorage.removeItem(key(uid,peer))}catch{/* optional */}}
+  if(prune)sessionStorage.removeItem(k)
+ }catch{try{if(prune)sessionStorage.removeItem(key(uid,peer))}catch{/* optional */}}
  return null
 }
 export function saveDirectAttachmentRecovery(uid:string,peer:string,row:DirectAttachmentRecovery):boolean{

@@ -12,6 +12,22 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Check interrupted save":"Vérifier l’enregistrement interrompu",
+ "Check interrupted file":"Vérifier le fichier interrompu",
+ "Check interrupted message":"Vérifier le message interrompu",
+ "Reselect attachment":"Sélectionner à nouveau la pièce jointe",
+ "Unsent draft":"Brouillon non envoyé",
+ "Files themselves are not restored. If a draft is missing, reopen its original chat on the tab or device where it was created.":"Les fichiers eux-mêmes ne sont pas restaurés. Si un brouillon manque, rouvrez la discussion dans l’onglet ou sur l’appareil d’origine.",
+ "Open unfinished chat ":"Ouvrir la discussion inachevée ",
+ "No matching local drafts found.":"Aucun brouillon local correspondant.",
+ "No drafts match this search.":"Aucun brouillon ne correspond à cette recherche.",
+ "Showing up to 100 drafts. Open older chats individually to check other drafts.":"Jusqu’à 100 brouillons affichés. Ouvrez les autres discussions pour vérifier leurs brouillons.",
+ "Local drafts could not all be checked on this device.":"Tous les brouillons locaux n’ont pas pu être vérifiés sur cet appareil.",
+ "Some chats are not confirmed yet. Connect to see their drafts.":"Certaines discussions ne sont pas encore confirmées. Connectez-vous pour voir leurs brouillons.",
+ "Only local drafts and interrupted sends for confirmed chats appear here. An interrupted send may already have succeeded. Opening a chat does not resend anything.":"Seuls les brouillons locaux et les envois interrompus des discussions confirmées apparaissent ici. Un envoi interrompu peut avoir abouti. Ouvrir une discussion ne renvoie rien.",
+ "Refresh drafts":"Actualiser les brouillons",
+ "Drafts and interrupted sends":"Brouillons et envois interrompus",
+ "Drafts":"Brouillons",
  'Chats':'Discussions','Moments':'Moments','Groups':'Groupes','Calls':'Appels','You':'Vous',
  'All':'Toutes','Unread':'Non lues','Favorites':'Favoris','Archived':'Archivées',
  'Main navigation':'Navigation principale','Settings':'Paramètres','Chat settings':'Paramètres de discussion',

@@ -21,16 +21,16 @@ function valid(row:unknown,uid:string,now:number):row is GroupDraftRecovery{
  if(r.kind!=='pending'||!validRecoveredMessageId(r.messageId)||(r.replyToId!==undefined&&(!validRecoveredReplyId(r.replyToId)||r.replyToId===r.messageId))||!Array.isArray(r.members)||r.members.length<1||r.members.length>256)return false
  return r.members.every(id=>typeof id==='string'&&id.length>0&&id.length<=128&&!id.includes('/'))&&new Set(r.members).size===r.members.length&&r.members.includes(uid)&&mentions.every(b=>r.members!.includes(b.uid))
 }
-export function readGroupDraft(uid:string,group:string):GroupDraftRecovery|null{
+export function readGroupDraft(uid:string,group:string,prune=true):GroupDraftRecovery|null{
  if(!uid||!group)return null
  try{
   const k=key(uid,group),raw=sessionStorage.getItem(k)
   if(!raw)return null
-  if(raw.length>45000){sessionStorage.removeItem(k);return null}
+  if(raw.length>45000){if(prune)sessionStorage.removeItem(k);return null}
   let row:unknown
-  try{row=JSON.parse(raw)}catch{sessionStorage.removeItem(k);return null}
+  try{row=JSON.parse(raw)}catch{if(prune)sessionStorage.removeItem(k);return null}
   if(valid(row,uid,Date.now()))return row
-  sessionStorage.removeItem(k)
+  if(prune)sessionStorage.removeItem(k)
  }catch{/* optional local recovery */}
  return null
 }

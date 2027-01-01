@@ -2752,3 +2752,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 /* The photo text controls modify a draft; Apply encodes the actual preview. */
 .moment-photo-text-controls textarea{grid-column:1/-1;min-height:80px}
 .moment-photo-text-controls .moment-photo-toolbar button{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:6px}
+
+.unfinished-chats-panel{display:grid;gap:10px;padding:8px 0;min-width:0}
+.unfinished-chats-panel h2{font-size:16px;color:var(--text-strong);margin:0}
+.unfinished-chat-row{width:100%;text-align:start}
+.unfinished-state{display:flex;align-items:center;gap:5px;color:var(--accent)!important}

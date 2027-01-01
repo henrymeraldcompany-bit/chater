@@ -15,16 +15,16 @@ function valid(row:unknown):row is DirectRecovery{
  const r=row as Partial<DirectRecovery>,now=Date.now()
  return validRecoveredMessageId(r.messageId)&&typeof r.text==='string'&&r.text.length>0&&r.text.length<=4000&&r.text===normalizeChatMessage(r.text)&&typeof r.parentSeen==='boolean'&&(r.replyToId===undefined||(r.parentSeen===true&&validRecoveredReplyId(r.replyToId)&&r.replyToId!==r.messageId))&&typeof r.at==='number'&&Number.isFinite(r.at)&&r.at<=now+60000&&now-r.at<=MAX_AGE
 }
-export function readDirectRecovery(uid:string,peer:string):DirectRecovery|null{
+export function readDirectRecovery(uid:string,peer:string,prune=true):DirectRecovery|null{
  if(!uid||!peer||uid===peer)return null
  try{
   const k=key(uid,peer),raw=sessionStorage.getItem(k)
   if(!raw)return null
-  if(raw.length>25000){sessionStorage.removeItem(k);return null}
+  if(raw.length>25000){if(prune)sessionStorage.removeItem(k);return null}
   let row:unknown
-  try{row=JSON.parse(raw)}catch{sessionStorage.removeItem(k);return null}
+  try{row=JSON.parse(raw)}catch{if(prune)sessionStorage.removeItem(k);return null}
   if(valid(row))return {messageId:row.messageId,text:row.text,at:row.at,parentSeen:row.parentSeen,...(row.replyToId?{replyToId:row.replyToId}:{})}
-  sessionStorage.removeItem(k)
+  if(prune)sessionStorage.removeItem(k)
  }catch{/* optional tab storage */}
  return null
 }
@@ -51,7 +51,7 @@ export function clearDirectRecovery(uid:string,peer:string,messageId?:string):bo
  }catch{return false}
 }
 // An unsent attachment caption is a different intent from a text message.
-export function readDirectCaption(uid:string,peer:string):DirectCaption|null{
+export function readDirectCaption(uid:string,peer:string,prune=true):DirectCaption|null{
  if(!uid||!peer||uid===peer)return null
  try{
   const k=captionKey(uid,peer),raw=sessionStorage.getItem(k)
@@ -59,7 +59,7 @@ export function readDirectCaption(uid:string,peer:string):DirectCaption|null{
   let row;try{row=raw.length<=25000?JSON.parse(raw):null}catch{row=null}
   const now=Date.now()
   if(row&&typeof row.text==='string'&&row.text.length<=4000&&row.text.trim()&&typeof row.at==='number'&&Number.isFinite(row.at)&&row.at<=now+60000&&now-row.at<=MAX_AGE)return {text:row.text,at:row.at}
-  sessionStorage.removeItem(k)
+  if(prune)sessionStorage.removeItem(k)
  }catch{/* No recovery from malformed or inaccessible storage. */}
  return null
 }

@@ -1,4 +1,7 @@
-import {useInterfaceLanguage,type InterfaceLanguage} from '../lib/interfaceLanguage'
+import UnfinishedChatsPanel from './UnfinishedChatsPanel'
+import type {DraftTarget} from '../lib/unfinishedChats'
+import {useOnlineStatus} from '../lib/networkStatus'
+import {translateInterface,useInterfaceLanguage,type InterfaceLanguage} from '../lib/interfaceLanguage'
 import {useHiddenMessageRows,hiddenStateKey,locallyHiddenMessage} from '../lib/hiddenMessageSync'
 import {readChatClearBefore,rememberChatClear,clearStamp} from '../lib/chatClearState'
 import {groupIsUnread,type GroupReadControls,type GroupReadSummary} from '../lib/groupReadState'
@@ -23,7 +26,7 @@ import { createConversationId, timestampToMillis, type ChatConversation, type Ch
 type ConversationListProps = {
   userId: string | null
   search: string
-  filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups'
+  filter?: 'All' | 'Unread' | 'Favorites' | 'Archived' | 'Groups' | 'Drafts'
   customListId?: string|null
   onCustomListChange?: (id:string|null)=>void
   sharedLists?:ListState
@@ -34,6 +37,9 @@ type ConversationListProps = {
   groupsReady?:boolean
   groupReads?:GroupReadControls
   onOpenGroup?:(id:string)=>void
+  verifiedDrafts?:boolean
+  draftsVisible?:boolean
+  onOpenSaved?:()=>void
   directMutes?: DirectNotificationControls
   onOpen: (user: ChatUser) => void
   onStartConversation: () => void
@@ -66,8 +72,9 @@ function ConversationAvatar({ user }: { user: ChatUser }) {
   </span>
 }
 
-export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, sharedLists,onSharedListRetry,listManagerOpen,onListManagerOpenChange, memberGroups=[],groupsReady=false,groupReads,onOpenGroup,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
+export default function ConversationList({ userId, search, filter='All', customListId=null, onCustomListChange, sharedLists,onSharedListRetry,listManagerOpen,onListManagerOpenChange, memberGroups=[],groupsReady=false,groupReads,onOpenGroup,verifiedDrafts=false,draftsVisible=true,onOpenSaved,directMutes, onOpen, onStartConversation, onFindPeople }: ConversationListProps) {
   const {language,t}=useInterfaceLanguage()
+  const online=useOnlineStatus()
   const [listRetry,setListRetry]=useState(0)
   const [listTarget,setListTarget]=useState<ListTarget|null>(null)
   const localLists=useChatLists(firestoreDb,onCustomListChange&&!sharedLists?userId||'':'',listRetry)
@@ -170,6 +177,7 @@ export default function ConversationList({ userId, search, filter='All', customL
 
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [contacts, setContacts] = useState<ChatUser[]>([])
+  const [contactsConfirmedUid,setContactsConfirmedUid]=useState<string|null>(null)
   const [busy, setBusy] = useState(false)
   const [contactsBusy, setContactsBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -238,12 +246,15 @@ export default function ConversationList({ userId, search, filter='All', customL
   // Saved contacts hydrate independently and share the same in-flight profile
   // requests with conversation rows, so a contact is fetched at most once.
   useEffect(()=>{
+    setContactsConfirmedUid(null)
     if(!userId||!firestoreDb||!profileCache){setContacts([]);setContactsBusy(false);return}
     const db=firestoreDb
     let active=true,revision=0
     setContactsBusy(true)
     const stop=onSnapshot(collection(db,'users',userId,'contacts'),{includeMetadataChanges:true},snapshot=>{
-      if(!active||snapshot.metadata?.fromCache&&snapshot.empty)return
+      if(!active)return
+      setContactsConfirmedUid(snapshot.metadata?.fromCache===false&&!snapshot.metadata.hasPendingWrites?userId:null)
+      if(snapshot.metadata?.fromCache&&snapshot.empty)return
       const stamp=++revision
       const ids=[...new Set(snapshot.docs.map(link=>{const d=link.data();return typeof d.uid==='string'?d.uid:link.id}).filter(id=>!!id&&id!==userId))]
       const cached=ids.flatMap(id=>{const profile=profileCache.peek(id);return profile?[profile]:[]})
@@ -256,7 +267,7 @@ export default function ConversationList({ userId, search, filter='All', customL
         if(--remaining===0)setContactsBusy(false)
         setContacts(current=>{const next=current.filter(entry=>entry.uid!==id);if(profile)next.push(profile);return next})
       })
-    },()=>{if(active){setContactsBusy(false);setNotice('Your saved contacts could not be loaded. Check your connection and try again.')}})
+    },()=>{if(active){setContactsConfirmedUid(null);setContactsBusy(false);setNotice('Your saved contacts could not be loaded. Check your connection and try again.')}})
     return()=>{active=false;stop()}
   },[userId,profileCache])
 
@@ -360,6 +371,28 @@ export default function ConversationList({ userId, search, filter='All', customL
     const match=conversations.find(row=>row.user.uid===target.id)
     if(match)onOpen(match.user)
   }
+  const draftDirectReady=online&&conversationsConfirmedUid===userId
+  const draftContactsReady=online&&contactsConfirmedUid===userId&&!contactsBusy
+  const draftGroupsReady=online&&groupsReady&&!!onOpenGroup
+  const canOpenDraftSaved=!!onOpenSaved
+  const draftTargets=useMemo<DraftTarget[]>(()=>{
+    if(!userId||!verifiedDrafts||filter!=='Drafts'||!draftsVisible)return []
+    const peers=new Map<string,ChatUser>()
+    if(draftDirectReady)for(const row of conversations)peers.set(row.user.uid,row.user)
+    if(draftContactsReady)for(const peer of contacts)if(!peers.has(peer.uid))peers.set(peer.uid,peer)
+    return [
+      ...Array.from(peers.values()).map(peer=>({scope:'direct' as const,id:peer.uid,name:peer.displayName})),
+      ...(draftGroupsReady?memberGroups.map(g=>({scope:'group' as const,id:g.id,name:g.name})):[]),
+      ...(canOpenDraftSaved?[{scope:'saved' as const,id:userId,name:translateInterface(language,'Saved messages · Just for you')}]:[])
+    ]
+  },[userId,verifiedDrafts,filter,draftsVisible,draftDirectReady,draftContactsReady,draftGroupsReady,conversations,contacts,memberGroups,canOpenDraftSaved,language])
+  const openDraftTarget=(target:DraftTarget)=>{
+    if(!draftTargets.some(row=>row.scope===target.scope&&row.id===target.id))return
+    if(target.scope==='saved'){onOpenSaved?.();return}
+    if(target.scope==='group'){if(draftGroupsReady)onOpenGroup?.(target.id);return}
+    const peer=(draftDirectReady?conversations.find(r=>r.user.uid===target.id)?.user:undefined)??(draftContactsReady?contacts.find(r=>r.uid===target.id):undefined)
+    if(peer)onOpen(peer)
+  }
   const verifiedTarget=listTarget?.kind==='group'?(groupsReady?memberGroups.find(g=>g.id===listTarget.id):undefined):inboxItems.find(item=>item.user.uid===listTarget?.id)
   const waitingGroups=!!customListId&&!!activeList?.groupIds?.length&&!groupsReady
   useEffect(()=>{if(listTarget&&!verifiedTarget)setListTarget(null)},[listTarget,verifiedTarget])
@@ -376,6 +409,10 @@ export default function ConversationList({ userId, search, filter='All', customL
       </div>
     </section>
   }
+
+  if(filter==='Drafts'&&!customListId)return <section className="conversation-list-section">
+    {verifiedDrafts&&draftsVisible?<UnfinishedChatsPanel key={userId} uid={userId} targets={draftTargets} confirmed={!!draftDirectReady&&!!draftContactsReady&&(!onOpenGroup||draftGroupsReady)} search={search} onOpen={openDraftTarget}/>:null}
+  </section>
 
   return <section className="conversation-list-section" aria-label={t('Your conversations')}>
     <h1 className="a11y-heading"><span lang={language}>{t('Chats')}</span></h1>

@@ -27,14 +27,14 @@ function sanitized(r:GroupAttachmentRecovery):GroupAttachmentRecovery{
 function same(a:GroupAttachmentRecovery,b:GroupAttachmentRecovery){
  return a.text===b.text&&a.replyToId===b.replyToId&&sameIds(a.members,b.members)&&JSON.stringify(a.mentions??[])===JSON.stringify(b.mentions??[])&&JSON.stringify(a.attachment)===JSON.stringify(b.attachment)
 }
-export function readGroupAttachmentRecovery(uid:string,group:string):GroupAttachmentRecovery|null{
+export function readGroupAttachmentRecovery(uid:string,group:string,prune=true):GroupAttachmentRecovery|null{
  if(!uid||!group)return null
  try{
   const k=key(uid,group),raw=sessionStorage.getItem(k)
   if(!raw)return null
   if(raw.length<=60000){const r:unknown=JSON.parse(raw);if(valid(r,uid))return sanitized(r)}
-  sessionStorage.removeItem(k)
- }catch{try{sessionStorage.removeItem(key(uid,group))}catch{/* optional */}}
+  if(prune)sessionStorage.removeItem(k)
+ }catch{try{if(prune)sessionStorage.removeItem(key(uid,group))}catch{/* optional */}}
  return null
 }
 export function retainGroupAttachmentRecoveries(uid:string,groups:ReadonlySet<string>){

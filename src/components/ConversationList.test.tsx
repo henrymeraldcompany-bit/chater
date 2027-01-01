@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDoc, onSnapshot, runTransaction } from 'firebase/firestore'
 import ConversationList from './ConversationList'
+import {saveDirectCaption} from '../lib/directDraftRecovery'
+import {saveGroupDraft} from '../lib/groupDraftRecovery'
+import {storeSavedNoteRecovery} from '../lib/savedNoteRecovery'
 import {checkUnreadCount} from '../lib/unreadCount'
 vi.mock('../lib/unreadCount',()=>({UNREAD_SCAN_LIMIT:100,checkUnreadCount:vi.fn()}))
 import {markInboxPresented,loadInbox} from '../lib/inboxPreferences'
@@ -28,6 +31,50 @@ describe('ConversationList saved contacts', () => {
 
   afterEach(() => {
     cleanup()
+  })
+
+  it('reviews only current confirmed drafts, never opens automatically, and removes access when membership changes',async()=>{
+    sessionStorage.clear()
+    const metadata={fromCache:false,hasPendingWrites:false}
+    let threadUpdate:(s:unknown)=>void=()=>undefined
+    const row={id:'alice__bob',data:()=>({participants:['alice','bob'],lastMessageSenderId:'bob',lastMessageText:'Existing message',lastMessageAt:10})}
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({displayName:'Bob',username:'bob'})} as never)
+    vi.mocked(onSnapshot).mockImplementation(((ref:{path:string},_opts:unknown,next:(s:unknown)=>void)=>{
+      if(ref.path==='conversations'){threadUpdate=next;next({metadata,docs:[row]})}
+      else next({metadata,docs:[]})
+      return vi.fn()
+    }) as never)
+    saveDirectCaption('alice','bob','private unsent caption')
+    saveGroupDraft('alice','g',{kind:'draft',text:'private group draft',at:Date.now()})
+    saveGroupDraft('alice','former',{kind:'draft',text:'former group draft',at:Date.now()})
+    storeSavedNoteRecovery('alice',{kind:'draft',text:'private note',at:Date.now()})
+    const open=vi.fn(),openGroup=vi.fn(),openSaved=vi.fn()
+    const props={userId:'alice',search:'',filter:'Drafts' as const,verifiedDrafts:true,groupsReady:true,memberGroups:[{id:'g',name:'Study group',stamp:0,messageId:''}],onOpen:open,onOpenGroup:openGroup,onOpenSaved:openSaved,onStartConversation:vi.fn(),onFindPeople:vi.fn()}
+    const view=render(<ConversationList {...props}/>)
+    const panel=await screen.findByRole('region',{name:'Drafts and interrupted sends'})
+    await screen.findByRole('button',{name:'Open unfinished chat Bob'})
+    expect(panel).toHaveTextContent('Reselect attachment')
+    expect(panel).not.toHaveTextContent('private unsent caption')
+    expect(panel).not.toHaveTextContent('private group draft')
+    expect(panel).not.toHaveTextContent('private note')
+    expect(panel).not.toHaveTextContent('former')
+    expect(open).not.toHaveBeenCalled();expect(openSaved).not.toHaveBeenCalled();expect(openGroup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Open unfinished chat Bob'}))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({uid:'bob'}))
+    fireEvent.click(screen.getByRole('button',{name:'Open unfinished chat Study group'}))
+    expect(openGroup).toHaveBeenCalledWith('g')
+    fireEvent.click(screen.getByRole('button',{name:'Open unfinished chat Saved messages · Just for you'}))
+    expect(openSaved).toHaveBeenCalledTimes(1)
+    view.rerender(<ConversationList {...props} groupsReady={false}/>)
+    expect(screen.queryByRole('button',{name:'Open unfinished chat Study group'})).not.toBeInTheDocument()
+    act(()=>threadUpdate({metadata:{fromCache:true,hasPendingWrites:false},docs:[row]}))
+    expect(screen.queryByRole('button',{name:'Open unfinished chat Bob'})).not.toBeInTheDocument()
+    expect(runTransaction).not.toHaveBeenCalled()
+    view.rerender(<ConversationList {...props} draftsVisible={false}/>)
+    expect(screen.queryByRole('region',{name:'Drafts and interrupted sends'})).not.toBeInTheDocument()
+    sessionStorage.clear()
+    view.rerender(<ConversationList {...props}/>)
+    expect(screen.getByText('No matching local drafts found.')).toBeInTheDocument()
   })
 
   it('localizes inbox controls but never translates actual names or message previews',async()=>{
