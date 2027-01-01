@@ -48,9 +48,9 @@ export async function decryptChatArchive(bytes:Uint8Array,secret:string,signal?:
   return text
  }finally{plain?.fill(0)}
 }
-export function downloadEncryptedChatArchive(bytes:Uint8Array){
+export function downloadEncryptedChatArchive(bytes:Uint8Array,filename="chater-history.chaterbackup"){
  const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
  const link=document.createElement('a')
- try{link.href=url;link.download='chater-history.chaterbackup';document.body.appendChild(link);link.click()}
+ try{link.href=url;link.download=filename;document.body.appendChild(link);link.click()}
  finally{link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000)}
 }

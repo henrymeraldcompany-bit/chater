@@ -1,3 +1,6 @@
+import {EncryptedArchiveDialog,type ArchiveRequest} from './ChatArchiveDialogs'
+import {prepareSavedTextArchive} from '../lib/savedTextArchive'
+import {downloadEncryptedChatArchive} from '../lib/chatArchive'
 import {MediaArchivePanel} from './MediaArchivePanel'
 import {useOnlineStatus} from '../lib/networkStatus'
 import type {MediaArchiveTarget} from '../lib/mediaArchiveExport'
@@ -21,6 +24,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  const [notes,setNotes]=useState<Note[]>([])
  const [backupTargets,setBackupTargets]=useState<MediaArchiveTarget[]>([])
  const [notesConfirmed,setNotesConfirmed]=useState(false)
+ const [textArchiveOpen,setTextArchiveOpen]=useState(false)
  const online=useOnlineStatus()
  const [initial]=useState(()=>readSavedNoteRecovery(uid))
  const [text,setText]=useState(initial?.text||'')
@@ -47,6 +51,18 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
  const nextUploadAt=useRef(0)
  const input=useRef<HTMLInputElement|null>(null)
  const busy=saving||deleting||checking
+ const textArchiveAllowed=online&&notesConfirmed&&!busy&&!confirm&&!recovery&&!gallery
+ const archiveAllowedRef=useRef(textArchiveAllowed);archiveAllowedRef.current=textArchiveAllowed
+ useEffect(()=>{if(!textArchiveAllowed)setTextArchiveOpen(false)},[textArchiveAllowed])
+ const exportSavedText=async({secret,signal,range}:ArchiveRequest)=>{
+  if(!firestoreDb||!archiveAllowedRef.current||!mounted.current)return false
+  const active=()=>mounted.current&&archiveAllowedRef.current&&!signal.aborted
+  const sealed=await prepareSavedTextArchive(firestoreDb,uid,secret,signal,active,range)
+  if(!active())return false
+  downloadEncryptedChatArchive(sealed,'chater-saved-text.chaterbackup')
+  setNotice('Encrypted saved text archive prepared. Open it in Help with your passphrase.')
+  return true
+ }
  const photo=useAttachmentPhotoPreparation(queue,setQueue,!busy&&!confirm&&!recovery)
  const persistDraft=(value:string,requiresFile:boolean)=>{
   if(recovery)return
@@ -91,13 +107,14 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
    // The active file viewer consumes Back in capture; never also close its parent.
    if(event.defaultPrevented)return
    event.preventDefault()
+   if(textArchiveOpen){setTextArchiveOpen(false);return}
    if(gallery){setGallery(null);return}
    if(confirm&&!deletingRef.current){setConfirm(null);return}
    onClose()
   }
   window.addEventListener('chater:android-back',back)
   return()=>window.removeEventListener('chater:android-back',back)
- },[onClose,confirm,gallery])
+ },[onClose,confirm,gallery,textArchiveOpen])
  const submit=async(event:FormEvent)=>{
   event.preventDefault()
   if(!firestoreDb||savingRef.current||deletingRef.current||confirm||recovery||checkBusy.current||photo.isPreparing()||needsAttachment||(!text.trim()&&!queue.length))return
@@ -177,8 +194,9 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
   finally{deletingRef.current=false;if(mounted.current)setDeleting(false)}
  }
  return <section className="public-profile-screen conversation-entry-screen live-conversation-screen" role="dialog" aria-modal="true" aria-label="Saved messages">
-  <header className="conversation-entry-toolbar public-profile-toolbar"><button className="icon-button" type="button" aria-label="Back to chats" onClick={()=>{if(gallery)setGallery(null);else if(confirm&&!deletingRef.current)setConfirm(null);else onClose()}}><ArrowLeft size={20}/></button><div><strong>Saved messages</strong><span>Only you can see these notes and files</span></div></header>
-  <div className="conversation-thread" role="log" aria-label="Saved notes">{firestoreDb&&<MediaArchivePanel context={{db:firestoreDb,uid,id:uid,scope:'notes'}} allowed={online&&notesConfirmed&&!busy&&!confirm&&!recovery&&!gallery} targets={backupTargets}/>} {!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id} onOpenGallery={blob=>setGallery({id:note.id,blob})}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy||!!recovery} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
+  <header className="conversation-entry-toolbar public-profile-toolbar"><button className="icon-button" type="button" aria-label="Back to chats" onClick={()=>{if(textArchiveOpen)setTextArchiveOpen(false);else if(gallery)setGallery(null);else if(confirm&&!deletingRef.current)setConfirm(null);else onClose()}}><ArrowLeft size={20}/></button><div><strong>Saved messages</strong><span>Only you can see these notes and files</span></div></header>
+  <div className="conversation-thread" role="log" aria-label="Saved notes">{firestoreDb&&<section className="shared-storage-review"><button type="button" className="secondary-button" disabled={!textArchiveAllowed||!notes.some(note=>typeof note.text==="string"&&note.text.trim())} onClick={()=>setTextArchiveOpen(true)}>Back up saved text</button></section>}{firestoreDb&&<MediaArchivePanel context={{db:firestoreDb,uid,id:uid,scope:'notes'}} allowed={online&&notesConfirmed&&!busy&&!confirm&&!recovery&&!gallery} targets={backupTargets}/>} {!notes.length&&<div className="conversation-start-note"><strong>Your private space</strong><p>Save notes, links and files here for yourself.</p></div>}{notes.map(note=><article key={note.id} className="chat-message chat-message-sent">{note.attachment&&<PrivateAttachment attachment={note.attachment} scope="notes" id={note.id} onOpenGallery={blob=>setGallery({id:note.id,blob})}/>}<p>{note.text}</p><button type="button" className="text-button" disabled={busy||!!recovery} onClick={()=>setConfirm(note)} aria-label="Delete saved message"><Trash2 size={16}/></button></article>)}</div>
+  {textArchiveOpen&&textArchiveAllowed&&<EncryptedArchiveDialog notes onClose={()=>setTextArchiveOpen(false)} onExport={exportSavedText}/>}
   {recovery&&<section className="conversation-block-confirm" aria-label="Interrupted saved note">
    <strong>Check an interrupted save</strong>
    <p className="accent-help">{recovery.attachment?'An uploaded file may already have been saved. The original file is not retained after reload.':'Your exact note may already have been saved.'} Check its server record without creating a duplicate or restoring a deleted note.</p>

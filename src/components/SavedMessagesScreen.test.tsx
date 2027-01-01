@@ -4,7 +4,10 @@ import { runTransaction,getDocFromServer,onSnapshot } from 'firebase/firestore'
 import { uploadPrivateAttachment } from '../lib/attachments'
 import SavedMessagesScreen from './SavedMessagesScreen'
 import {prepareMediaArchive} from '../lib/mediaArchiveExport'
-vi.mock('../lib/chatArchive',async actual=>({...await actual<typeof import('../lib/chatArchive')>(),archiveCryptoAvailable:()=>true}))
+import {prepareSavedTextArchive} from '../lib/savedTextArchive'
+import {downloadEncryptedChatArchive} from '../lib/chatArchive'
+vi.mock('../lib/savedTextArchive',()=>({prepareSavedTextArchive:vi.fn()}))
+vi.mock('../lib/chatArchive',async actual=>({...await actual<typeof import('../lib/chatArchive')>(),archiveCryptoAvailable:()=>true,downloadEncryptedChatArchive:vi.fn()}))
 vi.mock('../lib/mediaArchiveExport',async actual=>({...await actual<typeof import('../lib/mediaArchiveExport')>(),prepareMediaArchive:vi.fn()}))
 const {records,writes}=vi.hoisted(()=>({records:new Map<string,Record<string,unknown>>(),writes:vi.fn()}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
@@ -244,5 +247,41 @@ it('only offers confirmed saved attachments for explicit backup and cancels on s
  act(()=>emit({metadata:{...meta,hasPendingWrites:true},docs:[confirmed]}))
  expect(screen.queryByRole('button',{name:'Encrypt selected files'})).not.toBeInTheDocument()
  expect(screen.getByRole('button',{name:'Back up saved files'})).toBeDisabled()
+ view.unmount()
+})
+
+it('opens a saved-text backup only for confirmed notes, downloads explicitly, and cancels on Back or stale state',async()=>{
+ vi.clearAllMocks()
+ const meta={fromCache:false,hasPendingWrites:false}
+ let emit!:(snapshot:unknown)=>void
+ vi.mocked(onSnapshot).mockImplementationOnce(((_ref:unknown,_options:unknown,next:(snapshot:unknown)=>void)=>{emit=next;return vi.fn()}) as never)
+ const close=vi.fn(),view=render(<SavedMessagesScreen uid="tester" onClose={close}/>)
+ const button=screen.getByRole('button',{name:'Back up saved text'})
+ expect(button).toBeDisabled()
+ const row={id:'text',metadata:meta,data:()=>({text:'Saved note',createdAt:12345})}
+ act(()=>emit({metadata:meta,docs:[row]}))
+ fireEvent.click(button)
+ expect(screen.getByRole('dialog',{name:'Encrypted saved text archive'})).toBeInTheDocument()
+ expect(prepareSavedTextArchive).not.toHaveBeenCalled()
+ const back=new Event('chater:android-back',{cancelable:true});fireEvent(window,back)
+ expect(close).not.toHaveBeenCalled()
+ expect(screen.queryByRole('dialog',{name:'Encrypted saved text archive'})).not.toBeInTheDocument()
+ const submit=()=>{
+  fireEvent.click(button)
+  fireEvent.change(screen.getByLabelText('Archive passphrase',{exact:true}),{target:{value:'a distinct secure archive password'}})
+  fireEvent.change(screen.getByLabelText('Confirm archive passphrase'),{target:{value:'a distinct secure archive password'}})
+  fireEvent.click(screen.getByRole('button',{name:'Encrypt and download'}))
+ }
+ vi.mocked(prepareSavedTextArchive).mockResolvedValueOnce(new Uint8Array([1,2,3]))
+ submit()
+ await waitFor(()=>expect(downloadEncryptedChatArchive).toHaveBeenCalledWith(new Uint8Array([1,2,3]),'chater-saved-text.chaterbackup'))
+ let finish!:(bytes:Uint8Array)=>void
+ vi.mocked(prepareSavedTextArchive).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ submit()
+ const signal=vi.mocked(prepareSavedTextArchive).mock.calls.at(-1)![3]
+ act(()=>emit({metadata:{...meta,fromCache:true},docs:[row]}))
+ expect(signal.aborted).toBe(true)
+ await act(async()=>finish(new Uint8Array([4])))
+ expect(downloadEncryptedChatArchive).toHaveBeenCalledTimes(1)
  view.unmount()
 })

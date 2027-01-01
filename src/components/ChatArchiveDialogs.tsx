@@ -6,7 +6,7 @@ import {exportDateBounds,type ExportDateRange} from '../lib/exportDateRange'
 import {localDateInput} from '../lib/dateHistory'
 
 export type ArchiveRequest={secret:string;signal:AbortSignal;range?:ExportDateRange}
-export function EncryptedArchiveDialog({onClose,onExport}:{onClose:()=>void;onExport:(request:ArchiveRequest)=>Promise<boolean>}){
+export function EncryptedArchiveDialog({onClose,onExport,notes=false}:{onClose:()=>void;onExport:(request:ArchiveRequest)=>Promise<boolean>;notes?:boolean}){
  const [secret,setSecret]=useState(''),[confirm,setConfirm]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const [scope,setScope]=useState<'recent'|'dates'>('recent')
  const [from,setFrom]=useState(localDateInput()),[through,setThrough]=useState(localDateInput())
@@ -20,18 +20,18 @@ export function EncryptedArchiveDialog({onClose,onExport}:{onClose:()=>void;onEx
   if(active.current||!available||!valid)return
   const operation=new AbortController();active.current=operation;setBusy(true);setNotice('')
   const password=secret;setSecret('');setConfirm('')
-  try{const ok=await onExport({secret:password,signal:operation.signal,...(range?{range}:{})});if(active.current===operation&&!operation.signal.aborted){if(ok)onClose();else setNotice('Could not prepare the archive. Verify your connection and chat access, then retry.')}}
-  catch{if(active.current===operation&&!operation.signal.aborted)setNotice('Could not encrypt this archive. No plaintext file was downloaded.')}
+  try{const ok=await onExport({secret:password,signal:operation.signal,...(range?{range}:{})});if(active.current===operation&&!operation.signal.aborted){if(ok)onClose();else setNotice('Could not prepare the archive. Verify your connection and access, then retry.')}}
+  catch{if(active.current===operation&&!operation.signal.aborted)setNotice(notes?'No archive was downloaded. Check your selected dates, connection or changes to saved notes, then try again.':'Could not encrypt this archive. No plaintext file was downloaded.')}
   finally{if(active.current===operation){active.current=null;setBusy(false)}}
  }
- return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)close()}}><section ref={modal} tabIndex={-1} className="chat-action-sheet archive-sheet" role="dialog" aria-modal="true" aria-label="Encrypted chat archive">
-  <div className="groups-heading"><h3><LockKeyhole size={18}/> Encrypted chat archive</h3><button type="button" className="icon-button" aria-label="Close encrypted archive" onClick={close}><X size={18}/></button></div>
-  <p className="accent-help">Save up to 300 confirmed text rows using a separate passphrase. Media is not included. The file is encrypted on your device, never uploaded, and can be opened in Help. It cannot restore messages into a live chat.</p>
+ return <div className="chat-action-overlay" onClick={e=>{if(e.target===e.currentTarget)close()}}><section ref={modal} tabIndex={-1} className="chat-action-sheet archive-sheet" role="dialog" aria-modal="true" aria-label={notes?"Encrypted saved text archive":"Encrypted chat archive"}>
+  <div className="groups-heading"><h3><LockKeyhole size={18}/> {notes?"Encrypted saved text archive":"Encrypted chat archive"}</h3><button type="button" className="icon-button" aria-label="Close encrypted archive" onClick={close}><X size={18}/></button></div>
+  <p className="accent-help">{notes?'Save text notes and file captions from up to 300 confirmed Saved Messages records. File bytes, filenames, blank file entries and unsent drafts are excluded.':'Save up to 300 confirmed text rows using a separate passphrase. Media is not included.'} The file is encrypted on your device, never uploaded, and can be opened in Help. It cannot restore messages into a live chat.</p>
   <p className="accent-help">Use a unique, long passphrase (at least 16 characters). Do not use your Chater password. If you lose it, Chater cannot recover the file.</p>
   {!available?<p role="status">Secure local encryption is unavailable in this browser.</p>:<>
    <label>Archive scope<select value={scope} disabled={busy} onChange={e=>setScope(e.target.value==='dates'?'dates':'recent')}><option value="recent">Recent history</option><option value="dates">Choose dates</option></select></label>
    {scope==='dates'&&<>
-    <p className="accent-help">Choose up to 31 days in your device’s time zone. Only the newest 300 confirmed rows in the selected dates are considered; longer results are marked partial.</p>
+    <p className="accent-help">Choose up to 31 days in your device’s time zone. Only the newest 300 confirmed records in the selected dates are considered; longer results are marked partial.</p>
     <label>From date<input type="date" min="1970-01-01" max="2100-12-31" value={from} disabled={busy} onChange={e=>setFrom(e.target.value)}/></label>
     <label>Through date<input type="date" min="1970-01-01" max="2100-12-31" value={through} disabled={busy} onChange={e=>setThrough(e.target.value)}/></label>
     {!datesValid&&<small>Choose valid dates in order, at most 31 days inclusive.</small>}
@@ -64,7 +64,7 @@ export function ChatArchiveReader(){
  }
  return <section className="theme-settings archive-reader" aria-labelledby="chater-archive-reader">
   <div className="accent-settings-heading"><h3 id="chater-archive-reader">Encrypted chat archives</h3><LockKeyhole size={18}/></div>
-  <p className="accent-help">Open a downloaded .chaterbackup file privately on this device. It is a read-only text copy, not an import into your chats.</p>
+  <p className="accent-help">Open a downloaded .chaterbackup file privately on this device. It is a read-only text copy of chats or Saved Messages, not an import into your chats.</p>
   {!open?<button type="button" className="secondary-button" onClick={()=>setOpen(true)}>Open encrypted archive</button>:<>
    {!archiveCryptoAvailable()?<p role="status">Secure local decryption is unavailable in this browser.</p>:<>
     <label>Choose encrypted archive<input type="file" accept=".chaterbackup,application/octet-stream" disabled={busy} onChange={e=>{const selected=e.target.files?.[0];e.target.value='';setText('');setSecret('');setNotice('');if(!selected)return;if(selected.size<=52||selected.size>MAX_ARCHIVE_BYTES){setFile(null);setNotice('Choose a valid Chater archive up to 5 MB.');return}setFile(selected)}}/></label>
