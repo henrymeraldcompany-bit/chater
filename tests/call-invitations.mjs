@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing'
-import {doc,setDoc,deleteDoc,getDoc,getDocs,collection,serverTimestamp,Timestamp,writeBatch,updateDoc} from 'firebase/firestore'
+import {doc,setDoc,deleteDoc,getDoc,getDocFromServer,getDocs,collection,serverTimestamp,Timestamp,writeBatch,updateDoc} from 'firebase/firestore'
 if(!process.env.FIRESTORE_EMULATOR_HOST||! /^(localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST))throw Error('Local emulator required')
 const env=await initializeTestEnvironment({projectId:'demo-chater',firestore:{rules:await fs.readFile(new URL('../firestore.rules',import.meta.url),'utf8')}})
 const u=(id,verified=true)=>env.authenticatedContext(id,{email_verified:verified}).firestore()
@@ -13,7 +13,9 @@ const link=(db,k=code)=>doc(db,'callInviteLinks',k)
 const row=(k,kind='video')=>({ownerUid:'alice',recipientUid:'bob',conversationId:'alice__bob',kind,createdAt:serverTimestamp()})
 const create=(db,k,body=row(k))=>writeBatch(db).set(link(db,k),body).set(pointer(db),{code:k,updatedAt:serverTimestamp()}).commit()
 const ring=(db,id,sender='bob',owner='alice',k=code,kind='video')=>writeBatch(db).set(doc(db,'users',sender,'settings','callRate'),{callId:id,lastAt:serverTimestamp()}).set(doc(db,'calls',id),{callerId:sender,calleeId:owner,conversationId:sender<owner?sender+'__'+owner:owner+'__'+sender,kind,offer:'synthetic offer',iceRestart:true,state:'ringing',createdAt:serverTimestamp(),...(k?{inviteCode:k}:{})}).commit()
-const oldPointer=()=>env.withSecurityRulesDisabled(ctx=>updateDoc(pointer(ctx.firestore()),{updatedAt:Timestamp.fromMillis(Date.now()-11000)}))
+// Derive expired fixture times from actual server timestamps, not the
+// runner clock close to a security-rule boundary.
+const oldPointer=async()=>{const stamp=(await getDocFromServer(pointer(a))).data().updatedAt;await env.withSecurityRulesDisabled(ctx=>updateDoc(pointer(ctx.firestore()),{updatedAt:Timestamp.fromMillis(stamp.toMillis()-60000)}))}
 try{
  await env.clearFirestore()
  await env.withSecurityRulesDisabled(async ctx=>{const db=ctx.firestore();for(const uid of ['alice','bob','cathy'])await setDoc(doc(db,'users',uid),{uid,displayName:uid});await setDoc(doc(db,'conversations','alice__bob'),{participants:['alice','bob']});await setDoc(doc(db,'conversations','alice__cathy'),{participants:['alice','cathy']})})
@@ -36,8 +38,9 @@ try{
  await oldPointer();await assertSucceeds(create(a,other))
  await assertFails(getDoc(link(b,code)));await assertSucceeds(getDoc(link(b,other)))
  // Rotation/expiry and two-way block checked at call creation, not only lookup.
- await env.withSecurityRulesDisabled(ctx=>updateDoc(link(ctx.firestore(),other),{createdAt:Timestamp.fromMillis(Date.now()-3601000)}))
- await assertFails(getDoc(link(b,other)));await assertFails(ring(b,'expired','bob','alice',other))
+ const rotatedStamp=(await getDocFromServer(link(a,other))).data().createdAt
+ await env.withSecurityRulesDisabled(ctx=>updateDoc(link(ctx.firestore(),other),{createdAt:Timestamp.fromMillis(rotatedStamp.toMillis()-7200000)}))
+ await assertFails(getDocFromServer(link(b,other)));await assertFails(ring(b,'expired','bob','alice',other))
  await oldPointer();await assertSucceeds(create(a,third))
  await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),'users','alice','blocked','bob'),{uid:'bob'}))
  await assertFails(getDoc(link(b,third)));await assertFails(ring(b,'blocked','bob','alice',third))

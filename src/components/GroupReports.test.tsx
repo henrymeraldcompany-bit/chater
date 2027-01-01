@@ -1,9 +1,9 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {GroupReportDialog,GroupReports} from './GroupReports'
-const f=vi.hoisted(()=>({set:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),get:vi.fn(async():Promise<{exists:()=>boolean;data:()=>Record<string,unknown>;metadata?:{fromCache:boolean;hasPendingWrites:boolean}}>=>({exists:()=>true,data:()=>({text:'Current message'})})),next:null as null|((s:unknown)=>void),docs:[] as {id:string;data:()=>unknown}[]}))
+const f=vi.hoisted(()=>({set:vi.fn(),commit:vi.fn(async()=>undefined),update:vi.fn(async()=>undefined),get:vi.fn(async():Promise<{exists:()=>boolean;data:()=>Record<string,unknown>;metadata?:{fromCache:boolean;hasPendingWrites:boolean}}>=>({exists:()=>true,data:()=>({text:'Current message'})})),next:null as null|((s:unknown)=>void),docs:[] as {id:string;data:()=>unknown}[]}))
 vi.mock('../lib/firebase',()=>({firestoreDb:{}}))
-vi.mock('firebase/firestore',()=>({setDoc:f.set,updateDoc:f.update,getDocFromServer:f.get,collection:vi.fn((...p:unknown[])=>p),doc:vi.fn((...p:unknown[])=>p),query:vi.fn(),where:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),startAfter:vi.fn(),serverTimestamp:()=> 'SERVER_TIME',onSnapshot:vi.fn((_q:unknown,_o:unknown,next:(s:unknown)=>void)=>{f.next=next;next({docs:f.docs,metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()})}))
+vi.mock('firebase/firestore',()=>({writeBatch:()=>({set:f.set,commit:f.commit}),updateDoc:f.update,getDocFromServer:f.get,collection:vi.fn((...p:unknown[])=>p),doc:vi.fn((...p:unknown[])=>p),query:vi.fn(),where:vi.fn(),orderBy:vi.fn(),limit:vi.fn(),startAfter:vi.fn(),serverTimestamp:()=> 'SERVER_TIME',onSnapshot:vi.fn((_q:unknown,_o:unknown,next:(s:unknown)=>void)=>{f.next=next;next({docs:f.docs,metadata:{fromCache:false,hasPendingWrites:false}});return vi.fn()})}))
 const props={groupId:'g',uid:'alice',memberIds:['alice','bob'],adminIds:['alice'],memberName:(id:string)=>id,onClose:vi.fn(),onJump:vi.fn(),loadedIds:['message']}
 const report=(status='pending')=>({id:'message__bob',data:()=>({messageId:'message',reporterUid:'bob',reportedUid:'alice',reason:'Spam or scam',status,createdAt:1000,reviewedBy:status==='pending'?'':'alice'})})
 describe('group report workflow',()=>{
@@ -16,6 +16,8 @@ describe('group report workflow',()=>{
   expect(f.set).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'Submit report'}))
   await waitFor(()=>expect(f.set).toHaveBeenCalledWith([expect.anything(),'groups','g','reports','message__bob'],{messageId:'message',reporterUid:'bob',reportedUid:'alice',reason:'Spam or scam',status:'pending',createdAt:'SERVER_TIME'}))
+  expect(f.set).toHaveBeenCalledWith([expect.anything(),'users','bob','settings','groupReportRate'],{groupId:'g',reportId:'message__bob',lastAt:'SERVER_TIME'})
+  expect(f.commit).toHaveBeenCalledTimes(1)
   expect(onReported).toHaveBeenCalledWith('Report sent privately to group administrators.')
  })
  it('keeps keyboard navigation inside the report and does not submit on Escape',()=>{
@@ -33,7 +35,7 @@ describe('group report workflow',()=>{
  })
  it('does not cancel or change a report during an outstanding submission',async()=>{
   let finish!:()=>void
-  f.set.mockReturnValueOnce(new Promise<undefined>(resolve=>{finish=()=>resolve(undefined)}))
+  f.commit.mockReturnValueOnce(new Promise<undefined>(resolve=>{finish=()=>resolve(undefined)}))
   const onClose=vi.fn(),onReported=vi.fn()
   render(<GroupReportDialog groupId="g" uid="bob" target={{id:'message',senderId:'alice'}} onClose={onClose} onReported={onReported}/>)
   const reason=screen.getByLabelText('Report reason')
@@ -43,7 +45,7 @@ describe('group report workflow',()=>{
   expect(screen.getByRole('button',{name:'Cancel'})).toBeDisabled()
   fireEvent.keyDown(window,{key:'Escape'})
   expect(onClose).not.toHaveBeenCalled()
-  expect(f.set).toHaveBeenCalledTimes(1)
+  expect(f.set).toHaveBeenCalledTimes(2);expect(f.commit).toHaveBeenCalledTimes(1)
   await act(async()=>finish())
   expect(onReported).toHaveBeenCalledTimes(1)
  })
@@ -69,7 +71,7 @@ describe('group report workflow',()=>{
   expect(f.set).not.toHaveBeenCalled()
  })
  it('shows a confirmed existing decision after a duplicate submission is rejected',async()=>{
-  f.set.mockRejectedValueOnce(Error('conflict'))
+  f.commit.mockRejectedValueOnce(Error('conflict'))
   f.get.mockResolvedValueOnce({exists:()=>true,data:report().data,metadata:{fromCache:false,hasPendingWrites:false}})
   const onReported=vi.fn()
   render(<GroupReportDialog groupId="g" uid="bob" target={{id:'message',senderId:'alice'}} onClose={vi.fn()} onReported={onReported}/>)
@@ -78,6 +80,18 @@ describe('group report workflow',()=>{
   expect(await screen.findByText('Your report is awaiting administrator review.')).toBeInTheDocument()
   expect(screen.getByRole('button',{name:'Submit report'})).toBeDisabled()
   expect(onReported).not.toHaveBeenCalled()
+ })
+ it('keeps an uncertain report unconfirmed and advises waiting/checking before retry',async()=>{
+  f.commit.mockRejectedValueOnce(Error('permission-denied'))
+  f.get.mockResolvedValueOnce({exists:()=>false,data:()=>({}),metadata:{fromCache:false,hasPendingWrites:false}})
+  const done=vi.fn()
+  render(<GroupReportDialog groupId="g" uid="bob" target={{id:'message',senderId:'alice'}} onClose={vi.fn()} onReported={done}/>)
+  fireEvent.change(screen.getByLabelText('Report reason'),{target:{value:'Other'}})
+  fireEvent.click(screen.getByRole('button',{name:'Submit report'}))
+  expect(await screen.findByText(/Could not confirm the report.*Wait at least 30 seconds/)).toBeInTheDocument()
+  expect(screen.getByLabelText('Report reason')).toHaveValue('Other')
+  expect(f.commit).toHaveBeenCalledTimes(1);expect(done).not.toHaveBeenCalled()
+  expect(f.get).toHaveBeenCalledWith([expect.anything(),'groups','g','reports','message__bob'])
  })
  it('discards a late server preview after the report connection becomes unconfirmed',async()=>{
   let finish!:(value:{exists:()=>boolean;data:()=>Record<string,unknown>})=>void

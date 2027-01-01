@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing'
-import {collection,doc,getDocsFromServer,limit,orderBy,query,serverTimestamp,setDoc,Timestamp,updateDoc} from 'firebase/firestore'
+import {collection,doc,getDocsFromServer,limit,orderBy,query,serverTimestamp,setDoc,Timestamp,updateDoc,writeBatch} from 'firebase/firestore'
 if(!/^(localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||''))throw Error('Local emulator required')
 const env=await initializeTestEnvironment({projectId:'demo-chater',firestore:{rules:await readFile(new URL('../firestore.rules',import.meta.url),'utf8')}})
 try{
@@ -18,7 +18,7 @@ try{
   await setDoc(ref(f,'messages','m1'),{senderId:'owner',text:'Synthetic',recipientIds:['admin','member'],createdAt:now})
  })
  await assertSucceeds(updateDoc(ref(admin,'joinRequests','outsider'),{status:'declined',respondedBy:'admin',respondedAt:serverTimestamp()}))
- await assertSucceeds(setDoc(ref(member,'reports','m1__member'),{messageId:'m1',reporterUid:'member',reportedUid:'owner',reason:'Other',createdAt:serverTimestamp(),status:'pending'}))
+ await assertSucceeds(writeBatch(member).set(doc(member,'users','member','settings','groupReportRate'),{groupId:group,reportId:'m1__member',lastAt:serverTimestamp()}).set(ref(member,'reports','m1__member'),{messageId:'m1',reporterUid:'member',reportedUid:'owner',reason:'Other',createdAt:serverTimestamp(),status:'pending'}).commit())
  await assertSucceeds(updateDoc(ref(admin,'reports','m1__member'),{status:'reviewed',reviewedBy:'admin',reviewedAt:serverTimestamp()}))
  await assertSucceeds(setDoc(ref(admin,'announcements','a1'),{title:'Synthetic announcement',body:'Synthetic content',createdBy:'admin',createdAt:serverTimestamp(),archived:false}))
  await assertSucceeds(updateDoc(ref(owner,'announcements','a1'),{archived:true,archivedAt:serverTimestamp(),archivedBy:'owner'}))

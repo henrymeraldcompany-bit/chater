@@ -2125,7 +2125,14 @@ describe('Chater Groups', () => {
     expect(screen.getByRole('dialog',{name:'Report group message'})).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Report reason'),{target:{value:'Other'}})
     fireEvent.click(screen.getByRole('button',{name:'Submit report'}))
-    await waitFor(()=>expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({messageId:'one',reporterUid:'test-owner',reportedUid:'peer',reason:'Other',status:'pending'})))
+    await waitFor(()=>{
+      const batches=vi.mocked(writeBatch).mock.results.filter(result=>result.type==='return').map(result=>result.value)
+      const submitted=batches.find(batch=>vi.mocked(batch.set).mock.calls.some(([,data])=>{const row=data as Record<string,unknown>;return row?.messageId==='one'&&row?.reason==='Other'}))
+      expect(submitted).toBeDefined()
+      expect(submitted!.set).toHaveBeenCalledWith({parts:[expect.anything(),'users','test-owner','settings','groupReportRate']},{groupId:'grp',reportId:'one__test-owner',lastAt:'SERVER_TIMESTAMP'})
+      expect(submitted!.set).toHaveBeenCalledWith({parts:[expect.anything(),'groups','grp','reports','one__test-owner']},expect.objectContaining({messageId:'one',reporterUid:'test-owner',reportedUid:'peer',reason:'Other',status:'pending'}))
+      expect(submitted!.commit).toHaveBeenCalledTimes(1)
+    })
     expect(await screen.findByText('Report sent privately to group administrators.')).toBeInTheDocument()
   })
   it('shows aggregate delivery and each original recipient status without inventing a read', async()=>{

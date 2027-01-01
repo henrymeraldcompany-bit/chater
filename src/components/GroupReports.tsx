@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useState,useRef,type FormEvent} from 'react'
 import {ShieldCheck,Flag,X} from 'lucide-react'
-import {collection,doc,getDocFromServer,limit,onSnapshot,orderBy,query,serverTimestamp,setDoc,startAfter,updateDoc,where,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
+import {collection,doc,getDocFromServer,limit,onSnapshot,orderBy,query,serverTimestamp,startAfter,updateDoc,where,writeBatch,type DocumentData,type QueryDocumentSnapshot} from 'firebase/firestore'
 import {firestoreDb} from '../lib/firebase'
 import {timestampToMillis} from '../lib/chat'
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
@@ -43,9 +43,12 @@ export function GroupReportDialog({groupId,uid,target,onClose,onReported}:{group
   if(!firestoreDb||!reason||activity.current||existing||target.senderId===uid)return
   const task={};activity.current=task
   setBusy('submitting');setNotice('')
-  const ref=doc(firestoreDb,'groups',groupId,'reports',target.id+'__'+uid)
+  const reportId=target.id+'__'+uid,ref=doc(firestoreDb,'groups',groupId,'reports',reportId)
   try{
-   await setDoc(ref,{messageId:target.id,reporterUid:uid,reportedUid:target.senderId,reason,createdAt:serverTimestamp(),status:'pending'})
+   const batch=writeBatch(firestoreDb)
+   batch.set(doc(firestoreDb,'users',uid,'settings','groupReportRate'),{groupId,reportId,lastAt:serverTimestamp()})
+   batch.set(ref,{messageId:target.id,reporterUid:uid,reportedUid:target.senderId,reason,createdAt:serverTimestamp(),status:'pending'})
+   await batch.commit()
    if(activity.current===task)onReported('Report sent privately to group administrators.')
   }catch{
    try{
@@ -54,12 +57,12 @@ export function GroupReportDialog({groupId,uid,target,onClose,onReported}:{group
     const status=snap.exists()&&snap.metadata?.fromCache===false&&!snap.metadata.hasPendingWrites?ownReportStatus(snap.data(),uid,target):null
     if(status){setExisting(status);setNotice(statusText[status]);return}
    }catch{/* Fail closed if membership or connectivity changed. */}
-   if(activity.current===task)setNotice('Could not submit the report. Check your connection or membership.')
+   if(activity.current===task)setNotice('Could not confirm the report. Check your report status before retrying. Wait at least 30 seconds between new group reports; also check your connection and membership.')
   }
   finally{if(activity.current===task){activity.current=null;setBusy(null)}}
  }
  return <div className="chat-action-overlay"><section ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Report group message" className="chat-action-sheet">
-  <form className="group-editor" onSubmit={save}><h3><Flag size={18}/> Report message</h3><p>Current group administrators can see your report and review the message. Other group members cannot see your report.</p>
+  <form className="group-editor" onSubmit={save}><h3><Flag size={18}/> Report message</h3><p>Current group administrators can see your report and review the message. Other group members cannot see your report. To prevent spam, wait at least 30 seconds between new reports across groups. Your existing report status remains available.</p>
    <label>Reason<select aria-label="Report reason" disabled={!!busy||!!existing} value={reason} onChange={e=>setReason(isReason(e.target.value)?e.target.value:'')} required><option value="">Choose a reason</option>{reasons.map(r=><option key={r} value={r}>{r}</option>)}</select></label>
    <button type="button" className="text-button" disabled={!!busy} onClick={()=>void previous()}>{busy==='checking'?'Checking your report…':existing?'Refresh my report status':'Check my report status'}</button>
    {notice&&<p role="status">{notice}</p>}{existing&&<small>A report decision does not automatically remove the message or member.</small>}

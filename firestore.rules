@@ -364,6 +364,39 @@ service cloud.firestore {
         allow list: if false;
       }
 
+      // Owner-private group-report pacing across all groups and sessions.
+      // The marker must be paired with the exact new report, never reset
+      // independently, and is removed only with committed account closure.
+      match /settings/groupReportRate {
+        function matchesGroupReport() {
+          let d = request.resource.data;
+          let p = /databases/$(database)/documents/groups/$(d.groupId)/reports/$(d.reportId);
+          return d.groupId is string && d.groupId.size() > 0 && d.groupId.size() <= 128
+            && d.groupId.matches('^[^/]+$')
+            && d.reportId is string && d.reportId.size() > 0 && d.reportId.size() <= 300
+            && d.reportId.matches('^[^/]+$')
+            && !exists(p) && getAfter(p).data.reporterUid == userId
+            && getAfter(p).data.createdAt == request.time && getAfter(p).data.status == 'pending';
+        }
+        function activeGroupReporter() {
+          let p = /databases/$(database)/documents/users/$(userId);
+          let c = /databases/$(database)/documents/accountClosures/$(userId);
+          return exists(p) && get(p).data.uid == userId
+            && existsAfter(p) && !exists(c) && !existsAfter(c);
+        }
+        allow get: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && activeGroupReporter()
+          && request.resource.data.keys().hasAll(['lastAt','groupId','reportId'])
+          && request.resource.data.keys().hasOnly(['lastAt','groupId','reportId'])
+          && request.resource.data.lastAt == request.time && matchesGroupReport()
+          && (resource == null || request.time >= resource.data.lastAt + duration.value(30,'s'));
+        allow delete: if verified() && request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(userId))
+          && existsAfter(/databases/$(database)/documents/accountClosures/$(userId));
+        allow list: if false;
+      }
+
       // One private server-time cutoff hides older calls in this owner's UI.
       // It never mutates shared call records or another participant's history.
       match /settings/callHistory {
@@ -1534,7 +1567,11 @@ service cloud.firestore {
         allow get: if member() && (reportAdmin() || resource.data.reporterUid == request.auth.uid);
         allow list: if request.query.limit <= 20
           && (reportAdmin() || (member() && resource.data.reporterUid == request.auth.uid));
-        allow create: if member() && validGroupReport();
+        function pairedGroupReportMarker() {
+          let m = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/groupReportRate).data;
+          return m.groupId == groupId && m.reportId == reportId && m.lastAt == request.time;
+        }
+        allow create: if member() && validGroupReport() && pairedGroupReportMarker();
         allow update: if reportAdmin() && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt'])
           && request.resource.data.status in ['reviewed','dismissed']
