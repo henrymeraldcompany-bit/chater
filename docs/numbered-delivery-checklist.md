@@ -53,7 +53,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 4 — USER DISCOVERY AND CONTACTS** | | |
 | 44 | Build global username search. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 45 | Build user profile discovery. | Reported built | Historical implementation; confirm in final acceptance testing. |
-| 46 | Add QR-code username discovery. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 46 | Add QR-code username discovery. | Verified increment | R194 local PNG/JPEG screenshot or photo scan, canonical Chater username preview, explicit Find; camera and paste retained. Physical gallery and device QA remain. |
 | 47 | Implement contact synchronization with consent. | Partial | Consent-based contact names; full device compatibility unverified |
 | 48 | Implement message requests. | Superseded | Later product decision superseded original requirement. |
 | 49 | Implement accept and reject requests. | Superseded | Later product decision superseded original requirement. |
@@ -89,7 +89,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 77 | Add group invitation links. | Verified increment | R39 seven-day random invite links with verified preview and explicit join request |
 | 78 | Add invitation link revocation. | Verified increment | R39 revoke or replace the current link; stale preview and approval denied |
 | 79 | Add invitation approval controls. | Verified increment | R39 explicit admin approve/decline of link requests; atomic admission |
-| 80 | Add group QR-code invitations. | Verified increment | R41–R42 local QR image generation, paste-first invite entry with explicit camera consent, strict Chater link preview and existing admin approval |
+| 80 | Add group QR-code invitations. | Verified increment | R41–R42 local QR image generation, paste-first invite entry with explicit camera consent, strict Chater link preview and existing admin approval; R194 adds private gallery scanning with explicit Open before the existing invitation preview. |
 | 81 | Add group member search. | Verified increment | R12 in-group name and username search |
 | 82 | Add group member lists. | Verified increment | R3 member list |
 | 83 | Add group information screen. | Verified increment | R3 group settings/info |

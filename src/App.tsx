@@ -71,6 +71,7 @@ import {GroupJoinLink} from './components/GroupInviteLinks'
 import {inviteCodeFromHash,inviteCodeFromScannedUrl} from './lib/groupInviteLinks'
 import LocalQRCode from './components/LocalQRCode'
 import {createLocalFrameScanner} from './lib/qrScanner'
+import {galleryQRValue,scanQRImage} from './lib/qrImage'
 import { createConversationId, isValidChatMessage, normalizeChatMessage, timestampToMillis, type ChatUser } from './lib/chat'
 
 // Load heavy conversations only after the user selects them. Keep authentication,
@@ -381,12 +382,17 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
   const [qrCameraEnabled, setQrCameraEnabled] = useState(false)
   const [qrInviteOnly, setQrInviteOnly] = useState(false)
   const qrSession = useRef(0)
+  const qrImageJob=useRef<AbortController|null>(null)
+  const qrImageInput=useRef<HTMLInputElement|null>(null)
+  const [qrImageBusy,setQrImageBusy]=useState(false)
+  const stopQRImage=useCallback(()=>{qrImageJob.current?.abort();qrImageJob.current=null;setQrImageBusy(false)},[])
+  useEffect(()=>()=>qrImageJob.current?.abort(),[])
   const closeQRScanner = useCallback(() => {
-    qrSession.current++
+    qrSession.current++;stopQRImage()
     setQrCameraEnabled(false);setQrScannerOpen(false);setQrManualUsername('');setQrScannerStatus('')
-  },[])
+  },[stopQRImage])
   const openQRScanner = (inviteOnly:boolean) => {
-    qrSession.current++
+    qrSession.current++;stopQRImage()
     setQrInviteOnly(inviteOnly);setQrCameraEnabled(false);setQrManualUsername('');setQrScannerStatus('');setQrScannerOpen(true)
   }
   const [qrManualUsername, setQrManualUsername] = useState('')
@@ -1214,6 +1220,23 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     setDialog(null)
     return true
   }, [authUser?.uid,closeQRScanner,openPublicProfileByUsername,qrInviteOnly])
+  const handleQRImage=async(file:File)=>{
+    stopQRImage();const session=++qrSession.current,owner=authUser?.uid
+    setQrCameraEnabled(false);setQrManualUsername('')
+    const job=new AbortController();qrImageJob.current=job;setQrImageBusy(true);setQrScannerStatus('Reading QR image…')
+    const current=()=>!job.signal.aborted&&qrImageJob.current===job&&qrSession.current===session&&observedUser.current?.uid===owner
+    try{
+      const raw=await scanQRImage(file,job.signal)
+      if(!current())return
+      const result=galleryQRValue(raw,qrInviteOnly,new URL(import.meta.env.BASE_URL,window.location.origin).href)
+      if(!raw){setQrScannerStatus('No QR code found. Crop around the code and try again.');return}
+      if(!result){setQrScannerStatus('This image does not contain a supported Chater code.');return}
+      setQrManualUsername(result.value)
+      setQrScannerStatus(result.kind==='invite'?'Group invitation found. Review the link, then open it.':'Profile code found. Check the username, then find the profile.')
+    }catch(error){
+      if(current())setQrScannerStatus(error instanceof Error&&['Choose a PNG or JPEG image up to 10 MB.','Choose a still PNG or JPEG image.','Image is too large. Crop around the QR code and try again.'].includes(error.message)?error.message:'Could not open this image.')
+    }finally{if(qrImageJob.current===job){qrImageJob.current=null;setQrImageBusy(false)}}
+  }
   const handleContactSync = async () => {
     setContactSyncNotice('')
     setContactMatches([])
@@ -2168,16 +2191,20 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     {qrScannerOpen && <section className="chater-qr-overlay" role="dialog" aria-modal="true" aria-label={qrInviteOnly?'Open group invitation':'Scan a Chater QR code'}>
       <div className="chater-qr-card chater-qr-scanner-card">
         <header><strong>{qrInviteOnly?'Open group invitation':'Scan a Chater QR code'}</strong><button type="button" className="icon-button" aria-label="Close QR scanner" onClick={closeQRScanner}><X size={20}/></button></header>
-        <form className="chater-qr-manual" onSubmit={event=>{event.preventDefault();qrSession.current++;setQrCameraEnabled(false);void handleScannedQRCode(qrManualUsername)}}>
+        <form className="chater-qr-manual" onSubmit={event=>{event.preventDefault();qrSession.current++;stopQRImage();setQrCameraEnabled(false);void handleScannedQRCode(qrManualUsername)}}>
           <label htmlFor="chater-qr-manual-username">{qrInviteOnly?'Paste a group invite link':'Enter a Chater username or invite link'}</label>
-          <div><input id="chater-qr-manual-username" value={qrManualUsername} onChange={event=>setQrManualUsername(event.target.value)} placeholder={qrInviteOnly?'Group invite link':'@username or invite link'} autoCapitalize="none" autoCorrect="off"/><button type="submit" className="primary-button" disabled={!qrManualUsername.trim()}>{qrInviteOnly?'Open':'Find'}</button></div>
+          <div><input id="chater-qr-manual-username" value={qrManualUsername} onChange={event=>{if(qrImageJob.current){qrSession.current++;stopQRImage();setQrScannerStatus('')}setQrManualUsername(event.target.value)}} placeholder={qrInviteOnly?'Group invite link':'@username or invite link'} autoCapitalize="none" autoCorrect="off"/><button type="submit" className="primary-button" disabled={qrImageBusy||!qrManualUsername.trim()}>{qrInviteOnly?'Open':'Find'}</button></div>
         </form>
-        <button type="button" className="secondary-button chater-qr-camera-toggle" aria-expanded={qrCameraEnabled} onClick={()=>{qrSession.current++;setQrScannerStatus(qrCameraEnabled?'':'Starting camera…');setQrCameraEnabled(!qrCameraEnabled)}}><QrCode size={18}/>{qrCameraEnabled?'Stop camera':'Scan QR with camera'}</button>
+        <button type="button" className="secondary-button chater-qr-camera-toggle" aria-expanded={qrCameraEnabled} onClick={()=>{qrSession.current++;stopQRImage();setQrScannerStatus(qrCameraEnabled?'':'Starting camera…');setQrCameraEnabled(!qrCameraEnabled)}}><QrCode size={18}/>{qrCameraEnabled?'Stop camera':'Scan QR with camera'}</button>
+        <input ref={qrImageInput} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden aria-label={t('Choose QR image')} onChange={event=>{const file=event.target.files?.[0];event.currentTarget.value='';if(file)void handleQRImage(file)}}/>
+        <button type="button" className="secondary-button chater-qr-image-toggle" disabled={qrImageBusy||qrCameraEnabled} onClick={()=>qrImageInput.current?.click()}><ImagePlus size={18}/>{t('Scan QR from image')}</button>
+        {qrImageBusy&&<button type="button" className="text-button" onClick={()=>{qrSession.current++;stopQRImage();setQrScannerStatus('QR image scan cancelled.')}}>{t('Cancel scan')}</button>}
+        <p className="chater-qr-image-help" lang={language}>{t('Choose a PNG or JPEG screenshot or photo up to 10 MB. Scanned on this device, never uploaded. Review the code before opening.')}</p>
         {qrCameraEnabled&&<div className="chater-qr-camera">
           <video ref={qrVideoRef} playsInline muted aria-label="Camera preview for QR scanning"/>
           <span className="chater-qr-scan-frame" aria-hidden="true"/>
         </div>}
-        {qrScannerStatus&&<p className="chater-qr-status" role="status">{qrScannerStatus}</p>}
+        {qrScannerStatus&&<p className="chater-qr-status" role="status">{systemNotice(qrScannerStatus)}</p>}
       </div>
     </section>}
     {activeTab==='Moments' && momentViewerIndex !== null && momentViewerUid===(authUser?.uid||'') && <MomentViewer key={'moment-viewer:'+(authUser?.uid||'guest')} dataSaver={dataSaver} groups={visibleMomentGroups} initialGroupIndex={momentViewerIndex} viewerUid={authUser?.uid||''} viewerUser={authUser} mutedOwners={mutedMoments} onSeen={markMomentSeen} onToggleMute={toggleMomentMute} onClose={closeMomentViewer}/>}

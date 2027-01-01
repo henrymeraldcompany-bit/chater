@@ -5,6 +5,7 @@ import {readDirectRecovery,saveDirectRecovery,readDirectCaption,saveDirectCaptio
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
 import {INTERFACE_LANGUAGE_KEY,InterfaceLanguageContext} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
+import * as qrImageApi from './lib/qrImage'
 import * as accountReportApi from './lib/accountReport'
 import * as chatArchive from './lib/chatArchive'
 import * as chatExport from './lib/chatExport'
@@ -2686,6 +2687,67 @@ describe('Chater application shell', () => {
       if(original)Object.defineProperty(navigator,'mediaDevices',original)
       else Reflect.deleteProperty(navigator,'mediaDevices')
     }
+  })
+
+  it('reads a saved QR image locally and requires explicit confirmation before opening an invite',async()=>{
+    const decode=vi.spyOn(qrImageApi,'scanQRImage').mockResolvedValue('https://henrymeraldcompany-bit.github.io/chater/#invite='+'a'.repeat(48))
+    try{
+      openGroupInvitation()
+      await screen.findByRole('button',{name:'Find people by username'})
+      fireEvent.click(screen.getAllByRole('button',{name:'Groups'})[0])
+      fireEvent.click(await screen.findByRole('button',{name:'Open invite'}))
+      const dialog=screen.getByRole('dialog',{name:'Open group invitation'})
+      const file=new File(['fixture'],'test.png',{type:'image/png'})
+      fireEvent.change(within(dialog).getByLabelText('Choose QR image'),{target:{files:[file]}})
+      expect(await within(dialog).findByText('Group invitation found. Review the link, then open it.')).toBeInTheDocument()
+      expect(decode).toHaveBeenCalledWith(file,expect.any(AbortSignal))
+      expect(within(dialog).getByLabelText('Paste a group invite link')).toHaveValue('https://henrymeraldcompany-bit.github.io/chater/#invite='+'a'.repeat(48))
+      expect(window.location.hash).toBe('')
+      expect(screen.queryByRole('dialog',{name:'Group invitation'})).not.toBeInTheDocument()
+      fireEvent.click(within(dialog).getByRole('button',{name:'Open'}))
+      expect(await screen.findByRole('dialog',{name:'Group invitation'})).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Close group invitation'}))
+    }finally{decode.mockRestore()}
+  })
+  it('rejects foreign or wrong-scope image QR codes and suppresses a late result after cancel',async()=>{
+    let finish!:(value:string)=>void
+    const decode=vi.spyOn(qrImageApi,'scanQRImage').mockResolvedValueOnce('https://evil.example/?chater_user=alpha').mockResolvedValueOnce('https://henrymeraldcompany-bit.github.io/chater/?chater_user=alpha').mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    try{
+      openGroupInvitation()
+      await screen.findByRole('button',{name:'Find people by username'})
+      fireEvent.click(screen.getAllByRole('button',{name:'Groups'})[0])
+      fireEvent.click(await screen.findByRole('button',{name:'Open invite'}))
+      const dialog=screen.getByRole('dialog',{name:'Open group invitation'})
+      const select=()=>fireEvent.change(within(dialog).getByLabelText('Choose QR image'),{target:{files:[new File(['fixture'],'test.png',{type:'image/png'})]}})
+      select()
+      expect(await within(dialog).findByText('This image does not contain a supported Chater code.')).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('Paste a group invite link')).toHaveValue('')
+      select()
+      expect(await within(dialog).findByText('This image does not contain a supported Chater code.')).toBeInTheDocument()
+      select()
+      expect(within(dialog).getByRole('button',{name:'Open'})).toBeDisabled()
+      fireEvent.click(within(dialog).getByRole('button',{name:'Cancel scan'}))
+      expect(decode.mock.calls[2][1].aborted).toBe(true)
+      await act(async()=>finish('https://henrymeraldcompany-bit.github.io/chater/#invite='+'c'.repeat(48)))
+      expect(within(dialog).getByLabelText('Paste a group invite link')).toHaveValue('')
+      expect(window.location.hash).toBe('')
+    }finally{decode.mockRestore()}
+  })
+  it('fills a profile username from a saved Chater QR without automatically querying the account',async()=>{
+    const decode=vi.spyOn(qrImageApi,'scanQRImage').mockResolvedValue('https://henrymeraldcompany-bit.github.io/chater/?chater_user=alpha')
+    try{
+      openGroupInvitation()
+      await screen.findByRole('button',{name:'Find people by username'})
+      fireEvent.click(screen.getByRole('button',{name:'Find people by username'}))
+      fireEvent.click(screen.getByRole('button',{name:'Scan Chater QR code'}))
+      const dialog=screen.getByRole('dialog',{name:'Scan a Chater QR code'})
+      const reads=vi.mocked(getDoc).mock.calls.length
+      fireEvent.change(within(dialog).getByLabelText('Choose QR image'),{target:{files:[new File(['fixture'],'test.jpg',{type:'image/jpeg'})]}})
+      expect(await within(dialog).findByText('Profile code found. Check the username, then find the profile.')).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('Enter a Chater username or invite link')).toHaveValue('@alpha')
+      expect(vi.mocked(getDoc).mock.calls.length).toBe(reads)
+      expect(screen.queryByRole('dialog',{name:'Group invitation'})).not.toBeInTheDocument()
+    }finally{decode.mockRestore()}
   })
 
   it('requests a camera only after explicit action and stops a late grant after closing or stopping',async()=>{

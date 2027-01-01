@@ -2757,3 +2757,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .unfinished-chats-panel h2{font-size:16px;color:var(--text-strong);margin:0}
 .unfinished-chat-row{width:100%;text-align:start}
 .unfinished-state{display:flex;align-items:center;gap:5px;color:var(--accent)!important}
+
+/* A separate gallery route does not invoke camera permission. */
+.chater-qr-card > .chater-qr-image-toggle { margin: 0 0 8px; }
+.chater-qr-card > .chater-qr-image-help { margin: 6px 0 12px; text-align: left; }

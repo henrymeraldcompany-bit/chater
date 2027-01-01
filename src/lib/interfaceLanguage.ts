@@ -12,6 +12,20 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Choose QR image":"Choisir une image QR",
+ "Scan QR from image":"Scanner un QR depuis une image",
+ "Cancel scan":"Annuler le scan",
+ "Choose a PNG or JPEG screenshot or photo up to 10 MB. Scanned on this device, never uploaded. Review the code before opening.":"Choisissez une capture d’écran ou une photo PNG ou JPEG de 10 Mo maximum. Le scan reste sur cet appareil, sans envoi. Vérifiez le code avant de l’ouvrir.",
+ "Reading QR image…":"Lecture de l’image QR…",
+ "No QR code found. Crop around the code and try again.":"Aucun code QR trouvé. Recadrez autour du code et réessayez.",
+ "This image does not contain a supported Chater code.":"Cette image ne contient pas de code Chater pris en charge.",
+ "Group invitation found. Review the link, then open it.":"Invitation de groupe trouvée. Vérifiez le lien, puis ouvrez-le.",
+ "Profile code found. Check the username, then find the profile.":"Code de profil trouvé. Vérifiez le nom d’utilisateur, puis recherchez le profil.",
+ "QR image scan cancelled.":"Scan de l’image QR annulé.",
+ "Choose a PNG or JPEG image up to 10 MB.":"Choisissez une image PNG ou JPEG de 10 Mo maximum.",
+ "Choose a still PNG or JPEG image.":"Choisissez une image PNG ou JPEG fixe.",
+ "Image is too large. Crop around the QR code and try again.":"L’image est trop grande. Recadrez autour du code QR et réessayez.",
+ "Could not open this image.":"Impossible d’ouvrir cette image.",
  "Check interrupted save":"Vérifier l’enregistrement interrompu",
  "Check interrupted file":"Vérifier le fichier interrompu",
  "Check interrupted message":"Vérifier le message interrompu",
