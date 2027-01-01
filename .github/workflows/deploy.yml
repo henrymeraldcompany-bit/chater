@@ -51,3 +51,13 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify deployed public artifact bytes
+        if: github.repository == 'henrymeraldcompany-bit/chater' && github.event.repository.private == false
+        timeout-minutes: 5
+        run: node tools/deployment-integrity.mjs
+
+      - name: Check public production services after deployment
+        if: ${{ !cancelled() && steps.deployment.outcome == 'success' && github.repository == 'henrymeraldcompany-bit/chater' && github.event.repository.private == false }}
+        timeout-minutes: 3
+        run: node tools/production-health.mjs
