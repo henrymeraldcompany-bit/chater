@@ -2516,7 +2516,7 @@ describe('Chater application shell', () => {
     openApp()
     await waitFor(() => expect(getDoc).toHaveBeenCalledTimes(1))
     const member = {
-      id: 'target-user',
+      id: 'target-user', metadata:{fromCache:false,hasPendingWrites:false},
       data: () => ({
         uid: 'target-user',
         username: 'mee_maw',
@@ -2526,9 +2526,10 @@ describe('Chater application shell', () => {
         photoURL: 'https://chater-media.henrymeraldcompany.workers.dev/media/users/target-user/profile/avatar.jpg'
       })
     }
-    vi.mocked(getDocs)
-      .mockResolvedValueOnce({ docs: [member] } as never)
-      .mockResolvedValueOnce({ docs: [member] } as never)
+    const meta={fromCache:false,hasPendingWrites:false}
+    vi.mocked(getDocsFromServer)
+      .mockResolvedValueOnce({docs:[],metadata:meta} as never)
+      .mockResolvedValueOnce({docs:[member],metadata:meta} as never)
     fireEvent.click(screen.getByRole('button', { name: 'Find people by username' }))
     fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'e M' } })
     expect(screen.getByRole('button', { name: 'Clear search' })).toBeInTheDocument()
@@ -2544,8 +2545,32 @@ describe('Chater application shell', () => {
     expect(document.querySelector('.username-search-result')).toBeInTheDocument()
     expect(document.querySelector('.username-search-avatar')).toHaveClass('username-search-avatar')
     fireEvent.click(searchIcon)
-    await waitFor(() => expect(getDocs).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(getDocsFromServer).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(getDocsFromServer).mock.calls.every(([ref])=>JSON.stringify(ref).includes('21')||JSON.stringify(ref).includes('41'))).toBe(true)
     expect(document.querySelector('.people-search-screen')).toBeInTheDocument()
+  })
+
+  it('checks one bounded fallback page for a substring and waits for explicit page advance',async()=>{
+    const user={uid:'signed-in-user',email:'member@example.com',emailVerified:true,photoURL:null,displayName:'Signed In Member'}
+    vi.mocked(onAuthStateChanged).mockImplementation((_auth,callback)=>{if(typeof callback==='function')callback(user as never);return vi.fn()})
+    vi.mocked(reload).mockResolvedValue(undefined)
+    vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({username:'signed_in',displayName:'Signed In Member'})} as never)
+    const meta={fromCache:false,hasPendingWrites:false}
+    const row=(n:number,name='Other')=>({id:'a'+String(n).padStart(2,'0'),metadata:meta,data:()=>({username:'member_'+n,displayName:name})})
+    openApp();await waitFor(()=>expect(getDoc).toHaveBeenCalledTimes(1))
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[]} as never).mockResolvedValueOnce({metadata:meta,docs:Array.from({length:41},(_,n)=>row(n))} as never)
+    fireEvent.click(screen.getByRole('button',{name:'Find people by username'}))
+    fireEvent.change(screen.getByPlaceholderText('Search'),{target:{value:'e M'}})
+    expect(await screen.findByText('No matches in the checked profiles.')).toBeInTheDocument()
+    expect(screen.getByText('Directory batches checked: 1 / 5')).toBeInTheDocument()
+    expect(getDocsFromServer).toHaveBeenCalledTimes(2)
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[row(40,'Mee Maw')]} as never)
+    fireEvent.click(screen.getByRole('button',{name:'Search more profiles'}))
+    expect(await screen.findByRole('button',{name:'View Mee Maw profile'})).toBeInTheDocument()
+    expect(screen.getByText('Reached the end of this directory check.')).toBeInTheDocument()
+    expect(getDocsFromServer).toHaveBeenCalledTimes(3)
+    expect(JSON.stringify(vi.mocked(getDocsFromServer).mock.calls[2][0])).toContain('a39')
+    expect(screen.queryByRole('button',{name:'Search more profiles'})).not.toBeInTheDocument()
   })
 
   it('opens public profiles from people search and enters the selected conversation without exposing email', async () => {
@@ -2561,11 +2586,13 @@ describe('Chater application shell', () => {
       }),metadata:{fromCache:false,hasPendingWrites:false} } as never)
     openApp()
     await waitFor(() => expect(getDoc).toHaveBeenCalledTimes(1))
-    const member = { id: 'target-user', data: () => ({
+    const member = { id: 'target-user', metadata:{fromCache:false,hasPendingWrites:false}, data: () => ({
       uid: 'target-user', username: 'mee_maw', displayName: 'Mee Maw',
       photoURL: 'https://media.example/avatar.jpg'
     }) }
-    vi.mocked(getDocs).mockResolvedValueOnce({ docs: [member] } as never)
+    const meta={fromCache:false,hasPendingWrites:false}
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[member],metadata:meta} as never).mockResolvedValueOnce({docs:[member],metadata:meta} as never)
+    vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false,data:()=>undefined,metadata:meta} as never)
     fireEvent.click(screen.getByRole('button', { name: 'Find people by username' }))
     fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'mee' } })
     await waitFor(() => expect(screen.getByRole('button', { name: 'View Mee Maw profile' })).toBeInTheDocument())

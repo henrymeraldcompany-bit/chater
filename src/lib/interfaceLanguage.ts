@@ -12,6 +12,14 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "More starting-name matches may exist. Refine the search or check more profiles.":"D’autres noms commençant ainsi peuvent correspondre. Précisez la recherche ou vérifiez d’autres profils.",
+ "People search coverage":"Couverture de la recherche de personnes",
+ "No matches in the checked profiles.":"Aucune correspondance dans les profils vérifiés.",
+ "Matches starting with your search appear first. Other partial names and older profiles can be checked in small batches.":"Les noms commençant par votre recherche s’affichent en premier. Les noms partiels et les anciens profils peuvent être vérifiés par petits lots.",
+ "Directory batches checked:":"Lots de profils vérifiés :",
+ "Search more profiles":"Rechercher plus de profils",
+ "Reached the end of this directory check.":"Fin de cette vérification de l’annuaire.",
+ "Search limit reached. Try a more specific name or exact username.":"Limite atteinte. Essayez un nom plus précis ou un nom d’utilisateur exact.",
  "Choose QR image":"Choisir une image QR",
  "Scan QR from image":"Scanner un QR depuis une image",
  "Cancel scan":"Annuler le scan",

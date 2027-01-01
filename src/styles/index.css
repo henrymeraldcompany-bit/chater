@@ -2761,3 +2761,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 /* A separate gallery route does not invoke camera permission. */
 .chater-qr-card > .chater-qr-image-toggle { margin: 0 0 8px; }
 .chater-qr-card > .chater-qr-image-help { margin: 6px 0 12px; text-align: left; }
+
+.people-directory-progress { padding: 12px 3px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.people-directory-progress p { margin: 0 0 8px; }
+.people-directory-progress .people-search-more { width: 100%; justify-content: center; margin-top: 4px; }

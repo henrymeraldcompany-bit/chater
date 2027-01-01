@@ -51,7 +51,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 42 | Implement account security settings. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 43 | Add session and linked-device management. | Superseded | Later product decision superseded original requirement. |
 | | **PHASE 4 — USER DISCOVERY AND CONTACTS** | | |
-| 44 | Build global username search. | Reported built | Historical implementation; confirm in final acceptance testing. |
+| 44 | Build global username search. | Verified increment | R195 bounded indexed prefixes, exact username claim, explicit bounded substring and older-profile pages, with clear scope. Physical-network QA remains. |
 | 45 | Build user profile discovery. | Reported built | Historical implementation; confirm in final acceptance testing. |
 | 46 | Add QR-code username discovery. | Verified increment | R194 local PNG/JPEG screenshot or photo scan, canonical Chater username preview, explicit Find; camera and paste retained. Physical gallery and device QA remain. |
 | 47 | Implement contact synchronization with consent. | Partial | Consent-based contact names; full device compatibility unverified |
@@ -238,7 +238,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 217 | Test encryption and security. | Partial | Access-control rules tested; audited E2EE pending |
 | 218 | Test weak-network conditions. | Open | Not yet verified as implemented. |
 | 219 | Test large groups. | Open | Not yet verified as implemented. |
-| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; R88 scroll-to-bottom in direct/group history; R95 established/confirmed text send skips an extra read, smaller Moment JPEGs and retry without reupload; physical-network QA remains |
+| 220 | Fix performance bottlenecks. | Partial | R29 startup recovery, R38 bounded avatar loads, R50 call history, R65–R66 latest-60 direct/group history with explicit older live ranges and scroll anchor; R67 author-first bounded group profile directory; R87 defers three heavy chat routes, reduces initial compressed JS by 14.7%; R88 scroll-to-bottom in direct/group history; R95 established/confirmed text send skips an extra read, smaller Moment JPEGs and retry without reupload; R195 replaces unbounded live people directory reads with indexed prefixes and capped user-requested pages; physical-network QA remains |
 | 221 | Fix accessibility issues. | Partial | R103 keyboard dialog containment/restoration and reduced-motion chat jumps; broader assistive-technology and physical-device QA remains. |
 | 222 | Complete production security audit. | Open | Not yet verified as implemented. |
 | | **PHASE 16 — PRODUCTION RELEASE** | | |
