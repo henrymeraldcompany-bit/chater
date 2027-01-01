@@ -2748,3 +2748,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .foreground-alert-options .secondary-button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .foreground-alert-preview{display:grid;gap:4px;border:1px solid var(--border);border-radius:12px;padding:10px;margin-block:8px;overflow-wrap:anywhere}
 .foreground-alert-preview small{color:var(--text-muted)}
+
+/* The photo text controls modify a draft; Apply encodes the actual preview. */
+.moment-photo-text-controls textarea{grid-column:1/-1;min-height:80px}
+.moment-photo-text-controls .moment-photo-toolbar button{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:6px}

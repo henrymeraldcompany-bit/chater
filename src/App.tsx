@@ -27,6 +27,7 @@ import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_F
 import MomentLayoutEditor from './components/MomentLayoutEditor'
 import MomentVideoEditor from './components/MomentVideoEditor'
 import MomentPhotoAudioEditor from './components/MomentPhotoAudioEditor'
+import {EMPTY_MOMENT_PHOTO_TEXT,PHOTO_TEXT_MAX,sameMomentPhotoText,type MomentPhotoText} from './lib/momentPhotoText'
 import {MOMENT_TEXT_COLORS,momentTextForeground,renderMomentText,type MomentTextAlign,type MomentTextFont} from './lib/momentText'
 import ChaterCallHistory from './components/ChaterCallHistory'
 import {deleteChatLists,useChatLists} from './lib/chatLists'
@@ -2669,7 +2670,10 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const [toneDraft,setToneDraft]=useState<MomentPhotoTone>(NEUTRAL_MOMENT_TONE)
   const committedTone=photoEdit.tone??NEUTRAL_MOMENT_TONE
   const toneDirty=!sameMomentTone(toneDraft,committedTone)
-  const photoDirty=framingDirty||toneDirty
+  const [photoTextDraft,setPhotoTextDraft]=useState<MomentPhotoText>(EMPTY_MOMENT_PHOTO_TEXT)
+  const committedPhotoText=photoEdit.text??EMPTY_MOMENT_PHOTO_TEXT
+  const photoTextDirty=!sameMomentPhotoText(photoTextDraft,committedPhotoText)
+  const photoDirty=framingDirty||toneDirty||photoTextDirty
   const [editingPhoto,setEditingPhoto]=useState(false)
   const photoController=useRef<AbortController|null>(null)
   const [voiceFile,setVoiceFile]=useState<File|null>(null)
@@ -2725,7 +2729,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     if(editingPhoto||photoController.current)return
     selectMedia(nextFile,selected=>{
       setOriginalPhoto(canEditMomentPhoto(selected)?selected:null)
-      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFramingDraft(CENTER_MOMENT_FRAMING);setToneDraft(NEUTRAL_MOMENT_TONE);setFile(selected)
+      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFramingDraft(CENTER_MOMENT_FRAMING);setToneDraft(NEUTRAL_MOMENT_TONE);setPhotoTextDraft(EMPTY_MOMENT_PHOTO_TEXT);setFile(selected)
     })
   }
   const applyPhotoEdit=async(nextEdit:MomentPhotoEdit)=>{
@@ -2735,7 +2739,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     try{
       const edited=await editMomentPhoto(originalPhoto,nextEdit,controller.signal)
       if(!composerMounted.current||controller.signal.aborted||photoController.current!==controller)return
-      setFile(edited);setPhotoEdit(nextEdit);setFramingDraft(nextEdit.framing??CENTER_MOMENT_FRAMING);setToneDraft(nextEdit.tone??NEUTRAL_MOMENT_TONE)
+      setFile(edited);setPhotoEdit(nextEdit);setFramingDraft(nextEdit.framing??CENTER_MOMENT_FRAMING);setToneDraft(nextEdit.tone??NEUTRAL_MOMENT_TONE);setPhotoTextDraft(nextEdit.text??EMPTY_MOMENT_PHOTO_TEXT)
     }catch(error){
       if(composerMounted.current&&!controller.signal.aborted)setLocalNotice(error instanceof Error?error.message:'Could not edit this photo. Previous preview retained.')
     }finally{
@@ -2814,11 +2818,11 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
           <details className="moment-framing">
             <summary>{t('Adjust framing')}{framingDirty?t(' · unapplied'):''}</summary>
             <div className="moment-framing-controls">
-              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto||toneDirty} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
-              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||toneDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
-              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||toneDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
+              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto||toneDirty||photoTextDirty} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
+              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||toneDirty||photoTextDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
+              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||toneDirty||photoTextDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
               <div className="moment-photo-toolbar">
-                <button type="button" disabled={busy||editingPhoto||toneDirty||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
+                <button type="button" disabled={busy||editingPhoto||toneDirty||photoTextDirty||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
                 <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>{setFramingDraft(committedFraming);setLocalNotice('')}}>{t("Discard changes")}</button>
               </div>
               <small>{t("Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.")}</small>
@@ -2829,20 +2833,41 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
             <div className="moment-framing-controls">
               {MOMENT_TONE_CONTROLS.map(key=>{
                 const label=t(key==='brightness'?'Brightness':key==='contrast'?'Contrast':'Saturation')
-                return <label key={key}>{label} <span>{toneDraft[key]>0?'+':''}{toneDraft[key]}%</span><input aria-label={label} type="range" min={-100} max={100} step={5} value={toneDraft[key]} disabled={busy||editingPhoto||framingDirty} onChange={event=>setToneDraft(value=>({...value,[key]:Number(event.target.value)}))}/></label>
+                return <label key={key}>{label} <span>{toneDraft[key]>0?'+':''}{toneDraft[key]}%</span><input aria-label={label} type="range" min={-100} max={100} step={5} value={toneDraft[key]} disabled={busy||editingPhoto||framingDirty||photoTextDirty} onChange={event=>setToneDraft(value=>({...value,[key]:Number(event.target.value)}))}/></label>
               })}
               <div className="moment-photo-toolbar" aria-label={t('Colour presets')}>
-                <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>setToneDraft(NEUTRAL_MOMENT_TONE)}>{t('Natural')}</button>
-                <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>setToneDraft({brightness:5,contrast:10,saturation:25})}>{t('Vivid')}</button>
-                <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>setToneDraft({brightness:0,contrast:10,saturation:-100})}>{t('Black and white')}</button>
+                <button type="button" disabled={busy||editingPhoto||framingDirty||photoTextDirty} onClick={()=>setToneDraft(NEUTRAL_MOMENT_TONE)}>{t('Natural')}</button>
+                <button type="button" disabled={busy||editingPhoto||framingDirty||photoTextDirty} onClick={()=>setToneDraft({brightness:5,contrast:10,saturation:25})}>{t('Vivid')}</button>
+                <button type="button" disabled={busy||editingPhoto||framingDirty||photoTextDirty} onClick={()=>setToneDraft({brightness:0,contrast:10,saturation:-100})}>{t('Black and white')}</button>
               </div>
               <div className="moment-photo-toolbar">
-                <button type="button" disabled={busy||editingPhoto||framingDirty||!toneDirty} onClick={()=>void applyPhotoEdit({...photoEdit,tone:toneDraft})}>{t('Apply colour')}</button>
+                <button type="button" disabled={busy||editingPhoto||framingDirty||photoTextDirty||!toneDirty} onClick={()=>void applyPhotoEdit({...photoEdit,tone:toneDraft})}>{t('Apply colour')}</button>
                 <button type="button" disabled={busy||editingPhoto||!toneDirty} onClick={()=>{setToneDraft(committedTone);setLocalNotice('')}}>{t('Discard colour changes')}</button>
               </div>
               <small>{t('Apply to prepare the exact shared photo. Your original is retained.')}</small>
             </div>
           </details>
+          <details className="moment-framing">
+            <summary>{t('Add text to photo')}{photoTextDirty?t(' · unapplied'):''}</summary>
+            <div className="moment-framing-controls moment-photo-text-controls">
+              <label>{t('Photo text')}<span>{photoTextDraft.text.length} / {PHOTO_TEXT_MAX}</span>
+                <textarea aria-label={t('Photo text')} disabled={busy||editingPhoto||framingDirty||toneDirty} value={photoTextDraft.text} maxLength={PHOTO_TEXT_MAX} onChange={event=>setPhotoTextDraft(value=>({...value,text:event.target.value}))}/>
+              </label>
+              <div className="moment-photo-toolbar" role="group" aria-label={t('Text position')}>
+                {(['top','center','bottom'] as const).map(position=><button key={position} type="button" aria-pressed={photoTextDraft.position===position} disabled={busy||editingPhoto||framingDirty||toneDirty} onClick={()=>setPhotoTextDraft(value=>({...value,position}))}>{t(position==='top'?'Top':position==='center'?'Centre':'Bottom')}</button>)}
+              </div>
+              <div className="moment-photo-toolbar" role="group" aria-label={t('Text panel style')}>
+                <button type="button" aria-pressed={photoTextDraft.style==='dark'} disabled={busy||editingPhoto||framingDirty||toneDirty} onClick={()=>setPhotoTextDraft(value=>({...value,style:'dark'}))}>{t('Dark panel')}</button>
+                <button type="button" aria-pressed={photoTextDraft.style==='light'} disabled={busy||editingPhoto||framingDirty||toneDirty} onClick={()=>setPhotoTextDraft(value=>({...value,style:'light'}))}>{t('Light panel')}</button>
+              </div>
+              <div className="moment-photo-toolbar">
+                <button type="button" disabled={busy||editingPhoto||framingDirty||toneDirty||!photoTextDirty} onClick={()=>void applyPhotoEdit({...photoEdit,text:photoTextDraft})}>{t('Apply text')}</button>
+                <button type="button" disabled={busy||editingPhoto||!photoTextDirty} onClick={()=>{setPhotoTextDraft(committedPhotoText);setLocalNotice('')}}>{t('Discard text changes')}</button>
+              </div>
+              <small>{t('Apply to preview the text on your photo. Erase the text and apply to remove it. Use the caption for accessible text.')}</small>
+            </div>
+          </details>
+          {photoTextDirty&&!editingPhoto&&<small role="status">{t('Apply or discard photo text before sharing.')}</small>}
           {toneDirty&&!editingPhoto&&<small role="status">{t('Apply or discard colour changes before sharing.')}</small>}
           {framingDirty&&!editingPhoto&&<small role="status">{t("Apply or discard framing changes before sharing.")}</small>}
           {editingPhoto?<div className="moment-edit-progress"><small role="status">{t("Preparing photo…")}</small><button type="button" onClick={cancelPhotoEdit}>{t("Cancel edit")}</button></div>:<small>{t("Edits stay on this device until you share.")}</small>}

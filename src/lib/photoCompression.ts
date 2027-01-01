@@ -1,5 +1,6 @@
 import {assertNotCancelled,type QueuedAttachment} from './attachmentQueue'
 import {ATTACHMENT_LIMIT} from './attachments'
+import {drawMomentPhotoText,EMPTY_MOMENT_PHOTO_TEXT,validateMomentPhotoText,type MomentPhotoText} from './momentPhotoText'
 
 export const PHOTO_TARGET_BYTES=1024*1024
 const MIN_BYTES=256*1024
@@ -159,12 +160,12 @@ export function applyMomentTone(pixels:Uint8ClampedArray,tone:MomentPhotoTone){
   pixels[i+2]=(gray+(b-gray)*saturation-127.5)*contrast+127.5+brightness
  }
 }
-export type MomentPhotoEdit={turns:0|1|2|3;crop:MomentPhotoCrop;framing?:MomentPhotoFraming;tone?:MomentPhotoTone}
+export type MomentPhotoEdit={turns:0|1|2|3;crop:MomentPhotoCrop;framing?:MomentPhotoFraming;tone?:MomentPhotoTone;text?:MomentPhotoText}
 export function sameMomentFraming(a:MomentPhotoFraming,b:MomentPhotoFraming){
  return a.zoom===b.zoom&&a.x===b.x&&a.y===b.y
 }
 export function isOriginalMomentPhoto(edit:MomentPhotoEdit){
- return edit.turns===0&&edit.crop==='original'&&(edit.framing??CENTER_MOMENT_FRAMING).zoom===100&&sameMomentTone(edit.tone??NEUTRAL_MOMENT_TONE,NEUTRAL_MOMENT_TONE)
+ return edit.turns===0&&edit.crop==='original'&&(edit.framing??CENTER_MOMENT_FRAMING).zoom===100&&sameMomentTone(edit.tone??NEUTRAL_MOMENT_TONE,NEUTRAL_MOMENT_TONE)&&!edit.text?.text.trim()
 }
 export const ORIGINAL_MOMENT_PHOTO:MomentPhotoEdit={turns:0,crop:'original'}
 const editedMomentPhotos=new WeakSet<File>()
@@ -181,6 +182,8 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
  if(!canEditMomentPhoto(file))throw Error('Choose an ordinary JPEG up to 10 MB to edit.')
  const framing=edit.framing??CENTER_MOMENT_FRAMING,tone=edit.tone??NEUTRAL_MOMENT_TONE
  if(!validMomentTone(tone))throw Error('Invalid photo edit.')
+ const photoText=edit.text??EMPTY_MOMENT_PHOTO_TEXT
+ const hasText=Boolean(validateMomentPhotoText(photoText))
  if(![0,1,2,3].includes(edit.turns)||!['original','square','portrait','landscape'].includes(edit.crop)
  ||![framing.zoom,framing.x,framing.y].every(Number.isFinite)||framing.zoom<100||framing.zoom>300||framing.x<0||framing.x>100||framing.y<0||framing.y>100)throw Error('Invalid photo edit.')
  if(isOriginalMomentPhoto(edit))return file
@@ -217,6 +220,7 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
    applyMomentTone(image.data,tone)
    ctx.putImageData(image,0,0)
   }
+  if(hasText){assertNotCancelled(signal);drawMomentPhotoText(ctx,canvas.width,canvas.height,photoText)}
   for(const quality of [.92,.88,.84]){
    const blob=await encodeJpeg(canvas,quality,signal)
    assertNotCancelled(signal)
