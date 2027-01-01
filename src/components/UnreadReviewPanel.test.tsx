@@ -34,6 +34,40 @@ describe('read-only bounded unread inbox review',()=>{
   await screen.findByRole('button',{name:'Refresh this page'})
   expect(checkUnreadCount).toHaveBeenCalledTimes(6)
  })
+ it('offers fresh checked badges at 59 seconds and removes the action at the original 60-second deadline',async()=>{
+  vi.useFakeTimers()
+  try{
+   vi.setSystemTime(100000)
+   let resolve!:(v:UnreadCount)=>void
+   vi.mocked(checkUnreadCount).mockImplementationOnce(()=>new Promise(ok=>{resolve=ok}))
+   const show=vi.fn(()=>true)
+   render(<UnreadReviewPanel {...props} targets={targets.slice(0,1)} onShowCounts={show}/>)
+   fireEvent.click(screen.getByRole('button',{name:'Check this page'}))
+   vi.setSystemTime(159000)
+   await act(async()=>resolve({count:1,limited:false,manualUnread:false}))
+   expect(screen.getByRole('button',{name:'Show checked counts in inbox'})).toBeInTheDocument()
+   act(()=>vi.advanceTimersByTime(1000))
+   expect(screen.queryByRole('button',{name:'Show checked counts in inbox'})).not.toBeInTheDocument()
+   expect(screen.getByText('Check expired. Refresh this page.')).toBeInTheDocument()
+   expect(show).not.toHaveBeenCalled();expect(checkUnreadCount).toHaveBeenCalledTimes(1)
+  }finally{vi.useRealTimers()}
+ })
+ it.each([60000,61000])('shows expiry immediately on a slow four-chat check completing after %s ms',async(elapsed)=>{
+  vi.useFakeTimers()
+  try{
+   vi.setSystemTime(100000)
+   let resolve!:(v:UnreadCount)=>void
+   vi.mocked(checkUnreadCount).mockImplementationOnce(()=>new Promise(ok=>{resolve=ok}))
+   render(<UnreadReviewPanel {...props} onShowCounts={()=>true}/>)
+   fireEvent.click(screen.getByRole('button',{name:'Check this page'}))
+   vi.setSystemTime(100000+elapsed)
+   await act(async()=>resolve({count:2,limited:false,manualUnread:false}))
+   expect(screen.getByText('Check expired. Refresh this page.')).toBeInTheDocument()
+   expect(screen.getByRole('button',{name:'Refresh this page'})).toBeEnabled()
+   expect(screen.queryByRole('button',{name:'Show checked counts in inbox'})).not.toBeInTheDocument()
+   expect(checkUnreadCount).toHaveBeenCalledTimes(4)
+  }finally{vi.useRealTimers()}
+ })
  it('cancels a pending check without displaying a late result or querying other chats',async()=>{
   let resolve!:(v:UnreadCount)=>void
   vi.mocked(checkUnreadCount).mockImplementationOnce(()=>new Promise(ok=>{resolve=ok}))

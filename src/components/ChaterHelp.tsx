@@ -6,6 +6,7 @@ import {MediaArchiveReader} from './MediaArchivePanel'
 import ServiceDiagnostics from './ServiceDiagnostics'
 import MyReports from './MyReports'
 import AccountStorageUsage from './AccountStorageUsage'
+import MediaReferenceAudit from './MediaReferenceAudit'
 import type {Firestore} from 'firebase/firestore'
 import {useOnlineStatus} from '../lib/networkStatus'
 import {getInstallState,installInstructions,requestInstall,subscribeInstallState} from '../lib/pwaInstall'
@@ -43,6 +44,7 @@ export default function ChaterHelp({onNotifications,onBack,db=null,uid=''}:{onNo
    <ServiceDiagnostics key={uid} db={db} uid={uid} online={online}/>
   </section>
   {uid&&<AccountStorageUsage key={uid} uid={uid} online={online}/>}
+  {db&&uid&&<MediaReferenceAudit key={uid} db={db} uid={uid} online={online}/>}
   <ChatArchiveReader key={uid}/>
   <MediaArchiveReader key={uid+":media"}/>
   {db&&uid&&<><MyReports db={db} uid={uid}/><MyReports db={db} uid={uid} moments/></>}

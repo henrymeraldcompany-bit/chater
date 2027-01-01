@@ -21,15 +21,27 @@ export default function UnreadReviewPanel({db,uid,targets,onClose,onOpen,onShowC
  },[onClose])
  const run=async()=>{
   if(!active.current||operation.current||!visible.length)return
-  const token={cancelled:false};operation.current=token;setBusy(true);setCancelled(false);setResults({});setCheckedAt(Date.now());setExpired(false)
+  const started=Date.now(),token={cancelled:false};operation.current=token;setBusy(true);setCancelled(false);setResults({});setCheckedAt(started);setExpired(false)
   const current=()=>active.current&&operation.current===token&&!token.cancelled
   try{await checkUnreadReviewPage(db,uid,visible,current,({target,result})=>{if(current())setResults(old=>({...old,[unreadReviewKey(target)]:result}))})}
-  finally{if(operation.current===token){operation.current=null;if(active.current)setBusy(false)}}
+  finally{if(operation.current===token){operation.current=null;if(active.current){setBusy(false);if(!token.cancelled&&(Date.now()-started>=60000||Date.now()<started))setExpired(true)}}}
  }
  const stop=()=>{if(operation.current){operation.current.cancelled=true;setCancelled(true);setResults({})}}
  const navigate=(next:number)=>{if(busy||next<0||next>=pages)return;setPage(next);setResults({});setCancelled(false);setExpired(false)}
  const completed=visible.filter(target=>Object.prototype.hasOwnProperty.call(results,unreadReviewKey(target))).length
  const hasResult=completed>0
+ // The badge deadline starts before any reads, not when the results arrive.
+ // A single local timer removes the action even if nobody taps it.
+ useEffect(()=>{
+  if(busy||cancelled||expired||!hasResult||!onShowCounts)return
+  const elapsed=Date.now()-checkedAt
+  if(elapsed<0||elapsed>=60000){setExpired(true);return}
+  const expire=()=>setExpired(true)
+  const timer=window.setTimeout(expire,60000-elapsed)
+  const refreshTime=()=>{if(Date.now()-checkedAt>=60000||Date.now()<checkedAt)expire()}
+  window.addEventListener('focus',refreshTime);document.addEventListener('visibilitychange',refreshTime)
+  return()=>{window.clearTimeout(timer);window.removeEventListener('focus',refreshTime);document.removeEventListener('visibilitychange',refreshTime)}
+ },[busy,cancelled,expired,hasResult,checkedAt,onShowCounts])
  const hasUnread=visible.some(target=>{const result=results[unreadReviewKey(target)];return !!result&&(result.count>0||result.manualUnread)})
  return <section ref={panel} tabIndex={-1} className="group-editor unread-review" aria-label={t('Unread review')} lang={language}>
   <div className="groups-heading"><div><p className="eyebrow">{t('UNREAD MESSAGES')}</p><h2>{t('Review unread counts')}</h2></div><button type="button" className="icon-button" aria-label={t('Close unread review')} onClick={onClose}><X size={18}/></button></div>
