@@ -23,8 +23,8 @@ vi.mock('firebase/firestore', async importOriginal => ({
   getFirestore: vi.fn(() => ({})),
   getDoc: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
   getDocs: vi.fn(async () => ({ docs: [] })),
-  getDocsFromServer: vi.fn(async () => ({ docs: [] })),
-  getDocFromServer:vi.fn(async()=>({exists:()=>false,data:()=>undefined})),
+  getDocsFromServer: vi.fn(async () => ({ docs: [],metadata:{fromCache:false,hasPendingWrites:false} })),
+  getDocFromServer:vi.fn(async()=>({exists:()=>false,data:()=>undefined,metadata:{fromCache:false,hasPendingWrites:false}})),
   query: vi.fn((...parts: unknown[]) => ({ parts })),
   orderBy: vi.fn((...parts: unknown[]) => ({ parts })),
   documentId: vi.fn(() => '__name__'),
@@ -3195,20 +3195,28 @@ describe('Chater application shell', () => {
     expect(deleteUser).not.toHaveBeenCalled()
     expect(screen.getByText(/Other participants retain shared message records/)).toBeInTheDocument()
     // First attempt: group ownership is not transferable by account deletion.
-    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[{data:()=>({ownerId:user.uid,memberIds:[user.uid,'other-member']})}]} as never)
+    const meta={fromCache:false,hasPendingWrites:false}
+    vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false,data:()=>undefined,metadata:meta} as never)
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[{id:'owned-group',metadata:meta,data:()=>({ownerId:user.uid,memberIds:[user.uid,'other-member']})}]} as never)
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'password123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Permanently delete' }))
     await waitFor(()=>expect(screen.getByText(/Transfer ownership of any groups/)).toBeInTheDocument())
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/delete-media'),expect.anything())
+    expect(deleteUser).not.toHaveBeenCalled()
+    // A locally pending membership snapshot must not trigger irreversible R2 cleanup.
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:{...meta,hasPendingWrites:true},docs:[]} as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Permanently delete' }))
+    await waitFor(()=>expect(screen.getByText(/Group membership could not be confirmed/)).toBeInTheDocument())
     expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/delete-media'),expect.anything())
     expect(deleteUser).not.toHaveBeenCalled()
     // Retry after server-confirmed transfer; audit-bearing/legacy sole groups
     // are sealed instead of physically deleted, and non-owner exit is journaled.
     const departureSet=vi.fn(),departureUpdate=vi.fn(),departureCommit=vi.fn(async()=>undefined)
     vi.mocked(writeBatch).mockReturnValueOnce({set:departureSet,update:departureUpdate,commit:departureCommit} as never)
-    vi.mocked(getDocsFromServer).mockResolvedValueOnce({docs:[
-      {id:'audited-empty',data:()=>({ownerId:user.uid,memberIds:[user.uid],adminIds:[user.uid],lastMessageId:'',lastPostingEventId:'audit'})},
-      {id:'legacy-empty',data:()=>({ownerId:user.uid,memberIds:[user.uid],adminIds:[user.uid],onlyAdminsCanSend:false})},
-      {id:'member-group',data:()=>({ownerId:'other-owner',memberIds:[user.uid,'other-owner'],adminIds:[user.uid,'other-owner'],lastMessageId:'existing'})}
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({metadata:meta,docs:[
+      {id:'audited-empty',metadata:meta,data:()=>({ownerId:user.uid,memberIds:[user.uid],adminIds:[user.uid],lastMessageId:'',lastPostingEventId:'audit'})},
+      {id:'legacy-empty',metadata:meta,data:()=>({ownerId:user.uid,memberIds:[user.uid],adminIds:[user.uid],onlyAdminsCanSend:false})},
+      {id:'member-group',metadata:meta,data:()=>({ownerId:'other-owner',memberIds:[user.uid,'other-owner'],adminIds:[user.uid,'other-owner'],lastMessageId:'existing'})}
     ]} as never)
     fireEvent.click(screen.getByRole('button', { name: 'Permanently delete' }))
     await waitFor(() => expect(deleteUser).toHaveBeenCalledWith(user))
@@ -3235,8 +3243,8 @@ describe('Chater application shell', () => {
     const user={uid:'closing-user',email:'closing@example.test',emailVerified:true,displayName:'Closing User',photoURL:null,getIdToken:vi.fn(async()=> 'test-token')}
     vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
     vi.mocked(getDoc).mockResolvedValue({exists:()=>true,data:()=>({uid:user.uid})} as never)
-    vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false,data:()=>undefined} as never)
-    vi.mocked(getDocsFromServer).mockResolvedValue({docs:[]} as never)
+    vi.mocked(getDocFromServer).mockResolvedValue({exists:()=>false,data:()=>undefined,metadata:{fromCache:false,hasPendingWrites:false}} as never)
+    vi.mocked(getDocsFromServer).mockResolvedValue({docs:[],metadata:{fromCache:false,hasPendingWrites:false}} as never)
     vi.mocked(deleteUser).mockRejectedValueOnce(new Error('network interrupted')).mockResolvedValueOnce(undefined)
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true})}))
     openApp()
