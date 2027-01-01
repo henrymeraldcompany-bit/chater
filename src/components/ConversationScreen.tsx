@@ -1,3 +1,4 @@
+import {submitAccountReport} from '../lib/accountReport'
 import {readDirectAttachmentRecovery,saveDirectAttachmentRecovery,clearDirectAttachmentRecovery,checkDirectAttachmentRecovery,type DirectAttachmentRecovery} from '../lib/directAttachmentRecovery'
 import {useInterfaceLanguage,type InterfaceLanguage} from '../lib/interfaceLanguage'
 import DateExportDialog from './DateExportDialog'
@@ -32,7 +33,7 @@ import {
   ShieldCheck, Smartphone, Forward, Trash2, UserRound, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  addDoc, collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
+  doc, getDoc, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField
 } from 'firebase/firestore'
 import { firestoreDb, firebaseApp } from '../lib/firebase'
 import {getAuth} from 'firebase/auth'
@@ -263,6 +264,7 @@ export default function ConversationScreen({
   const [reportOpen, setReportOpen] = useState(false)
   const [reportReason, setReportReason] = useState('spam')
   const [reportBusy, setReportBusy] = useState(false)
+  const reportInFlight=useRef(false)
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
   const [clearBusy, setClearBusy] = useState(false)
   const [chatTheme, setChatTheme] = useState<ChatTheme>(() => readChatTheme(currentUserId, createConversationId(currentUserId, target.uid)))
@@ -692,22 +694,21 @@ export default function ConversationScreen({
 
   const handleReport = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!firestoreDb || reportBusy) return
+    if (!firestoreDb || reportInFlight.current) return
+    const scope=currentUserId+':'+conversationId
+    reportInFlight.current=true
     setReportBusy(true)
+    setMessageNotice('')
     try {
-      await addDoc(collection(firestoreDb, 'reports'), {
-        reporterUid: currentUserId,
-        reportedUid: target.uid,
-        conversationId,
-        reason: reportReason,
-        createdAt: serverTimestamp()
-      })
+      await submitAccountReport(firestoreDb,currentUserId,target.uid,reportReason)
+      if(clearOwner.current!==scope)return
       setReportOpen(false)
-      setMessageNotice('Thank you. Your report has been submitted for review.')
+      setMessageNotice(t('Your private report was submitted. You can check its receipt in Settings → Help.'))
     } catch {
-      setMessageNotice('Your report could not be submitted. Publish Chater’s latest Firestore rules and try again.')
+      if(clearOwner.current===scope)setMessageNotice(t('Report submission was not confirmed. Check My reports in Settings → Help before retrying. Wait at least 30 seconds between reports.'))
     } finally {
-      setReportBusy(false)
+      reportInFlight.current=false
+      if(clearOwner.current===scope)setReportBusy(false)
     }
   }
 
@@ -924,7 +925,7 @@ export default function ConversationScreen({
             <button type="button" role="menuitem" onClick={() => { closeMenu(); onViewContact?.() }}><UserRound size={18}/>{t("View contact")}</button>
             <button type="button" role="menuitem" onClick={() => { setSearchOpen(true); setMessageSearch(''); closeMenu() }}><Search size={18}/>{t("Search")}</button>
             <button type="button" role="menuitem" onClick={() => {setStarredOnly(value=>!value);closeMenu()}}><Star size={18}/>{t(starredOnly?'Show all messages':'Starred messages')}</button>
-            <button type="button" role="menuitem" onClick={() => { setReportOpen(true); closeMenu() }}><Flag size={18}/>{t("Report")}</button>
+            <button type="button" role="menuitem" onClick={() => { setMessageNotice('');setReportOpen(true); closeMenu() }}><Flag size={18}/>{t("Report")}</button>
             <button type="button" role="menuitem" onClick={() => { setBlockConfirmOpen(true); closeMenu() }}>{isBlocked ? <ShieldCheck size={18}/> : <ShieldBan size={18}/>} {t(isBlocked?'Unblock':'Block')}</button>
             <button type="button" role="menuitem" disabled={!directMutes?.ready||!!directMutes.pendingPeer} title={!directMutes?.ready?t('Connect to sync your alert settings'):undefined} onClick={()=>void handleMuteToggle()}>{muted ? <Volume2 size={18}/> : <VolumeX size={18}/>} {t(muted?'Unmute notifications':'Mute notifications')}</button>
             <button type="button" role="menuitem" onClick={() => setMenuPage('theme')}><Palette size={18}/>{t("Chat theme")}</button>
@@ -988,9 +989,9 @@ export default function ConversationScreen({
     </div>}
 
     {reportOpen && <form className="conversation-block-confirm conversation-report-form" onSubmit={handleReport} lang={language} aria-label={t("Report this account")}>
-      <div><strong>{t('Report @')}{target.username}</strong><p>{t("Choose the reason that best describes your report. Our team can review the account and conversation.")}</p></div>
+      <div><strong>{t('Report @')}{target.username}</strong><p>{t("Choose a reason. Only report identifiers and the reason are stored privately; no messages are copied. Please wait at least 30 seconds between account reports.")}</p></div>
       <label htmlFor="conversation-report-reason">{t("Reason")}</label>
-      <select id="conversation-report-reason" value={reportReason} onChange={event => setReportReason(event.target.value)}>
+      <select id="conversation-report-reason" disabled={reportBusy} value={reportReason} onChange={event => setReportReason(event.target.value)}>
         <option value="spam">{t("Spam")}</option>
         <option value="harassment">{t("Harassment or bullying")}</option>
         <option value="impersonation">{t("Impersonation")}</option>

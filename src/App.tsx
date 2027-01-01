@@ -1669,6 +1669,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       }
       if(!closure.exists())transaction.set(closureRef,{profileRemovedAt:serverTimestamp()})
       transaction.delete(doc(db,'users',authUser.uid,'settings','groupInviteRate'))
+      transaction.delete(doc(db,'users',authUser.uid,'settings','accountReportRate'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','profileDetails'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','signInActivity'))
       transaction.delete(profileRef)

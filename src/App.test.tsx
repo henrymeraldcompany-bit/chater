@@ -5,6 +5,7 @@ import {readDirectRecovery,saveDirectRecovery,readDirectCaption,saveDirectCaptio
 import {saveGroupDraft,readGroupDraft} from './lib/groupDraftRecovery'
 import {INTERFACE_LANGUAGE_KEY,InterfaceLanguageContext} from './lib/interfaceLanguage'
 import * as attachmentApi from './lib/attachments'
+import * as accountReportApi from './lib/accountReport'
 import * as chatArchive from './lib/chatArchive'
 import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -560,6 +561,32 @@ describe('Chater direct-message rules', () => {
     expect(lookup).toHaveBeenNthCalledWith(2,originalRef)
     expect(commit).toHaveBeenCalledTimes(1)
     expect(retrySet).not.toHaveBeenCalled();expect(retryUpdate).not.toHaveBeenCalled()
+  })
+
+  it('allows an explicit private report even for a blocked peer, prevents duplicate submits, and explains an unconfirmed send',async()=>{
+    let reject!: (error:Error)=>void
+    const submit=vi.spyOn(accountReportApi,'submitAccountReport').mockImplementationOnce(()=>new Promise<void>((_,r)=>{reject=r})).mockResolvedValueOnce(undefined)
+    try{
+      render(<ConversationScreen currentUserId="report-owner" target={{uid:'report-peer',username:'report_peer',displayName:'Report Peer',photoURL:''}} isBlocked={true} onClose={vi.fn()} onBlock={vi.fn(async()=>undefined)} onUnblock={vi.fn(async()=>undefined)}/>)
+      fireEvent.click(screen.getByRole('button',{name:'Chat options'}))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Report'}))
+      const form=screen.getByRole('form',{name:'Report this account'})
+      expect(form).toHaveTextContent('no messages are copied')
+      expect(submit).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByLabelText('Reason'),{target:{value:'harassment'}})
+      fireEvent.submit(form);fireEvent.submit(form)
+      expect(submit).toHaveBeenCalledTimes(1)
+      expect(submit).toHaveBeenCalledWith(expect.anything(),'report-owner','report-peer','harassment')
+      expect(screen.getByLabelText('Reason')).toBeDisabled()
+      await act(async()=>reject(Error('unconfirmed')))
+      expect(await screen.findByText(/Report submission was not confirmed/)).toHaveTextContent('Check My reports')
+      expect(screen.getByRole('button',{name:'Submit report'})).toBeEnabled()
+      expect(screen.getByRole('form',{name:'Report this account'})).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button',{name:'Submit report'}))
+      expect(await screen.findByText(/Your private report was submitted/)).toHaveTextContent('receipt')
+      expect(submit).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('form',{name:'Report this account'})).not.toBeInTheDocument()
+    }finally{submit.mockRestore()}
   })
 
   it('sends selected direct files separately, keeps a partially failed queue, and uses the caption only once',async()=>{

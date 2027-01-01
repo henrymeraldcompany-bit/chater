@@ -340,6 +340,30 @@ service cloud.firestore {
         allow list: if false;
       }
 
+      // Direct-account reports must be paced across recipients. The owner
+      // cannot reset or advance this record without the exact new report.
+      match /settings/accountReportRate {
+        function matchesAccountReport() {
+          let d = request.resource.data;
+          let p = /databases/$(database)/documents/reports/$(d.reportId);
+          return d.reportId is string && d.reportId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && !exists(p) && getAfter(p).data.reporterUid == userId
+            && getAfter(p).data.createdAt == request.time;
+        }
+        allow get: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && !exists(/databases/$(database)/documents/accountClosures/$(userId))
+          && request.resource.data.keys().hasOnly(['lastAt','reportId'])
+          && request.resource.data.keys().hasAll(['lastAt','reportId'])
+          && request.resource.data.lastAt == request.time && matchesAccountReport()
+          && (resource == null || request.time >= resource.data.lastAt + duration.value(30,'s'));
+        allow delete: if verified() && request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(userId))
+          && existsAfter(/databases/$(database)/documents/accountClosures/$(userId));
+        allow list: if false;
+      }
+
       // One private server-time cutoff hides older calls in this owner's UI.
       // It never mutates shared call records or another participant's history.
       match /settings/callHistory {
@@ -734,13 +758,25 @@ service cloud.firestore {
       }
     }
 
-    // Reports can be submitted by signed-in members. Report records are private:
-    // A verified reporter can explicitly page only their own receipts.
-    // No client can edit, delete or review these reports.
+    // The reporter may submit a metadata-only report for an existing
+    // account, even if the parties block each other or have not chatted.
+    // One atomic owner-private server-time marker binds the exact report.
+    // Existing receipts stay immutable and owner-filtered; no content is copied.
     match /reports/{reportId} {
+      function activeReporter() {
+        let p = /databases/$(database)/documents/users/$(request.auth.uid);
+        return exists(p) && get(p).data.uid == request.auth.uid
+          && !exists(/databases/$(database)/documents/accountClosures/$(request.auth.uid));
+      }
+      function pairedReportMarker() {
+        let m = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/accountReportRate).data;
+        return m.reportId == reportId && m.lastAt == request.time;
+      }
       allow list: if verified() && resource.data.reporterUid == request.auth.uid
         && request.query.limit <= 20;
-      allow create: if signedIn()
+      allow create: if verified() && activeReporter()
+        && reportId.matches('^[A-Za-z0-9_-]{1,128}$')
+        && request.auth.uid.matches('^[A-Za-z0-9_-]{1,128}$')
         && request.resource.data.keys().hasOnly([
           'reporterUid', 'reportedUid', 'conversationId', 'reason', 'createdAt'
         ])
@@ -749,13 +785,17 @@ service cloud.firestore {
         ])
         && request.resource.data.reporterUid == request.auth.uid
         && request.resource.data.reportedUid is string
+        && request.resource.data.reportedUid.matches('^[A-Za-z0-9_-]{1,128}$')
         && request.resource.data.reportedUid != request.auth.uid
         && exists(/databases/$(database)/documents/users/$(request.resource.data.reportedUid))
-        && request.resource.data.conversationId is string
+        && request.resource.data.conversationId in [
+          request.auth.uid + '__' + request.resource.data.reportedUid,
+          request.resource.data.reportedUid + '__' + request.auth.uid
+        ]
         && request.resource.data.reason in [
           'spam', 'harassment', 'impersonation', 'inappropriate', 'other'
         ]
-        && request.resource.data.createdAt == request.time;
+        && request.resource.data.createdAt == request.time && pairedReportMarker();
     }
 
     // One active, recipient-bound call invitation per account. The code is

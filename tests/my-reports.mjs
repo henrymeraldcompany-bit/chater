@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing'
-import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,serverTimestamp,setDoc,startAfter,updateDoc,deleteDoc,Timestamp,where} from 'firebase/firestore'
+import {collection,doc,documentId,getDocFromServer,getDocsFromServer,limit,orderBy,query,serverTimestamp,setDoc,startAfter,updateDoc,deleteDoc,Timestamp,where,writeBatch} from 'firebase/firestore'
 if(!process.env.FIRESTORE_EMULATOR_HOST||!/^localhost:|^127\.0\.0\.1:|^\[::1\]:/.test(process.env.FIRESTORE_EMULATOR_HOST))throw Error('Local emulator required')
 const env=await initializeTestEnvironment({projectId:'demo-chater',firestore:{rules:await readFile(new URL('../firestore.rules',import.meta.url),'utf8')}})
 const path=(db,g)=>g?collection(db,'groups',g,'reports'):collection(db,'reports')
@@ -40,7 +40,7 @@ try{
   await assertFails(deleteDoc(doc(path(alice,g),own)))
  }
  await assertFails(getDocFromServer(doc(alice,'reports','bob_report')))
- await assertSucceeds(setDoc(doc(alice,'reports','new_receipt'),{reporterUid:'alice',reportedUid:'bob',conversationId:'direct',reason:'spam',createdAt:serverTimestamp()}))
+ const send=writeBatch(alice);send.set(doc(alice,'users','alice','settings','accountReportRate'),{reportId:'new_receipt',lastAt:serverTimestamp()});send.set(doc(alice,'reports','new_receipt'),{reporterUid:'alice',reportedUid:'bob',conversationId:'alice__bob',reason:'spam',createdAt:serverTimestamp()});await assertSucceeds(send.commit())
  await assertSucceeds(getDocsFromServer(query(path(admin,'g'),limit(20))))
  await assertSucceeds(updateDoc(doc(admin,'groups','g','reports','m00__alice'),{status:'reviewed',reviewedBy:'admin',reviewedAt:serverTimestamp()}))
  assert.equal((await getDocsFromServer(mine(alice,'alice','g'))).docs[0].data().status,'reviewed')
