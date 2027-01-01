@@ -1023,6 +1023,17 @@ const french={
  "Sign out and finish later":"Se déconnecter et terminer plus tard",
  "Could not confirm your password or connection. Please try again.":"Impossible de confirmer votre mot de passe ou votre connexion. Réessayez.",
  "Unable to sign out. Try again when connected.":"Impossible de vous déconnecter. Réessayez une fois connecté.",
+ "Changing audio quality…":"Modification de la qualité audio…",
+ "Restore normal audio":"Rétablir l’audio normal",
+ "Low-data audio: On":"Audio économique : activé",
+ "Low-data audio: Off":"Audio économique : désactivé",
+ "This browser cannot change audio data usage.":"Ce navigateur ne peut pas modifier la consommation audio.",
+ "Outgoing Opus audio is not confirmed. Try again once the call is active.":"L’audio Opus sortant n’est pas confirmé. Réessayez lorsque l’appel est actif.",
+ "Audio data limit could not be confirmed. Restore normal audio.":"La limite audio n’a pas pu être confirmée. Rétablissez l’audio normal.",
+ "Could not change audio data usage. Try again or restore normal audio.":"Impossible de modifier la consommation audio. Réessayez ou rétablissez l’audio normal.",
+ "Outgoing Opus audio limit set to 32 kbps or less. Incoming audio and video are unchanged. Voice quality may decrease. Actual data use varies.":"Limite audio Opus sortante réglée à 32 kbit/s ou moins. L’audio entrant et la vidéo restent inchangés. La qualité vocale peut diminuer. La consommation réelle varie.",
+ "Audio data limit will be checked after reconnection.":"La limite audio sera vérifiée après la reconnexion.",
+ "Checking audio data limit…":"Vérification de la limite audio…",
 } as const
 export type InterfaceLabel=keyof typeof french
 export function translateInterface(language:InterfaceLanguage,label:InterfaceLabel):string{return language==='fr'?french[label]:label}

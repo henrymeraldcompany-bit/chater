@@ -33,9 +33,10 @@ class FakePeer{
  connectionState='new';signalingState='have-local-offer';remoteDescription:unknown=null
  ontrack:((event:unknown)=>void)|null=null;ondatachannel:((event:{channel:FakeChannel})=>void)|null=null;onconnectionstatechange:(()=>void)|null=null
  videoSender={replaceTrack:vi.fn<(track:unknown)=>Promise<void>>(async()=>undefined)}
+ audioSender={replaceTrack:vi.fn<(track:unknown)=>Promise<void>>(async()=>undefined)}
  channel=new FakeChannel()
  createDataChannel=vi.fn(()=>this.channel)
- addTrack=vi.fn((track:unknown)=>(track as {kind?:string})?.kind==='video'?this.videoSender:{})
+ addTrack=vi.fn((track:unknown)=>(track as {kind?:string})?.kind==='video'?this.videoSender:this.audioSender)
  close=vi.fn()
  setRemoteDescription=vi.fn(async(value:unknown)=>{this.remoteDescription=value;this.signalingState=(value as {type?:string}).type==='offer'?'have-remote-offer':'stable'})
  constructor(){rememberPeer(this)}
@@ -201,6 +202,27 @@ describe('Chater call controls',()=>{
   act(()=>{lastPeer!.connectionState='connected';lastPeer!.onconnectionstatechange?.()})
   return rendered
  }
+ it('applies outgoing audio low-data to the microphone sender only, without changing mute, video, capture or signaling',async()=>{
+  await connectVideo(makeVideo('front','user'),vi.fn())
+  let encodings=[{active:true,maxBitrate:64000}]
+  const setParameters=vi.fn(async(p:RTCRtpSendParameters)=>{encodings=p.encodings as typeof encodings})
+  const getStats=vi.fn(async()=>new Map([['out',{type:'outbound-rtp',kind:'audio',packetsSent:10,codecId:'codec'}],['codec',{type:'codec',mimeType:'audio/opus'}]]))
+  const videoSet=vi.fn()
+  Object.assign(lastPeer!.audioSender,{getParameters:()=>({encodings:structuredClone(encodings)}),setParameters,getStats})
+  Object.assign(lastPeer!.videoSender,{setParameters:videoSet})
+  fireEvent.click(screen.getByRole('button',{name:'Low-data audio: Off'}))
+  await screen.findByRole('button',{name:'Low-data audio: On',pressed:true})
+  expect(encodings[0].maxBitrate).toBe(32000)
+  expect(track.enabled).toBe(true);expect(track.stop).not.toHaveBeenCalled();expect(videoSet).not.toHaveBeenCalled()
+  expect(media).toHaveBeenCalledTimes(1);expect(createCallSignal).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button',{name:'Mute microphone'}))
+  expect(track.enabled).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:'Low-data audio: On'}))
+  await screen.findByRole('button',{name:'Low-data audio: Off'})
+  expect(encodings[0].maxBitrate).toBe(64000);expect(track.enabled).toBe(false)
+  expect(lastPeer?.audioSender.replaceTrack).not.toHaveBeenCalled()
+  expect(screen.getByRole('button',{name:'End call'})).toBeEnabled()
+ })
  it('low-data control changes only the video sender, keeps the active call and restores normal bitrate',async()=>{
   await connectVideo(makeVideo('front','user'),vi.fn())
   let encodings=[{active:true,maxBitrate:850000}]
