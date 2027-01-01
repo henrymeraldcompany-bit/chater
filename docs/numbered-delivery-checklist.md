@@ -144,7 +144,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54/R55 queued direct and group uploads |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |
 | 132 | Implement audio sharing. | Partial | R6/R14 private direct and group audio attachments; R156/R196 optional on-device WAV and ordinary MP3 optimization with original retained and preview. Real device QA remains. |
-| 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; R57 finalized local preview before explicit Send; actual Android/iPhone cross-device recording pending |
+| 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; R57 finalized local preview before explicit Send; R197 exclusive explicit waveform/gallery/queued playback, stale download guard, actual seeking and accessible time/speed; actual Android/iPhone cross-device recording/playback pending |
 | 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
 | 135 | Implement multiple-file selection. | Partial | R54/R55/R59 direct, group and Saved Messages up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel. |
 | 136 | Implement upload progress. | Verified increment | R6 actual attachment XHR progress; R96 actual Moment upload progress and bounded inactivity recovery |
@@ -203,7 +203,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 185 | Add group reminders. | Partial | R75 private personal event reminders with 15/5/1-minute lead, exact current membership/event validation, on-device bounded storage and cross-tab dedup. R138/R143 optional personal calendar imports for events and assigned tasks; shared task deadlines with creator/admin updates and overdue display. Chater-native closed-app and cross-device reminders pending. |
 | 186 | Add advanced chat organization. | Partial | R76–R78 account-private synced named filters and quick per-chat/group assignment, bounded combined selections, mixed-version overwrite and stale revision protection; physical-device QA pending. |
 | 187 | Add multiple language support. | Open | Not yet verified as implemented. |
-| 188 | Add accessibility improvements. | Partial | R103 selected direct/group chat dialog keyboard focus and reduced-motion improvements; no comprehensive audit |
+| 188 | Add accessibility improvements. | Partial | R103 selected direct/group chat dialog keyboard focus and reduced-motion improvements; no comprehensive audit; R197 accessible confirmed audio elapsed/total time, speed labels and keyboard focus, single explicit playback within the document. |
 | | **PHASE 13 — ADMINISTRATION AND MODERATION** | | |
 | 189 | Build secure administration dashboard. | Open | Not yet verified as implemented. |
 | 190 | Add administrator roles and permissions. | Open | Not yet verified as implemented. |

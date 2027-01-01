@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { fetchPrivateAttachment } from '../lib/attachments'
 import PrivateAttachment from './PrivateAttachment'
 import {MediaDataSaverContext,readDataSaver,writeDataSaver,shouldAutoloadMedia} from '../lib/mediaDataPreference'
@@ -69,4 +69,27 @@ describe('Chater media presentation',()=>{
   const viewer=await screen.findByRole('dialog',{name:'Video viewer'})
   await waitFor(()=>expect(viewer.querySelector('video')).toHaveAttribute('src','blob:private-video'))
  })
+})
+
+it('never lets a slower private voice-note download steal playback from the most recent tap',async()=>{
+ let resolveOld!:(value:Blob)=>void,resolveNew!:(value:Blob)=>void
+ vi.mocked(fetchPrivateAttachment).mockImplementationOnce(()=>new Promise(resolve=>{resolveOld=resolve})).mockImplementationOnce(()=>new Promise(resolve=>{resolveNew=resolve}))
+ let number=0
+ vi.stubGlobal('URL',{createObjectURL:vi.fn(()=> 'blob:voice-'+(++number)),revokeObjectURL:vi.fn()})
+ const paused=new WeakMap<HTMLMediaElement,boolean>()
+ const pauseState=vi.spyOn(HTMLMediaElement.prototype,'paused','get').mockImplementation(function(this:HTMLMediaElement){return paused.get(this)??true})
+ const play=vi.spyOn(HTMLMediaElement.prototype,'play').mockImplementation(function(this:HTMLMediaElement){paused.set(this,false);this.dispatchEvent(new Event('play'));return Promise.resolve()})
+ const pause=vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(function(this:HTMLMediaElement){paused.set(this,true);this.dispatchEvent(new Event('pause'))})
+ try{
+  const {container}=render(<MediaDataSaverContext.Provider value={true}>{['one','two'].map(id=><PrivateAttachment key={id} attachment={{ticketId:id,name:'Voice message 123-5000ms.webm',mime:'audio/webm',size:900000}} scope="direct" id="qa" message={id}/>)}</MediaDataSaverContext.Provider>)
+  const buttons=screen.getAllByRole('button',{name:'Play voice message'})
+  fireEvent.click(buttons[0]);fireEvent.click(buttons[1])
+  await act(async()=>resolveNew(new Blob(['new voice'])))
+  await screen.findByRole('button',{name:'Pause audio'})
+  await act(async()=>resolveOld(new Blob(['old voice'])))
+  await waitFor(()=>expect(container.querySelectorAll('audio')).toHaveLength(2))
+  const [first,second]=Array.from(container.querySelectorAll('audio'))
+  expect(first.paused).toBe(true);expect(second.paused).toBe(false);expect(play).toHaveBeenCalledTimes(1)
+  expect(fetchPrivateAttachment).toHaveBeenCalledTimes(2)
+ }finally{cleanup();pauseState.mockRestore();play.mockRestore();pause.mockRestore()}
 })

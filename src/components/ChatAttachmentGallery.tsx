@@ -1,3 +1,4 @@
+import {useNativePlaybackFocus} from '../lib/useNativePlaybackFocus'
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
@@ -8,6 +9,7 @@ import {fetchPrivateAttachment,fileSizeLabel} from '../lib/attachments'
 import type {GalleryItem,GallerySelection} from '../lib/attachmentGallery'
 
 function GalleryFile({item,scope,id,initialBlob}:{item:GalleryItem;scope:'direct'|'group'|'notes';id:string;initialBlob?:Blob}){
+ const playbackFocus=useNativePlaybackFocus()
  const mime=attachmentMediaMime(item.attachment),image=mime.startsWith('image/'),video=mime.startsWith('video/'),audio=mime.startsWith('audio/')
  const [url,setUrl]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const blob=useRef<Blob|null>(null),object=useRef(''),job=useRef<AbortController|null>(null),mounted=useRef(false)
@@ -40,7 +42,7 @@ function GalleryFile({item,scope,id,initialBlob}:{item:GalleryItem;scope:'direct
  }
  return <>
   <div className="gallery-file-content">
-   {url&&image?<img src={url} alt={item.attachment.name} draggable={false} onError={()=>setNotice('Unable to preview this image.')}/>:url&&video?<video src={url} controls playsInline preload="metadata" onError={()=>setNotice('Unable to play this video.')}/>:url&&audio?<audio src={url} controls preload="metadata" aria-label={item.attachment.name} onError={()=>setNotice('Unable to play this audio.')}/>:<div className="gallery-file-card"><File size={58}/><strong>{item.attachment.name}</strong><small>{fileSizeLabel(item.attachment.size)}</small>{busy?<p role="status">Loading private attachment…</p>:image||video||audio?<button type="button" onClick={()=>void load()}>Retry preview</button>:<p>Download to open this document.</p>}</div>}
+   {url&&image?<img src={url} alt={item.attachment.name} draggable={false} onError={()=>setNotice('Unable to preview this image.')}/>:url&&video?<video {...playbackFocus} src={url} controls playsInline preload="metadata" onError={()=>setNotice('Unable to play this video.')}/>:url&&audio?<audio {...playbackFocus} src={url} controls preload="metadata" aria-label={item.attachment.name} onError={()=>setNotice('Unable to play this audio.')}/>:<div className="gallery-file-card"><File size={58}/><strong>{item.attachment.name}</strong><small>{fileSizeLabel(item.attachment.size)}</small>{busy?<p role="status">Loading private attachment…</p>:image||video||audio?<button type="button" onClick={()=>void load()}>Retry preview</button>:<p>Download to open this document.</p>}</div>}
    {notice&&<p role="status" className="gallery-notice">{notice}</p>}
   </div>
   <button type="button" className="gallery-download" aria-label="Download media" disabled={busy} onClick={()=>void download()}><Download size={21}/> Download</button>

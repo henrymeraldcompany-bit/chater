@@ -1,3 +1,4 @@
+import {useNativePlaybackFocus} from '../lib/useNativePlaybackFocus'
 import {X} from 'lucide-react'
 import {useEffect,useState} from 'react'
 import {fileSizeLabel} from '../lib/attachments'
@@ -7,9 +8,10 @@ import {canMakeSmallerPhoto} from '../lib/photoCompression'
 import type {PhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 
 function MediaPreview({file,video}:{file:File;video:boolean}){
+ const playbackFocus=useNativePlaybackFocus()
  const [preview,setPreview]=useState<{source:File;url:string}|null>(null)
  useEffect(()=>{const url=URL.createObjectURL(file);setPreview({source:file,url});return()=>URL.revokeObjectURL(url)},[file])
- return preview?.source===file?(video?<video controls playsInline preload="metadata" src={preview.url} aria-label="Preview optimized video" style={{width:'100%',maxWidth:300,maxHeight:180}}/>:<audio controls preload="metadata" src={preview.url} aria-label="Preview optimized audio" style={{width:'100%',maxWidth:300}}/>):null
+ return preview?.source===file?(video?<video {...playbackFocus} controls playsInline preload="metadata" src={preview.url} aria-label="Preview optimized video" style={{width:'100%',maxWidth:300,maxHeight:180}}/>:<audio {...playbackFocus} controls preload="metadata" src={preview.url} aria-label="Preview optimized audio" style={{width:'100%',maxWidth:300}}/>):null
 }
 type Props={items:QueuedAttachment[];busy:boolean;progress:number|null;stage:string;onStop:()=>void;onRemove:(entry:QueuedAttachment,index:number)=>void;photo:PhotoPreparation;mode?:'send'|'save'}
 export default function AttachmentQueuePanel({items,busy,progress,stage,onStop,onRemove,photo,mode='send'}:Props){

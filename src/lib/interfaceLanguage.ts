@@ -12,6 +12,12 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Play audio":"Lire l’audio",
+ "Play voice message":"Lire le message vocal",
+ "Pause audio":"Mettre l’audio en pause",
+ "Audio playback position":"Position de lecture audio",
+ "Playback speed":"Vitesse de lecture",
+ "Audio duration not available":"Durée audio indisponible",
  "More starting-name matches may exist. Refine the search or check more profiles.":"D’autres noms commençant ainsi peuvent correspondre. Précisez la recherche ou vérifiez d’autres profils.",
  "People search coverage":"Couverture de la recherche de personnes",
  "No matches in the checked profiles.":"Aucune correspondance dans les profils vérifiés.",
