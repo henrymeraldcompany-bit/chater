@@ -9,7 +9,7 @@ import * as chatArchive from './lib/chatArchive'
 import * as chatExport from './lib/chatExport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile } from 'firebase/auth'
+import { createUserWithEmailAndPassword, deleteUser, getAuth, onAuthStateChanged, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, reload, updateProfile, updatePassword } from 'firebase/auth'
 import { addDoc, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp, writeBatch } from 'firebase/firestore'
 import App, { MomentComposer,MomentViewer,MomentsScreen,extractChaterUsernameFromQR, matchChaterContactsByName, normalizeContactDisplayName } from './App'
 import ConversationScreen from './components/ConversationScreen'
@@ -67,7 +67,8 @@ vi.mock('firebase/auth', async (importOriginal) => {
     signOut: vi.fn(),
     sendEmailVerification: vi.fn(),
     sendPasswordResetEmail: vi.fn(),
-    updateProfile: vi.fn()
+    updateProfile: vi.fn(),
+    updatePassword: vi.fn()
   }
 })
 
@@ -3158,6 +3159,51 @@ describe('Chater application shell', () => {
       expect(screen.queryByRole('heading', { name: 'Change password' })).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     }
+  })
+
+  it('localizes critical French account and privacy controls without changing account data', () => {
+    localStorage.setItem(INTERFACE_LANGUAGE_KEY,'fr')
+    openApp()
+    fireEvent.click(screen.getAllByRole('button',{name:'Paramètres'})[0])
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:/Confidentialité et sécurité/}))
+    expect(screen.getByRole('heading',{name:'Confidentialité et sécurité'})).toBeInTheDocument()
+    expect(screen.getByLabelText('Mot de passe actuel')).toBeInTheDocument()
+    expect(screen.getByRole('button',{name:'Modifier le mot de passe'})).toBeDisabled()
+    expect(screen.getByText('Partager mon statut en ligne et ma dernière connexion')).toBeInTheDocument()
+    expect(screen.getByText('Envoyer et afficher les confirmations de lecture des discussions privées')).toBeInTheDocument()
+    expect(updatePassword).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Fermer les paramètres de sécurité'}))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Compte'}))
+    fireEvent.click(screen.getByRole('button',{name:'Supprimer le compte'}))
+    expect(screen.getByRole('heading',{name:'Supprimer votre compte ?'})).toBeInTheDocument()
+    expect(screen.getByText(/Cette action est définitive/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Mot de passe actuel')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button',{name:'Annuler'}))
+    expect(deleteUser).not.toHaveBeenCalled()
+  })
+
+  it('preserves profile drafts and visibility values when switching French and English', async () => {
+    const user={uid:'test-user',email:'henry@example.com',emailVerified:true,photoURL:null,displayName:'Henry Example'}
+    vi.mocked(signInWithEmailAndPassword).mockResolvedValue({user} as never)
+    openApp()
+    fireEvent.click(screen.getAllByRole('button',{name:'You'})[0])
+    fireEvent.click(screen.getByRole('button',{name:'Sign in'}))
+    fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'henry@example.com'}})
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'password123'}})
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Sign in'}))
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Henry Example'})).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button',{name:'Edit your profile'}))
+    fireEvent.change(screen.getByLabelText('About you'),{target:{value:'My literal English note'}})
+    fireEvent.change(screen.getByLabelText('Who can see profile details?'),{target:{value:'only-me'}})
+    const before=vi.mocked(runTransaction).mock.calls.length
+    act(()=>window.dispatchEvent(new StorageEvent('storage',{key:INTERFACE_LANGUAGE_KEY,newValue:'fr'})))
+    expect(screen.getByLabelText('À propos de vous')).toHaveValue('My literal English note')
+    expect(screen.getByLabelText('Qui peut voir les détails du profil ?')).toHaveValue('only-me')
+    expect(screen.getByRole('option',{name:'Moi uniquement'})).toBeInTheDocument()
+    expect(screen.getByText(/Votre nom, nom d’utilisateur et photo restent visibles/)).toBeInTheDocument()
+    expect(screen.getByRole('heading',{name:'Henry Example'})).toBeInTheDocument()
+    expect(vi.mocked(runTransaction).mock.calls.length).toBe(before)
+    fireEvent.click(screen.getByRole('button',{name:'Annuler'}))
   })
 
   it('opens the privacy and security panel from settings', () => {

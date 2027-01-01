@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import AccountClosureReadiness from './AccountClosureReadiness'
@@ -55,4 +56,16 @@ describe('read-only deletion readiness panel',()=>{
   view.rerender(<AccountClosureReadiness {...props} disabled/>)
   expect(screen.queryByRole('status',{name:'Account readiness results'})).not.toBeInTheDocument()
  })
+})
+
+it('offers French transfer instructions while preserving indistinguishable group names and no mutation',async()=>{
+ vi.mocked(checkAccountClosureReadiness).mockResolvedValueOnce({...result(),transferCount:2,transferNames:['Même groupe','Même groupe']})
+ render(<InterfaceLanguageContext.Provider value="fr"><AccountClosureReadiness {...props}/></InterfaceLanguageContext.Provider>)
+ fireEvent.click(screen.getByRole('button',{name:'Vérifier avant la clôture du compte'}))
+ const resultPanel=await screen.findByRole('status',{name:'Résultats de la vérification du compte'})
+ expect(resultPanel).toHaveTextContent('Transférer d’abord la propriété')
+ expect(screen.getAllByText('Même groupe')).toHaveLength(2)
+ expect(resultPanel).toHaveTextContent('Paramètres du groupe → Membres → Transférer la propriété')
+ expect(resultPanel).toHaveTextContent('vérifiez d’abord la liste des membres')
+ expect(checkAccountClosureReadiness).toHaveBeenCalledTimes(1)
 })

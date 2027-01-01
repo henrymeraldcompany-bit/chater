@@ -1,9 +1,11 @@
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import {useEffect,useRef,useState} from 'react'
 import type {Firestore} from 'firebase/firestore'
 import {checkAccountClosureReadiness,CLOSURE_CHECK_WINDOW_MS} from '../lib/accountClosureReadiness'
 
 type Result=Awaited<ReturnType<typeof checkAccountClosureReadiness>>
 export default function AccountClosureReadiness({db,uid,online,disabled,isCurrent}:{db:Firestore;uid:string;online:boolean;disabled:boolean;isCurrent:()=>boolean}){
+ const {language,t,systemNotice}=useInterfaceLanguage()
  const [result,setResult]=useState<Result|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const operation=useRef<object|null>(null),current=useRef(isCurrent),identity=useRef(uid)
  current.current=isCurrent;identity.current=uid
@@ -35,19 +37,19 @@ export default function AccountClosureReadiness({db,uid,online,disabled,isCurren
  }
  const cancel=()=>{operation.current=null;setBusy(false);setResult(null);setNotice('')}
  const data=online&&!disabled&&current.current()?result:null
- return <section className="theme-settings" aria-label="Account deletion readiness">
-  <h3>Check before deleting</h3>
-  <p className="accent-help">Check whether any groups need your attention before closing your account. This check does not delete or change anything.</p>
-  <button type="button" className="secondary-button" disabled={!online||disabled||busy} onClick={()=>void run()}>{busy?'Checking account…':data?'Check again':'Check account readiness'}</button>
-  {busy&&<button type="button" className="text-button" onClick={cancel}>Cancel check</button>}
-  {notice&&<p role="status" className="accent-help">{notice}</p>}
-  {data&&<div role="status" aria-label="Account readiness results">
-   {data.closing?<p>Profile removal is already recorded. Only sign-in deletion remains; confirm your password to finish.</p>:<>
-    <p className="accent-help">{data.checked} groups checked{data.partial?' · More groups exist; this is an incomplete check.':''}</p>
-    <ul className="service-diagnostics-list"><li><span>Transfer ownership first</span><strong>{data.transferCount}{data.partial?'+':''}</strong></li><li><span>Groups with only you</span><strong>{data.soleOwnerCount}{data.partial?'+':''}</strong></li><li><span>Groups you would leave</span><strong>{data.memberCount}{data.partial?'+':''}</strong></li></ul>
-    {data.transferCount>0&&<><p>Transfer ownership of these groups before deleting your account:</p><ul>{data.transferNames.map((name,i)=><li key={i}>{name}</li>)}</ul>{data.transferCount>data.transferNames.length&&<p className="accent-help">More groups require transfer.</p>}</>}
-    {!data.transferCount&&!data.partial&&<p>No group ownership transfers were found in this check.</p>}
-    <p className="accent-help">Membership can change. Chater checks again before deletion. This is not a storage or cleanup guarantee.</p>
+ return <section className="theme-settings" lang={language} aria-label={t("Account deletion readiness")}>
+  <h3>{t("Check before deleting")}</h3>
+  <p className="accent-help">{t("Check whether any groups need your attention before closing your account. This check does not delete or change anything.")}</p>
+  <button type="button" className="secondary-button" disabled={!online||disabled||busy} onClick={()=>void run()}>{t(busy?'Checking account…':data?'Check again':'Check account readiness')}</button>
+  {busy&&<button type="button" className="text-button" onClick={cancel}>{t("Cancel check")}</button>}
+  {notice&&<p role="status" className="accent-help">{systemNotice(notice)}</p>}
+  {data&&<div role="status" aria-label={t("Account readiness results")}>
+   {data.closing?<p>{t("Profile removal is already recorded. Only sign-in deletion remains; confirm your password to finish.")}</p>:<>
+    <p className="accent-help">{data.checked} {t('groups checked')}{data.partial?' · '+t('More groups exist; this is an incomplete check.'):''}</p>
+    <ul className="service-diagnostics-list"><li><span>{t("Transfer ownership first")}</span><strong>{data.transferCount}{data.partial?'+':''}</strong></li><li><span>{t("Groups with only you")}</span><strong>{data.soleOwnerCount}{data.partial?'+':''}</strong></li><li><span>{t("Groups you would leave")}</span><strong>{data.memberCount}{data.partial?'+':''}</strong></li></ul>
+    {data.transferCount>0&&<><p>{t("Transfer ownership of these groups before deleting your account:")}</p><ul>{data.transferNames.map((name,i)=><li key={i}>{name}</li>)}</ul><p className="accent-help">{t("Cancel deletion, open the intended group, then Group settings → Members → Transfer ownership beside the intended member. If names match, check the member list first. You remain an admin until demoted or you leave. Then run this check again.")}</p>{data.transferCount>data.transferNames.length&&<p className="accent-help">{t("More groups require transfer.")}</p>}</>}
+    {!data.transferCount&&!data.partial&&<p>{t("No group ownership transfers were found in this check.")}</p>}
+    <p className="accent-help">{t("Membership can change. Chater checks again before deletion. This is not a storage or cleanup guarantee.")}</p>
    </>}
   </div>}
  </section>

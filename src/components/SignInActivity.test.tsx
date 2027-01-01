@@ -1,3 +1,4 @@
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import type {User} from 'firebase/auth'
@@ -101,6 +102,18 @@ describe('Private sign-in activity',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Check again'}))
   await waitFor(()=>expect(onSnapshot).toHaveBeenCalledTimes(2))
   expect(runTransaction).not.toHaveBeenCalled()
+ })
+ it('renders French security alert and verified times without modifying records or device identity',async()=>{
+  const review=vi.fn()
+  render(<InterfaceLanguageContext.Provider value="fr"><Harness person={user()} onReview={review}/></InterfaceLanguageContext.Provider>)
+  await waitFor(()=>expect(mock.streams.has(path())).toBe(true))
+  act(()=>mock.streams.get(path())!.next(snap(record(2000,1000))))
+  expect(screen.getByText('Connexion plus récente enregistrée')).toBeInTheDocument()
+  expect(screen.getByText('Dernière connexion enregistrée')).toBeInTheDocument()
+  expect(screen.getByText('Connexion précédente enregistrée')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Consulter'}));expect(review).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button',{name:'Ignorer l’alerte de connexion'}))
+  expect(screen.queryByText('Connexion plus récente enregistrée')).not.toBeInTheDocument()
  })
  it('rejects mismatched identity claims without attaching a listener',async()=>{
   const p=user();vi.mocked(p.getIdTokenResult).mockResolvedValue({claims:{auth_time:1000,sub:'other'}} as never)
