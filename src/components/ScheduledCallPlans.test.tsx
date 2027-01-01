@@ -24,6 +24,28 @@ describe('call calendar prompt',()=>{
   expect(props.onCall).not.toHaveBeenCalled()
   expect(props.onRemove).not.toHaveBeenCalled()
  })
+ it('shows private manual event details without a file, call, network or plan write; invalidates on changed time or lead',()=>{
+  const {props,view}=setup()
+  fireEvent.click(screen.getByRole('button',{name:'Calendar reminder'}))
+  fireEvent.change(screen.getByLabelText('Calendar reminder time'),{target:{value:'5'}})
+  fireEvent.click(screen.getByRole('button',{name:'Show manual setup'}))
+  const panel=screen.getByRole('region',{name:'Manual calendar setup'})
+  expect(panel).toHaveTextContent('Chater call')
+  expect(panel).not.toHaveTextContent('Private contact')
+  expect(panel).toHaveTextContent('5 min before')
+  expect(panel.querySelectorAll('time')[0]).toHaveAttribute('dateTime',props.rows[0].at)
+  expect(panel.querySelectorAll('time')[1]).toHaveAttribute('dateTime',new Date(Date.parse(props.rows[0].at)-300000).toISOString())
+  expect(panel).toHaveTextContent('Chater has not created an event or set an alarm')
+  expect(f.prepare).not.toHaveBeenCalled()
+  expect(f.download).not.toHaveBeenCalled()
+  expect(props.onCall).not.toHaveBeenCalled();expect(props.onRemove).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Calendar reminder time'),{target:{value:'0'}})
+  expect(screen.queryByRole('region',{name:'Manual calendar setup'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Show manual setup'}))
+  expect(screen.getByRole('region',{name:'Manual calendar setup'}).querySelectorAll('time')).toHaveLength(1)
+  view.rerender(<ScheduledCallPlans {...props} rows={[{...props.rows[0],at:new Date(Date.now()+7200000).toISOString()}]}/>)
+  expect(screen.queryByRole('region',{name:'Manual calendar setup'})).not.toBeInTheDocument()
+ })
  it('cancels a delayed preparation on removal, navigation, or account switch',async()=>{
   for(const end of ['remove','unmount','switch']){
    let resolve!:(s:string)=>void

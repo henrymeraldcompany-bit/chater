@@ -105,6 +105,28 @@ describe('group event board',()=>{
   expect(f.update).not.toHaveBeenCalled()
   expect(screen.getByText(/Calendar file prepared/)).toBeInTheDocument()
  })
+ it('confirms manual setup before displaying only generic event details and hides stale results',async()=>{
+  const startAt=Date.now()+3600000
+  f.events=event({},false,startAt)
+  let finish!:(s:string)=>void
+  f.prepare.mockImplementationOnce(()=>new Promise<string>(resolve=>{finish=resolve}))
+  render(<GroupEvents {...props} confirmed/>)
+  fireEvent.click(screen.getByRole('button',{name:'Calendar reminder'}))
+  fireEvent.click(screen.getByRole('button',{name:'Show manual setup'}))
+  expect(screen.queryByRole('region',{name:'Manual calendar setup'})).not.toBeInTheDocument()
+  await act(async()=>finish('verified calendar'))
+  const panel=await screen.findByRole('region',{name:'Manual calendar setup'})
+  expect(panel).toHaveTextContent('Chater group event')
+  expect(panel).not.toHaveTextContent(/Picnic|Bring water|Hall|alice/i)
+  expect(panel.querySelector('time')).toHaveAttribute('dateTime',new Date(startAt).toISOString())
+  expect(f.download).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+  act(()=>f.next?.({docs:event({},false,startAt+60000),metadata:{fromCache:false,hasPendingWrites:false}}))
+  expect(screen.queryByRole('region',{name:'Manual calendar setup'})).not.toBeInTheDocument()
+  f.prepare.mockRejectedValueOnce(Error('membership'))
+  fireEvent.click(screen.getByRole('button',{name:'Show manual setup'}))
+  await screen.findByText(/Could not confirm or download this event/)
+  expect(screen.queryByRole('region',{name:'Manual calendar setup'})).not.toBeInTheDocument()
+ })
  it('cancels late calendar output when closed, membership is lost, or the snapshot becomes unconfirmed',async()=>{
   f.events=event({},false,Date.now()+3600000)
   const view=render(<GroupEvents {...props} confirmed/>)

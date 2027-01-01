@@ -4,6 +4,7 @@ import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 import type {ChatUser} from '../lib/chat'
 import type {CallKind} from '../lib/calls'
 import {CALENDAR_LEADS,calendarLeadAvailable,downloadEventCalendar,type CalendarLead} from '../lib/groupEventCalendar'
+import CalendarManualDetails from './CalendarManualDetails'
 import {callPlanTime,prepareCallPlanCalendar,type ScheduledCall} from '../lib/callPlans'
 
 export default function ScheduledCallPlans({uid,rows,blocked,onCall,onRemove}:{uid:string;rows:ScheduledCall[];blocked:string[];onCall:(target:ChatUser,kind:CallKind)=>void;onRemove:(id:string)=>void}){
@@ -13,14 +14,16 @@ export default function ScheduledCallPlans({uid,rows,blocked,onCall,onRemove}:{u
  const [now,setNow]=useState(Date.now)
  const [busy,setBusy]=useState(false)
  const [notice,setNotice]=useState('')
+ const [manualKey,setManualKey]=useState('')
+ const manualIdentity=(plan:ScheduledCall)=>JSON.stringify([uid,plan.id,plan.target.uid,plan.at,plan.kind,lead])
  const request=useRef<object|null>(null)
  const latest=useRef({uid,rows,blocked,selected,language})
  useLayoutEffect(()=>{latest.current={uid,rows,blocked,selected,language}},[uid,rows,blocked,selected,language])
  useLayoutEffect(()=>()=>{request.current=null},[uid])
  useEffect(()=>{if(!selected)return;setNow(Date.now());const id=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(id)},[selected])
- const close=()=>{request.current=null;setBusy(false);setSelected('');setNotice('')}
+ const close=()=>{request.current=null;setBusy(false);setSelected('');setNotice('');setManualKey('')}
  const selectedRow=rows.find(row=>row.id===selected)
- useEffect(()=>{if(selected&&(!selectedRow||blocked.includes(selectedRow.target.uid))){request.current=null;setBusy(false);setSelected('');setNotice('')}},[selected,selectedRow,blocked])
+ useEffect(()=>{if(selected&&(!selectedRow||blocked.includes(selectedRow.target.uid))){request.current=null;setBusy(false);setSelected('');setNotice('');setManualKey('')}},[selected,selectedRow,blocked])
  const save=async(plan:ScheduledCall)=>{
   const startAt=callPlanTime(plan.at)
   if(request.current||selected!==plan.id||blocked.includes(plan.target.uid)||!calendarLeadAvailable(lead,startAt))return
@@ -45,8 +48,11 @@ export default function ScheduledCallPlans({uid,rows,blocked,onCall,onRemove}:{u
    {allowed&&upcoming&&selected!==item.id&&<button type="button" className="text-button" onClick={()=>{close();setSelected(item.id);setNow(Date.now());setLead(CALENDAR_LEADS.slice().reverse().find(n=>n<=15&&calendarLeadAvailable(n,startAt))??0)}}><CalendarDays size={15}/>{t('Calendar reminder')}</button>}
    {selected===item.id&&allowed&&<section className="group-editor call-plan-calendar" aria-label={t('Save call plan to your calendar')}>
    <strong>{t('Save call plan to your calendar')}</strong><p className="accent-help">{t('The calendar file contains a generic Chater call title, time and optional reminder, without the contact name or call link. Import it into your calendar app. Your calendar provider may sync the event. Removing the plan in Chater does not remove the imported event.')}</p>
-   <label>{t('Calendar reminder time')}<select value={lead} disabled={busy} onChange={e=>{const next=Number(e.target.value) as CalendarLead;if(CALENDAR_LEADS.includes(next))setLead(next)}}>{CALENDAR_LEADS.map(n=><option key={n} value={n} disabled={!calendarLeadAvailable(n,startAt,now)}>{n===0?t('No reminder'):n===1440?t('1 day before'):n===60?t('1 hour before'):n+' '+t('min before')}</option>)}</select></label>
+   <label>{t('Calendar reminder time')}<select value={lead} disabled={busy} onChange={e=>{const next=Number(e.target.value) as CalendarLead;if(CALENDAR_LEADS.includes(next)){setLead(next);setManualKey('')}}}>{CALENDAR_LEADS.map(n=><option key={n} value={n} disabled={!calendarLeadAvailable(n,startAt,now)}>{n===0?t('No reminder'):n===1440?t('1 day before'):n===60?t('1 hour before'):n+' '+t('min before')}</option>)}</select></label>
    <div className="group-row-actions"><button type="button" className="secondary-button" onClick={close}>{t(busy?'Cancel':'Close')}</button><button type="button" className="primary-button" disabled={busy||!calendarLeadAvailable(lead,startAt,now)} onClick={()=>void save(item)}>{t(busy?'Preparing calendar file…':'Download calendar file')}</button></div>{notice&&<p role="status">{notice}</p>}
+   <button type="button" className="text-button" disabled={busy||!calendarLeadAvailable(lead,startAt,now)} onClick={()=>{if(calendarLeadAvailable(lead,startAt))setManualKey(manualIdentity(item))}}>{t('Show manual setup')}</button>
+   {manualKey===manualIdentity(item)&&<CalendarManualDetails kind="call" startAt={startAt} lead={lead}/>}
+
    </section>}
    </div>
   })}

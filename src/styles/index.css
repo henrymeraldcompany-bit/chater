@@ -2728,3 +2728,9 @@ body,.app-shell{background:var(--page);color:var(--text)}
 /* Readable text stays inside the viewer and follows its existing safe-area spacing. */
 .moment-controls .moment-readable-text p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:clamp(18px,4.7vw,24px);line-height:1.55;color:#fff;user-select:text;-webkit-user-select:text}
 .moment-readable-text h3:focus-visible{outline:2px solid var(--accent,#00fdff);outline-offset:4px}
+
+.calendar-manual-details{display:grid;gap:8px;margin-top:6px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-raised);font-size:13px;overflow-wrap:anywhere}
+.calendar-manual-details p{margin:0;line-height:1.45}
+.calendar-manual-details dl{display:grid;gap:4px;margin:0}
+.calendar-manual-details dt{color:var(--muted);font-size:12px}
+.calendar-manual-details dd{margin:0 0 6px;color:var(--text-strong);font-weight:600;font-variant-numeric:tabular-nums;user-select:text}

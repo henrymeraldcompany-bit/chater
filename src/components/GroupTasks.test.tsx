@@ -111,6 +111,22 @@ describe('group task list',()=>{
   rerender(<GroupTasks {...props}/>)
   expect(screen.queryByRole('button',{name:'Change deadline'})).not.toBeInTheDocument()
  })
+ it('confirms manual setup only for the assigned open task and invalidates it on reassignment',async()=>{
+  const dueAt=Date.now()+3600000
+  f.rows=[row('bob','open','task',dueAt)]
+  f.calendar.mockResolvedValueOnce('verified')
+  render(<GroupTasks {...props}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Calendar reminder'}))
+  fireEvent.click(screen.getByRole('button',{name:'Show manual setup'}))
+  const panel=await screen.findByRole('region',{name:'Manual calendar setup'})
+  expect(panel).toHaveTextContent('Chater group task')
+  expect(panel).not.toHaveTextContent(/Collect notes|Before lecture|alice|bob/i)
+  expect(panel.querySelector('time')).toHaveAttribute('dateTime',new Date(dueAt).toISOString())
+  expect(f.download).not.toHaveBeenCalled();expect(f.update).not.toHaveBeenCalled()
+  emit([row('carol','open','task',dueAt)])
+  expect(screen.queryByRole('region',{name:'Manual calendar setup'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Calendar reminder'})).not.toBeInTheDocument()
+ })
  it('exports only an explicitly selected upcoming assigned task and cancels on reassignment',async()=>{
   const dueAt=Date.now()+3600000
   f.rows=[row('bob','open','task',dueAt)]

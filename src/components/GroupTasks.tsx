@@ -5,11 +5,14 @@ import {firebaseApp,firestoreDb} from '../lib/firebase'
 import {localTaskDate,parseTaskDeadline,prepareGroupTask,readGroupTask,type GroupTask} from '../lib/groupTasks'
 
 import {getAuth} from 'firebase/auth'
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
+import CalendarManualDetails from './CalendarManualDetails'
 import {CALENDAR_LEADS,calendarLeadAvailable,downloadEventCalendar,prepareVerifiedTaskCalendar,type CalendarLead} from '../lib/groupEventCalendar'
 import {canCreateGroupActivity} from '../lib/groupActivityPermissions'
 type Props={groupId:string;uid:string;memberIds:string[];adminIds:string[];adminOnly:boolean;memberCanCreate?:boolean;confirmed:boolean;choices:{id:string;label:string}[];memberName:(id:string)=>string;onClose:()=>void}
 const labels={open:'Open',completed:'Completed',cancelled:'Cancelled'}
 export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,memberCanCreate=true,confirmed,choices,memberName,onClose}:Props){
+ const {t:translate}=useInterfaceLanguage()
  const db=firestoreDb
  const allowed=confirmed&&memberIds.includes(uid)
  const isAdmin=adminIds.includes(uid)
@@ -28,15 +31,17 @@ export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,mem
  const [dueDate,setDueDate]=useState('')
  const [deadlineId,setDeadlineId]=useState(''),[deadlineDate,setDeadlineDate]=useState('')
  const [calendarId,setCalendarId]=useState(''),[calendarLead,setCalendarLead]=useState<CalendarLead>(15),[calendarBusy,setCalendarBusy]=useState(false)
+ const [manualKey,setManualKey]=useState('')
+ const manualIdentity=(task:GroupTask)=>JSON.stringify([uid,groupId,task.id,task.title,task.dueAt,calendarLead])
  const request=useRef<object|null>(null)
  const deadlineBaseline=useRef<number|null>(null)
  const [now,setNow]=useState(Date.now())
  const latest=useRef({uid,groupId,allowed,ready,rows,calendarId});latest.current={uid,groupId,allowed,ready,rows,calendarId}
- const closeCalendar=()=>{request.current=null;setCalendarId('');setCalendarBusy(false)}
- useLayoutEffect(()=>{request.current=null;setCalendarBusy(false);setCalendarId('');setDeadlineId('');return()=>{request.current=null}},[uid,groupId])
+ const closeCalendar=()=>{request.current=null;setCalendarId('');setManualKey('');setCalendarBusy(false)}
+ useLayoutEffect(()=>{request.current=null;setCalendarBusy(false);setCalendarId('');setManualKey('');setDeadlineId('');return()=>{request.current=null}},[uid,groupId])
  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(timer)},[])
  useEffect(()=>{
-  if(calendarId&&(!allowed||!ready||!rows.some(t=>t.id===calendarId&&t.status==='open'&&t.assigneeId===uid&&t.dueAt&&t.dueAt>now))){request.current=null;setCalendarId('');setCalendarBusy(false)}
+  if(calendarId&&(!allowed||!ready||!rows.some(t=>t.id===calendarId&&t.status==='open'&&t.assigneeId===uid&&t.dueAt&&t.dueAt>now))){request.current=null;setCalendarId('');setManualKey('');setCalendarBusy(false)}
   if(deadlineId&&(!allowed||!ready||!rows.some(t=>t.id===deadlineId&&t.status==='open'&&(t.dueAt??null)===deadlineBaseline.current&&(isAdmin||t.createdBy===uid))))setDeadlineId('')
  },[allowed,ready,rows,calendarId,deadlineId,uid,isAdmin,now])
  const [confirm,setConfirm]=useState('')
@@ -86,17 +91,18 @@ export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,mem
    tx.update(path,{dueAt})
   });setDeadlineId('')},dueAt===null?'Deadline removed.':'Deadline updated.')
  }
- const saveCalendar=async(task:GroupTask)=>{
+ const saveCalendar=async(task:GroupTask,manual=false)=>{
   if(!db||!firebaseApp||request.current||busy||!allowed||!ready||calendarId!==task.id||task.status!=='open'||task.assigneeId!==uid||!task.dueAt||!calendarLeadAvailable(calendarLead,task.dueAt))return
   const auth=getAuth(firebaseApp),operation={}
   const active=()=>{
    const l=latest.current,u=auth.currentUser
    return request.current===operation&&u?.uid===uid&&u.emailVerified&&l.uid===uid&&l.groupId===groupId&&l.allowed&&l.ready&&l.calendarId===task.id&&l.rows.some(t=>t.id===task.id&&t.status==='open'&&t.assigneeId===uid&&t.title===task.title&&t.dueAt===task.dueAt)&&!!task.dueAt&&calendarLeadAvailable(calendarLead,task.dueAt)
   }
-  request.current=operation;setCalendarBusy(true);setNotice('')
+  request.current=operation;setCalendarBusy(true);setNotice('');setManualKey('')
   try{
    const content=await prepareVerifiedTaskCalendar(db,uid,groupId,task,calendarLead,active)
    if(!active())return
+   if(manual){setManualKey(manualIdentity(task));return}
    downloadEventCalendar(content,'task')
    setNotice('Calendar file prepared. Import it into your calendar app to receive its reminder. Task changes do not sync to the downloaded file.')
    closeCalendar()
@@ -136,7 +142,7 @@ export default function GroupTasks({groupId,uid,memberIds,adminIds,adminOnly,mem
     {task.assigneeId===uid&&task.dueAt!=null&&task.dueAt>now&&<button type="button" className="text-button" disabled={busy||calendarBusy} onClick={()=>{closeCalendar();setConfirm('');setReassign('');setDeadlineId('');setCalendarId(task.id);setCalendarLead(CALENDAR_LEADS.slice().reverse().find(lead=>lead<=15&&calendarLeadAvailable(lead,task.dueAt!))??0)}}><Download size={15}/>Calendar reminder</button>}
    </div>}
    {task.status==='open'&&deadlineId===task.id&&manages(task)&&<div className="group-editor"><label>New deadline<input type="datetime-local" value={deadlineDate} onChange={e=>setDeadlineDate(e.target.value)}/></label><p className="accent-help">Leave the date empty to remove the deadline. Dates are entered in your local time.</p>{deadlineDate&&parseTaskDeadline(deadlineDate,now)===undefined&&<p className="accent-help">Choose a valid future date within the next year.</p>}<div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setDeadlineId('')}>Back</button><button type="button" className="primary-button" disabled={busy||parseTaskDeadline(deadlineDate,now)===undefined||parseTaskDeadline(deadlineDate,now)===(task.dueAt??null)} onClick={()=>saveDeadline(task)}>Save deadline</button></div></div>}
-   {calendarId===task.id&&task.status==='open'&&task.assigneeId===uid&&task.dueAt!=null&&task.dueAt>now&&<div className="group-editor"><strong>Save task to your calendar</strong><p className="accent-help">The file contains only the task title, deadline and selected reminder. Import it in your calendar app. Your calendar may sync the title to its provider. Changes, reassignment or completion in Chater do not update the downloaded file.</p><label>Calendar reminder time<select value={calendarLead} disabled={calendarBusy} onChange={e=>{const lead=Number(e.target.value) as CalendarLead;if(CALENDAR_LEADS.includes(lead))setCalendarLead(lead)}}>{CALENDAR_LEADS.map(lead=><option key={lead} value={lead} disabled={!calendarLeadAvailable(lead,task.dueAt!,now)}>{lead===0?'No reminder':lead===1440?'1 day before':lead===60?'1 hour before':lead+' min before'}</option>)}</select></label><div className="group-row-actions"><button type="button" className="secondary-button" onClick={closeCalendar}>{calendarBusy?'Cancel':'Close'}</button><button type="button" className="primary-button" disabled={calendarBusy||!calendarLeadAvailable(calendarLead,task.dueAt,now)} onClick={()=>void saveCalendar(task)}>{calendarBusy?'Checking task…':'Download calendar file'}</button></div></div>}
+   {calendarId===task.id&&task.status==='open'&&task.assigneeId===uid&&task.dueAt!=null&&task.dueAt>now&&<div className="group-editor"><strong>Save task to your calendar</strong><p className="accent-help">The file contains only the task title, deadline and selected reminder. Import it in your calendar app. Your calendar may sync the title to its provider. Changes, reassignment or completion in Chater do not update the downloaded file.</p><label>Calendar reminder time<select value={calendarLead} disabled={calendarBusy} onChange={e=>{const lead=Number(e.target.value) as CalendarLead;if(CALENDAR_LEADS.includes(lead)){setCalendarLead(lead);setManualKey('')}}}>{CALENDAR_LEADS.map(lead=><option key={lead} value={lead} disabled={!calendarLeadAvailable(lead,task.dueAt!,now)}>{lead===0?'No reminder':lead===1440?'1 day before':lead===60?'1 hour before':lead+' min before'}</option>)}</select></label><div className="group-row-actions"><button type="button" className="secondary-button" onClick={closeCalendar}>{calendarBusy?'Cancel':'Close'}</button><button type="button" className="primary-button" disabled={calendarBusy||!calendarLeadAvailable(calendarLead,task.dueAt,now)} onClick={()=>void saveCalendar(task)}>{calendarBusy?'Checking task…':'Download calendar file'}</button></div><button type="button" className="text-button" disabled={calendarBusy||!allowed||!ready||!calendarLeadAvailable(calendarLead,task.dueAt,now)} onClick={()=>void saveCalendar(task,true)}>{translate('Show manual setup')}</button>{allowed&&ready&&task.status==='open'&&task.assigneeId===uid&&task.dueAt!=null&&manualKey===manualIdentity(task)&&<CalendarManualDetails kind="task" startAt={task.dueAt} lead={calendarLead}/>}</div>}
    {task.status==='open'&&reassign===task.id&&manages(task)&&<div className="group-editor"><label>New assignee<select value={nextAssignee} onChange={e=>setNextAssignee(e.target.value)}><option value="">Choose member</option>{options.filter(c=>c.id!==task.assigneeId).map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setReassign('')}>Back</button><button type="button" className="primary-button" disabled={busy||!memberIds.includes(nextAssignee)||nextAssignee===task.assigneeId} onClick={()=>assign(task)}>Confirm reassignment</button></div></div>}
    {task.status==='open'&&((confirm==='complete:'+task.id&&task.assigneeId===uid)||(confirm==='cancel:'+task.id&&manages(task)))&&<div className="group-editor"><strong>{confirm.startsWith('complete:')?'Mark this task complete?':'Cancel this task for everyone?'}</strong><div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirm('')}>Back</button><button type="button" className="primary-button" disabled={busy} onClick={()=>change(task,confirm.startsWith('complete:')?'completed':'cancelled')}>{confirm.startsWith('complete:')?'Confirm completion':'Confirm cancellation'}</button></div></div>}
   </article>)}</div>}
