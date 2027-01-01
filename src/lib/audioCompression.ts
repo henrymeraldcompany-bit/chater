@@ -7,7 +7,7 @@ export function audioCompressionMime(){
  return typeof AudioContext!=='undefined'&&typeof MediaRecorder!=='undefined'&&typeof MediaRecorder.isTypeSupported==='function'?MIME_TYPES.find(type=>MediaRecorder.isTypeSupported(type))||'':''
 }
 export function canOptimizeAudio(entry:QueuedAttachment){
- return !entry.attachment&&!entry.originalFile&&/\.wav$/i.test(entry.file.name)&&['audio/wav','audio/x-wav','audio/wave','audio/vnd.wave',''].includes(entry.file.type)&&entry.file.size>=256*1024&&entry.file.size<=ATTACHMENT_LIMIT
+ return !entry.attachment&&!entry.originalFile&&entry.file.size>=256*1024&&entry.file.size<=ATTACHMENT_LIMIT&&(/\.wav$/i.test(entry.file.name)&&['audio/wav','audio/x-wav','audio/wave','audio/vnd.wave',''].includes(entry.file.type)||/\.mp3$/i.test(entry.file.name)&&['audio/mpeg','audio/mp3',''].includes(entry.file.type))
 }
 // Bound memory and duration before invoking the decoder. Only ordinary
 // mono/stereo integer PCM WAV is accepted, never arbitrary compressed RIFF.
@@ -33,6 +33,43 @@ export function inspectPcmWave(bytes:ArrayBuffer){
  if(duration<1||duration>MAX_AUDIO_SECONDS)throw Error('Audio optimization supports WAV clips from 1 to 30 seconds.')
  return {...format,duration}
 }
+// Inspect the actual MPEG-1 Layer III frame chain before decoding. This
+// intentionally excludes free-format, MPEG-2/2.5, non-frame trailing data,
+// unsupported tags and rate/channel changes. File size alone cannot bound
+// decompressed audio duration.
+export function inspectMp3(bytes:ArrayBuffer){
+ const v=new DataView(bytes),size=v.byteLength
+ const invalid=()=>Error('Choose an ordinary mono or stereo MPEG-1 MP3 file.')
+ const rates=[44100,48000,32000],bitrates=[0,32,40,48,56,64,80,96,112,128,160,192,224,256,320]
+ let at=0,end=size
+ if(size<4)throw invalid()
+ if(size>=10&&v.getUint8(0)===73&&v.getUint8(1)===68&&v.getUint8(2)===51){
+  const version=v.getUint8(3),flags=v.getUint8(5)
+  if(![3,4].includes(version)||(flags&0x1f))throw invalid()
+  let tagBytes=0
+  for(let i=6;i<10;i++){const b=v.getUint8(i);if(b>127)throw invalid();tagBytes=tagBytes*128+b}
+  if(tagBytes>1024*1024||10+tagBytes>=size)throw invalid()
+  at=10+tagBytes
+ }
+ if(end-at>=128&&v.getUint8(end-128)===84&&v.getUint8(end-127)===65&&v.getUint8(end-126)===71)end-=128
+ const start=at
+ let channels=0,rate=0,frames=0
+ while(at<end){
+  if(at+4>end)throw invalid()
+  const header=v.getUint32(at)
+  if((header>>>21)!==0x7ff||((header>>>19)&3)!==3||((header>>>17)&3)!==1||(header&3)===2)throw invalid()
+  const bitrate=bitrates[(header>>>12)&15],sampleRate=rates[(header>>>10)&3],count=((header>>>6)&3)===3?1:2
+  if(!bitrate||!sampleRate||rate&&sampleRate!==rate||channels&&count!==channels)throw invalid()
+  rate=sampleRate;channels=count
+  const length=Math.floor(144000*bitrate/rate)+((header>>>9)&1)
+  if(at+length>end)throw invalid()
+  at+=length;frames++
+  if(frames*1152/rate>MAX_AUDIO_SECONDS+.15)throw Error('Audio optimization supports clips from 1 to 30 seconds.')
+ }
+ const duration=frames*1152/rate
+ if(!frames||duration<1)throw Error('Audio optimization supports clips from 1 to 30 seconds.')
+ return {channels,rate,duration,mediaBytes:end-start}
+}
 function guard(signal:AbortSignal){assertNotCancelled(signal);if(document.visibilityState==='hidden')throw Error('Keep Chater visible while optimizing audio.')}
 function bounded<T>(p:Promise<T>,signal:AbortSignal,ms:number):Promise<T>{
  return new Promise((resolve,reject)=>{
@@ -53,8 +90,27 @@ export function validateOptimizedAudio(original:AudioBuffer,output:AudioBuffer){
   if(!Number.isFinite(before)||!Number.isFinite(after)||before>.01&&after<before*.2)throw Error('Could not verify the recorded audio channel.')
  }
 }
-export async function optimizeWaveAudio(file:File,signal:AbortSignal,onProgress:(percent:number)=>void){
- if(!canOptimizeAudio({id:'candidate',file}))throw Error('Choose a WAV file between 256 KB and 10 MB.')
+// Guard MP3 re-encoding against active portions being lost while the
+// reported total duration and an isolated peak still look correct. Allow
+// encoder delay/lead-in; this is not a perceptual fidelity measurement.
+export function validateAudioCoverage(original:AudioBuffer,output:AudioBuffer){
+ const peak=(samples:Float32Array,start:number,end:number)=>{
+  let maximum=0
+  for(let i=Math.max(0,start);i<Math.min(samples.length,end);i++)maximum=Math.max(maximum,Math.abs(samples[i]))
+  return maximum
+ }
+ for(let channel=0;channel<original.numberOfChannels;channel++){
+  const input=original.getChannelData(channel),encoded=output.getChannelData(channel)
+  for(let start=0;start<original.duration;start++){
+   const end=Math.min(original.duration,start+1)
+   const before=peak(input,Math.floor(start*original.sampleRate),Math.ceil(end*original.sampleRate))
+   const after=peak(encoded,Math.floor((start-.2)*output.sampleRate),Math.ceil((end+.55)*output.sampleRate))
+   if(!Number.isFinite(before)||!Number.isFinite(after)||before>.03&&after<before*.15)throw Error('Could not verify every active part of the audio.')
+  }
+ }
+}
+export async function optimizeAudioFile(file:File,signal:AbortSignal,onProgress:(percent:number)=>void){
+ if(!canOptimizeAudio({id:'candidate',file}))throw Error('Choose a WAV or MP3 file between 256 KB and 10 MB.')
  const mime=audioCompressionMime()
  if(!mime)throw Error('Audio optimization is not supported by this browser.')
  guard(signal)
@@ -63,10 +119,11 @@ export async function optimizeWaveAudio(file:File,signal:AbortSignal,onProgress:
  let source:AudioBufferSourceNode|undefined,target:MediaStreamAudioDestinationNode|undefined,recorder:MediaRecorder|undefined
  try{
   await bounded(context.resume(),signal,5000)
-  const bytes=await bounded(file.arrayBuffer(),signal,10000),info=inspectPcmWave(bytes)
+  const mp3=/\.mp3$/i.test(file.name)
+  const bytes=await bounded(file.arrayBuffer(),signal,10000),info=mp3?inspectMp3(bytes):{...inspectPcmWave(bytes),mediaBytes:file.size}
   const decoded=await bounded(context.decodeAudioData(bytes),signal,10000)
   guard(signal)
-  if(decoded.numberOfChannels!==info.channels||Math.abs(decoded.duration-info.duration)>.05)throw Error('Could not verify the source audio.')
+  if(decoded.numberOfChannels!==info.channels||!Number.isFinite(decoded.duration)||decoded.duration<1||decoded.duration>MAX_AUDIO_SECONDS+.001||Math.abs(decoded.duration-info.duration)>(mp3 ? .15 : .05))throw Error('Could not verify the source audio.')
   target=context.createMediaStreamDestination();target.channelCount=info.channels;target.channelCountMode='explicit'
   source=context.createBufferSource();source.buffer=decoded;source.connect(target)
   // No connection to speakers, microphone, or external service.
@@ -88,12 +145,12 @@ export async function optimizeWaveAudio(file:File,signal:AbortSignal,onProgress:
    try{guard(signal);recording.start(250);start=context.currentTime+.12;playing.start(start);poll=window.setInterval(()=>{if(context.state!=='running'){fail();return}onProgress(Math.min(99,Math.max(0,Math.floor((context.currentTime-start)/decoded.duration*100))))},100)}catch{fail()}
   })
   guard(signal)
-  if(blob.size>file.size*.85)throw Error('The smaller audio would not save enough space.')
+  if(blob.size>info.mediaBytes*.85)throw Error('The smaller audio would not save enough space.')
   const output=await bounded(context.decodeAudioData(await blob.arrayBuffer()),signal,10000)
-  guard(signal);validateOptimizedAudio(decoded,output)
+  guard(signal);validateOptimizedAudio(decoded,output);if(mp3)validateAudioCoverage(decoded,output)
   const extension=blob.type==='audio/mp4'?'m4a':blob.type==='audio/ogg'?'ogg':'webm'
   onProgress(100)
-  return new File([blob],file.name.replace(/\.wav$/i,'.'+extension),{type:blob.type,lastModified:file.lastModified})
+  return new File([blob],file.name.replace(/\.(wav|mp3)$/i,'.'+extension),{type:blob.type,lastModified:file.lastModified})
  }finally{
   if(recorder&&recorder.state!=='inactive')recorder.stop()
   try{source?.stop()}catch{/* source already stopped */}

@@ -5,10 +5,10 @@ import AttachmentQueuePanel from './AttachmentQueuePanel'
 import {queueAttachment,sendAttachmentQueue} from '../lib/attachmentQueue'
 import {useAttachmentPhotoPreparation} from '../lib/useAttachmentPhotoPreparation'
 import {makeSmallerPhoto} from '../lib/photoCompression'
-import {audioCompressionMime,optimizeWaveAudio} from '../lib/audioCompression'
+import {audioCompressionMime,optimizeAudioFile} from '../lib/audioCompression'
 import {videoCompressionMime,optimizeVideo} from '../lib/videoCompression'
 vi.mock('../lib/videoCompression',async original=>({...await original<typeof import('../lib/videoCompression')>(),videoCompressionMime:vi.fn(),optimizeVideo:vi.fn()}))
-vi.mock('../lib/audioCompression',async original=>({...await original<typeof import('../lib/audioCompression')>(),audioCompressionMime:vi.fn(),optimizeWaveAudio:vi.fn()}))
+vi.mock('../lib/audioCompression',async original=>({...await original<typeof import('../lib/audioCompression')>(),audioCompressionMime:vi.fn(),optimizeAudioFile:vi.fn()}))
 import type {QueuedAttachment} from '../lib/attachmentQueue'
 vi.mock('../lib/photoCompression',async original=>({...await original<typeof import('../lib/photoCompression')>(),makeSmallerPhoto:vi.fn()}))
 const original=new File([new Uint8Array(2*1024*1024)],'phone.jpg',{type:'image/jpeg'})
@@ -75,18 +75,18 @@ it('keeps the original after local conversion failure',async()=>{
 
 const wav=new File([new Uint8Array(384000)],'sample.wav',{type:'audio/wav'})
 const encoded=new File([new Uint8Array(24000)],'sample.webm',{type:'audio/webm'})
-function AudioFixture({enabled=true,onSend=()=>undefined}:{enabled?:boolean;onSend?:(items:QueuedAttachment[])=>void}){
- const [items,setItems]=useState([queueAttachment(wav)])
+function AudioFixture({enabled=true,onSend=()=>undefined,source=wav}:{enabled?:boolean;onSend?:(items:QueuedAttachment[])=>void;source?:File}){
+ const [items,setItems]=useState([queueAttachment(source)])
  const photo=useAttachmentPhotoPreparation(items,setItems,enabled)
  return <><AttachmentQueuePanel items={items} photo={photo} busy={false} progress={null} stage="" onStop={()=>{}} onRemove={()=>{}}/><button disabled={!!photo.busyId} onClick={()=>{if(!photo.isPreparing())onSend(items)}}>Send audio fixture</button></>
 }
 it('optimizes WAV only on explicit click, previews the output and restores the untouched original',async()=>{
  vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:audio-preview');static revokeObjectURL=vi.fn()})
  vi.mocked(audioCompressionMime).mockReturnValue('audio/webm;codecs=opus')
- vi.mocked(optimizeWaveAudio).mockResolvedValueOnce(encoded)
+ vi.mocked(optimizeAudioFile).mockResolvedValueOnce(encoded)
  const send=vi.fn()
  render(<AudioFixture onSend={send}/>)
- expect(optimizeWaveAudio).not.toHaveBeenCalled()
+ expect(optimizeAudioFile).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button',{name:'Optimize audio'}))
  await screen.findByText(/Optimized audio · originally/)
  expect(await screen.findByLabelText('Preview optimized audio')).toBeInTheDocument()
@@ -100,7 +100,7 @@ it('optimizes WAV only on explicit click, previews the output and restores the u
 it('cancels an in-flight audio job and never installs a late result after permission loss',async()=>{
  vi.mocked(audioCompressionMime).mockReturnValue('audio/webm;codecs=opus')
  let complete!:(file:File)=>void
- vi.mocked(optimizeWaveAudio).mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+ vi.mocked(optimizeAudioFile).mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
  const {rerender}=render(<AudioFixture/>)
  fireEvent.click(screen.getByRole('button',{name:'Optimize audio'}))
  expect(screen.getByRole('button',{name:'Send audio fixture'})).toBeDisabled()
@@ -162,4 +162,18 @@ it('shows the original-start deadline only for a retained, not-yet-uploaded larg
  expect(screen.getByText(/remove and select the file again/)).toBeInTheDocument()
  rerender(<LargeFixture uploaded/>)
  expect(screen.queryByText(/14 minutes from the original upload start/)).not.toBeInTheDocument()
+})
+
+it('offers the same private local workflow for an MP3 and keeps original if re-encoding cannot save enough',async()=>{
+ const source=new File([new Uint8Array(320000)],'high-bitrate.mp3',{type:'audio/mpeg'})
+ vi.mocked(audioCompressionMime).mockReturnValue('audio/webm;codecs=opus')
+ vi.mocked(optimizeAudioFile).mockRejectedValueOnce(Error('The smaller audio would not save enough space.'))
+ const send=vi.fn()
+ render(<AudioFixture source={source} onSend={send}/>)
+ expect(screen.getByText(/Local WAV\/MP3 optimization/)).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Optimize audio'}))
+ expect(vi.mocked(optimizeAudioFile)).toHaveBeenCalledWith(source,expect.any(AbortSignal),expect.any(Function))
+ await screen.findByText(/not save enough space.*Original retained/)
+ fireEvent.click(screen.getByRole('button',{name:'Send audio fixture'}))
+ expect(send.mock.calls[0][0][0].file).toBe(source)
 })

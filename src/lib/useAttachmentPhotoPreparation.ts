@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react'
 import type {QueuedAttachment} from './attachmentQueue'
 import {canMakeSmallerPhoto,makeSmallerPhoto} from './photoCompression'
-import {audioCompressionMime,canOptimizeAudio,optimizeWaveAudio} from './audioCompression'
+import {audioCompressionMime,canOptimizeAudio,optimizeAudioFile} from './audioCompression'
 import {videoCompressionMime,canOptimizeVideo,optimizeVideo} from './videoCompression'
 
 const pendingPhoto=(entry:QueuedAttachment)=>!entry.photoPreparationDone&&!entry.originalFile&&canMakeSmallerPhoto(entry)
@@ -46,7 +46,7 @@ export function useAttachmentPhotoPreparation(items:QueuedAttachment[],setItems:
  const optimizeMedia=async(entry:QueuedAttachment,kind:'audio'|'video')=>{
   const eligible=kind==='audio'?canOptimizeAudio:canOptimizeVideo
   const mime=kind==='audio'?audioCompressionMime:videoCompressionMime
-  const optimize=kind==='audio'?optimizeWaveAudio:optimizeVideo
+  const optimize=kind==='audio'?optimizeAudioFile:optimizeVideo
   if(!allowed.current||mediaController.current||current.current.some(pendingPhoto)||!current.current.includes(entry)||!eligible(entry)||!mime())return
   const job=new AbortController();mediaController.current=job;setMediaJob({id:entry.id,progress:0,kind});setNotice('')
   try{const file=await optimize(entry.file,job.signal,progress=>{if(mediaController.current===job&&!job.signal.aborted)setMediaJob({id:entry.id,progress,kind})});if(mediaController.current===job&&!job.signal.aborted&&allowed.current)setItems(old=>old.map(item=>item===entry&&!item.attachment?{...item,file,originalFile:item.file,audioOptimized:kind==='audio',videoOptimized:kind==='video'}:item))}

@@ -143,7 +143,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 8 — MEDIA AND FILE SHARING** | | |
 | 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54/R55 queued direct and group uploads |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |
-| 132 | Implement audio sharing. | Partial | R6/R14 private direct and group audio attachments |
+| 132 | Implement audio sharing. | Partial | R6/R14 private direct and group audio attachments; R156/R196 optional on-device WAV and ordinary MP3 optimization with original retained and preview. Real device QA remains. |
 | 133 | Implement voice notes. | Partial | R9/R10/R14 private direct and group recorders and playback; R57 finalized local preview before explicit Send; actual Android/iPhone cross-device recording pending |
 | 134 | Implement document sharing. | Verified increment | R6 private document upload/download |
 | 135 | Implement multiple-file selection. | Partial | R54/R55/R59 direct, group and Saved Messages up to five files, total size, sequential upload rate guard, one caption, partial retry and cancel. |
@@ -153,7 +153,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 139 | Implement file previews. | Verified increment | R6 private media preview |
 | 140 | Implement secure downloads. | Verified increment | R6 authenticated proxy download verified |
 | 141 | Add storage limits and usage indicators. | Partial | R6 bounded 10 MiB raw upload; R62 offline bounded report-only storage diagnostics tested on synthetic evidence; production usage measurement and approved cleanup pending |
-| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R82 automatic eligible JPEG optimization in direct and group queues without a prompt; R95 also optimizes eligible Moment JPEGs; video/audio compression and resumable uploads pending |
+| 142 | Add media compression and low-data options. | Partial | R15 receive-side tap-to-load, R43 per-Moment loading, R82 automatic eligible JPEG optimization in direct and group queues without a prompt; R95 also optimizes eligible Moment JPEGs; R156 local WAV, R157 local short-video optimization and R172/R174 bounded resumable attachments; R196 extends optional local optimization to bounded MP3, validates actual audio and preserves original; device QA and broader formats remain. |
 | 143 | Add file access and download permissions. | Partial | R6/R14 direct, notes and group access rules/Worker verified; R48 new Moment assets authenticated; legacy media pending |
 | | **PHASE 9 — VOICE AND VIDEO CALLS** | | |
 | 144 | Implement one-to-one voice calls. | Partial | R18 real WebRTC offer/answer, call UI and authorized signaling; two-device media and TURN reliability pending |
