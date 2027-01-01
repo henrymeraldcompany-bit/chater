@@ -20,7 +20,7 @@ import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
-import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,sameMomentFraming,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
+import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,sameMomentFraming,NEUTRAL_MOMENT_TONE,MOMENT_TONE_CONTROLS,sameMomentTone,type MomentPhotoTone,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
 import MomentLayoutEditor from './components/MomentLayoutEditor'
 import MomentVideoEditor from './components/MomentVideoEditor'
 import MomentPhotoAudioEditor from './components/MomentPhotoAudioEditor'
@@ -2652,6 +2652,10 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const [framingDraft,setFramingDraft]=useState<MomentPhotoFraming>(CENTER_MOMENT_FRAMING)
   const committedFraming=photoEdit.framing??CENTER_MOMENT_FRAMING
   const framingDirty=!sameMomentFraming(framingDraft,committedFraming)
+  const [toneDraft,setToneDraft]=useState<MomentPhotoTone>(NEUTRAL_MOMENT_TONE)
+  const committedTone=photoEdit.tone??NEUTRAL_MOMENT_TONE
+  const toneDirty=!sameMomentTone(toneDraft,committedTone)
+  const photoDirty=framingDirty||toneDirty
   const [editingPhoto,setEditingPhoto]=useState(false)
   const photoController=useRef<AbortController|null>(null)
   const [voiceFile,setVoiceFile]=useState<File|null>(null)
@@ -2707,7 +2711,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     if(editingPhoto||photoController.current)return
     selectMedia(nextFile,selected=>{
       setOriginalPhoto(canEditMomentPhoto(selected)?selected:null)
-      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFramingDraft(CENTER_MOMENT_FRAMING);setFile(selected)
+      setPhotoEdit(ORIGINAL_MOMENT_PHOTO);setFramingDraft(CENTER_MOMENT_FRAMING);setToneDraft(NEUTRAL_MOMENT_TONE);setFile(selected)
     })
   }
   const applyPhotoEdit=async(nextEdit:MomentPhotoEdit)=>{
@@ -2717,7 +2721,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     try{
       const edited=await editMomentPhoto(originalPhoto,nextEdit,controller.signal)
       if(!composerMounted.current||controller.signal.aborted||photoController.current!==controller)return
-      setFile(edited);setPhotoEdit(nextEdit);setFramingDraft(nextEdit.framing??CENTER_MOMENT_FRAMING)
+      setFile(edited);setPhotoEdit(nextEdit);setFramingDraft(nextEdit.framing??CENTER_MOMENT_FRAMING);setToneDraft(nextEdit.tone??NEUTRAL_MOMENT_TONE)
     }catch(error){
       if(composerMounted.current&&!controller.signal.aborted)setLocalNotice(error instanceof Error?error.message:'Could not edit this photo. Previous preview retained.')
     }finally{
@@ -2734,7 +2738,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
     <audio key={previewURL} src={previewURL||undefined} controls preload="metadata" aria-label={t("Preview audio Moment")} onError={()=>setLocalNotice('This browser could not play the selected audio. Try another supported file or recording.')}/>
   </div>
   const shareFile=(nextFile:File,nextCaption=caption)=>{
-    if(!composerMounted.current||busy||photoController.current||(mode==='gallery'&&framingDirty))return
+    if(!composerMounted.current||busy||photoController.current||(mode==='gallery'&&photoDirty))return
     setLocalNotice('')
     onShare(nextFile,nextCaption)
   }
@@ -2786,31 +2790,51 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
         {file.type.startsWith('video/')&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>{setMode('trim');setLocalNotice('')}}>{t("Trim video")}</button>}
         {originalPhoto&&<div className="moment-photo-edit" aria-label={t("Edit photo")}>
           <div className="moment-photo-toolbar">
-            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> {t("Rotate left")}</button>
-            <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> {t("Rotate right")}</button>
-            <button type="button" disabled={busy||editingPhoto||(!framingDirty&&isOriginalMomentPhoto(photoEdit)&&sameMomentFraming(committedFraming,CENTER_MOMENT_FRAMING))} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>{t("Reset")}</button>
+            <button type="button" disabled={busy||editingPhoto||photoDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+3)%4) as MomentPhotoEdit['turns']})}><RotateCcw size={16}/> {t("Rotate left")}</button>
+            <button type="button" disabled={busy||editingPhoto||photoDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> {t("Rotate right")}</button>
+            <button type="button" disabled={busy||editingPhoto||(!photoDirty&&isOriginalMomentPhoto(photoEdit)&&sameMomentFraming(committedFraming,CENTER_MOMENT_FRAMING))} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>{t("Reset")}</button>
           </div>
           <div className="moment-photo-toolbar" aria-label={t("Photo crop")}>
-            {(['original','square','portrait','landscape'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||framingDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{t(crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':'Wide 16:9')}</button>)}
+            {(['original','square','portrait','landscape'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||photoDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{t(crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':'Wide 16:9')}</button>)}
           </div>
           <details className="moment-framing">
             <summary>{t('Adjust framing')}{framingDirty?t(' · unapplied'):''}</summary>
             <div className="moment-framing-controls">
-              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
-              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
-              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
+              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto||toneDirty} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
+              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||toneDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
+              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||toneDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
               <div className="moment-photo-toolbar">
-                <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
+                <button type="button" disabled={busy||editingPhoto||toneDirty||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
                 <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>{setFramingDraft(committedFraming);setLocalNotice('')}}>{t("Discard changes")}</button>
               </div>
               <small>{t("Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.")}</small>
             </div>
           </details>
+          <details className="moment-framing">
+            <summary>{t('Adjust colour')}{toneDirty?t(' · unapplied'):''}</summary>
+            <div className="moment-framing-controls">
+              {MOMENT_TONE_CONTROLS.map(key=>{
+                const label=t(key==='brightness'?'Brightness':key==='contrast'?'Contrast':'Saturation')
+                return <label key={key}>{label} <span>{toneDraft[key]>0?'+':''}{toneDraft[key]}%</span><input aria-label={label} type="range" min={-100} max={100} step={5} value={toneDraft[key]} disabled={busy||editingPhoto||framingDirty} onChange={event=>setToneDraft(value=>({...value,[key]:Number(event.target.value)}))}/></label>
+              })}
+              <div className="moment-photo-toolbar" aria-label={t('Colour presets')}>
+                <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>setToneDraft(NEUTRAL_MOMENT_TONE)}>{t('Natural')}</button>
+                <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>setToneDraft({brightness:5,contrast:10,saturation:25})}>{t('Vivid')}</button>
+                <button type="button" disabled={busy||editingPhoto||framingDirty} onClick={()=>setToneDraft({brightness:0,contrast:10,saturation:-100})}>{t('Black and white')}</button>
+              </div>
+              <div className="moment-photo-toolbar">
+                <button type="button" disabled={busy||editingPhoto||framingDirty||!toneDirty} onClick={()=>void applyPhotoEdit({...photoEdit,tone:toneDraft})}>{t('Apply colour')}</button>
+                <button type="button" disabled={busy||editingPhoto||!toneDirty} onClick={()=>{setToneDraft(committedTone);setLocalNotice('')}}>{t('Discard colour changes')}</button>
+              </div>
+              <small>{t('Apply to prepare the exact shared photo. Your original is retained.')}</small>
+            </div>
+          </details>
+          {toneDirty&&!editingPhoto&&<small role="status">{t('Apply or discard colour changes before sharing.')}</small>}
           {framingDirty&&!editingPhoto&&<small role="status">{t("Apply or discard framing changes before sharing.")}</small>}
           {editingPhoto?<div className="moment-edit-progress"><small role="status">{t("Preparing photo…")}</small><button type="button" onClick={cancelPhotoEdit}>{t("Cancel edit")}</button></div>:<small>{t("Edits stay on this device until you share.")}</small>}
         </div>}
         <label>{t('Caption (optional)')}<textarea disabled={busy||editingPhoto} value={caption} onChange={event=>setCaption(event.target.value)} maxLength={180} placeholder={t("Add a caption…")}/></label>
-        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto||framingDirty} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:t('Share Moment')}</span> {!busy&&<Check size={17}/>}</button>
+        <button type="button" className="moment-publish-button" disabled={busy||editingPhoto||photoDirty} onClick={()=>shareFile(file)}><span aria-live="polite" aria-atomic="true">{busy?sharingLabel:t('Share Moment')}</span> {!busy&&<Check size={17}/>}</button>
       </div>}
     </>}
     {mode==='text' && <div className="moment-text-editor">

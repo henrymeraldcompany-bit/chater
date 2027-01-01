@@ -136,12 +136,35 @@ export async function makeSmallerPhoto(file:File,signal:AbortSignal):Promise<Fil
 export type MomentPhotoCrop='original'|'square'|'portrait'|'landscape'
 export type MomentPhotoFraming={zoom:number;x:number;y:number}
 export const CENTER_MOMENT_FRAMING:MomentPhotoFraming={zoom:100,x:50,y:50}
-export type MomentPhotoEdit={turns:0|1|2|3;crop:MomentPhotoCrop;framing?:MomentPhotoFraming}
+export type MomentPhotoTone={brightness:number;contrast:number;saturation:number}
+export const NEUTRAL_MOMENT_TONE:MomentPhotoTone={brightness:0,contrast:0,saturation:0}
+export const MOMENT_TONE_CONTROLS=['brightness','contrast','saturation'] as const
+export function sameMomentTone(a:MomentPhotoTone,b:MomentPhotoTone){
+ return MOMENT_TONE_CONTROLS.every(key=>a[key]===b[key])
+}
+function validMomentTone(tone:MomentPhotoTone){
+ return MOMENT_TONE_CONTROLS.every(key=>Number.isInteger(tone[key])&&tone[key]>=-100&&tone[key]<=100)
+}
+// Work on the final cropped pixels rather than a CSS-only preview. Use
+// bounded 8-bit RGB, preserve alpha, and keep neutral adjustments lossless.
+export function applyMomentTone(pixels:Uint8ClampedArray,tone:MomentPhotoTone){
+ if(!validMomentTone(tone)||pixels.length%4!==0)throw Error('Invalid photo edit.')
+ if(sameMomentTone(tone,NEUTRAL_MOMENT_TONE))return
+ const saturation=1+tone.saturation/100,contrast=1+tone.contrast/100,brightness=tone.brightness*1.275
+ for(let i=0;i<pixels.length;i+=4){
+  const r=pixels[i],g=pixels[i+1],b=pixels[i+2]
+  const gray=.2126*r+.7152*g+.0722*b
+  pixels[i]=(gray+(r-gray)*saturation-127.5)*contrast+127.5+brightness
+  pixels[i+1]=(gray+(g-gray)*saturation-127.5)*contrast+127.5+brightness
+  pixels[i+2]=(gray+(b-gray)*saturation-127.5)*contrast+127.5+brightness
+ }
+}
+export type MomentPhotoEdit={turns:0|1|2|3;crop:MomentPhotoCrop;framing?:MomentPhotoFraming;tone?:MomentPhotoTone}
 export function sameMomentFraming(a:MomentPhotoFraming,b:MomentPhotoFraming){
  return a.zoom===b.zoom&&a.x===b.x&&a.y===b.y
 }
 export function isOriginalMomentPhoto(edit:MomentPhotoEdit){
- return edit.turns===0&&edit.crop==='original'&&(edit.framing??CENTER_MOMENT_FRAMING).zoom===100
+ return edit.turns===0&&edit.crop==='original'&&(edit.framing??CENTER_MOMENT_FRAMING).zoom===100&&sameMomentTone(edit.tone??NEUTRAL_MOMENT_TONE,NEUTRAL_MOMENT_TONE)
 }
 export const ORIGINAL_MOMENT_PHOTO:MomentPhotoEdit={turns:0,crop:'original'}
 const editedMomentPhotos=new WeakSet<File>()
@@ -156,7 +179,8 @@ export function canEditMomentPhoto(file:File){
 export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:AbortSignal):Promise<File>{
  assertNotCancelled(signal)
  if(!canEditMomentPhoto(file))throw Error('Choose an ordinary JPEG up to 10 MB to edit.')
- const framing=edit.framing??CENTER_MOMENT_FRAMING
+ const framing=edit.framing??CENTER_MOMENT_FRAMING,tone=edit.tone??NEUTRAL_MOMENT_TONE
+ if(!validMomentTone(tone))throw Error('Invalid photo edit.')
  if(![0,1,2,3].includes(edit.turns)||!['original','square','portrait','landscape'].includes(edit.crop)
  ||![framing.zoom,framing.x,framing.y].every(Number.isFinite)||framing.zoom<100||framing.zoom>300||framing.x<0||framing.x>100||framing.y<0||framing.y>100)throw Error('Invalid photo edit.')
  if(isOriginalMomentPhoto(edit))return file
@@ -187,6 +211,12 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
   ctx.translate(canvas.width/2-offsetX*scale,canvas.height/2-offsetY*scale)
   ctx.rotate(edit.turns*Math.PI/2)
   ctx.drawImage(source.image,-source.width*scale/2,-source.height*scale/2,source.width*scale,source.height*scale)
+  if(!sameMomentTone(tone,NEUTRAL_MOMENT_TONE)){
+   assertNotCancelled(signal)
+   const image=ctx.getImageData(0,0,canvas.width,canvas.height)
+   applyMomentTone(image.data,tone)
+   ctx.putImageData(image,0,0)
+  }
   for(const quality of [.92,.88,.84]){
    const blob=await encodeJpeg(canvas,quality,signal)
    assertNotCancelled(signal)

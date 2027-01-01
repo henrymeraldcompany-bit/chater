@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {canMakeSmallerPhoto,makeSmallerPhoto,validateStillJpeg,canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,isEditedMomentPhoto} from './photoCompression'
+import {canMakeSmallerPhoto,makeSmallerPhoto,validateStillJpeg,canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,isEditedMomentPhoto,applyMomentTone,NEUTRAL_MOMENT_TONE} from './photoCompression'
 import {queueAttachment} from './attachmentQueue'
 
 const header=(width=3000,height=4000,metadata:number[]=[])=>
@@ -149,4 +149,36 @@ it('rejects invalid framing before decoding and keeps full-photo reset byte-exac
  }
  expect(await editMomentPhoto(original,{turns:0,crop:'original',framing:{zoom:100,x:100,y:0}},signal)).toBe(original)
  expect(decode).not.toHaveBeenCalled()
+})
+
+it('applies bounded deterministic tonal changes to RGB pixels, preserving alpha and neutral bytes',()=>{
+ const pixels=new Uint8ClampedArray([200,100,50,77,0,255,128,255])
+ const original=pixels.slice()
+ applyMomentTone(pixels,NEUTRAL_MOMENT_TONE)
+ expect(pixels).toEqual(original)
+ applyMomentTone(pixels,{brightness:0,contrast:0,saturation:-100})
+ expect(Array.from(pixels)).toEqual([118,118,118,77,192,192,192,255])
+ const bright=new Uint8ClampedArray([240,12,128,22])
+ applyMomentTone(bright,{brightness:100,contrast:0,saturation:0})
+ expect(Array.from(bright)).toEqual([255,140,255,22])
+ expect(()=>applyMomentTone(bright,{brightness:101,contrast:0,saturation:0})).toThrow(/Invalid photo edit/)
+})
+it('renders tonal changes into the final cropped JPEG rather than display-only CSS',async()=>{
+ const original=jpegFile(),source={width:6,height:4,close:vi.fn()}
+ const decode=vi.fn(async()=>source);vi.stubGlobal('createImageBitmap',decode)
+ const image={data:new Uint8ClampedArray([200,100,50,255])}
+ const ctx={translate:vi.fn(),rotate:vi.fn(),drawImage:vi.fn(),getImageData:vi.fn(()=>image),putImageData:vi.fn()}
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
+ const encode=vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(callback=>callback(new Blob(['adjusted'],{type:'image/jpeg'})))
+ const signal=new AbortController().signal
+ const result=await editMomentPhoto(original,{turns:1,crop:'square',tone:{brightness:0,contrast:0,saturation:-100}},signal)
+ expect(ctx.getImageData).toHaveBeenCalledWith(0,0,4,4)
+ expect(ctx.putImageData).toHaveBeenCalledWith(image,0,0)
+ expect(Array.from(image.data)).toEqual([118,118,118,255])
+ expect(ctx.putImageData.mock.invocationCallOrder[0]).toBeLessThan(encode.mock.invocationCallOrder[0])
+ expect(isEditedMomentPhoto(result)).toBe(true)
+ expect(await editMomentPhoto(original,{...ORIGINAL_MOMENT_PHOTO,tone:NEUTRAL_MOMENT_TONE},signal)).toBe(original)
+ await expect(editMomentPhoto(original,{...ORIGINAL_MOMENT_PHOTO,tone:{brightness:NaN,contrast:0,saturation:0}},signal)).rejects.toThrow(/Invalid photo edit/)
+ expect(decode).toHaveBeenCalledTimes(1)
+ expect(source.close).toHaveBeenCalledTimes(1)
 })
