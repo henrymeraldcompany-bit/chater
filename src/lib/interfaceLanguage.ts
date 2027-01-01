@@ -12,6 +12,11 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Sound-preserving preparation is unavailable. Choose Remove sound or go back to share the original.":"La préparation avec son est indisponible. Choisissez Supprimer le son ou revenez en arrière pour partager l’original.",
+ "Remove sound from shared clip":"Supprimer le son du clip partagé",
+ "The prepared video will have no audio track. Your original video keeps its sound.":"La vidéo préparée ne contiendra aucune piste audio. La vidéo originale conserve son son.",
+ "No audio track in the prepared clip. Check the picture and timing before sharing.":"Aucune piste audio dans le clip préparé. Vérifiez l’image et la durée avant de partager.",
+ "Re-encoded on this device. Check the picture, timing and sound before sharing.":"Réencodé sur cet appareil. Vérifiez l’image, la durée et le son avant de partager.",
  "Current app shell and entry files found in the cache.":"L’interface actuelle et ses fichiers d’entrée sont présents dans le cache.",
  "One or more required cached app files could not be found.":"Un ou plusieurs fichiers nécessaires sont absents du cache.",
  "This page is not yet controlled by Chater’s offline worker.":"Cette page n’est pas encore contrôlée par le service hors connexion de Chater.",

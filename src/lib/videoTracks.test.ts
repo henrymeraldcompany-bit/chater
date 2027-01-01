@@ -1,5 +1,6 @@
 import {expect,it} from 'vitest'
 import {inspectVideoTracks} from './videoTracks'
+import {verifySilentVideo} from './momentVideoTrim'
 const concat=(...parts:Uint8Array[])=>{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const part of parts){out.set(part,at);at+=part.length}return out}
 const ascii=(text:string)=>Uint8Array.from(text,c=>c.charCodeAt(0))
 const box=(name:string,...parts:Uint8Array[])=>{const data=concat(...parts),h=new Uint8Array(8);new DataView(h.buffer).setUint32(0,data.length+8);h.set(ascii(name),4);return concat(h,data)}
@@ -17,4 +18,10 @@ it('verifies ordinary WebM track headers and rejects extra tracks and damaged co
  expect(inspectVideoTracks(webm(1),'webm')).toEqual({videoTracks:1,audioTracks:0})
  expect(inspectVideoTracks(webm(1,2),'webm')).toEqual({videoTracks:1,audioTracks:1})
  for(const bad of [webm(2),webm(1,1),webm(1,2,2),webm(1,17),webm(1,2).slice(0,-2)])expect(()=>inspectVideoTracks(bad,'webm')).toThrow()
+})
+
+it('only certifies an actual video-only output for the silent Moment path',()=>{
+ expect(verifySilentVideo(mp4('vide'),'video/mp4')).toEqual({videoTracks:1,audioTracks:0})
+ expect(verifySilentVideo(webm(1),'video/webm')).toEqual({videoTracks:1,audioTracks:0})
+ for(const [bytes,type] of [[mp4('vide','soun'),'video/mp4'],[webm(1,2),'video/webm'],[mp4('vide'),'video/quicktime'],[webm(1).slice(0,-1),'video/webm']] as const)expect(()=>verifySilentVideo(bytes,type)).toThrow()
 })

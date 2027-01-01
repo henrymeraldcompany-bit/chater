@@ -1,13 +1,14 @@
 import {MOMENT_LIMIT,validateMomentFile} from './momentPublish'
+import {inspectVideoTracks} from './videoTracks'
 
 export const MAX_TRIM_SECONDS=30
 export const MIN_TRIM_SECONDS=1
 type CapturableVideo=HTMLVideoElement&{captureStream?:()=>MediaStream}
 const abortError=()=>new DOMException('Video edit cancelled.','AbortError')
 const guard=(signal:AbortSignal)=>{if(signal.aborted)throw abortError()}
-export function supportedTrimMime(){
+export function supportedTrimMime(removeAudio=false){
  if(typeof MediaRecorder==='undefined'||typeof MediaRecorder.isTypeSupported!=='function'||typeof (document.createElement('video') as CapturableVideo).captureStream!=='function')return ''
- return ['video/mp4;codecs=avc1.42001f,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm'].find(type=>MediaRecorder.isTypeSupported(type))||''
+ return (removeAudio?['video/mp4;codecs=avc1.42001f','video/webm;codecs=vp8','video/webm']:['video/mp4;codecs=avc1.42001f,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm']).find(type=>MediaRecorder.isTypeSupported(type))||''
 }
 export function validVideoTrim(duration:number,start:number,end:number){
  return [duration,start,end].every(Number.isFinite)&&start>=0&&end<=duration&&end-start>=MIN_TRIM_SECONDS&&end-start<=MAX_TRIM_SECONDS
@@ -23,10 +24,16 @@ function waitFor(target:HTMLMediaElement,event:string,signal:AbortSignal,timeout
   if(signal.aborted)abort()
  })
 }
-export async function trimMomentVideo(file:File,start:number,end:number,signal:AbortSignal,onProgress:(fraction:number)=>void){
+export function verifySilentVideo(bytes:ArrayBuffer,type:string){
+ if(type!=='video/mp4'&&type!=='video/webm')throw Error('Could not verify that sound was removed. Your original is unchanged.')
+ const tracks=inspectVideoTracks(bytes,type==='video/mp4'?'mp4':'webm',MOMENT_LIMIT)
+ if(tracks.videoTracks!==1||tracks.audioTracks!==0)throw Error('Could not verify that sound was removed. Your original is unchanged.')
+ return tracks
+}
+export async function trimMomentVideo(file:File,start:number,end:number,signal:AbortSignal,onProgress:(fraction:number)=>void,removeAudio=false){
  validateMomentFile(file)
  if(!file.type.startsWith('video/'))throw Error('Choose a video.')
- const mime=supportedTrimMime()
+ const mime=supportedTrimMime(removeAudio)
  if(!mime)throw Error('This browser cannot prepare video clips. Your original is unchanged.')
  guard(signal)
  const video:CapturableVideo=document.createElement('video'),url=URL.createObjectURL(file)
@@ -41,7 +48,11 @@ export async function trimMomentVideo(file:File,start:number,end:number,signal:A
   if(document.visibilityState==='hidden')throw Error('Keep Chater visible while preparing your clip.')
   stream=video.captureStream!()
   if(stream.getVideoTracks().length!==1)throw Error('The video track could not be captured.')
-  recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:4_000_000,audioBitsPerSecond:128_000})
+  // Capture only the video track for the silent variant. Muting the
+  // preview is not enough: the prepared file must contain no audio track.
+  const recordingStream=removeAudio?new MediaStream(stream.getVideoTracks()):stream
+  if(removeAudio&&recordingStream.getAudioTracks().length!==0)throw Error('Could not remove the audio track.')
+  recorder=new MediaRecorder(recordingStream,{mimeType:mime,videoBitsPerSecond:4_000_000,...(!removeAudio?{audioBitsPerSecond:128_000}:{})})
   const recording=recorder
   const blob=await new Promise<Blob>((resolve,reject)=>{
    const parts:Blob[]=[];let bytes=0,finished=false,completed=false,frame=0,poll=0
@@ -74,9 +85,21 @@ export async function trimMomentVideo(file:File,start:number,end:number,signal:A
   guard(signal)
   const result=new File([blob],'chater-clip.'+(blob.type==='video/mp4'?'mp4':'webm'),{type:blob.type})
   validateMomentFile(result)
+  if(removeAudio){const bytes=await result.arrayBuffer();guard(signal);verifySilentVideo(bytes,result.type)}
   // Decode the actual prepared file before exposing it to the share button.
   const outputUrl=URL.createObjectURL(result),output=document.createElement('video')
-  try{output.muted=true;output.preload='auto';output.src=outputUrl;await waitFor(output,'loadeddata',signal);guard(signal);if(!output.videoWidth||!output.videoHeight||(Number.isFinite(output.duration)&&Math.abs(output.duration-(end-start))>.5))throw Error('The prepared clip could not be verified. Your original is unchanged.')}
+  try{
+   output.muted=true;output.preload='auto';output.src=outputUrl
+   if(output.readyState<2)await waitFor(output,'loadeddata',signal)
+   guard(signal)
+   let length=output.duration
+   if(removeAudio&&!Number.isFinite(length)){
+    const sought=waitFor(output,'seeked',signal);output.currentTime=1e6;await sought;guard(signal)
+    length=Number.isFinite(output.duration)?output.duration:output.currentTime
+   }
+   if(!output.videoWidth||!output.videoHeight||(Number.isFinite(length)&&Math.abs(length-(end-start))>.5)
+    ||removeAudio&&(!Number.isFinite(length)||length<=0||output.videoWidth!==video.videoWidth||output.videoHeight!==video.videoHeight))throw Error('The prepared clip could not be verified. Your original is unchanged.')
+  }
   finally{output.removeAttribute('src');output.load();URL.revokeObjectURL(outputUrl)}
   guard(signal);onProgress(1);return result
  }finally{

@@ -79,9 +79,9 @@ function webmTracks(bytes:Uint8Array):Counts{
  }
  return {videoTracks,audioTracks}
 }
-export function inspectVideoTracks(buffer:ArrayBuffer,format:'mp4'|'webm'):Counts{
+export function inspectVideoTracks(buffer:ArrayBuffer,format:'mp4'|'webm',maxBytes=10*1024*1024):Counts{
  const bytes=new Uint8Array(buffer)
- if(bytes.length<24||bytes.length>10*1024*1024)throw invalid()
+ if(bytes.length<24||bytes.length>maxBytes)throw invalid()
  const count=format==='mp4'?mp4Tracks(bytes):webmTracks(bytes)
  if(count.videoTracks!==1||count.audioTracks>1)throw invalid()
  return count
