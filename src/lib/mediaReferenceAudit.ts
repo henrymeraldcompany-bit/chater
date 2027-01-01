@@ -1,5 +1,6 @@
 import {getAuth} from 'firebase/auth'
 import {collection,doc,getDocFromServer,getDocsFromServer,limit,query,where,type Firestore} from 'firebase/firestore'
+import {activeMomentsQuery,isActiveMomentExpiry} from './activeMoments'
 import {firebaseApp} from './firebase'
 import {CHATER_MEDIA_BASE_URL,migratedChaterMedia,privateMomentParts} from './media'
 
@@ -8,7 +9,8 @@ export const MEDIA_REFERENCE_KINDS=['current','mapped','publicMoment','review'] 
 export type MediaReferenceKind=typeof MEDIA_REFERENCE_KINDS[number]
 type ReferenceScope='profile'|'general'|'chat'|'moment'
 type Row={scanned:number;partial:boolean;counts:Record<MediaReferenceKind,number>}
-export type MediaReferenceAudit={profile:Row;wallpaper:Row;chats:Row;moments:Row;checkedAt:number}
+export type MomentAuditScope='active'|'historical'
+export type MediaReferenceAudit={profile:Row;wallpaper:Row;chats:Row;moments:Row;checkedAt:number;momentScope:MomentAuditScope;momentCutoff:number|null}
 const id=(value:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(value)
 const confirmed=(s:{metadata:{fromCache:boolean;hasPendingWrites:boolean}})=>s.metadata.fromCache===false&&s.metadata.hasPendingWrites===false
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
@@ -47,10 +49,11 @@ function count(target:Row,value:unknown,uid:string,scope:ReferenceScope,recordId
 
 /** Explicit read-only bounded owner check; no writes, media downloads or
  * cross-account queries. A failed/unconfirmed query never yields a clean audit. */
-export async function checkMediaReferences(db:Firestore,uid:string,active:()=>boolean):Promise<MediaReferenceAudit>{
+export async function checkMediaReferences(db:Firestore,uid:string,active:()=>boolean,momentScope:MomentAuditScope='active'):Promise<MediaReferenceAudit>{
  const auth=firebaseApp?getAuth(firebaseApp):null,user=auth?.currentUser
  const check=()=>{if(!active()||!id(uid)||!user||auth?.currentUser!==user||user.uid!==uid||user.emailVerified!==true)throw Error('Media check unavailable.')}
  check()
+ if(momentScope!=='active'&&momentScope!=='historical')throw Error('Invalid Moment audit scope.')
  const profileSnap=await getDocFromServer(doc(db,'users',uid));check()
  const data=profileSnap.data()
  if(!confirmed(profileSnap)||!profileSnap.exists()||data?.uid!==uid)throw Error('Profile could not be confirmed.')
@@ -61,9 +64,11 @@ export async function checkMediaReferences(db:Firestore,uid:string,active:()=>bo
  if(!confirmed(chatsSnap)||chatsSnap.docs.length>MEDIA_REFERENCE_LIMIT+1||chatsSnap.docs.some(d=>!confirmed(d)))throw Error('Chat wallpapers could not be confirmed.')
  const chats=row(Math.min(chatsSnap.docs.length,MEDIA_REFERENCE_LIMIT),chatsSnap.docs.length>MEDIA_REFERENCE_LIMIT)
  for(const d of chatsSnap.docs.slice(0,MEDIA_REFERENCE_LIMIT))count(chats,d.data().imageUrl,uid,'chat',d.id)
- const momentsSnap=await getDocsFromServer(query(collection(db,'moments'),where('uid','==',uid),limit(MEDIA_REFERENCE_LIMIT+1)));check()
- if(!confirmed(momentsSnap)||momentsSnap.docs.length>MEDIA_REFERENCE_LIMIT+1||momentsSnap.docs.some(d=>!confirmed(d)||d.data().uid!==uid))throw Error('Moments could not be confirmed.')
+ const momentCutoff=momentScope==='active'?Date.now():null
+ const momentsQuery=momentCutoff===null?query(collection(db,'moments'),where('uid','==',uid)):activeMomentsQuery(db,uid,momentCutoff)
+ const momentsSnap=await getDocsFromServer(query(momentsQuery,limit(MEDIA_REFERENCE_LIMIT+1)));check()
+ if(!confirmed(momentsSnap)||momentsSnap.docs.length>MEDIA_REFERENCE_LIMIT+1||momentsSnap.docs.some(d=>!confirmed(d)||d.data().uid!==uid||momentCutoff!==null&&!isActiveMomentExpiry(d.data().expiresAt,momentCutoff)))throw Error('Moments could not be confirmed.')
  const moments=row(Math.min(momentsSnap.docs.length,MEDIA_REFERENCE_LIMIT),momentsSnap.docs.length>MEDIA_REFERENCE_LIMIT)
  for(const d of momentsSnap.docs.slice(0,MEDIA_REFERENCE_LIMIT))count(moments,d.data().mediaUrl,uid,'moment',d.id)
- return {profile,wallpaper,chats,moments,checkedAt:Date.now()}
+ return {profile,wallpaper,chats,moments,checkedAt:Date.now(),momentScope,momentCutoff}
 }

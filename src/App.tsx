@@ -1,3 +1,4 @@
+import {activeMomentsQuery,isActiveMomentExpiry} from './lib/activeMoments'
 import {canEditMomentCaption,editMomentCaption,momentCaptionDeadline,MOMENT_CAPTION_LIMIT} from './lib/momentCaption'
 import {canPhysicallyDeleteEmptyGroup,commitGroupDeparture} from './lib/groupDepartureHistory'
 import ScheduledCallPlans from './components/ScheduledCallPlans'
@@ -849,20 +850,25 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     const db = firestoreDb
     const uid = authUser.uid
     const activeOwners = new Map<string,()=>void>()
+    const ownerTokens = new Map<string,object>()
     const ownerMoments = new Map<string,MomentEntry[]>()
     let active = true
     setMoments([])
     const publish = () => {
       if(!active)return
       const now=Date.now()
-      setMoments([...ownerMoments.values()].flat().filter(item=>item.mediaUrl&&item.expiresAt>now).sort((left,right)=>right.createdAt-left.createdAt))
+      setMoments([...ownerMoments.values()].flat().filter(item=>item.mediaUrl&&isActiveMomentExpiry(item.expiresAt,now)).sort((left,right)=>right.createdAt-left.createdAt))
     }
     const subscribeOwner=(owner:string)=>{
       if(activeOwners.has(owner))return
       // Metadata-only acknowledgements must update the feed; local queued
       // uploads are never presented as a shared Moment.
-      const unsubscribe=onSnapshot(firestoreQuery(collection(db,'moments'),where('uid','==',owner)),{includeMetadataChanges:true},snapshot=>{
-        const entries=snapshot.docs.filter(item=>item.metadata.hasPendingWrites===false&&item.data().uid===owner).map(item=>{
+      const cutoff=Date.now(),token={}
+      ownerTokens.set(owner,token)
+      const current=()=>active&&ownerTokens.get(owner)===token
+      const unsubscribe=onSnapshot(activeMomentsQuery(db,owner,cutoff),{includeMetadataChanges:true},snapshot=>{
+        if(!current())return
+        const entries=snapshot.docs.filter(item=>item.metadata.hasPendingWrites===false&&item.data().uid===owner&&isActiveMomentExpiry(item.data().expiresAt,Date.now())).map(item=>{
           const data=item.data()
           const expiresAt=typeof data.expiresAt==='number'?data.expiresAt:0
           const savedAt=data.createdAt&&typeof data.createdAt.toMillis==='function'?data.createdAt.toMillis():typeof data.createdAt==='number'?data.createdAt:0
@@ -872,8 +878,8 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
             caption:typeof data.caption==='string'?data.caption:'',createdAt:savedAt||(expiresAt?expiresAt-86400000:0),expiresAt}
         })
         ownerMoments.set(owner,entries);publish()
-      },()=>{ownerMoments.delete(owner);publish()})
-      activeOwners.set(owner,unsubscribe)
+      },()=>{if(current()){ownerMoments.delete(owner);publish()}})
+      activeOwners.set(owner,()=>{ownerTokens.delete(owner);unsubscribe()})
     }
     subscribeOwner(uid)
     const stop=onSnapshot(firestoreQuery(collection(db,'conversations'),where('participants','array-contains',uid)),snapshot=>{

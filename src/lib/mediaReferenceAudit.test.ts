@@ -11,13 +11,14 @@ const meta={fromCache:false,hasPendingWrites:false}
 const doc=(id:string,data:Record<string,unknown>,metadata=meta)=>({id,metadata,exists:()=>true,data:()=>data})
 const snap=(docs:ReturnType<typeof doc>[],metadata=meta)=>({docs,metadata})
 const url=(p:string)=>base+'/media/users/'+uid+'/'+p
+const future=Date.now()+3600000
 const privateMoment=base+'/moment-media/'+uid+'/m/12345678-1234-1234-1234-123456789abc.jpg'
 const legacy='https://res.cloudinary.com/amzak6nf/image/upload/v123/chater/profiles/member/avatar.jpg'
 const user={uid,emailVerified:true},auth={currentUser:user as typeof user|null}
 beforeEach(()=>{
  vi.clearAllMocks();auth.currentUser=user;vi.mocked(getAuth).mockReturnValue(auth as never)
  vi.mocked(getDocFromServer).mockResolvedValue(doc(uid,{uid,photoURL:legacy,preferences:{wallpaperImageUrl:url('wallpapers/general/bg.jpg')}}) as never)
- vi.mocked(getDocsFromServer).mockImplementation(async ref=>((ref as unknown as string[])[0].endsWith('chatPreferences')?snap([doc('thread',{imageUrl:url('wallpapers/chats/thread/bg.jpg')})]):snap([doc('m',{uid,mediaUrl:privateMoment}),doc('old',{uid,mediaUrl:url('moments/legacy-old.jpg')})])) as never)
+ vi.mocked(getDocsFromServer).mockImplementation(async ref=>(JSON.stringify(ref).includes('chatPreferences')?snap([doc('thread',{imageUrl:url('wallpapers/chats/thread/bg.jpg')})]):snap([doc('m',{uid,mediaUrl:privateMoment,expiresAt:future}),doc('old',{uid,mediaUrl:url('moments/legacy-old.jpg'),expiresAt:future})])) as never)
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe('owner-only media reference classification',()=>{
@@ -43,6 +44,8 @@ describe('owner-only media reference classification',()=>{
   expect(getDocFromServer).toHaveBeenCalledWith('users/member')
   expect(getDocsFromServer).toHaveBeenCalledTimes(2)
   expect(where).toHaveBeenCalledWith('uid','==',uid)
+  expect(where).toHaveBeenCalledWith('expiresAt','>',expect.any(Number))
+  expect(result.momentScope).toBe('active');expect(result.momentCutoff).toBeGreaterThan(0)
   expect(limit).toHaveBeenNthCalledWith(1,MEDIA_REFERENCE_LIMIT+1)
   expect(limit).toHaveBeenNthCalledWith(2,MEDIA_REFERENCE_LIMIT+1)
   expect(result.profile.counts.mapped).toBe(1)
@@ -55,6 +58,22 @@ describe('owner-only media reference classification',()=>{
   vi.mocked(getDocsFromServer).mockResolvedValueOnce(snap(Array.from({length:51},(_,i)=>doc('x'+i,{imageUrl:'https://other.test/p'}))) as never)
   const result=await checkMediaReferences(db,uid,()=>true)
   expect(result.chats.scanned).toBe(50);expect(result.chats.partial).toBe(true);expect(result.chats.counts.review).toBe(50)
+ })
+ it('keeps the active query cutoff and separately allows an explicitly historical sample',async()=>{
+  const cutoff=Date.now()
+  const expired=Array.from({length:50},(_,i)=>doc('a'+i,{uid,mediaUrl:url('moments/old.jpg'),expiresAt:cutoff-1}))
+  const current=doc('z',{uid,mediaUrl:url('moments/legacy-old.jpg'),expiresAt:future})
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(snap([]) as never).mockResolvedValueOnce(snap([current]) as never)
+  const active=await checkMediaReferences(db,uid,()=>true,'active')
+  expect(active.moments.scanned).toBe(1);expect(active.moments.counts.publicMoment).toBe(1)
+  vi.mocked(where).mockClear()
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(snap([]) as never).mockResolvedValueOnce(snap([...expired,current]) as never)
+  const history=await checkMediaReferences(db,uid,()=>true,'historical')
+  expect(history.momentScope).toBe('historical');expect(history.momentCutoff).toBeNull()
+  expect(history.moments.scanned).toBe(50);expect(history.moments.partial).toBe(true)
+  expect(where).not.toHaveBeenCalledWith('expiresAt','>',expect.any(Number))
+  vi.mocked(getDocsFromServer).mockResolvedValueOnce(snap([]) as never).mockResolvedValueOnce(snap([expired[0]]) as never)
+  await expect(checkMediaReferences(db,uid,()=>true,'active')).rejects.toThrow('Moments could not be confirmed.')
  })
  it('fails closed when owner, profile, server confirmation or Moment identity is wrong',async()=>{
   await expect(checkMediaReferences(db,'other',()=>true)).rejects.toThrow()

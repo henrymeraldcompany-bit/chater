@@ -3936,20 +3936,33 @@ it('excludes locally pending Moments until the metadata-only acknowledgement arr
  vi.mocked(onAuthStateChanged).mockImplementation((_auth,cb)=>{if(typeof cb==='function')cb(user as never);return vi.fn()})
  const row={id:'one-moment',metadata:{hasPendingWrites:true},data:()=>({uid:user.uid,displayName:'Synthetic Tester',mediaUrl:'https://media.example/photo.jpg',mediaType:'image',caption:'test',createdAt:{toMillis:()=>1000},expiresAt:Date.now()+86400000})}
  let publish!:(snapshot:unknown)=>void
- let metadataOptions:unknown
+ let metadataOptions:unknown,ownQuery:unknown
  vi.mocked(onSnapshot).mockImplementation(((reference:unknown,optionsOrNext:unknown,onNext?:(snapshot:unknown)=>void)=>{
   const next=(typeof optionsOrNext==='function'?optionsOrNext:onNext) as (snapshot:unknown)=>void
   const isOwnMoments=JSON.stringify(reference).includes('moments')&&JSON.stringify(reference).includes(user.uid)&&JSON.stringify(reference).includes('==')
-  if(isOwnMoments){publish=next;metadataOptions=optionsOrNext;next({docs:[row]})}
+  if(isOwnMoments){publish=next;metadataOptions=optionsOrNext;ownQuery=reference;next({docs:[row]})}
   else next?.({docs:[],empty:true,metadata:{fromCache:false}})
   return vi.fn()
  }) as never)
  openApp()
+ vi.useFakeTimers()
  fireEvent.click(screen.getAllByRole('button',{name:'Moments'})[0])
  expect(metadataOptions).toEqual({includeMetadataChanges:true})
+ expect(JSON.stringify(ownQuery)).toContain('expiresAt');expect(JSON.stringify(ownQuery)).toContain('">"')
  expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('Share a Moment')
  act(()=>publish({docs:[{...row,metadata:{hasPendingWrites:false}}]}))
  expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('1 Moment')
+ const expiry=Date.now()+1000,expiring={...row,metadata:{hasPendingWrites:false},data:()=>({...row.data(),expiresAt:expiry})}
+ const expired={...row,id:'expired',metadata:{hasPendingWrites:false},data:()=>({...row.data(),expiresAt:Date.now()-1})}
+ act(()=>publish({docs:[expiring,expired]}))
+ expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('1 Moment')
+ // The existing local expiry interval removes the row while the tab
+ // remains open, without a fresh server snapshot or resubscription.
+ const subscriptions=vi.mocked(onSnapshot).mock.calls.filter(call=>JSON.stringify(call[0]).includes('moments')&&JSON.stringify(call[0]).includes(user.uid)).length
+ act(()=>vi.advanceTimersByTime(15000))
+ expect(screen.getByRole('button',{name:/My Moments/})).toHaveTextContent('Share a Moment')
+ expect(vi.mocked(onSnapshot).mock.calls.filter(call=>JSON.stringify(call[0]).includes('moments')&&JSON.stringify(call[0]).includes(user.uid))).toHaveLength(subscriptions)
+ vi.useRealTimers()
 })
 
 it('makes a loaded private text Moment readable, pauses for reading, restores focus, and keeps the next photo separate',async()=>{
