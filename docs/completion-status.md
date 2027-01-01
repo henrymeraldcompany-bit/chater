@@ -3743,3 +3743,10 @@ Live release 9: CI and GitHub Pages deployment succeeded; the tester account ver
 - A visible, labeled, keyboard-accessible Pause/Resume button is available for still-image and text Moments, before loading as well as during playback. Pausing does not request media or mark an unloaded item seen; Data Saver still requires Load photo. The countdown stops at the elapsed position, and explicit resume continues from that point.
 - Manual pause belongs to the exact story/account/media identity and survives closing a report, reply or readable-text panel. Opening a readable-text panel while already paused offers Done reading instead of implying playback will resume. Manual navigation resets pause for each newly selected Moment. Existing native video/audio controls are unchanged. English/French labels, 44px target, visible focus.
 - #45 remains partial; physical phone, keyboard and screen-reader acceptance remain.
+
+
+## R177 — Edit published Moment captions
+
+- The verified author can add, edit or remove the caption of a still-active Moment during the first 15 minutes. No replacement of media, author, type, audience or expiry; the exact existing record is read in a transaction before writing only a changed caption (up to 180 characters). A concurrent edit, deletion, account closure or expired window is rejected; the visible caption is updated only by the confirmed feed.
+- Isolated Firestore tests cover verified owner changes, unauthorized or unverified users, time limits, legacy/future timestamps, exact field allowlist, no-op/oversized/missing captions, and unchanged media and existing view activity. No production test Moment is created.
+- Editing pauses the viewer, keeps independently paused images paused, does not start previously paused media, and leaves Data Saver loading opt-in. English/French labels and keyboard/Android Back cancellation; expiry disables save. #17 remains partial, physical handset and cross-device conflict acceptance remain.

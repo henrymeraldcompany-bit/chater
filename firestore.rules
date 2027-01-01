@@ -102,7 +102,21 @@ service cloud.firestore {
         && request.resource.data.expiresAt is int
         && request.resource.data.expiresAt > request.time.toMillis()
         && request.resource.data.expiresAt <= request.time.toMillis() + 86400000 + 60000;
-      allow update: if false;
+      // Only the verified author may edit the caption of a current Moment,
+      // during the first 15 minutes. Media, ownership and lifetime are immutable.
+      allow update: if verified()
+        && resource.data.uid == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && !exists(/databases/$(database)/documents/accountClosures/$(request.auth.uid))
+        && resource.data.createdAt is timestamp
+        && resource.data.createdAt <= request.time
+        && request.time < resource.data.createdAt + duration.value(15, 'm')
+        && resource.data.expiresAt is int
+        && resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasAll(['caption'])
+        && request.resource.data.caption is string
+        && request.resource.data.caption.size() <= 180;
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
 
       // A current audience member can submit one metadata-only report.

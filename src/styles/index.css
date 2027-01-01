@@ -2115,6 +2115,10 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .moment-action-row button,.moment-reply-form button,.moment-viewer-sheet button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #ffffff55;border-radius:999px;background:#131718b8;padding:10px 14px;color:white;font-weight:600;font-size:13px}
 .moment-reply-form textarea{flex:1;min-width:0;max-height:100px;resize:vertical;background:#151919dd;color:white;border:1px solid #ffffff77;padding:12px;border-radius:14px}
 .moment-viewer-sheet{max-height:38vh;overflow-y:auto;background:#172024ed;border-radius:16px;padding:12px;display:grid;gap:10px}
+.moment-caption-editor label{display:grid;gap:8px;font-weight:600;font-size:13px}
+.moment-caption-editor textarea{width:100%;min-height:74px;resize:vertical;border-radius:10px;padding:10px;background:#101619;color:white;border:1px solid #ffffff80;font:inherit}
+.moment-caption-editor textarea:focus-visible{outline:2px solid white;outline-offset:2px}
+.moment-caption-editor button{min-height:44px}
 .moment-viewer-sheet h3{font-size:16px;font-weight:700;margin:0}
 .moment-viewer-sheet>div:not(.moment-action-row){display:flex;justify-content:space-between}
 .moment-controls p{font-size:12px;margin:0;color:#fff}
