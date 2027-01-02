@@ -217,7 +217,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | | **PHASE 14 — PWA AND DEVICE SUPPORT** | | |
 | 198 | Complete installable PWA functionality. | Partial | R85 installable manifest with standard raster/maskable icons, native install prompt and platform fallback; physical device installation pending. |
 | 199 | Add proper application icons. | Verified increment | R85 existing Chater artwork exported to 192/512px standard, 512px maskable and 180px Apple Touch icons. |
-| 200 | Improve offline access. | Partial | Existing cached app shell; R85–R86 offline connection notice, early startup recovery, one reconnect retry while auth awaits confirmation; no false claim of offline message sync.; R199 explicit exact app-shell cache/entry verification and optional browser persistence request, no offline-login or history claim. |
+| 200 | Improve offline access. | Partial | Existing cached app shell; R85–R86 offline connection notice, early startup recovery, one reconnect retry while auth awaits confirmation; no false claim of offline message sync.; R199 explicit exact app-shell cache/entry verification and optional browser persistence request, no offline-login or history claim. R208 explicitly discards one exact unsent local draft from the Drafts filter without erasing interrupted sends or remote data. |
 | 201 | Add reliable background synchronization. | Open | Not yet verified as implemented. |
 | 202 | Improve Android notification support. | Partial | R84 notification controls and background Web Push; real Android notification delivery and OS sound require device QA. |
 | 203 | Test on different Android devices. | Open | Not yet verified as implemented. |

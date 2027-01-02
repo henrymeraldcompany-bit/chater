@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {reviewUnfinishedChats,type DraftTarget} from './unfinishedChats'
+import {reviewUnfinishedChats,prepareDraftDiscard,type DraftTarget} from './unfinishedChats'
 import {saveDirectRecovery,saveDirectCaption} from './directDraftRecovery'
 import {saveDirectAttachmentRecovery} from './directAttachmentRecovery'
 import {saveGroupDraft} from './groupDraftRecovery'
@@ -48,4 +48,59 @@ it('caps the visible result and reports inaccessible local storage instead of co
  expect(result.entries).toHaveLength(100);expect(result.limited).toBe(true)
  vi.spyOn(Storage.prototype,'getItem').mockImplementation(()=>{throw Error('storage unavailable')})
  expect(reviewUnfinishedChats('alice',targets).unavailable).toBe(true)
+})
+
+it('discards only one exact confirmed unsent direct, group or Saved draft, never an interrupted record',()=>{
+ const now=Date.now()
+ localStorage.setItem('chater:draft:alice:alice__bob','plain text')
+ saveDirectCaption('alice','carol','caption')
+ saveGroupDraft('alice','g',{kind:'draft',text:'group caption',at:now,attachmentRequired:true})
+ storeSavedNoteRecovery('alice',{kind:'draft',text:'note',at:now})
+ saveDirectCaption('bob','alice','other account')
+ saveDirectRecovery('alice','dave',{messageId:id,text:'pending message',at:now,parentSeen:true})
+ saveGroupDraft('alice','pending',{kind:'pending',text:'pending group',at:now,messageId:id,members:['alice','bob']})
+ const remove=vi.spyOn(Storage.prototype,'removeItem')
+ for(const [target,status] of [[direct('bob'),'draft'],[direct('carol'),'caption'],[group('g'),'caption'],[saved('alice'),'draft']] as const){
+  const plan=prepareDraftDiscard('alice',target,status)
+  expect(plan).not.toBeNull()
+  expect(reviewUnfinishedChats('alice',[target]).entries).toHaveLength(1)
+  expect(plan?.confirm()).toBe('discarded')
+  expect(plan?.confirm()).toBe('changed')
+  expect(reviewUnfinishedChats('alice',[target]).entries).toHaveLength(0)
+ }
+ expect(remove.mock.calls.map(([k])=>k)).toEqual(['chater:draft:alice:alice__bob','chater:direct-caption-v1:alice:carol','chater:group-draft-v1:alice:g','chater:saved-note-recovery-v1:alice'])
+ expect(prepareDraftDiscard('alice',direct('dave'),'draft')).toBeNull()
+ expect(prepareDraftDiscard('alice',group('pending'),'draft')).toBeNull()
+ expect(prepareDraftDiscard('alice',saved('bob'),'draft')).toBeNull()
+ expect(sessionStorage.getItem('chater:direct-caption-v1:bob:alice')).toContain('other account')
+ expect(sessionStorage.getItem('chater:direct-recovery-v1:alice:dave')).toContain('pending message')
+ expect(sessionStorage.getItem('chater:group-draft-v1:alice:pending')).toContain('pending group')
+})
+it('refuses stale snapshots, newly interrupted sends and ambiguous raw storage without pruning',()=>{
+ const now=Date.now(),key='chater:draft:alice:alice__bob'
+ localStorage.setItem(key,'old')
+ const first=prepareDraftDiscard('alice',direct('bob'),'draft')
+ localStorage.setItem(key,'changed in another tab')
+ expect(first?.confirm()).toBe('changed')
+ expect(localStorage.getItem(key)).toBe('changed in another tab')
+ const second=prepareDraftDiscard('alice',direct('bob'),'draft')
+ saveDirectRecovery('alice','bob',{messageId:id,text:'pending message',at:now,parentSeen:true})
+ const remove=vi.spyOn(Storage.prototype,'removeItem')
+ expect(second?.confirm()).toBe('changed')
+ expect(prepareDraftDiscard('alice',direct('bob'),'draft')).toBeNull()
+ saveDirectCaption('alice','carol','caption')
+ localStorage.setItem('chater:draft:alice:alice__carol','older draft')
+ expect(prepareDraftDiscard('alice',direct('carol'),'caption')).toBeNull()
+ saveGroupDraft('alice','g',{kind:'draft',text:'unsent',at:now})
+ sessionStorage.setItem('chater:group-file-recovery-v1:alice:g','malformed')
+ expect(prepareDraftDiscard('alice',group('g'),'draft')).toBeNull()
+ expect(remove).not.toHaveBeenCalled()
+})
+it('reports denied removal as unconfirmed and does not try other keys',()=>{
+ localStorage.setItem('chater:draft:alice:alice__bob','draft')
+ const plan=prepareDraftDiscard('alice',direct('bob'),'draft')
+ const remove=vi.spyOn(Storage.prototype,'removeItem').mockImplementation(()=>{throw Error('denied')})
+ expect(plan?.confirm()).toBe('unavailable')
+ expect(remove).toHaveBeenCalledTimes(1)
+ expect(localStorage.getItem('chater:draft:alice:alice__bob')).toBe('draft')
 })

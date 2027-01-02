@@ -73,3 +73,45 @@ export function reviewUnfinishedChats(uid:string,targets:readonly DraftTarget[])
  result.entries=result.entries.slice(0,MAX_VISIBLE)
  return result
 }
+
+// An individual, explicitly selected unsent draft only. Read exact scoped
+// slots before confirmation and again immediately before removal. A raw
+// interrupted-send slot (even malformed/expired) prevents disposal here.
+type DraftDiscardResult='discarded'|'changed'|'unavailable'
+export type DraftDiscard={confirm:()=>DraftDiscardResult}
+export function prepareDraftDiscard(uid:string,target:DraftTarget,expected:DraftStatus):DraftDiscard|null{
+ if(!validId(uid)||!validId(target.id)||!['draft','caption'].includes(expected))return null
+ try{
+  const scope=target.scope,id=encodeURIComponent(target.id),owner=encodeURIComponent(uid)
+  const s=(key:string)=>({storage:sessionStorage,key})
+  const l=(key:string)=>({storage:localStorage,key})
+  let slots:{storage:Storage;key:string}[],selected:number
+  if(scope==='direct'&&target.id!==uid){
+   slots=[s('chater:direct-file-recovery-v1:'+owner+':'+id),s('chater:direct-recovery-v1:'+owner+':'+id),s('chater:direct-caption-v1:'+owner+':'+id),l('chater:draft:'+uid+':'+createConversationId(uid,target.id))]
+   selected=expected==='caption'?2:3
+  }else if(scope==='group'){
+   slots=[s('chater:group-file-recovery-v1:'+owner+':'+id),s('chater:group-draft-v1:'+owner+':'+id)]
+   selected=1
+  }else if(scope==='saved'&&target.id===uid){
+   slots=[s('chater:saved-note-recovery-v1:'+owner)]
+   selected=0
+  }else return null
+  const snapshot=slots.map(({storage,key})=>storage.getItem(key))
+  // Never delete more than one record, or uncover a hidden older plain
+  // draft behind a caption. Reopen ambiguous records in the original chat.
+  if(!snapshot[selected]||snapshot.some((raw,i)=>i!==selected&&raw!==null)||statusFor(uid,target)?.status!==expected)return null
+  const matches=()=>slots.every(({storage,key},i)=>storage.getItem(key)===snapshot[i])
+  if(!matches())return null
+  let used=false
+  return {confirm:()=>{
+   if(used)return 'changed'
+   used=true
+   try{
+    if(!matches()||statusFor(uid,target)?.status!==expected||!matches())return 'changed'
+    const {storage,key}=slots[selected]
+    storage.removeItem(key)
+    return storage.getItem(key)===null?'discarded':'changed'
+   }catch{return 'unavailable'}
+  }}
+ }catch{return null}
+}

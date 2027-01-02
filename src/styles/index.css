@@ -2785,3 +2785,9 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .attachment-storage-check{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 8px 8px 48px}
 .attachment-storage-check .secondary-button{min-height:36px;font-size:12px;white-space:normal}
 .attachment-storage-check p{flex-basis:100%;margin:0;overflow-wrap:anywhere}
+.unfinished-chat-entry{min-width:0}
+.unfinished-discard{flex:none;min-width:44px}
+.unfinished-discard-confirm{display:grid;gap:8px;margin:4px 8px 8px;padding:12px;background:var(--surface-raised);border:1px solid var(--line);border-radius:12px;min-width:0}
+.unfinished-discard-confirm p{font-size:13px;color:var(--muted);margin:0;overflow-wrap:anywhere}
+.unfinished-discard-confirm>div{display:flex;gap:8px;flex-wrap:wrap}
+.unfinished-discard-confirm>div button{flex:1;min-height:44px;min-width:110px}
