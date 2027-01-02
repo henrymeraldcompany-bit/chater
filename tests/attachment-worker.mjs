@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import Worker,{validAttachment,readBounded} from '../cloudflare/account-deletion/worker.js';
 import {REPORT_FORMAT,reportAttachmentStorage} from '../tools/attachment-storage-report.mjs';
 const objects=new Map();
+let headCalls=[],getCalls=[],headOverride=null,revokeAfterHead=false;
 let listCalls=[],listOverride=null,profileExists=true,profileReads=0,closeAfterList=false;
 const env={MEDIA:{
  async put(key,body,options){if(objects.has(key)&&options?.onlyIf)return null;const blob=body instanceof Blob?body:await new Response(body).blob();const object={size:blob.size,blob,customMetadata:options?.customMetadata};objects.set(key,object);return object;},
- async head(key){return objects.get(key)||null;},
- async get(key){const object=objects.get(key);return object?{...object,body:object.blob.stream()}:null;},
+ async head(key){headCalls.push(key);if(revokeAfterHead)groupMember=false;if(headOverride)return headOverride(key);return objects.get(key)||null;},
+ async get(key){getCalls.push(key);const object=objects.get(key);return object?{...object,body:object.blob.stream()}:null;},
  async delete(key){for(const k of Array.isArray(key)?key:[key])objects.delete(k);},
  async list(options){listCalls.push(options);if(closeAfterList)profileExists=false;if(listOverride)return typeof listOverride==="function"?listOverride(options):listOverride;return {objects:[...objects.entries()].filter(([key])=>key.startsWith(options.prefix)).map(([key,object])=>({key,size:object.size})),truncated:false}}
 }};
@@ -35,6 +36,10 @@ globalThis.fetch=async(input,init={})=>{
  const url=String(input);
  if(url.includes('googleapis.com/service_accounts/v1/jwk'))return Response.json({keys:[jwk]});
  if(url.includes('firestore.googleapis.com')){
+  if(url.endsWith('/conversations/alice__bob/messages/direct-msg')){
+   if(!["Bearer "+alice,"Bearer "+bob].includes(init.headers.authorization))return new Response('',{status:403});
+   return Response.json({fields:{senderId:str('alice'),attachment:{mapValue:{fields:attachmentFields}}}});
+  }
   if(url.endsWith('/groups/test-group/messages/group-msg')){
    if(!groupMember||init.headers.authorization!=='Bearer '+bob||groupDeleted)return new Response('',{status:403});
    return Response.json({fields:{senderId:str('alice'),attachment:{mapValue:{fields:{...attachmentFields,ticketId:str('group-ticket')}}}}});
@@ -72,6 +77,29 @@ const report=reportAttachmentStorage({format:REPORT_FORMAT,asOf:snapshotTime,has
 assert.deepEqual(report.counts.unknown,{count:1,bytes:4});assert.equal(report.counts.possibleAbandoned.count,0);
 assert.equal(await objects.get('users/alice/attachments/test-ticket.txt').blob.text(),'test');
 
+// Read-only status checks never read/return object bodies or arbitrary keys.
+const check=(scope,id,ticket,token,message)=>Worker.fetch(request('/attachment-check?'+new URLSearchParams({scope,id,ticket,...(message?{message}:{})}),token),env);
+headCalls=[];getCalls=[];
+assert.equal((await check('notes','test-ticket','test-ticket',null)).status,401);
+assert.equal((await check('notes','test-ticket','test-ticket',stranger)).status,404);
+assert.equal((await check('notes','test-ticket','other',alice)).status,400);
+assert.equal((await check('direct','alice__bob','other',bob,'direct-msg')).status,404);
+assert.equal(headCalls.length,0);
+let checked=await check('notes','test-ticket','test-ticket',alice);
+assert.equal(checked.headers.get('cache-control'),'no-store');
+assert.deepEqual(await checked.json(),{ok:true,status:'matching'});
+checked=await check('direct','alice__bob','test-ticket',bob,'direct-msg');
+assert.deepEqual(await checked.json(),{ok:true,status:'matching'});
+assert.equal((await check('direct','alice__bob','test-ticket',stranger,'direct-msg')).status,404);
+assert.equal((await Worker.fetch(request('/attachment-check?scope=direct&id=alice__bob&ticket=test-ticket&message=direct-msg&key=other',bob),env)).status,400);
+assert.equal((await Worker.fetch(request('/attachment-check?scope=direct&id=alice__bob&ticket=test-ticket&message=direct-msg&ticket=test-ticket',bob),env)).status,400);
+headOverride=()=>({size:3});assert.deepEqual(await (await check('direct','alice__bob','test-ticket',bob,'direct-msg')).json(),{ok:true,status:'size-mismatch'});
+headOverride=()=>null;assert.deepEqual(await (await check('direct','alice__bob','test-ticket',bob,'direct-msg')).json(),{ok:true,status:'missing'});
+headOverride=()=>({size:NaN});assert.equal((await check('direct','alice__bob','test-ticket',bob,'direct-msg')).status,502);
+headOverride=()=>{throw Error('fixture storage failure')};assert.equal((await check('direct','alice__bob','test-ticket',bob,'direct-msg')).status,502);
+headOverride=null;
+assert.equal(getCalls.length,0);
+assert.ok(headCalls.every(k=>k==='users/alice/attachments/test-ticket.txt'));
 const blocked=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',stranger),env);
 assert.equal(blocked.status,404);
 const file=await Worker.fetch(request('/attachment-download?scope=notes&id=test-ticket',alice),env);
@@ -92,6 +120,13 @@ legacyGroup=false;malformedPolicy=false;
 assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',stranger),env)).status,404);
 const groupFile=await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env);
 assert.equal(groupFile.status,200);assert.equal(await groupFile.text(),'test');
+headCalls=[];getCalls=[];
+assert.deepEqual(await (await check('group','test-group','group-ticket',bob,'group-msg')).json(),{ok:true,status:'matching'});
+assert.equal((await check('group','test-group','group-ticket',stranger,'group-msg')).status,404);
+revokeAfterHead=true;
+assert.equal((await check('group','test-group','group-ticket',bob,'group-msg')).status,404);
+revokeAfterHead=false;groupMember=true;
+assert.equal(getCalls.length,0);assert.ok(headCalls.every(k=>k==='users/alice/attachments/group-ticket.txt'));
 groupMember=false;
 assert.equal((await Worker.fetch(request('/attachment-download?scope=group&id=test-group&message=group-msg',bob),env)).status,404);
 assert.equal((await Worker.fetch(request('/attachment-upload?ticket=group-ticket',alice,'POST','test'),env)).status,403);

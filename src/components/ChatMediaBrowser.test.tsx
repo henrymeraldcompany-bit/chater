@@ -1,9 +1,11 @@
 import {cleanup,fireEvent,render,screen,within,waitFor} from '@testing-library/react'
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {useState} from 'react'
+import {checkAttachmentStorage} from '../lib/attachmentStorageCheck'
 import ChatMediaBrowser from './ChatMediaBrowser'
 import {collectSharedItems,knownSharedFileSize,largestSharedFiles,summarizeSharedFiles} from '../lib/sharedMedia'
 vi.mock('./PrivateAttachment',()=>({default:({scope,id,message,onOpenGallery}:{scope:string;id:string;message:string;onOpenGallery:()=>void})=><><p>Private preview: {scope}/{id}/{message}</p><button type="button" onClick={()=>onOpenGallery()}>Open fixture gallery</button></>}))
+vi.mock('../lib/attachmentStorageCheck',()=>({checkAttachmentStorage:vi.fn()}))
 const message=(id:string,text='',name='',mime='',extra:Record<string,unknown>={})=>({id,senderId:'alice',text,createdAt:1700000000000,...(name?{attachment:{name,mime,size:1024,ticketId:id}}:{}),...extra})
 const msgs=[
  message('pic','','campus.jpg','image/jpeg'),
@@ -132,4 +134,19 @@ describe('Shared media browser',()=>{
   expect(screen.queryByRole('button',{name:'p1.jpg'})).not.toBeInTheDocument()
  })
 
+})
+
+it('checks only a selected visible loaded attachment without opening media, and hides the result when access changes',async()=>{
+ vi.mocked(checkAttachmentStorage).mockReset();vi.mocked(checkAttachmentStorage).mockResolvedValue('matching')
+ const props={scope:'group' as const,id:'group-a',memberName:()=> 'Alice',onClose:vi.fn(),onJump:vi.fn(),archive:{db:{} as never,uid:'alice',scope:'group' as const,id:'group-a'}}
+ const view=render(<ChatMediaBrowser {...props} archiveAllowed messages={[msgs[0],msgs[5],msgs[6]]}/>)
+ expect(screen.queryByRole('button',{name:'Check stored file'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Storage 1'}))
+ expect(checkAttachmentStorage).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Check stored file'}))
+ expect(await screen.findByText(/Stored file found; size matches/)).toBeInTheDocument()
+ expect(screen.queryByText(/Private preview/)).not.toBeInTheDocument()
+ expect(checkAttachmentStorage).toHaveBeenCalledTimes(1)
+ view.rerender(<ChatMediaBrowser {...props} archiveAllowed={false} messages={[msgs[0]]}/>)
+ expect(screen.queryByText(/Stored file found; size matches/)).not.toBeInTheDocument()
 })

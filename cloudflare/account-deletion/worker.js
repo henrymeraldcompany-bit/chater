@@ -295,6 +295,30 @@ async function downloadAttachment(request,env,url) {
     }});
   }catch{return json({error:"Private media storage is temporarily unavailable."},502);}
 }
+// One explicit metadata-only lookup, using the same caller-token document
+// authorization as download. Never accept a storage path or expose object keys.
+async function checkAttachmentStorage(request,env,url) {
+  const actor=await authenticateAttachment(request);
+  if(!actor)return json({error:"Sign in to check an attachment."},401);
+  const scope=url.searchParams.get("scope"),id=url.searchParams.get("id"),message=url.searchParams.get("message"),ticket=url.searchParams.get("ticket");
+  const keys=[...url.searchParams.keys()];
+  const expected=scope==="notes"?["scope","id","ticket"]:["scope","id","message","ticket"];
+  if(!["notes","direct","group"].includes(scope)||!safeSegment(id)||!safeSegment(ticket)||scope==="notes"&&id!==ticket||scope!=="notes"&&!safeSegment(message)||keys.length!==expected.length||new Set(keys).size!==keys.length||keys.some(k=>!expected.includes(k)))return json({error:"Invalid attachment check."},400);
+  const denied=()=>json({error:"Attachment unavailable or access denied."},404);
+  try {
+    if(!env.MEDIA)return json({error:"Private storage is not configured."},503);
+    const reference=await lookupAttachment(actor,url);
+    if(!reference||!validAttachment(reference.attachment)||reference.attachment.ticketId!==ticket)return denied();
+    const media=await env.MEDIA.head(r2AttachmentKey(reference.uid,ticket,reference.attachment.name));
+    if(request.signal.aborted)return json({error:"Attachment check cancelled."},400);
+    // A removed/retracted message or changed sender/metadata cannot authorize a result.
+    const latest=await lookupAttachment(actor,url);
+    if(!latest||!validAttachment(latest.attachment)||latest.uid!==reference.uid||
+      ["ticketId","name","mime","size"].some(k=>latest.attachment[k]!==reference.attachment[k]))return denied();
+    if(media!==null&&(!Number.isSafeInteger(media.size)||media.size<0))return json({error:"Private storage could not confirm metadata."},502);
+    return json({ok:true,status:media===null?"missing":media.size===reference.attachment.size?"matching":"size-mismatch"});
+  }catch{return json({error:"Private media storage is temporarily unavailable."},502);}
+}
 async function deleteNoteAttachment(request,env,url) {
   const actor=await authenticateAttachment(request);
   if(!actor)return json({error:"Sign in to remove a saved attachment."},401);
@@ -398,13 +422,14 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "chater-account-deletion", privateAttachments: Boolean(env.MEDIA), groupAttachments: Boolean(env.MEDIA), accountStorageUsage: Boolean(env.MEDIA), extendedStorageUsage: Boolean(env.MEDIA), resumableAttachments: Boolean(env.MEDIA), storage:"cloudflare-r2" });
+      return json({ ok: true, service: "chater-account-deletion", privateAttachments: Boolean(env.MEDIA), groupAttachments: Boolean(env.MEDIA), accountStorageUsage: Boolean(env.MEDIA), extendedStorageUsage: Boolean(env.MEDIA), resumableAttachments: Boolean(env.MEDIA), attachmentMetadataCheck: Boolean(env.MEDIA), storage:"cloudflare-r2" });
     }
     if(request.method==="GET"&&url.pathname==="/attachment-resume-status")return resumableAttachment(request,env,url,"status");
     if(request.method==="POST"&&url.pathname==="/attachment-resume-first")return resumableAttachment(request,env,url,"first");
     if(request.method==="POST"&&url.pathname==="/attachment-resume-finish")return resumableAttachment(request,env,url,"finish");
     if(request.method==="GET"&&url.pathname==="/storage-usage")return accountStorageUsage(request,env,url);
     if(request.method==="POST"&&url.pathname==="/attachment-upload")return uploadAttachment(request,env,url);
+    if(request.method==="GET"&&url.pathname==="/attachment-check")return checkAttachmentStorage(request,env,url);
     if(request.method==="GET"&&url.pathname==="/attachment-download")return downloadAttachment(request,env,url);
     if(request.method==="POST"&&url.pathname==="/attachment-delete-note")return deleteNoteAttachment(request,env,url);
     if (request.method !== "POST" || url.pathname !== "/delete-media") {

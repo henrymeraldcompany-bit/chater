@@ -12,6 +12,14 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Checking stored file…":"Vérification du fichier stocké…",
+ "Check stored file again":"Revérifier le fichier stocké",
+ "Check stored file":"Vérifier le fichier stocké",
+ "Stored file found; size matches.":"Fichier stocké trouvé ; la taille correspond.",
+ "Stored file not found.":"Fichier stocké introuvable.",
+ "Stored file size differs from the message.":"La taille du fichier stocké diffère de celle du message.",
+ "Metadata only; the file was not downloaded or tested for playback.":"Métadonnées uniquement ; le fichier n’a pas été téléchargé ni testé en lecture.",
+ "Could not confirm stored file. Try again.":"Impossible de confirmer le fichier stocké. Réessayez.",
  "Trim your video":"Découper votre vidéo",
  "Choose a clip up to 30 seconds. Preparation stays on this device. Review the result and its sound before sharing.":"Choisissez un clip de 30 secondes maximum. La préparation reste sur cet appareil. Vérifiez le résultat et le son avant de partager.",
  "Original video":"Vidéo originale",

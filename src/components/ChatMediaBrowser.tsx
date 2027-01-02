@@ -1,4 +1,5 @@
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
+import AttachmentStorageCheck from './AttachmentStorageCheck'
 import ChatAttachmentGallery from './ChatAttachmentGallery'
 import {galleryItems,type GallerySelection} from '../lib/attachmentGallery'
 import {useMemo,useState} from 'react'
@@ -53,6 +54,7 @@ export default function ChatMediaBrowser({messages,scope,id,memberName,onClose,o
       {item.link?<a href={item.link} target="_blank" rel="noopener noreferrer">{item.label}</a>:<button type="button" className="shared-media-file" onClick={()=>setOpened(previous=>previous===item.key?'':item.key)} aria-expanded={opened===item.key}>{item.label}</button>}
       <small>{memberName(item.message.senderId)}{item.attachment?' · '+(size===null?'Size unknown':fileSizeLabel(size)):''}{storageReview&&day?' · '+day:''}</small>
      </div><button type="button" className="icon-button" aria-label={'Go to message: '+item.label} onClick={()=>onJump(item.message.id)}><ArrowUpRight size={19}/></button></article>
+     {storageReview&&archive&&archiveAllowed&&item.attachment&&<AttachmentStorageCheck key={archive.uid+':'+id+':'+item.message.id+':'+item.attachment.ticketId} uid={archive.uid} scope={scope} id={id} message={item.message.id} ticket={item.attachment.ticketId} allowed={archiveAllowed&&!loadingOlder}/>}
      {opened===item.key&&item.attachment&&<PrivateAttachment key={item.key} attachment={item.attachment} scope={scope} id={id} message={item.message.id} onOpenGallery={blob=>setGallery({id:item.message.id,blob})}/>}
     </div>
    })}
