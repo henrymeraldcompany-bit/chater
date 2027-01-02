@@ -1,5 +1,6 @@
 import {fireEvent,render,screen,waitFor,cleanup,act} from '@testing-library/react'
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
 import MomentVideoEditor from './MomentVideoEditor'
 import {supportedTrimMime,trimMomentVideo} from '../lib/momentVideoTrim'
 vi.mock('../lib/momentVideoTrim',async importOriginal=>({...await importOriginal<typeof import('../lib/momentVideoTrim')>(),supportedTrimMime:vi.fn(),trimMomentVideo:vi.fn()}))
@@ -81,4 +82,27 @@ it('allows a silent-only encoder without silently changing the original sound ch
  expect(screen.getByText(/Sound-preserving preparation is unavailable/)).toBeInTheDocument()
  fireEvent.click(screen.getByRole('checkbox',{name:'Remove sound from shared clip'}))
  expect(screen.getByRole('button',{name:'Prepare clip'})).toBeEnabled()
+})
+
+it('previews the selected silent range locally before encoding or sharing',()=>{
+ vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined)
+ render(<MomentVideoEditor {...props}/>);metadata(12)
+ fireEvent.change(screen.getByRole('slider',{name:'Clip start'}),{target:{value:'2'}})
+ fireEvent.change(screen.getByRole('slider',{name:'Clip end'}),{target:{value:'6'}})
+ fireEvent.click(screen.getByRole('checkbox',{name:'Remove sound from shared clip'}))
+ const original=screen.getByLabelText('Original video') as HTMLVideoElement
+ fireEvent.click(screen.getByRole('button',{name:'Play selected range'}))
+ expect(original.currentTime).toBe(2);expect(original.muted).toBe(true)
+ expect(trimMomentVideo).not.toHaveBeenCalled();expect(props.onShare).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Stop selected preview'}))
+ expect(original.muted).toBe(false)
+})
+
+it('uses French editor controls and preserves the original English caption',()=>{
+ render(<InterfaceLanguageContext.Provider value="fr"><MomentVideoEditor {...props}/></InterfaceLanguageContext.Provider>)
+ const original=screen.getByLabelText('Vidéo originale')
+ Object.defineProperty(original,'duration',{value:10,configurable:true});fireEvent.loadedMetadata(original)
+ expect(screen.getByRole('button',{name:'Préparer le clip'})).toBeEnabled()
+ expect(screen.getByRole('button',{name:'Lire la plage sélectionnée'})).toBeEnabled()
+ expect(screen.getByRole('textbox')).toHaveValue('My caption')
 })

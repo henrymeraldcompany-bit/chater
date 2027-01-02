@@ -60,3 +60,17 @@ it('retains original inputs after failure and allows retry',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Prepare video'}));await waitFor(()=>expect(screen.getByRole('button',{name:'Share Moment'})).toBeEnabled())
  view.rerender(<MomentPhotoAudioEditor {...props} busy/>);expect(screen.getByRole('button',{name:'Sharing…'})).toBeDisabled();expect(props.onShare).not.toHaveBeenCalled()
 })
+
+it('can listen to the selected audio before selecting a photo or preparing a video',()=>{
+ vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined)
+ render(<MomentPhotoAudioEditor {...props}/>)
+ const original=screen.getByLabelText('Original selected audio') as HTMLAudioElement
+ Object.defineProperty(original,'duration',{value:40,configurable:true});fireEvent.loadedMetadata(original)
+ fireEvent.change(screen.getByLabelText('Audio start'),{target:{value:'5'}})
+ fireEvent.change(screen.getByLabelText('Audio end'),{target:{value:'8'}})
+ fireEvent.click(screen.getByRole('button',{name:'Play selected range'}))
+ expect(original.currentTime).toBe(5)
+ expect(preparePhotoAudioMoment).not.toHaveBeenCalled();expect(props.onShare).not.toHaveBeenCalled()
+ fireEvent.change(screen.getByLabelText('Audio end'),{target:{value:'10'}})
+ expect(screen.getByRole('button',{name:'Play selected range'})).toBeEnabled()
+})

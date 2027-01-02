@@ -2777,3 +2777,7 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .chater-connection-details dt{color:var(--text-muted)}
 .chater-connection-details dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .chater-connection-details p{margin:5px 0;color:var(--text-muted);line-height:1.4}
+
+.moment-range-preview{display:grid;gap:6px;min-width:0}
+.moment-range-preview .secondary-button{min-height:44px;justify-content:center;white-space:normal}
+.moment-range-preview small{overflow-wrap:anywhere}
