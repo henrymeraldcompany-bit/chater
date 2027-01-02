@@ -24,7 +24,7 @@ export function sameTextForwardRow(a:TextForwardRow,b:TextForwardRow){return a.i
  * preallocated ID; a failed acknowledgement is checked at that exact ID
  * before retrying. Separate transactions are required by the latest-row
  * rules. No source IDs or reply metadata cross into the destination. */
-export function createTextForwardBatch(db:Firestore,uid:string,source:TextForwardSelection,rows:readonly TextForwardRow[],destination:ForwardDestination){
+export function createTextForwardBatch(db:Firestore,uid:string,source:TextForwardSelection,rows:readonly TextForwardRow[],destination:ForwardDestination,options?:{members?:{ids?:readonly string[]}}){
  if(rows.length<1||rows.length>MAX_FORWARD_TEXTS||new Set(rows.map(row=>row.id)).size!==rows.length||!validId(source.id)||!validId(destination.id)||rows.some(row=>!validId(row.id)||!isValidChatMessage(row.text)||!source.choices.some(candidate=>sameTextForwardRow(candidate,row))))throw Error('Select up to five available text messages.')
  const peer=destination.peerId
  if(destination.kind==='direct'&&(!peer||peer===uid||createConversationId(uid,peer)!==destination.id))throw Error('This chat is unavailable.')
@@ -32,7 +32,8 @@ export function createTextForwardBatch(db:Firestore,uid:string,source:TextForwar
  const sourcePath=source.scope==='direct'?'conversations':'groups'
  const thread=doc(db,destPath,destination.id)
  const entries=rows.map(row=>({row:{...row},ref:doc(collection(thread,'messages'))}))
- let confirmed=0,inFlight=false,expectedMembers:string[]|undefined
+ const members=options?.members??{}
+ let confirmed=0,inFlight=false
  const send=async(signal:AbortSignal,stillAvailable:(row:TextForwardRow)=>boolean,onProgress:(done:number,total:number)=>void)=>{
   if(inFlight)throw Error('Forwarding is already in progress.')
   inFlight=true
@@ -70,8 +71,8 @@ export function createTextForwardBatch(db:Firestore,uid:string,source:TextForwar
      }
      const ids=data.memberIds
      if(!Array.isArray(ids)||!ids.includes(uid)||ids.length>256||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string')||groupAdminsOnly(data)&&(!Array.isArray(data?.adminIds)||!data.adminIds.includes(uid)))throw Error('You cannot post to this group.')
-     if(expectedMembers&&(ids.length!==expectedMembers.length||!expectedMembers.every(id=>ids.includes(id))))throw Error('Group membership changed. Review the destination before forwarding again.')
-     expectedMembers=[...ids]
+     if(members.ids&&(ids.length!==members.ids.length||!members.ids.every(id=>ids.includes(id))))throw Error('Group membership changed. Review the destination before forwarding again.')
+     members.ids=[...ids]
      tx.set(ref,{senderId:uid,text,forwarded:true,recipientIds:ids.filter(id=>id!==uid),createdAt:serverTimestamp()})
      tx.update(thread,{lastMessageText:summary,lastMessageId:ref.id,lastMessageAt:serverTimestamp(),lastMessageOrigin:{id:ref.id,senderId:uid},updatedAt:serverTimestamp()})
      return {sent:true,recipients:ids.length-1}

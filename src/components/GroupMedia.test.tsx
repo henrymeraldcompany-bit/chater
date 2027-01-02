@@ -228,6 +228,23 @@ describe('Group media composer',()=>{
   expect(uploadPrivateAttachment).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'Close forwarding'}))
  })
+ it('opens mixed selection from an actual group text or file without forwarding on selection',async()=>{
+  const stamp=Date.now()-1000
+  const attachment={ticketId:'ticket-mixed',name:'mixed.txt',mime:'text/plain',size:4}
+  f.messages=[{id:'one',data:()=>({senderId:'bob',text:'First mixed text',createdAt:stamp})},{id:'file',data:()=>({senderId:'alice',text:'Mixed caption',attachment,createdAt:stamp+1})},{id:'gone',data:()=>({senderId:'bob',text:'Removed mixed text',deletedAt:stamp,createdAt:stamp+2})}]
+  render(<GroupsScreen uid="alice"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.contextMenu(screen.getByText('First mixed text').closest('article')!)
+  fireEvent.click(screen.getByRole('button',{name:/^Forward$/}))
+  fireEvent.click(screen.getByRole('button',{name:/Select messages and files/}))
+  expect(screen.getByRole('checkbox',{name:'First mixed text'})).toBeChecked()
+  expect(screen.getByRole('checkbox',{name:/mixed.txt/})).not.toBeChecked()
+  expect(screen.queryByRole('checkbox',{name:'Removed mixed text'})).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox',{name:/mixed.txt/}))
+  expect(screen.getByRole('button',{name:/2 selected/})).toBeInTheDocument()
+  expect(uploadPrivateAttachment).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Close forwarding'}))
+ })
  it('renders full-screen group chat outside the animated tab and keeps the composer within the app boundary',async()=>{
   const view=render(<main><div className="tab-slide tab-slide-forward"><GroupsScreen uid="alice"/></div><div id="chater-group-overlay-root"/><nav aria-label="Navigation"/></main>)
   const host=view.container.querySelector('#chater-group-overlay-root')!

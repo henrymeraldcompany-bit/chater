@@ -191,3 +191,49 @@ describe('Message forwarding',()=>{
     expect(forwardText).not.toHaveBeenCalled()
   })
 })
+
+describe('Mixed forwarding picker',()=>{
+ beforeEach(()=>{vi.clearAllMocks();vi.mocked(listForwardDestinations).mockResolvedValue([direct,group])})
+ afterEach(cleanup)
+ const first={id:'a',senderId:'bob',text:'First text',kind:'text' as const}
+ const file={id:'b',senderId:'bob',text:'Private caption',kind:'file' as const,attachment:{ticketId:'original',name:'file.txt',mime:'text/plain',size:100}}
+ const last={id:'c',senderId:'alice',text:'Last text',kind:'text' as const}
+ const choices=[first,file,last]
+ it('selects mixed items in one picker, never sends on selection, and locks sequence/destination on failure',async()=>{
+  const firstSend=vi.fn().mockResolvedValue(undefined),lastSend=vi.fn().mockResolvedValue(undefined),fileSend=vi.fn().mockRejectedValueOnce(Error('Network interrupted')).mockResolvedValueOnce(undefined)
+  vi.mocked(createTextForwardBatch).mockReturnValueOnce({send:firstSend,confirmedCount:()=>1,total:1}).mockReturnValueOnce({send:lastSend,confirmedCount:()=>1,total:1})
+  vi.mocked(createAttachmentForward).mockReturnValue({send:fileSend,hasPrepared:()=>true})
+  const sent=vi.fn()
+  render(<ForwardMessageDialog uid="alice" text={file.text} mixedSelection={{scope:'direct',id:'alice__bob',initialId:'b',choices}} onClose={vi.fn()} onSent={sent}/>)
+  fireEvent.click(screen.getByRole('button',{name:/Select messages and files/}))
+  expect(screen.getByRole('checkbox',{name:/file.txt/})).toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox',{name:'Last text'}));fireEvent.click(screen.getByRole('checkbox',{name:'First text'}))
+  expect(screen.getByText(/About 200 B|About 200 bytes/)).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+  expect(createTextForwardBatch).not.toHaveBeenCalled();expect(createAttachmentForward).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Forward 3 to QA Group'}))
+  expect(await screen.findByRole('alert')).toHaveTextContent('1 of 3 confirmed')
+  expect(firstSend).toHaveBeenCalledOnce();expect(lastSend).not.toHaveBeenCalled()
+  expect(screen.getByRole('checkbox',{name:'First text'})).toBeDisabled()
+  expect(screen.getByRole('button',{name:/Bob Tester/})).toBeDisabled()
+  const [textFirst,textLast]=vi.mocked(createTextForwardBatch).mock.calls
+  const fileCall=vi.mocked(createAttachmentForward).mock.calls[0]
+  expect(textFirst[3]).toEqual([{id:'a',senderId:'bob',text:'First text'}])
+  expect(textLast[3]).toEqual([{id:'c',senderId:'alice',text:'Last text'}])
+  expect(fileCall[4]?.members).toBe(textFirst[5]?.members);expect(textLast[5]?.members).toBe(textFirst[5]?.members)
+  fireEvent.click(screen.getByRole('button',{name:'Forward 3 to QA Group'}))
+  await waitFor(()=>expect(sent).toHaveBeenCalledWith('QA Group'))
+  expect(firstSend).toHaveBeenCalledOnce();expect(fileSend).toHaveBeenCalledTimes(2);expect(lastSend).toHaveBeenCalledOnce()
+ })
+ it('keeps mode and refuses a stale selection even if currently loaded choices lose the file',async()=>{
+  const sent=vi.fn()
+  const source={scope:'direct' as const,id:'alice__bob',initialId:'b',choices}
+  const {rerender}=render(<ForwardMessageDialog uid="alice" text={file.text} mixedSelection={source} onClose={vi.fn()} onSent={sent}/>)
+  fireEvent.click(await screen.findByRole('button',{name:/QA Group/}))
+  expect(screen.getByRole('button',{name:'Forward to QA Group'})).toBeEnabled()
+  rerender(<ForwardMessageDialog uid="alice" text={file.text} mixedSelection={{...source,choices:[first,last]}} onClose={vi.fn()} onSent={sent}/>)
+  expect(screen.getByRole('button',{name:'Forward to QA Group'})).toBeDisabled()
+  expect(screen.getByText('Select available messages or files before forwarding.')).toBeInTheDocument()
+  expect(createAttachmentForward).not.toHaveBeenCalled()
+ })
+})

@@ -12,6 +12,13 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Hide messages and files":"Masquer les messages et fichiers",
+ "Select messages and files":"Sélectionner des messages et fichiers",
+ "Select messages and files to forward":"Sélectionner les messages et fichiers à transférer",
+ "Choose up to five loaded messages and files. They forward separately in chat order.":"Choisissez jusqu’à cinq messages et fichiers chargés. Ils seront transférés séparément dans l’ordre de la discussion.",
+ "Select available messages or files before forwarding.":"Sélectionnez des messages ou fichiers disponibles avant le transfert.",
+ "The next private copy is already uploaded; retry checks delivery first.":"La prochaine copie privée a déjà été chargée ; réessayez pour vérifier sa remise.",
+
  "Group photo removed":"Photo du groupe supprimée",
 
  "Group photo replaced":"Photo du groupe remplacée",
