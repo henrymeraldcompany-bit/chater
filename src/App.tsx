@@ -38,6 +38,7 @@ import CallNotificationSettings from './components/CallNotificationSettings'
 import {reconcileCallPush,deactivateCallPush,notifyIncomingCall,notifyMissedCall,syncMessagePushPreferences,notifyMessageForAccount} from './lib/callPush'
 import MessageNotificationSettings from './components/MessageNotificationSettings'
 import {useMessageQuiet} from './lib/messageQuiet'
+import {clearBackgroundStyle} from './lib/backgroundMessageStyle'
 import {useForegroundMessageMode,clearForegroundMessageMode} from './lib/foregroundMessageAlerts'
 import MessageAlertToast from './components/MessageAlertToast'
 import ChaterCalls from './components/ChaterCalls'
@@ -1544,7 +1545,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
     catch { setClosureNotice('Your profile records were removed. Your sign-in account still exists. Enter your current password to finish closing it.');return }
     try {
       await accountSlotStore(firebaseAuth)?.forget(user.uid).catch(()=>undefined)
-      clearInboxProfileCache(user.uid);clearAccountGroupDrafts(user.uid);clearAccountGroupAttachmentRecoveries(user.uid);clearAccountDirectDrafts(user.uid);try{window.localStorage.removeItem('chater:scheduled-chater-calls:'+user.uid)}catch{/* optional device data */}clearAccountDirectAttachmentRecovery(user.uid);clearSavedNoteRecovery(user.uid);clearAccountPendingWallpapers(user.uid);clearForegroundMessageMode(user.uid);void clearGroupReminders(user.uid).catch(()=>undefined)
+      clearInboxProfileCache(user.uid);clearAccountGroupDrafts(user.uid);clearAccountGroupAttachmentRecoveries(user.uid);clearAccountDirectDrafts(user.uid);try{window.localStorage.removeItem('chater:scheduled-chater-calls:'+user.uid)}catch{/* optional device data */}clearAccountDirectAttachmentRecovery(user.uid);clearSavedNoteRecovery(user.uid);clearAccountPendingWallpapers(user.uid);clearForegroundMessageMode(user.uid);void clearBackgroundStyle(user.uid).catch(()=>undefined);void clearGroupReminders(user.uid).catch(()=>undefined)
       window.localStorage.removeItem(`chater:inbox:${user.uid}`)
       for(const key of Object.keys(window.localStorage))if(key.startsWith('chater:hidden-pending:'+user.uid+':'))window.localStorage.removeItem(key)
       window.localStorage.removeItem(`chater:profile:username:${user.uid}`)

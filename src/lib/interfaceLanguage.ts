@@ -12,6 +12,19 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Background alert style":"Style des notifications en arrière-plan",
+ "Choose how message notifications appear when Chater is not open. Names and message text are never included.":"Choisissez l’affichage des notifications de messages lorsque Chater n’est pas ouvert. Aucun nom ni texte de message n’est inclus.",
+ "Hide group mention details":"Masquer les détails des mentions de groupe",
+ "Always request silent message notifications":"Toujours demander des notifications de messages silencieuses",
+ "Example background mention notification":"Exemple de notification de mention en arrière-plan",
+ "Save background alert style":"Enregistrer le style des notifications",
+ "Background alert style saved.":"Style des notifications enregistré.",
+ "Could not confirm the saved background alert style.":"Impossible de confirmer le style des notifications enregistré.",
+ "Background alert style could not be confirmed.":"Impossible de confirmer le style des notifications.",
+ "Checking background alert style…":"Vérification du style des notifications…",
+ "Save generic, silent alerts":"Enregistrer des notifications génériques et silencieuses",
+ "Only this account and browser. Calls, in-app banners, mute settings and unread counts are unchanged. Quiet hours can still request silence. Your device controls notification sound; update Chater to apply the latest background behavior.":"Uniquement ce compte et ce navigateur. Les appels, les bannières dans l’application, les réglages de mise en sourdine et les non-lus ne changent pas. Les heures silencieuses restent actives. Votre appareil contrôle le son des notifications ; mettez Chater à jour pour appliquer le dernier comportement en arrière-plan.",
+
  "Checking stored file…":"Vérification du fichier stocké…",
  "Check stored file again":"Revérifier le fichier stocké",
  "Check stored file":"Vérifier le fichier stocké",

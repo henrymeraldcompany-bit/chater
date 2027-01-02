@@ -191,10 +191,10 @@ sqlite.close();
 // Service worker test exercises the visible notification, expiry, inactive
 // account filtering, and click-to-open without sending a real contact a call.
 const handlers={},shown=[],opened=[];
-let state={uid:'bob',enabled:true},quietEntry=null,scheduleEntry=null,quietReadFails=false,switchOnQuiet=false,focused=0;
+let state={uid:'bob',enabled:true},quietEntry=null,scheduleEntry=null,quietReadFails=false,switchOnQuiet=false,focused=0,styleEntry=null,styleReadFails=false,switchOnStyle=false;
 let workerClock=null;class WorkerDate extends Date{constructor(...args){super(...(args.length?args:[WorkerDate.now()]))}static now(){return workerClock??Date.now()}}
 const sw={registration:{scope:'https://henrymeraldcompany-bit.github.io/chater/',showNotification:async(title,options)=>shown.push({title,options})},addEventListener:(name,fn)=>{handlers[name]=fn},clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)}};
-vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url),'utf8'),{self:sw,URL,Date:WorkerDate,caches:{open:async()=>({match:async key=>{if(key.includes('__message_quiet_schedule__')){if(quietReadFails)throw Error('cache unavailable');return scheduleEntry?{json:async()=>scheduleEntry}:null}if(key.includes('__message_quiet__')){if(switchOnQuiet)state={...state,uid:'alice'};if(quietReadFails)throw Error('cache unavailable');return quietEntry?{json:async()=>quietEntry}:null}return {json:async()=>state}}})}});
+vm.runInNewContext(readFileSync(new URL('../public/call-push.js',import.meta.url),'utf8'),{self:sw,URL,Date:WorkerDate,caches:{open:async()=>({match:async key=>{if(key.includes('__message_background_style__')){assert(key.endsWith('account=bob'));if(styleReadFails)throw Error('unavailable');if(switchOnStyle)state={...state,uid:'alice'};return styleEntry?{json:async()=>styleEntry}:null}if(key.includes('__message_quiet_schedule__')){if(quietReadFails)throw Error('cache unavailable');return scheduleEntry?{json:async()=>scheduleEntry}:null}if(key.includes('__message_quiet__')){if(switchOnQuiet)state={...state,uid:'alice'};if(quietReadFails)throw Error('cache unavailable');return quietEntry?{json:async()=>quietEntry}:null}return {json:async()=>state}}})}});
 const fire=async(type,event)=>{let promise;handlers[type]({...event,waitUntil:p=>{promise=p}});await promise};
 await fire('push',{data:{json:()=>payload}});
 assert.equal(shown.length,1);assert.equal(shown[0].title,'Incoming Chater video call');
@@ -259,6 +259,27 @@ for(const [hour,minute,expected] of [[21,59,false],[22,0,true],[0,0,true],[6,59,
 }
 workerClock=null;
 scheduleEntry=null;
+// Style is read by the real service worker only for authorized background
+// messages. Mention category privacy and always-silent mode are independent.
+styleEntry={uid:'bob',mentionDetail:false,silent:false};
+await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});
+assert.equal(shown.at(-1).title,'New Chater message');assert.equal(shown.at(-1).options.body,'Open Chater to read your message.');assert.equal(shown.at(-1).options.silent,false);
+styleEntry={uid:'bob',mentionDetail:true,silent:true};
+await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});
+assert.equal(shown.at(-1).title,'Chater group mention');assert.equal(shown.at(-1).options.silent,true);assert(!('vibrate' in shown.at(-1).options));
+await fire('push',{data:{json:()=>({...mp,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).options.silent,true);
+await fire('push',{data:{json:()=>({...payload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).title,'Incoming Chater video call');assert.equal(shown.at(-1).options.silent,false);
+styleEntry={uid:'bob',mentionDetail:false,silent:false};quietEntry={uid:'bob',until:Date.now()+3600000};
+await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).title,'New Chater message');assert.equal(shown.at(-1).options.silent,true);
+quietEntry=null;
+for(const invalid of [{uid:'alice',mentionDetail:true,silent:false},{uid:'bob',mentionDetail:'true',silent:false},{uid:'bob',mentionDetail:true}]){
+ styleEntry=invalid;await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).title,'New Chater message');assert.equal(shown.at(-1).options.silent,true);
+}
+styleReadFails=true;await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).title,'New Chater message');assert.equal(shown.at(-1).options.silent,true);styleReadFails=false;
+styleEntry={uid:'bob',mentionDetail:true,silent:false};switchOnStyle=true;const beforeStyleSwitch=shown.length;
+await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});assert.equal(shown.length,beforeStyleSwitch);
+switchOnStyle=false;state.uid='bob';styleEntry=null;
+await fire('push',{data:{json:()=>({...mentionPayload,expiresAt:Date.now()+10000})}});assert.equal(shown.at(-1).title,'Chater group mention');assert.equal(shown.at(-1).options.silent,false);
 // Missed cards cannot show for an inactive/disabled/visible device or open a stale ring.
 const missedPayload={type:'missed-call',callId:'qa-missed',recipient:'bob',sender:'alice',kind:'voice',expiresAt:Date.now()+50000};
 let beforeMissed=shown.length;state={uid:'bob',enabled:true,missedEnabled:true};sw.clients.matchAll=async()=>[];

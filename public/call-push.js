@@ -57,6 +57,20 @@ self.addEventListener('push',event=>{
    quietEntry=saved?await saved.json().catch(()=>null):null;
    quietSchedule=schedule?await schedule.json().catch(()=>null):null;
   }catch{/* If the quiet record cannot be read, avoid an unwanted sound. */quietReadFailed=true}
+  // Device/account-only style. No user names or message bodies are present
+  // in the authenticated payload. On malformed/unreadable style, request
+  // silence and omit mention classification rather than disclose it.
+  let mentionDetail=true,alwaysSilent=false;
+  try{
+   const url=new URL('__message_background_style__',CHATER_CALL_SCOPE);
+   url.searchParams.set('account',state.uid);
+   const response=await cache.match(url.href);
+   if(response){
+    const style=await response.json();
+    if(style?.uid!==state.uid||typeof style.mentionDetail!=='boolean'||typeof style.silent!=='boolean')throw Error('Invalid style');
+    mentionDetail=style.mentionDetail;alwaysSilent=style.silent;
+   }
+  }catch{mentionDetail=false;alwaysSilent=true}
   // Re-check owner and preferences after the asynchronous local lookup.
   const latestResponse=await cache.match(CHATER_CALL_STATE),latest=latestResponse?await latestResponse.json().catch(()=>null):null;
   const latestPrefs=latest?.messagePrefs;
@@ -65,8 +79,8 @@ self.addEventListener('push',event=>{
   const validMinute=value=>Number.isInteger(value)&&value>=0&&value<1440;
   const start=quietSchedule?.start,end=quietSchedule?.end;
   const scheduledQuiet=quietSchedule?.uid===latest.uid&&validMinute(start)&&validMinute(end)&&start!==end&&(start<end?minute>=start&&minute<end:minute>=start||minute<end);
-  quiet=quietReadFailed||scheduledQuiet||(quietEntry?.uid===latest.uid&&Number.isSafeInteger(quietEntry.until)&&quietEntry.until>now&&quietEntry.until<=now+8*60*60*1000);
-  const mentioned=payload.scope==='group'&&payload.mentioned===true;
+  quiet=alwaysSilent||quietReadFailed||scheduledQuiet||(quietEntry?.uid===latest.uid&&Number.isSafeInteger(quietEntry.until)&&quietEntry.until>now&&quietEntry.until<=now+8*60*60*1000);
+  const mentioned=mentionDetail&&payload.scope==='group'&&payload.mentioned===true;
   await self.registration.showNotification(mentioned?'Chater group mention':'New Chater message',{
    body:mentioned?'You were mentioned in a group. Open Chater to read your message.':'Open Chater to read your message.',
    icon:new URL('icons/chater.svg',CHATER_CALL_SCOPE).href,

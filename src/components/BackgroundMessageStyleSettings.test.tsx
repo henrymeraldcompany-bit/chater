@@ -1,0 +1,63 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest'
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {readBackgroundStyle,clearBackgroundStyle,saveBackgroundStyle} from '../lib/backgroundMessageStyle'
+import {InterfaceLanguageContext} from '../lib/interfaceLanguage'
+import BackgroundMessageStyleSettings from './BackgroundMessageStyleSettings'
+const records=new Map<string,string>()
+const put=vi.fn(async(key:string,response:Response)=>{records.set(key,await response.text())})
+const key=(uid:string)=>'http://localhost:3000/chater/__message_background_style__?account='+uid
+const find=(uid:string)=>[...records.keys()].find(k=>k.endsWith('account='+uid))!
+beforeEach(()=>{records.clear();put.mockReset().mockImplementation(async(key:string,response:Response)=>{records.set(key,await response.text())});vi.stubGlobal('caches',{open:vi.fn(async()=>({match:async(k:string)=>records.has(k)?new Response(records.get(k)):undefined,put,delete:async(k:string)=>records.delete(k)}))})})
+afterEach(()=>{cleanup();vi.unstubAllGlobals();localStorage.clear()})
+it('saves both choices explicitly, verifies readback and isolates browser/account preferences',async()=>{
+ const {rerender}=render(<BackgroundMessageStyleSettings key="alice" uid="alice"/>)
+ const hide=await screen.findByRole('checkbox',{name:'Hide group mention details'})
+ const silent=screen.getByRole('checkbox',{name:'Always request silent message notifications'})
+ expect(hide).not.toBeChecked();expect(silent).not.toBeChecked()
+ fireEvent.click(hide);fireEvent.click(silent)
+ expect(screen.getByText('New Chater message')).toBeInTheDocument()
+ expect(put).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Save background alert style'}))
+ await screen.findByText('Background alert style saved.')
+ expect(await readBackgroundStyle('alice')).toEqual({mentionDetail:false,silent:true})
+ expect(await readBackgroundStyle('bob')).toEqual({mentionDetail:true,silent:false})
+ expect(records.size).toBe(1)
+ rerender(<BackgroundMessageStyleSettings key="bob" uid="bob"/>)
+ expect(await screen.findByRole('checkbox',{name:'Hide group mention details'})).not.toBeChecked()
+ rerender(<BackgroundMessageStyleSettings key="alice" uid="alice"/>)
+ expect(await screen.findByRole('checkbox',{name:'Hide group mention details'})).toBeChecked()
+ expect(screen.getByRole('checkbox',{name:'Always request silent message notifications'})).toBeChecked()
+})
+it('does not claim saved on denied storage; permits explicit safe recovery of invalid record',async()=>{
+ await saveBackgroundStyle('alice',{mentionDetail:true,silent:false})
+ records.set(find('alice'),'not json')
+ render(<BackgroundMessageStyleSettings uid="alice"/>)
+ await screen.findByText('Background alert style could not be confirmed.')
+ expect(screen.queryByRole('checkbox')).toBeNull()
+ put.mockRejectedValueOnce(Error('storage denied'))
+ fireEvent.click(screen.getByRole('button',{name:'Save generic, silent alerts'}))
+ await screen.findByText('Could not confirm the saved background alert style.')
+ expect(screen.queryByText('Background alert style saved.')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'Save generic, silent alerts'}))
+ await screen.findByText('Background alert style saved.')
+ expect(await readBackgroundStyle('alice')).toEqual({mentionDetail:false,silent:true})
+})
+it('rejects mismatched record owner, cleans up only intended account and rejects invalid key',async()=>{
+ await saveBackgroundStyle('alice',{mentionDetail:false,silent:false})
+ await saveBackgroundStyle('bob',{mentionDetail:true,silent:true})
+ records.set(find('alice'),JSON.stringify({uid:'bob',mentionDetail:true,silent:false}))
+ await expect(readBackgroundStyle('alice')).rejects.toThrow()
+ await clearBackgroundStyle('alice')
+ expect(await readBackgroundStyle('alice')).toEqual({mentionDetail:true,silent:false})
+ expect(await readBackgroundStyle('bob')).toEqual({mentionDetail:true,silent:true})
+ await expect(saveBackgroundStyle('../bob',{mentionDetail:false,silent:true})).rejects.toThrow()
+ expect(records.has(key('../bob'))).toBe(false)
+})
+it('localizes controls without changing the confirmed preference until Save',async()=>{
+ render(<InterfaceLanguageContext.Provider value="fr"><BackgroundMessageStyleSettings uid="alice"/></InterfaceLanguageContext.Provider>)
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Masquer les détails des mentions de groupe'}))
+ expect(screen.getByText('New Chater message')).toBeInTheDocument()
+ expect(put).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Enregistrer le style des notifications'}))
+ await waitFor(()=>expect(screen.getByText('Style des notifications enregistré.')).toBeInTheDocument())
+})
