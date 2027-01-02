@@ -37,12 +37,12 @@ describe('local call connection evidence',()=>{
   const peer={current:first}
   const {result,rerender,unmount}=renderHook(({enabled,id})=>useCallConnectionQuality(peer,id,enabled),{initialProps:{enabled:true,id:'call-a'}})
   await act(async()=>{await vi.advanceTimersByTimeAsync(0)})
-  expect(result.current).toBe(false)
+  expect(result.current.weak).toBe(false)
   await act(async()=>{await vi.advanceTimersByTimeAsync(5000)})
-  expect(result.current).toBe(true)
+  expect(result.current.weak).toBe(true)
   getStats.mockResolvedValue(asReport([transport(),pair(.2)]))
   await act(async()=>{await vi.advanceTimersByTimeAsync(10000)})
-  expect(result.current).toBe(false)
+  expect(result.current.weak).toBe(false)
   let resolve!:(v:ReturnType<typeof asReport>)=>void
   getStats.mockImplementationOnce(()=>new Promise(r=>{resolve=r}))
   await act(async()=>{await vi.advanceTimersByTimeAsync(5000)})
@@ -52,10 +52,45 @@ describe('local call connection evidence',()=>{
   const replacement={connectionState:'connected',getStats:vi.fn(async()=>asReport([]))} as unknown as RTCPeerConnection
   peer.current=replacement;rerender({enabled:true,id:'call-b'})
   await act(async()=>resolve(asReport([transport(),pair(.9)])))
-  expect(result.current).toBe(false)
+  expect(result.current.weak).toBe(false)
   rerender({enabled:false,id:'call-b'});unmount()
   const calls=(replacement.getStats as ReturnType<typeof vi.fn>).mock.calls.length
   await act(async()=>{await vi.advanceTimersByTimeAsync(20000)})
   expect(replacement.getStats).toHaveBeenCalledTimes(calls)
  })
+})
+
+it('reports actual selected route, max RTT and recent per-media loss without candidate identifiers or addresses',()=>{
+ const selected={...pair(.123),localCandidateId:'local',remoteCandidateId:'remote'}
+ const local={id:'local',type:'local-candidate',candidateType:'srflx',address:'PRIVATE_IP'}
+ const remote={id:'remote',type:'remote-candidate',candidateType:'host',address:'PRIVATE_IP_2'}
+ const old=sampleCallQuality([transport(),selected,local,remote,inbound(100,10),{...inbound(100,0,'video'),kind:'video'}],new Map())
+ expect(old.details).toEqual({roundTripMs:123,audioLossPercent:null,videoLossPercent:null,path:'direct'})
+ const newer=sampleCallQuality([transport(),selected,local,{...remote,candidateType:'relay'},inbound(175,35),{...inbound(200,0,'video'),kind:'video'}],old.counters)
+ expect(newer.details).toEqual({roundTripMs:123,audioLossPercent:25,videoLossPercent:0,path:'relay'})
+ expect(JSON.stringify(newer.details)).not.toMatch(/PRIVATE_IP|local|remote|selected/)
+ expect(sampleCallQuality([selected,local,remote],old.counters).details).toMatchObject({path:'unknown',roundTripMs:null})
+ expect(sampleCallQuality([transport(),selected,local],old.counters).details.path).toBe('unknown')
+ const mixed=sampleCallQuality([transport(),{...transport('second'),id:'tx2'},selected,local,remote,{...pair(.2,'second'),localCandidateId:'local2',remoteCandidateId:'remote'},{...local,id:'local2',candidateType:'relay'}],new Map())
+ expect(mixed.details).toMatchObject({path:'mixed',roundTripMs:200})
+})
+it('clears stale diagnostics while a sample stalls, rejects over-age results and clears on disconnect',async()=>{
+ vi.useFakeTimers()
+ const sample=asReport([transport(),pair(.15)])
+ const getStats=vi.fn(async()=>sample)
+ const pc={connectionState:'connected',getStats} as unknown as RTCPeerConnection
+ const peer={current:pc}
+ const {result,rerender}=renderHook(({connected})=>useCallConnectionQuality(peer,'call',connected),{initialProps:{connected:true}})
+ await act(async()=>{await vi.advanceTimersByTimeAsync(0)})
+ expect(result.current.details?.roundTripMs).toBe(150)
+ let finish!:(v:ReturnType<typeof asReport>)=>void
+ getStats.mockImplementationOnce(()=>new Promise(r=>{finish=r}))
+ await act(async()=>{await vi.advanceTimersByTimeAsync(25000)})
+ expect(result.current.details).toBeNull()
+ await act(async()=>finish(sample))
+ expect(result.current.details).toBeNull()
+ await act(async()=>{await vi.advanceTimersByTimeAsync(5000)})
+ expect(result.current.details?.roundTripMs).toBe(150)
+ rerender({connected:false})
+ expect(result.current.details).toBeNull()
 })

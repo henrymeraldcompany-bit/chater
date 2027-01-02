@@ -168,7 +168,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 153 | Add missed-call notifications. | Partial | R68 server-authorized timeout marker and opt-in foreground alert; R71 checks exact hidden-entry preference before alert; R142 separately opted-in closed-app missed push from a fresh caller-confirmed unanswered timeout; caller connection and real handset QA remain. |
 | 154 | Add call links. | Open | Not yet verified as implemented. |
 | 155 | Add screen sharing where supported. | Partial | R74 connected video-call explicit browser display capture, selected video-only track replacement, peer source label, stop and camera-off recovery. Synthetic controls/track lifecycle verified; genuine two-device WebRTC and handset support QA pending. |
-| 156 | Improve call reliability on weak networks. | Partial | R99 opt-in outgoing video bitrate cap on actual sender; no ICE restart or relay yet; physical weak-network tests pending. |
+| 156 | Improve call reliability on weak networks. | Partial | R99/R189 opt-in outgoing bitrate controls; R124 warnings, R149 one-shot ICE restart, R205 local measured connection details with explicit unknown/stale handling. Relay and physical weak-network tests pending. |
 | | **PHASE 10 — SECURITY AND PRIVACY** | | |
 | 157 | Design an audited end-to-end encryption system. | Open | Not yet verified as implemented. |
 | 158 | Implement secure key management. | Open | Not yet verified as implemented. |
@@ -212,7 +212,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 193 | Add abuse investigation tools. | Open | Not yet verified as implemented. |
 | 194 | Add spam and fraud detection. | Open | Not yet verified as implemented. |
 | 195 | Add account suspension and appeals. | Open | Not yet verified as implemented. |
-| 196 | Add service health monitoring. | Open | Not yet verified as implemented. |
+| 196 | Add service health monitoring. | Partial | R126 connection help, R135 production health workflow, R188 byte-integrity/deployment probes and R205 only-local live call connection diagnostics. Full end-to-end and physical delivery checks pending. |
 | 197 | Add privacy-respecting usage analytics. | Open | Not yet verified as implemented. |
 | | **PHASE 14 — PWA AND DEVICE SUPPORT** | | |
 | 198 | Complete installable PWA functionality. | Partial | R85 installable manifest with standard raster/maskable icons, native install prompt and platform fallback; physical device installation pending. |
