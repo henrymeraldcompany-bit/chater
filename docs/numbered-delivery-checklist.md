@@ -190,7 +190,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 173 | Add Moment notifications. | Partial | R69 opt-in foreground alerts for up to 12 recent chat owners; no initial replay, media request, or automatic view. Closed-app Moment push pending. |
 | 174 | Add notification preferences. | Partial | R84 separate message and call opt-ins, private mute/block sync, owner isolation and repair; R68/R69 foreground missed-call and Moment alerts.  R209 independent background mention-category privacy and always-silent request; device behavior pending. |
 | 175 | Implement chat backups. | Partial | R130/R137/R158/R185/R186 bounded local passphrase-encrypted text and selected-file backups for direct/group/Saved Messages; full automated encrypted backup pending. |
-| 176 | Implement backup restoration. | Partial | R130 read-only text archive viewer, R158/R185 local individual file recovery, R202 explicit all-file ZIP recovery with original bytes; live-chat restore and physical device QA pending. |
+| 176 | Implement backup restoration. | Partial | R130 read-only text archive viewer, R158/R185 local individual file recovery, R202 explicit all-file ZIP recovery with original bytes; live-chat restore and physical device QA pending.  R212 local text archive search, locking and new passphrase-protected copy; no import into live chats. |
 | 177 | Add chat export. | Partial | R58/R65/R70 confirmed loaded direct and group visible text, UTC dates, partial-window disclosure and fresh group membership; media/full backup export pending |
 | 178 | Add media backup preferences. | Open | Not yet verified as implemented. |
 | | **PHASE 12 — ADVANCED FEATURES** | | |

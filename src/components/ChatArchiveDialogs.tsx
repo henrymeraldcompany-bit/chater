@@ -1,9 +1,11 @@
-import {useLayoutEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {LockKeyhole,X} from 'lucide-react'
-import {archiveCryptoAvailable,archivePassphraseValid,decryptChatArchive,MAX_ARCHIVE_BYTES} from '../lib/chatArchive'
+import {archiveCryptoAvailable,archivePassphraseValid,decryptChatArchive,encryptChatArchive,downloadEncryptedChatArchive,MAX_ARCHIVE_BYTES} from '../lib/chatArchive'
 import {useModalKeyboardFocus} from '../lib/modalKeyboardFocus'
 import {exportDateBounds,type ExportDateRange} from '../lib/exportDateRange'
 import {localDateInput} from '../lib/dateHistory'
+import {searchArchiveText,MAX_ARCHIVE_SEARCH_QUERY,type ArchiveTextSearchResult} from '../lib/archiveTextSearch'
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 
 export type ArchiveRequest={secret:string;signal:AbortSignal;range?:ExportDateRange}
 export function EncryptedArchiveDialog({onClose,onExport,notes=false}:{onClose:()=>void;onExport:(request:ArchiveRequest)=>Promise<boolean>;notes?:boolean}){
@@ -45,36 +47,80 @@ export function EncryptedArchiveDialog({onClose,onExport,notes=false}:{onClose:(
   {notice&&<p role="status">{notice}</p>}
  </section></div>
 }
+const archivePageVisible=()=>document.visibilityState!=='hidden'
 export function ChatArchiveReader(){
- const [open,setOpen]=useState(false),[file,setFile]=useState<File|null>(null),[secret,setSecret]=useState(''),[text,setText]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+ const {t}=useInterfaceLanguage()
+ const [open,setOpen]=useState(false),[file,setFile]=useState<File|null>(null),[secret,setSecret]=useState(''),[text,setText]=useState(''),[busy,setBusy]=useState<'unlock'|'renew'|null>(null),[notice,setNotice]=useState('')
+ const [query,setQuery]=useState(''),[result,setResult]=useState<ArchiveTextSearchResult|null>(null)
+ const [renew,setRenew]=useState(false),[fresh,setFresh]=useState(''),[confirm,setConfirm]=useState('')
  const active=useRef<AbortController|null>(null)
+ const clearPlain=useCallback(()=>{setText('');setQuery('');setResult(null);setRenew(false);setFresh('');setConfirm('')},[])
+ const lock=useCallback(()=>{active.current?.abort();active.current=null;setBusy(null);setSecret('');clearPlain();setNotice('')},[clearPlain])
+ const reset=()=>{lock();setFile(null)}
  useLayoutEffect(()=>()=>{active.current?.abort();active.current=null},[])
- const reset=()=>{active.current?.abort();active.current=null;setBusy(false);setFile(null);setSecret('');setText('');setNotice('')}
+ useEffect(()=>{
+  // Do not leave readable history, search results or a new passphrase on
+  // screen after backgrounding. Retain only the selected encrypted file.
+  const hidden=()=>{if(document.visibilityState==='hidden')lock()}
+  document.addEventListener('visibilitychange',hidden)
+  return ()=>document.removeEventListener('visibilitychange',hidden)
+ },[lock])
  const unlock=async()=>{
   if(active.current||!file||!archivePassphraseValid(secret)||!archiveCryptoAvailable())return
-  const operation=new AbortController();active.current=operation;setBusy(true);setNotice('');setText('')
+  const operation=new AbortController();active.current=operation;setBusy('unlock');setNotice('');clearPlain()
   const password=secret;setSecret('')
   try{
    const bytes=new Uint8Array(await file.arrayBuffer())
    operation.signal.throwIfAborted()
    const result=await decryptChatArchive(bytes,password,operation.signal)
-   if(active.current===operation&&!operation.signal.aborted)setText(result)
-  }catch{if(active.current===operation&&!operation.signal.aborted)setNotice('Could not open the archive. Check your passphrase and file.')}
-  finally{if(active.current===operation){active.current=null;setBusy(false)}}
+   if(active.current===operation&&!operation.signal.aborted&&archivePageVisible())setText(result)
+  }catch{if(active.current===operation&&!operation.signal.aborted)setNotice(t('Could not open the archive. Check your passphrase and file.'))}
+  finally{if(active.current===operation){active.current=null;setBusy(null)}}
+ }
+ const renewCopy=async()=>{
+  if(active.current||!text||!renew||!archivePassphraseValid(fresh)||fresh!==confirm||!archivePageVisible())return
+  const operation=new AbortController(),password=fresh,plain=text
+  active.current=operation;setBusy('renew');setFresh('');setConfirm('');setNotice('')
+  try{
+   const bytes=await encryptChatArchive(plain,password,operation.signal)
+   if(active.current===operation&&!operation.signal.aborted&&archivePageVisible()){
+    downloadEncryptedChatArchive(bytes,'chater-renewed-history.chaterbackup')
+    setRenew(false);setNotice(t('New encrypted copy prepared. The original archive and its old passphrase are unchanged.'))
+   }
+  }catch{if(active.current===operation&&!operation.signal.aborted)setNotice(t('Could not prepare a new encrypted copy. No plaintext file was downloaded.'))}
+  finally{if(active.current===operation){active.current=null;setBusy(null)}}
  }
  return <section className="theme-settings archive-reader" aria-labelledby="chater-archive-reader">
-  <div className="accent-settings-heading"><h3 id="chater-archive-reader">Encrypted chat archives</h3><LockKeyhole size={18}/></div>
-  <p className="accent-help">Open a downloaded .chaterbackup file privately on this device. It is a read-only text copy of chats or Saved Messages, not an import into your chats.</p>
-  {!open?<button type="button" className="secondary-button" onClick={()=>setOpen(true)}>Open encrypted archive</button>:<>
-   {!archiveCryptoAvailable()?<p role="status">Secure local decryption is unavailable in this browser.</p>:<>
-    <label>Choose encrypted archive<input type="file" accept=".chaterbackup,application/octet-stream" disabled={busy} onChange={e=>{const selected=e.target.files?.[0];e.target.value='';setText('');setSecret('');setNotice('');if(!selected)return;if(selected.size<=52||selected.size>MAX_ARCHIVE_BYTES){setFile(null);setNotice('Choose a valid Chater archive up to 5 MB.');return}setFile(selected)}}/></label>
-    {file&&<p className="accent-help">Archive selected ({Math.ceil(file.size/1024)} KB).</p>}
-    <label>Archive passphrase<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
-    <button type="button" className="primary-button" disabled={busy||!file||!archivePassphraseValid(secret)} onClick={()=>void unlock()}>{busy?'Unlocking…':'Unlock archive'}</button>
-    {text&&<div className="archive-content"><strong>Decrypted text (read only)</strong><pre tabIndex={0} aria-label="Archived messages">{text}</pre><p className="accent-help">Keep this screen private. Close the archive when finished.</p></div>}
+  <div className="accent-settings-heading"><h3 id="chater-archive-reader">{t('Encrypted chat archives')}</h3><LockKeyhole size={18}/></div>
+  <p className="accent-help">{t('Open a downloaded .chaterbackup file privately on this device. It is a read-only text copy of chats or Saved Messages, not an import into your chats.')}</p>
+  {!open?<button type="button" className="secondary-button" onClick={()=>setOpen(true)}>{t('Open encrypted archive')}</button>:<>
+   {!archiveCryptoAvailable()?<p role="status">{t('Secure local decryption is unavailable in this browser.')}</p>:<>
+    <label>{t('Choose encrypted archive')}<input type="file" accept=".chaterbackup,application/octet-stream" disabled={!!busy} onChange={e=>{const selected=e.target.files?.[0];e.target.value='';lock();if(!selected)return;if(selected.size<=52||selected.size>MAX_ARCHIVE_BYTES){setFile(null);setNotice(t('Choose a valid Chater archive up to 5 MB.'));return}setFile(selected)}}/></label>
+    {file&&<p className="accent-help">{t('Archive selected')} ({Math.ceil(file.size/1024)} KB).</p>}
+    <label>{t('Archive passphrase')}<input type="password" autoComplete="off" maxLength={256} disabled={!!busy} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
+    <button type="button" className="primary-button" disabled={!!busy||!file||!archivePassphraseValid(secret)} onClick={()=>void unlock()}>{t(busy==='unlock'?'Unlocking…':'Unlock archive')}</button>
+    {text&&<div className="archive-content"><strong>{t('Decrypted text (read only)')}</strong><pre tabIndex={0} aria-label={t('Archived messages')}>{text}</pre>
+     <p className="accent-help">{t('Keep this screen private. Lock the archive when finished. It locks when this page is hidden.')}</p>
+     <form className="archive-search" onSubmit={e=>{e.preventDefault();if(query.trim())setResult(searchArchiveText(text,query))}}>
+      <label>{t('Search within archive')}<input type="search" value={query} maxLength={MAX_ARCHIVE_SEARCH_QUERY} autoComplete="off" onChange={e=>{setQuery(e.target.value);setResult(null)}}/></label>
+      <button type="submit" className="secondary-button" disabled={!query.trim()}>{t('Find in archive')}</button>
+      {result&&<div aria-live="polite"><p>{result.rows.length?result.rows.length+(result.more?'+':'')+' '+t(result.rows.length===1&&!result.more?'matching line':'matching lines'):t('No matching lines in this archive.')}</p>
+       <ol className="archive-search-results">{result.rows.map(row=><li key={row.line}><small>{t('Line')} {row.line}</small><div>{row.excerpt}</div></li>)}</ol>
+       {result.more&&<p className="accent-help">{t('Only the first 80 matching lines are shown. Narrow your search for more precise results.')}</p>}
+      </div>}
+     </form>
+     {!renew?<button type="button" className="secondary-button" disabled={!!busy} onClick={()=>{setRenew(true);setNotice('')}}>{t('Make a new encrypted copy')}</button>:<div className="shared-storage-review" role="group" aria-label={t('Re-encrypt archive')}>
+      <p className="accent-help">{t('Create a new encrypted file with a passphrase you choose. This does not change or protect the original archive. Keep or securely remove old copies yourself.')}</p>
+      <label>{t('New archive passphrase')}<input type="password" autoComplete="off" maxLength={256} disabled={!!busy} value={fresh} onChange={e=>setFresh(e.target.value)}/></label>
+      <label>{t('Confirm new archive passphrase')}<input type="password" autoComplete="off" maxLength={256} disabled={!!busy} value={confirm} onChange={e=>setConfirm(e.target.value)}/></label>
+      <p className="accent-help">{t('Use a separate passphrase of at least 16 characters. Chater cannot recover it.')}</p>
+      <div className="group-row-actions"><button type="button" className="secondary-button" disabled={!!busy} onClick={()=>{setRenew(false);setFresh('');setConfirm('')}}>{t('Cancel')}</button><button type="button" className="primary-button" disabled={!!busy||!archivePassphraseValid(fresh)||fresh!==confirm} onClick={()=>void renewCopy()}>{t(busy==='renew'?'Preparing encrypted archive…':'Encrypt new copy')}</button></div>
+     </div>}
+     <button type="button" className="secondary-button" onClick={lock}>{t('Lock archive')}</button>
+    </div>}
     {notice&&<p role="status">{notice}</p>}
    </>}
-   <button type="button" className="secondary-button" onClick={()=>{reset();setOpen(false)}}>{busy?'Cancel and close':'Close archive'}</button>
+   <button type="button" className="secondary-button" onClick={()=>{reset();setOpen(false)}}>{t(busy?'Cancel and close':'Close archive')}</button>
   </>}
  </section>
 }

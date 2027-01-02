@@ -46,3 +46,17 @@ it('round-trips a dated text archive with its range and partial-history warning 
  expect(new TextDecoder().decode(bytes)).not.toContain('Dated private message')
  expect(await decryptChatArchive(bytes,secret)).toBe(dated)
 },20000)
+
+it('renews an authenticated archive into a new encrypted file without changing original bytes or passphrase',async()=>{
+ const original=await encryptChatArchive(text,secret)
+ const saved=original.slice()
+ const renewedSecret='a separately chosen replacement passphrase'
+ const recovered=await decryptChatArchive(original,secret)
+ const renewed=await encryptChatArchive(recovered,renewedSecret)
+ expect(original).toEqual(saved)
+ expect(renewed).not.toEqual(original)
+ expect(await decryptChatArchive(renewed,renewedSecret)).toBe(text)
+ expect(await decryptChatArchive(original,secret)).toBe(text)
+ await expect(decryptChatArchive(renewed,secret)).rejects.toThrow()
+ await expect(decryptChatArchive(original,renewedSecret)).rejects.toThrow()
+},20000)

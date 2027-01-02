@@ -2797,3 +2797,8 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .background-alert-style label span{min-width:0;overflow-wrap:anywhere}
 .background-alert-style input{flex:none;width:20px;height:20px;accent-color:var(--accent)}
 .background-alert-style input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.archive-search{display:grid;gap:8px;min-width:0}
+.archive-search-results{max-height:28vh;overflow:auto;display:grid;gap:7px;list-style:none;margin:0;padding:0}
+.archive-search-results li{min-width:0;border:1px solid var(--border);border-radius:8px;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.archive-search-results small{color:var(--text-muted)}

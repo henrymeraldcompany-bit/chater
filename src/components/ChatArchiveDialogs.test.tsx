@@ -1,8 +1,8 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {ChatArchiveReader,EncryptedArchiveDialog} from './ChatArchiveDialogs'
-import {decryptChatArchive} from '../lib/chatArchive'
-vi.mock('../lib/chatArchive',async original=>({...await original<typeof import('../lib/chatArchive')>(),archiveCryptoAvailable:()=>true,decryptChatArchive:vi.fn()}))
+import {decryptChatArchive,encryptChatArchive,downloadEncryptedChatArchive} from '../lib/chatArchive'
+vi.mock('../lib/chatArchive',async original=>({...await original<typeof import('../lib/chatArchive')>(),archiveCryptoAvailable:()=>true,decryptChatArchive:vi.fn(),encryptChatArchive:vi.fn(),downloadEncryptedChatArchive:vi.fn()}))
 afterEach(()=>{cleanup();vi.resetAllMocks()})
 const pass='a separate secure passphrase'
 it('requires matching passphrases and explicit export; clears password fields, aborts on cancel',async()=>{
@@ -55,4 +55,70 @@ it('requires valid chosen dates and sends the range only to the encrypted export
  fireEvent.click(screen.getByRole('button',{name:'Encrypt and download'}))
  await waitFor(()=>expect(onClose).toHaveBeenCalledTimes(1))
  expect(onExport).toHaveBeenCalledWith({secret:pass,range:{from:'2026-01-01',through:'2026-01-31'},signal:expect.any(AbortSignal)})
+})
+
+const archiveText='Chater — private history\nFirst hello\nSecond HELLO\n<img src=x> private'
+async function openReader(){
+ vi.mocked(decryptChatArchive).mockResolvedValue(archiveText)
+ const view=render(<ChatArchiveReader/>)
+ fireEvent.click(screen.getByRole('button',{name:'Open encrypted archive'}))
+ const file=new File([new Uint8Array(100)],'private.chaterbackup')
+ Object.defineProperty(file,'arrayBuffer',{value:async()=>new ArrayBuffer(100)})
+ fireEvent.change(screen.getByLabelText('Choose encrypted archive'),{target:{files:[file]}})
+ fireEvent.change(screen.getByLabelText('Archive passphrase'),{target:{value:pass}})
+ fireEvent.click(screen.getByRole('button',{name:'Unlock archive'}))
+ await waitFor(()=>expect(screen.getByLabelText('Archived messages')).toBeInTheDocument())
+ return view
+}
+it('searches decrypted text locally on request, clears results on change and locks without losing encrypted selection',async()=>{
+ await openReader()
+ fireEvent.change(screen.getByLabelText('Search within archive'),{target:{value:'hello'}})
+ expect(screen.queryByText('2 matching lines')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Find in archive'}))
+ expect(screen.getByText('2 matching lines')).toBeInTheDocument()
+ expect(screen.getByText('Line 2')).toBeInTheDocument()
+ expect(screen.getByText('Line 3')).toBeInTheDocument()
+ fireEvent.change(screen.getByLabelText('Search within archive'),{target:{value:'<img'}})
+ expect(screen.queryByText('2 matching lines')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Find in archive'}))
+ expect(screen.getByText('1 matching line')).toBeInTheDocument()
+ expect(screen.queryByRole('img')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Lock archive'}))
+ expect(screen.queryByLabelText('Archived messages')).not.toBeInTheDocument()
+ expect(screen.queryByLabelText('Search within archive')).not.toBeInTheDocument()
+ expect(screen.getByText(/Archive selected/)).toBeInTheDocument()
+ expect(decryptChatArchive).toHaveBeenCalledTimes(1)
+})
+it('creates a distinct encrypted copy only after matching new passphrases, preserving exact authenticated text',async()=>{
+ await openReader()
+ const fresh='different very long passphrase',bytes=new Uint8Array([1,2,3])
+ vi.mocked(encryptChatArchive).mockResolvedValue(bytes)
+ fireEvent.click(screen.getByRole('button',{name:'Make a new encrypted copy'}))
+ expect(screen.getByText(/does not change or protect the original archive/)).toBeInTheDocument()
+ fireEvent.change(screen.getByLabelText('New archive passphrase',{exact:true}),{target:{value:fresh}})
+ expect(screen.getByRole('button',{name:'Encrypt new copy'})).toBeDisabled()
+ fireEvent.change(screen.getByLabelText('Confirm new archive passphrase'),{target:{value:fresh}})
+ fireEvent.click(screen.getByRole('button',{name:'Encrypt new copy'}))
+ await waitFor(()=>expect(downloadEncryptedChatArchive).toHaveBeenCalledWith(bytes,'chater-renewed-history.chaterbackup'))
+ expect(encryptChatArchive).toHaveBeenCalledWith(archiveText,fresh,expect.any(AbortSignal))
+ expect(screen.getByText(/original archive and its old passphrase are unchanged/)).toBeInTheDocument()
+ expect(screen.getByLabelText('Archived messages')).toBeInTheDocument()
+})
+it('cancels new encrypted copy when hidden and drops late output, clearing archive text and passphrases',async()=>{
+ await openReader()
+ let finish!:(value:Uint8Array)=>void,signal!:AbortSignal
+ vi.mocked(encryptChatArchive).mockImplementation((_text,_pass,s)=>{signal=s!;return new Promise(resolve=>finish=resolve)})
+ fireEvent.click(screen.getByRole('button',{name:'Make a new encrypted copy'}))
+ fireEvent.change(screen.getByLabelText('New archive passphrase',{exact:true}),{target:{value:pass}})
+ fireEvent.change(screen.getByLabelText('Confirm new archive passphrase'),{target:{value:pass}})
+ fireEvent.click(screen.getByRole('button',{name:'Encrypt new copy'}))
+ const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden')
+ try{
+  fireEvent(document,new Event('visibilitychange'))
+  expect(signal.aborted).toBe(true)
+  expect(screen.queryByLabelText('Archived messages')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('New archive passphrase',{exact:true})).not.toBeInTheDocument()
+  await act(async()=>finish(new Uint8Array([1])))
+  expect(downloadEncryptedChatArchive).not.toHaveBeenCalled()
+ }finally{visibility.mockRestore()}
 })
