@@ -4,6 +4,8 @@ import {archiveCryptoAvailable,archivePassphraseValid} from '../lib/chatArchive'
 import {downloadArchivedFile,downloadMediaArchive,decryptMediaArchive,MAX_MEDIA_ARCHIVE_BYTES,MAX_MEDIA_ARCHIVE_FILES,MAX_MEDIA_ARCHIVE_PAYLOAD,validMediaArchiveMeta,wipeArchivedFiles,type ArchivedFile} from '../lib/mediaArchive'
 import {prepareMediaArchive,sameArchiveTarget,type MediaArchiveContext,type MediaArchiveTarget} from '../lib/mediaArchiveExport'
 import {fileSizeLabel} from '../lib/attachments'
+import {downloadMediaRecoveryZip,recoveryZipName} from '../lib/mediaRecoveryZip'
+import {useInterfaceLanguage} from '../lib/interfaceLanguage'
 
 export function MediaArchivePanel({context,allowed,targets}:{context:MediaArchiveContext;allowed:boolean;targets:MediaArchiveTarget[]}){
  const [open,setOpen]=useState(false),[selected,setSelected]=useState<MediaArchiveTarget[]>([]),[secret,setSecret]=useState(''),[confirm,setConfirm]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
@@ -54,10 +56,12 @@ export function MediaArchivePanel({context,allowed,targets}:{context:MediaArchiv
  </section>
 }
 export function MediaArchiveReader(){
+ const {t}=useInterfaceLanguage()
+ const [confirmZip,setConfirmZip]=useState(false)
  const [open,setOpen]=useState(false),[file,setFile]=useState<File|null>(null),[secret,setSecret]=useState(''),[files,setFiles]=useState<ArchivedFile[]>([]),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const op=useRef<AbortController|null>(null),decoded=useRef<ArchivedFile[]>([])
  useLayoutEffect(()=>()=>{op.current?.abort();op.current=null;wipeArchivedFiles(decoded.current);decoded.current=[]},[])
- const clear=()=>{wipeArchivedFiles(decoded.current);decoded.current=[];setFiles([])}
+ const clear=()=>{wipeArchivedFiles(decoded.current);decoded.current=[];setFiles([]);setConfirmZip(false)}
  const close=()=>{op.current?.abort();op.current=null;clear();setFile(null);setSecret('');setBusy(false);setNotice('');setOpen(false)}
  const unlock=async()=>{
   if(!file||op.current||!archivePassphraseValid(secret))return
@@ -69,6 +73,12 @@ export function MediaArchiveReader(){
   }catch{if(op.current===job&&!job.signal.aborted)setNotice('Could not open the media archive. Check the file and passphrase.')}
   finally{if(op.current===job){op.current=null;setBusy(false)}}
  }
+ const recoverAll=()=>{
+  if(!confirmZip||busy||!files.length||decoded.current!==files)return
+  setConfirmZip(false);setNotice('')
+  try{downloadMediaRecoveryZip(decoded.current);setNotice(t('ZIP download requested. Keep the recovered files private.'))}
+  catch{setNotice(t('Could not prepare the ZIP. You can still download individual files.'))}
+ }
  return <section className="theme-settings archive-reader" aria-label="Encrypted media archives"><div className="accent-settings-heading"><h3>Encrypted media archives</h3><LockKeyhole size={18}/></div>
   <p className="accent-help">Recover files from a .chatermedia archive locally. Nothing is uploaded or restored into a chat.</p>
   {!open?<button type="button" className="secondary-button" disabled={!archiveCryptoAvailable()} onClick={()=>setOpen(true)}>Open encrypted media archive</button>:<>
@@ -76,7 +86,13 @@ export function MediaArchiveReader(){
    {file&&<p className="accent-help">Archive selected · {fileSizeLabel(file.size)}</p>}
    <label>Media archive passphrase<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
    <button type="button" className="primary-button" disabled={busy||!file||!archivePassphraseValid(secret)} onClick={()=>void unlock()}>{busy?'Unlocking…':'Unlock media archive'}</button>
-   {files.length>0&&<div><p className="accent-help">Decrypted files are private until you download them. Downloads are unencrypted. Only open files you trust.</p>{files.map((f,i)=><div key={i} className="group-row-actions"><span>{f.name} · {fileSizeLabel(f.bytes.length)}</span><button type="button" className="secondary-button" onClick={()=>downloadArchivedFile(f)}>Download file {i+1}</button></div>)}</div>}
+   {files.length>0&&<div><p className="accent-help">Decrypted files are private until you download them. Downloads are unencrypted. Only open files you trust.</p>{files.map((f,i)=><div key={i} className="group-row-actions"><span>{f.name} · {fileSizeLabel(f.bytes.length)}</span><button type="button" className="secondary-button" onClick={()=>downloadArchivedFile(f)}>Download file {i+1}</button></div>)}
+    {files.length>1&&(!confirmZip?<button type="button" className="secondary-button" onClick={()=>{setConfirmZip(true);setNotice('')}}>{t('Recover all files as ZIP')}</button>:<div className="shared-storage-review" role="group" aria-label={t('Confirm ZIP recovery')}>
+     <p className="accent-help">{t('The ZIP is not encrypted. It contains the original file bytes and numbered filenames. Keep it private and only open files you trust.')}</p>
+     <ul className="accent-help">{files.map((f,i)=><li key={i}>{recoveryZipName(f.name,i)}</li>)}</ul>
+     <div className="group-row-actions"><button type="button" className="secondary-button" onClick={()=>setConfirmZip(false)}>{t('Cancel')}</button><button type="button" className="primary-button" onClick={recoverAll}>{t('Download unencrypted ZIP')}</button></div>
+    </div>)}
+   </div>}
    {notice&&<p role="status">{notice}</p>}
    <button type="button" className="secondary-button" onClick={close}>{busy?'Cancel and close':'Close media archive'}</button>
   </>}
