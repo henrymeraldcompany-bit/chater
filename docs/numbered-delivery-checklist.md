@@ -212,7 +212,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 193 | Add abuse investigation tools. | Open | Not yet verified as implemented. |
 | 194 | Add spam and fraud detection. | Open | Not yet verified as implemented. |
 | 195 | Add account suspension and appeals. | Open | Not yet verified as implemented. |
-| 196 | Add service health monitoring. | Partial | R126 connection help, R135 production health workflow, R188 byte-integrity/deployment probes and R205 only-local live call connection diagnostics. Full end-to-end and physical delivery checks pending. |
+| 196 | Add service health monitoring. | Partial | R126 connection help, R135 production health workflow, R188 byte-integrity/deployment probes and R205 only-local live call connection diagnostics, R213 additional installation/background script and attachment capability checks. Full end-to-end and physical delivery checks pending. |
 | 197 | Add privacy-respecting usage analytics. | Open | Not yet verified as implemented. |
 | | **PHASE 14 — PWA AND DEVICE SUPPORT** | | |
 | 198 | Complete installable PWA functionality. | Partial | R85 installable manifest with standard raster/maskable icons, native install prompt and platform fallback; physical device installation pending. |
@@ -242,11 +242,11 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 221 | Fix accessibility issues. | Partial | R103 keyboard dialog containment/restoration and reduced-motion chat jumps; broader assistive-technology and physical-device QA remains. |
 | 222 | Complete production security audit. | Open | Not yet verified as implemented. |
 | | **PHASE 16 — PRODUCTION RELEASE** | | |
-| 223 | Finalize production infrastructure. | Partial | Historical foundation; verify and finish. |
+| 223 | Finalize production infrastructure. | Partial | R213 pinned official Node24-runtime checkout/setup-node actions across quality, deployment and health workflows; unneeded credential persistence and automatic package caching disabled, application Node22 unchanged. Final launch infrastructure pending. |
 | 224 | Configure production Firebase services. | Partial | Historical foundation; verify and finish. |
 | 225 | Configure billing and usage limits. | Partial | Free-tier limits observed; paid billing not authorized |
 | 226 | Configure backups and recovery. | Open | Not yet verified as implemented. |
-| 227 | Configure monitoring and alerts. | Open | Not yet verified as implemented. |
+| 227 | Configure monitoring and alerts. | Partial | R135/R188 read-only six-hour and post-deployment health checks; R213 additionally checks background notification script, install assets and required attachment capabilities. Authenticated monitoring and full incident response pending. |
 | 228 | Finalize privacy policy. | Open | Not yet verified as implemented. |
 | 229 | Finalize terms of service. | Open | Not yet verified as implemented. |
 | 230 | Complete release testing. | Open | Not yet verified as implemented. |

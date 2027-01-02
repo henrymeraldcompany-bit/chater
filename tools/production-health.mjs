@@ -8,7 +8,7 @@ const BODY_LIMIT=4096
 const TIMEOUT_MS=8000
 const specs=[
  {name:'Moment media',url:'https://chater-media.henrymeraldcompany.workers.dev/health',identity:{storage:'cloudflare-r2'},flags:['bucketConfigured']},
- {name:'Private attachments',url:'https://chater-account-deletion.henrymeraldcompany.workers.dev/health',identity:{service:'chater-account-deletion',storage:'cloudflare-r2'},flags:['privateAttachments','groupAttachments']},
+ {name:'Private attachments',url:'https://chater-account-deletion.henrymeraldcompany.workers.dev/health',identity:{service:'chater-account-deletion',storage:'cloudflare-r2'},flags:['privateAttachments','groupAttachments','resumableAttachments','attachmentMetadataCheck']},
  {name:'Message notifications',url:'https://chater-call-push.henrymeraldcompany.workers.dev/health',identity:{service:'chater-call-push'},flags:['messagePush','mentionPush','missedCallPush']}
 ]
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -54,6 +54,7 @@ async function worker(fetcher,spec){
 // entry-point filenames of the exact expected shape can be probed.
 function shellAssets(html){
  if(!/<div\s+id=["']root["']\s*>/.test(html)||!/<title>Chater[^<]*<\/title>/.test(html)||!/<link\b[^>]*\brel=["']manifest["'][^>]*\bhref=["']\/chater\/manifest\.webmanifest["']/.test(html))fail('Chater shell or manifest link missing')
+ if(!/<link\b[^>]*\brel=["']apple-touch-icon["'][^>]*\bsizes=["']180x180["'][^>]*\bhref=["'](?:\.\/|\/chater\/)icons\/chater-180\.png["']/.test(html))fail('Apple touch icon link missing')
  const js=html.match(/<script\b[^>]*\bsrc=["'](\/chater\/assets\/index-[\w-]{5,80}\.js)["'][^>]*>/)?.[1]
  const css=html.match(/<link\b[^>]*\bhref=["'](\/chater\/assets\/index-[\w-]{5,80}\.css)["'][^>]*>/)?.[1]
  if(!js||!css)fail('generated entry-point assets missing')
@@ -61,7 +62,7 @@ function shellAssets(html){
 }
 async function manifest(fetcher){
  const m=await json(fetcher,SITE+'manifest.webmanifest',['application/manifest+json','application/json'])
- if(!record(m)||m.name!=='Chater'||m.display!=='standalone'||m.scope!=='./'||m.start_url!=='./'||!Array.isArray(m.icons)||!m.icons.some(i=>record(i)&&i.src==='icons/chater-192.png'&&i.sizes==='192x192')||!m.icons.some(i=>record(i)&&i.src==='icons/chater-512.png'&&i.sizes==='512x512'))fail('install manifest signals missing')
+ if(!record(m)||m.name!=='Chater'||m.display!=='standalone'||m.scope!=='./'||m.start_url!=='./'||!Array.isArray(m.icons)||!m.icons.some(i=>record(i)&&i.src==='icons/chater-192.png'&&i.sizes==='192x192')||!m.icons.some(i=>record(i)&&i.src==='icons/chater-512.png'&&i.sizes==='512x512')||!m.icons.some(i=>record(i)&&i.src==='icons/chater-maskable-512.png'&&i.sizes==='512x512'&&i.purpose==='maskable'))fail('install manifest signals missing')
 }
 async function shell(fetcher){
  const html=await request(fetcher,SITE,'GET',['text/html'],true)
@@ -72,6 +73,9 @@ async function shell(fetcher){
   request(fetcher,js,'HEAD',['application/javascript','text/javascript'],false),
   request(fetcher,css,'HEAD',['text/css'],false),
   request(fetcher,SITE+'sw.js','HEAD',['application/javascript','text/javascript'],false),
+  request(fetcher,SITE+'call-push.js','HEAD',['application/javascript','text/javascript'],false),
+  request(fetcher,SITE+'icons/chater-180.png','HEAD',['image/png'],false),
+  request(fetcher,SITE+'icons/chater-maskable-512.png','HEAD',['image/png'],false),
   request(fetcher,SITE+'icons/chater-192.png','HEAD',['image/png'],false),
   request(fetcher,SITE+'icons/chater-512.png','HEAD',['image/png'],false),
   manifest(fetcher)
