@@ -1673,6 +1673,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       transaction.delete(doc(db,'users',authUser.uid,'settings','groupInviteRate'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','accountReportRate'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','groupReportRate'))
+      transaction.delete(doc(db,'users',authUser.uid,'settings','momentReportRate'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','profileDetails'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','signInActivity'))
       transaction.delete(profileRef)

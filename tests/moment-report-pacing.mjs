@@ -1,0 +1,70 @@
+// Isolated Firestore emulator only; no production data.
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing'
+import {collection,doc,getDocFromServer,getDocsFromServer,setDoc,updateDoc,deleteDoc,serverTimestamp,Timestamp,writeBatch} from 'firebase/firestore'
+if(!/^(localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||''))throw Error('Local emulator required')
+const env=await initializeTestEnvironment({projectId:'demo-chater',firestore:{rules:await readFile(new URL('../firestore.rules',import.meta.url),'utf8')}})
+const marker=(db,uid)=>doc(db,'users',uid,'settings','momentReportRate')
+const report=(db,id,uid)=>doc(db,'moments',id,'reports',uid)
+const receipt=(db,id,uid)=>doc(db,'users',uid,'momentReportReceipts',id)
+const data=(id,from,to)=>({momentId:id,reporterUid:from,reportedUid:to,reason:'spam',createdAt:serverTimestamp(),status:'pending'})
+function prepare(db,id,from,to='owner',options={}){
+ const b=writeBatch(db),r={...data(id,from,to),...options.report}
+ if(!options.omitReport)b.set(report(db,id,from),r)
+ if(!options.omitReceipt)b.set(receipt(db,id,from),{reason:r.reason,createdAt:r.createdAt,...options.receipt})
+ if(!options.omitMarker)b.set(marker(db,from),{momentId:id,lastAt:serverTimestamp(),...options.marker})
+ return b
+}
+const send=(...args)=>prepare(...args).commit()
+try{
+ await env.clearFirestore()
+ const account=(uid,verified=true)=>env.authenticatedContext(uid,{email_verified:verified,auth_time:Math.floor(Date.now()/1000)}).firestore()
+ const alice=account('alice'),bob=account('bob'),owner=account('owner'),missing=account('missing'),closed=account('closed'),unverified=account('unverified',false)
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore(),t=Timestamp.now()
+  for(const uid of ['alice','bob','owner','closed','unverified','second'])await setDoc(doc(db,'users',uid),{uid})
+  await setDoc(doc(db,'accountClosures','closed'),{profileRemovedAt:t})
+  for(const uid of ['alice','bob','missing','closed','unverified'])for(const to of ['owner','second'])await setDoc(doc(db,'conversations',uid==='bob'&&to==='second'?to+'__'+uid:uid+'__'+to),{participants:[uid,to],createdAt:t,lastMessageId:'x',lastMessageText:'x',lastMessageAt:t,lastMessageSenderId:uid,updatedAt:t})
+  for(const [id,uid] of [['m1','owner'],['m2','second'],['m3','owner'],['m4','second'],['m5','owner'],['m6','owner'],['legacy','owner'],['own','alice']])await setDoc(doc(db,'moments',id),{uid,displayName:'Synthetic',mediaUrl:'https://example.invalid/private',mediaType:'image',caption:'not copied',createdAt:t,expiresAt:Date.now()+86400000})
+  await setDoc(report(db,'legacy','alice'),{...data('legacy','alice','owner'),createdAt:t})
+ })
+ await assertFails(send(alice,'m1','alice','owner',{omitMarker:true}))
+ await assertFails(send(alice,'m1','alice','owner',{omitReceipt:true}))
+ await assertFails(send(alice,'m1','alice','owner',{omitReport:true}))
+ await assertFails(send(alice,'m1','alice','owner',{marker:{momentId:'m2'}}))
+ await assertFails(send(alice,'m1','alice','owner',{marker:{lastAt:Timestamp.fromMillis(1)}}))
+ await assertFails(send(alice,'m1','alice','owner',{marker:{extra:'private'}}))
+ await assertFails(send(alice,'m1','alice','owner',{receipt:{reason:'other'}}))
+ await assertFails(send(alice,'m1','alice','owner',{receipt:{caption:'private'}}))
+ await assertFails(send(alice,'m1','alice','owner',{report:{reportedUid:'second'}}))
+ await assertFails(send(alice,'own','alice','alice'))
+ await assertFails(send(missing,'m1','missing'));await assertFails(send(closed,'m1','closed'));await assertFails(send(unverified,'m1','unverified'))
+ await assertFails(setDoc(marker(alice,'alice'),{momentId:'m1',lastAt:serverTimestamp()}))
+ await assertSucceeds(send(alice,'m1','alice'))
+ const first=(await getDocFromServer(report(alice,'m1','alice'))).data(),r=(await getDocFromServer(receipt(alice,'m1','alice'))).data(),m=(await getDocFromServer(marker(alice,'alice'))).data()
+ assert.equal(first.createdAt.toMillis(),r.createdAt.toMillis());assert.equal(m.lastAt.toMillis(),r.createdAt.toMillis());assert.equal(m.momentId,'m1')
+ await assertFails(send(alice,'m2','alice','second'));await assertFails(send(account('alice'),'m3','alice'))
+ await assertFails(deleteDoc(marker(alice,'alice')));await assertFails(getDocFromServer(marker(bob,'alice')));await assertFails(getDocsFromServer(collection(alice,'users','alice','settings')))
+ await assertFails(getDocFromServer(receipt(owner,'m1','alice')));await assertFails(getDocFromServer(report(owner,'m1','alice')))
+ await assertSucceeds(send(bob,'m2','bob','second'))
+ // Legacy receipt only is safe while the reporter is paced, including after the Moment is removed.
+ const legacy=(await getDocFromServer(report(alice,'legacy','alice'))).data()
+ await assertSucceeds(deleteDoc(doc(owner,'moments','legacy')))
+ await assertSucceeds(setDoc(receipt(alice,'legacy','alice'),{reason:legacy.reason,createdAt:legacy.createdAt}))
+ assert.equal((await getDocFromServer(marker(alice,'alice'))).data().momentId,'m1')
+ const age=()=>env.withSecurityRulesDisabled(async ctx=>updateDoc(marker(ctx.firestore(),'alice'),{lastAt:Timestamp.fromMillis(Date.now()-31000)}))
+ await age();await assertSucceeds(send(alice,'m2','alice','second'))
+ await age();await assertFails(send(alice,'m1','alice'))
+ const double=prepare(alice,'m3','alice')
+ double.set(report(alice,'m4','alice'),data('m4','alice','second'));double.set(receipt(alice,'m4','alice'),{reason:'spam',createdAt:serverTimestamp()})
+ await assertFails(double.commit())
+ const closing=prepare(alice,'m5','alice')
+ closing.set(doc(alice,'accountClosures','alice'),{profileRemovedAt:serverTimestamp()});closing.delete(doc(alice,'users','alice'))
+ await assertFails(closing.commit())
+ await assertSucceeds(writeBatch(alice).set(doc(alice,'reports','direct-independent'),{reporterUid:'alice',reportedUid:'owner',conversationId:'alice__owner',reason:'spam',createdAt:serverTimestamp()}).set(doc(alice,'users','alice','settings','accountReportRate'),{reportId:'direct-independent',lastAt:serverTimestamp()}).commit())
+ const close=writeBatch(alice);close.set(doc(alice,'accountClosures','alice'),{profileRemovedAt:serverTimestamp()});close.delete(doc(alice,'users','alice'));close.delete(marker(alice,'alice'));await assertSucceeds(close.commit())
+ await assertFails(send(alice,'m6','alice'))
+ await env.withSecurityRulesDisabled(async ctx=>{const db=ctx.firestore();assert.equal((await getDocFromServer(marker(db,'alice'))).exists(),false);assert.equal((await getDocFromServer(report(db,'m1','alice'))).exists(),true);assert.equal((await getDocFromServer(receipt(db,'m2','alice'))).exists(),true);for(const id of ['m3','m4','m5','m6'])assert.equal((await getDocFromServer(report(db,id,'alice'))).exists(),false)})
+ console.log('PASS: private Moment report, exact atomic receipt and marker, verified active account, 30s across owners/sessions, no replay/batch/closure bypass, independent reporter/scopes, legacy receipt recovery.')
+}finally{await env.cleanup()}

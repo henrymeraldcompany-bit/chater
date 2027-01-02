@@ -24,7 +24,7 @@ try{
  const submit=()=>runTransaction(alice,async tx=>{
   const r=reports(alice,'live'),p=receipt(alice,'live'),existing=await tx.get(r),indexed=await tx.get(p)
   if(existing.exists()){assert(indexed.exists());return 'duplicate'}
-  const at=serverTimestamp();tx.set(r,payload('live',at));tx.set(p,{reason:'spam',createdAt:at});return 'created'
+  const at=serverTimestamp();tx.set(r,payload('live',at));tx.set(p,{reason:'spam',createdAt:at});tx.set(doc(alice,'users','alice','settings','momentReportRate'),{momentId:'live',lastAt:at});return 'created'
  })
  assert.equal(await assertSucceeds(submit()),'created')
  assert.equal(await assertSucceeds(submit()),'duplicate')
@@ -47,6 +47,7 @@ try{
  const batch=writeBatch(alice),at=serverTimestamp()
  batch.set(reports(alice,'forged'),{...payload('forged',at),reportedUid:'stranger'})
  batch.set(receipt(alice,'forged'),{reason:'spam',createdAt:at})
+ batch.set(doc(alice,'users','alice','settings','momentReportRate'),{momentId:'forged',lastAt:at})
  await assertFails(batch.commit())
  // Legacy report can be recovered even after content was removed.
  await assertSucceeds(deleteDoc(doc(bob,'moments','legacy')))

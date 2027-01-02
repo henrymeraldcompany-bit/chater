@@ -129,6 +129,12 @@ service cloud.firestore {
         function reporter() {
           return verified() && request.auth.uid == reporterUid;
         }
+        function pairedMomentReport() {
+          let marker = getAfter(/databases/$(database)/documents/users/$(reporterUid)/settings/momentReportRate).data;
+          let receipt = getAfter(/databases/$(database)/documents/users/$(reporterUid)/momentReportReceipts/$(momentId)).data;
+          return marker.momentId == momentId && marker.lastAt == request.time
+            && receipt.reason == request.resource.data.reason && receipt.createdAt == request.time;
+        }
         function validMomentReport() {
           let d = request.resource.data;
           let m = reportMoment();
@@ -141,7 +147,7 @@ service cloud.firestore {
             && d.createdAt == request.time && d.status == 'pending';
         }
         allow get: if reporter();
-        allow create: if reporter() && validMomentReport();
+        allow create: if reporter() && validMomentReport() && pairedMomentReport();
         allow list, update, delete: if false;
       }
 
@@ -390,6 +396,36 @@ service cloud.firestore {
           && request.resource.data.keys().hasAll(['lastAt','groupId','reportId'])
           && request.resource.data.keys().hasOnly(['lastAt','groupId','reportId'])
           && request.resource.data.lastAt == request.time && matchesGroupReport()
+          && (resource == null || request.time >= resource.data.lastAt + duration.value(30,'s'));
+        allow delete: if verified() && request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(userId))
+          && existsAfter(/databases/$(database)/documents/accountClosures/$(userId));
+        allow list: if false;
+      }
+
+      // Moment reports have independent pacing and an exact matching owner receipt.
+      // No standalone marker, replay or closure-time report is accepted.
+      match /settings/momentReportRate {
+        function activeMomentReporter() {
+          let p = /databases/$(database)/documents/users/$(userId);
+          let c = /databases/$(database)/documents/accountClosures/$(userId);
+          return exists(p) && get(p).data.uid == userId
+            && existsAfter(p) && !exists(c) && !existsAfter(c);
+        }
+        function matchesMomentReport() {
+          let d = request.resource.data;
+          let p = /databases/$(database)/documents/moments/$(d.momentId)/reports/$(userId);
+          return d.momentId is string && d.momentId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && !exists(p) && getAfter(p).data.momentId == d.momentId
+            && getAfter(p).data.reporterUid == userId
+            && getAfter(p).data.createdAt == request.time && getAfter(p).data.status == 'pending';
+        }
+        allow get: if verified() && request.auth.uid == userId;
+        allow create, update: if verified() && request.auth.uid == userId
+          && activeMomentReporter()
+          && request.resource.data.keys().hasOnly(['lastAt','momentId'])
+          && request.resource.data.keys().hasAll(['lastAt','momentId'])
+          && request.resource.data.lastAt == request.time && matchesMomentReport()
           && (resource == null || request.time >= resource.data.lastAt + duration.value(30,'s'));
         allow delete: if verified() && request.auth.uid == userId
           && !existsAfter(/databases/$(database)/documents/users/$(userId))

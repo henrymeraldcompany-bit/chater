@@ -139,7 +139,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 126 | Implement Moment reactions. | Verified increment | R5 Moment likes |
 | 127 | Implement Moment replies. | Verified increment | R5 private Moment replies |
 | 128 | Add Moment muting. | Verified increment | R5 account-scoped mute |
-| 129 | Add Moment reporting. | Verified increment | R79 audience-authorized private metadata-only reports, one per viewer; R151 owner-only confirmed receipt history, original timestamp and reason only. Admin review/retention workflow pending. |
+| 129 | Add Moment reporting. | Verified increment | R79 audience-authorized private metadata-only reports, one per viewer; R151 owner-only confirmed receipt history, original timestamp and reason only; R203 exact atomic report/receipt/private server-time marker and 30-second independent pacing. Admin review/retention workflow pending. |
 | | **PHASE 8 — MEDIA AND FILE SHARING** | | |
 | 130 | Implement image uploads. | Partial | R6/R14 direct and group private images; R54/R55 queued direct and group uploads |
 | 131 | Implement video uploads. | Partial | R6 bounded direct video file; larger videos and compression pending |
@@ -177,7 +177,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 161 | Secure media and file access. | Partial | Private direct/notes/group attachments, R48 new Moment assets; legacy public media and E2EE pending |
 | 162 | Configure database security rules. | Verified increment | R1–R8 scoped Firestore rules published after emulator validation |
 | 163 | Configure storage security rules. | Partial | R28 verified Cloudflare R2 cutover, R37 member-authorized group photos, R48 authenticated Moment delivery, destination-bound direct/group/note private access; audit historical references and retention separately |
-| 164 | Add abuse prevention and rate limits. | Partial | Upload/call pace, block policy, R101 direct group invite pacing and same-link reapplication cooldown; comprehensive coordinated abuse protection remaining; R198 verified group-report creation requires an exact atomic private marker and 30-second server pacing across groups, without altering existing review history. |
+| 164 | Add abuse prevention and rate limits. | Partial | Upload/call pace, block policy, R101 direct group invite pacing and same-link reapplication cooldown; comprehensive coordinated abuse protection remaining; R198 verified group-report creation requires an exact atomic private marker and 30-second server pacing across groups, without altering existing review history; R203 independently paces new Moment reports across owners and sessions with exact atomic private receipt and marker. |
 | 165 | Add suspicious-login protection. | Open | Not yet verified as implemented. |
 | 166 | Add privacy controls. | Partial | Read receipt toggle and block controls; wider privacy options pending |
 | 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
