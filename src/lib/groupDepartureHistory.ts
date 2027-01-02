@@ -2,7 +2,7 @@ import {arrayRemove,doc,serverTimestamp,writeBatch,type Firestore} from 'firebas
 import {hasLegacyGroupMetadata} from './groupPosting'
 const validId=(id:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(id)
 export function groupHasAuditHistory(data:Record<string,unknown>){
- return ['lastRoleEventId','lastPermissionEventId','lastPostingEventId','lastDepartureEventId','lastInfoEventId'].some(k=>Object.prototype.hasOwnProperty.call(data,k))
+ return ['lastRoleEventId','lastPermissionEventId','lastPostingEventId','lastDepartureEventId','lastInfoEventId','lastAvatarEventId'].some(k=>Object.prototype.hasOwnProperty.call(data,k))
 }
 export function canPhysicallyDeleteEmptyGroup(data:Record<string,unknown>){
  return data.lastMessageId===''&&!hasLegacyGroupMetadata(data)&&!groupHasAuditHistory(data)

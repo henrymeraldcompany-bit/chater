@@ -12,6 +12,12 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Group photo removed":"Photo du groupe supprimée",
+
+ "Group photo replaced":"Photo du groupe remplacée",
+
+ "Group photo added":"Photo du groupe ajoutée",
+
  "Background alert style":"Style des notifications en arrière-plan",
  "Choose how message notifications appear when Chater is not open. Names and message text are never included.":"Choisissez l’affichage des notifications de messages lorsque Chater n’est pas ouvert. Aucun nom ni texte de message n’est inclus.",
  "Hide group mention details":"Masquer les détails des mentions de groupe",

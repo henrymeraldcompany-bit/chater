@@ -86,3 +86,13 @@ it('displays information-change flags without copying the old group metadata',as
  expect(await screen.findByText('Informations du groupe modifiées')).toBeInTheDocument()
  expect(screen.getByText('Nom et description modifiés')).toBeInTheDocument()
 })
+
+it('renders added/replaced/removed photo reference events without photo keys or images',async()=>{
+ vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:[{key:'1',kind:'avatarAdded',actorId:'owner',at:1000},{key:'2',kind:'avatarReplaced',actorId:'owner',at:2000},{key:'3',kind:'avatarRemoved',actorId:'',at:3000}],possiblyMore:false})
+ render(<GroupAdminActivity {...props}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+ expect(await screen.findByText('Group photo added')).toBeInTheDocument()
+ expect(screen.getByText('Group photo replaced')).toBeInTheDocument()
+ expect(screen.getByText('Group photo removed')).toBeInTheDocument()
+ expect(screen.queryByRole('img')).toBeNull()
+})

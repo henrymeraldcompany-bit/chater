@@ -1,11 +1,10 @@
 import {getAuth} from 'firebase/auth'
 import {firebaseApp,firestoreDb} from './firebase'
-import {doc,runTransaction,serverTimestamp} from 'firebase/firestore'
+import {commitGroupAvatarReference,isGroupAvatarKey} from './groupAvatarHistory'
+export {isGroupAvatarKey} from './groupAvatarHistory'
 import {CHATER_MEDIA_BASE_URL} from './media'
 import {prepareWallpaper} from './wallpaperUpload'
 const safeGroup=/^[A-Za-z0-9_-]{1,128}$/
-const safeKey=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp)$/
-export const isGroupAvatarKey=(value:unknown):value is string=>typeof value==='string'&&safeKey.test(value)
 async function authHeader(uid:string){
  const user=firebaseApp?getAuth(firebaseApp).currentUser:null
  if(!user||user.uid!==uid||!user.emailVerified)throw Error('Sign in to access group photos.')
@@ -39,12 +38,7 @@ export async function changeGroupAvatar(uid:string,groupId:string,file:File|null
  }
  try{
   if(signal?.aborted)throw new DOMException('Cancelled','AbortError')
-  await runTransaction(db,async tx=>{
-   const ref=doc(db,'groups',groupId),snap=await tx.get(ref),g=snap.data()
-   if(!g||!g.memberIds?.includes(uid)||!g.adminIds?.includes(uid))throw Error('Only group admins can change the photo.')
-   if((g.avatarKey||'')!==expectedKey)throw Error('The group photo changed. Please try again.')
-   tx.update(ref,{avatarKey:uploaded,updatedAt:serverTimestamp()})
-  })
+  await commitGroupAvatarReference(db,uid,groupId,expectedKey,uploaded,signal)
  }catch(error){if(uploaded)await removeUnreferenced(uid,groupId,uploaded);throw error}
  if(expectedKey)await removeUnreferenced(uid,groupId,expectedKey)
 }

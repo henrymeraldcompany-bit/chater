@@ -2,10 +2,10 @@ import {isMemberPermissionField,type MemberPermissionField} from './groupPermiss
 import {collection,doc,getDocFromServer,getDocsFromServer,limit,orderBy,query,Timestamp,type Firestore} from 'firebase/firestore'
 
 const CAP=20
-type ActivityKind='joinApproved'|'joinDeclined'|'reportReviewed'|'reportDismissed'|'announcementPublished'|'announcementArchived'|'adminPromoted'|'adminDemoted'|'ownershipTransferred'|'permissionChanged'|'postingChanged'|'memberLeft'|'memberRemoved'|'infoChanged'
+type ActivityKind='joinApproved'|'joinDeclined'|'reportReviewed'|'reportDismissed'|'announcementPublished'|'announcementArchived'|'adminPromoted'|'adminDemoted'|'ownershipTransferred'|'permissionChanged'|'postingChanged'|'memberLeft'|'memberRemoved'|'infoChanged'|'avatarAdded'|'avatarReplaced'|'avatarRemoved'
 export type AdminActivity={key:string;kind:ActivityKind;actorId:string;subjectId?:string;permissionChange?:{field:MemberPermissionField;before:boolean;after:boolean};postingChange?:{before:boolean;after:boolean};departureWasAdmin?:boolean;infoChange?:{nameChanged:boolean;descriptionChanged:boolean};at:number}
 export type AdminActivityResult={rows:AdminActivity[];possiblyMore:boolean}
-type Source='joinRequests'|'reports'|'announcements'|'roleHistory'|'permissionHistory'|'postingHistory'|'departureHistory'|'infoHistory'
+type Source='joinRequests'|'reports'|'announcements'|'roleHistory'|'permissionHistory'|'postingHistory'|'departureHistory'|'infoHistory'|'avatarHistory'
 type Spec={source:Source;stamp:'respondedAt'|'reviewedAt'|'createdAt'|'archivedAt';actor:'respondedBy'|'reviewedBy'|'createdBy'|'archivedBy'|'actorId'}
 const specs:Spec[]=[
  {source:'joinRequests',stamp:'respondedAt',actor:'respondedBy'},
@@ -16,7 +16,8 @@ const specs:Spec[]=[
  {source:'permissionHistory',stamp:'createdAt',actor:'actorId'},
  {source:'postingHistory',stamp:'createdAt',actor:'actorId'},
  {source:'departureHistory',stamp:'createdAt',actor:'actorId'},
- {source:'infoHistory',stamp:'createdAt',actor:'actorId'}
+ {source:'infoHistory',stamp:'createdAt',actor:'actorId'},
+ {source:'avatarHistory',stamp:'createdAt',actor:'actorId'}
 ]
 const confirmed=(snapshot:{metadata:{fromCache:boolean;hasPendingWrites:boolean}})=>snapshot.metadata.fromCache===false&&snapshot.metadata.hasPendingWrites===false
 const validId=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -24,6 +25,7 @@ function kindFor(spec:Spec,data:Record<string,unknown>):ActivityKind|undefined{
  if(spec.source==='permissionHistory')return 'permissionChanged'
  if(spec.source==='postingHistory')return 'postingChanged'
  if(spec.source==='infoHistory')return 'infoChanged'
+ if(spec.source==='avatarHistory'){if(data.kind==='avatarAdded'||data.kind==='avatarReplaced'||data.kind==='avatarRemoved')return data.kind;throw Error('Photo activity is invalid.')}
  if(spec.source==='departureHistory'){if(data.kind==='memberLeft'||data.kind==='memberRemoved')return data.kind;throw Error('Departure activity is invalid.')}
  if(spec.source==='roleHistory')return dRoleKind(data.kind)
  if(spec.source==='joinRequests')return data.status==='approved'?'joinApproved':data.status==='declined'?'joinDeclined':undefined
@@ -80,6 +82,7 @@ export async function fetchGroupAdminActivity(db:Firestore,uid:string,groupId:st
     if(!/^[a-f0-9-]{36}$/.test(row.id)||!validId(d.subjectId)||typeof d.wasAdmin!=='boolean'||(kind==='memberLeft')!==(actor===d.subjectId))throw Error('Departure activity is invalid.')
     departureWasAdmin=d.wasAdmin
    }
+   if(spec.source==='avatarHistory'&&!/^[a-f0-9-]{36}$/.test(row.id))throw Error('Photo activity is invalid.')
    let infoChange:AdminActivity['infoChange']
    if(spec.source==='infoHistory'){
     if(!/^[a-f0-9-]{36}$/.test(row.id)||typeof d.nameChanged!=='boolean'||typeof d.descriptionChanged!=='boolean'||(!d.nameChanged&&!d.descriptionChanged))throw Error('Group information activity is invalid.')
