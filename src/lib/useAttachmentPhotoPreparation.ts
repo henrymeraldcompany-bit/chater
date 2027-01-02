@@ -27,7 +27,7 @@ export function useAttachmentPhotoPreparation(items:QueuedAttachment[],setItems:
    try{
     const smaller=await makeSmallerPhoto(next.file,job.signal)
     if(!live||job.signal.aborted||!allowed.current)return
-    setItems(old=>old.map(item=>item===next&&!item.attachment?{...item,originalFile:item.file,file:smaller,photoPreparationDone:true}:item))
+    setItems(old=>old.map(item=>item===next&&!item.attachment?{...item,originalFile:item.file,file:smaller,resumeTicket:undefined,photoPreparationDone:true}:item))
    }catch{
     if(!live||job.signal.aborted||!allowed.current)return
     setItems(old=>old.map(item=>item===next&&!item.attachment?{...item,photoPreparationDone:true}:item))
@@ -49,11 +49,11 @@ export function useAttachmentPhotoPreparation(items:QueuedAttachment[],setItems:
   const optimize=kind==='audio'?optimizeAudioFile:optimizeVideo
   if(!allowed.current||mediaController.current||current.current.some(pendingPhoto)||!current.current.includes(entry)||!eligible(entry)||!mime())return
   const job=new AbortController();mediaController.current=job;setMediaJob({id:entry.id,progress:0,kind});setNotice('')
-  try{const file=await optimize(entry.file,job.signal,progress=>{if(mediaController.current===job&&!job.signal.aborted)setMediaJob({id:entry.id,progress,kind})});if(mediaController.current===job&&!job.signal.aborted&&allowed.current)setItems(old=>old.map(item=>item===entry&&!item.attachment?{...item,file,originalFile:item.file,audioOptimized:kind==='audio',videoOptimized:kind==='video'}:item))}
+  try{const file=await optimize(entry.file,job.signal,progress=>{if(mediaController.current===job&&!job.signal.aborted)setMediaJob({id:entry.id,progress,kind})});if(mediaController.current===job&&!job.signal.aborted&&allowed.current)setItems(old=>old.map(item=>item===entry&&!item.attachment?{...item,file,resumeTicket:undefined,originalFile:item.file,audioOptimized:kind==='audio',videoOptimized:kind==='video'}:item))}
   catch(error){if(mediaController.current===job&&!job.signal.aborted&&allowed.current)setNotice((error instanceof Error?error.message:'Could not optimize media.')+' Original retained.')}
   finally{if(mediaController.current===job){mediaController.current=null;setMediaJob(null)}}
  }
- const restoreMedia=(entry:QueuedAttachment)=>{if(!allowed.current||mediaController.current||current.current.some(pendingPhoto)||(!entry.audioOptimized&&!entry.videoOptimized)||!entry.originalFile||entry.attachment)return;setItems(old=>old.map(item=>item===entry&&!item.attachment?{...item,file:entry.originalFile!,originalFile:undefined,audioOptimized:false,videoOptimized:false}:item));setNotice('Original media restored.')}
+ const restoreMedia=(entry:QueuedAttachment)=>{if(!allowed.current||mediaController.current||current.current.some(pendingPhoto)||(!entry.audioOptimized&&!entry.videoOptimized)||!entry.originalFile||entry.attachment)return;setItems(old=>old.map(item=>item===entry&&!item.attachment?{...item,file:entry.originalFile!,resumeTicket:undefined,originalFile:undefined,audioOptimized:false,videoOptimized:false}:item));setNotice('Original media restored.')}
 
  return {busyId:mediaJob?.id||next?.id||'',mediaJob,notice,isPreparing:()=>!!mediaController.current||allowed.current&&current.current.some(pendingPhoto),cancel,optimizeAudio:(entry:QueuedAttachment)=>optimizeMedia(entry,'audio'),optimizeVideo:(entry:QueuedAttachment)=>optimizeMedia(entry,'video'),restoreMedia,canOptimizeVideo:(entry:QueuedAttachment)=>allowed.current&&!!videoCompressionMime()&&canOptimizeVideo(entry),canOptimizeAudio:(entry:QueuedAttachment)=>allowed.current&&!!audioCompressionMime()&&canOptimizeAudio(entry)}
 }

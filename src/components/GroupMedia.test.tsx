@@ -611,7 +611,7 @@ describe('Group media composer',()=>{
   expect(uploadPrivateAttachment).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'Send group message'}))
   await waitFor(()=>expect(f.set).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({senderId:'alice',recipientIds:['bob'],text:'',attachment:{ticketId:'qa-ticket',name:'qa.txt',mime:'text/plain',size:4}})))
-  expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'alice','group','test-group','test-group',expect.anything(),expect.anything())
+  expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'alice','group','test-group','test-group',expect.anything(),expect.anything(),{remember:true,resumeTicket:undefined})
   expect(f.update).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({lastMessageText:'Attachment: qa.txt'}))
  })
  it('retains a group attachment caption across Back and requires reselect or explicit text conversion',async()=>{

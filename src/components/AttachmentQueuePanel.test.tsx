@@ -194,3 +194,22 @@ it('automatically prepares a lossless PNG, honestly labels it, and sends the exa
  fireEvent.click(screen.getByRole('button',{name:'Send fixture'}))
  expect(send.mock.calls[0][0][0]).toMatchObject({file:packed,originalFile:png,photoPreparationDone:true})
 })
+
+it('offers only an explicit matching same-tab recovery, with no automatic ticket reuse',async()=>{
+ const {rememberTabUploadResume,resumeContextKey}=await import('../lib/tabUploadResume')
+ const {RESUME_PART}=await import('../lib/resumableAttachment')
+ const c={uid:'alice',scope:'notes' as const,targetUid:'alice',conversationId:''}
+ const big=new File([new Uint8Array(RESUME_PART+1)],'large.txt',{type:'text/plain'})
+ expect(rememberTabUploadResume(c,{attachment:{ticketId:'old-ticket',name:big.name,mime:big.type,size:big.size},sha256:'a'.repeat(64),at:Date.now(),context:resumeContextKey(c)})).toBe(true)
+ function RecoveryFixture(){
+  const [items,setItems]=useState([queueAttachment(big),queueAttachment(big),queueAttachment(document)])
+  const photo=useAttachmentPhotoPreparation(items,setItems,true)
+  return <><AttachmentQueuePanel items={items} photo={photo} busy={false} progress={null} stage="" onStop={()=>{}} onRemove={entry=>setItems(old=>old.filter(i=>i.id!==entry.id))} resumeContext={c} onResumeChoice={(entry,ticket)=>setItems(old=>old.map(i=>({...i,resumeTicket:i.id===entry.id?ticket:undefined})))}/><output>{JSON.stringify(items.map(i=>i.resumeTicket??null))}</output></>
+ }
+ render(<RecoveryFixture/>)
+ const toggle=screen.getByRole('checkbox',{name:'Recover previous upload (same file)'})
+ expect(toggle).not.toBeChecked();expect(screen.getByText('[null,null,null]')).toBeInTheDocument()
+ fireEvent.click(toggle);expect(toggle).toBeChecked();expect(screen.getByText('["old-ticket",null,null]')).toBeInTheDocument()
+ fireEvent.click(toggle);expect(toggle).not.toBeChecked();expect(screen.getByText('[null,null,null]')).toBeInTheDocument()
+ sessionStorage.clear()
+})

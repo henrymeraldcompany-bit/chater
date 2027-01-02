@@ -393,6 +393,8 @@ const french={
  "Checking chat access before restoring your interrupted message…":"Vérification de l’accès avant de restaurer votre message interrompu…",
  "Discard recovery":"Abandonner la récupération",
  "You blocked this account. Unblock them to send messages again.":"Vous avez bloqué ce compte. Débloquez-le pour lui envoyer des messages.",
+ "Recover previous upload (same file)":"Reprendre le transfert précédent (même fichier)",
+ "Large files can resume within 14 minutes from the original upload start, not the interruption. After reload in the same tab, reselect the exact same file first and choose recovery before sending. If it expires, remove and select the file again. Only recovery metadata is kept, not the file.":"Les gros fichiers peuvent reprendre dans les 14 minutes suivant le début du transfert. Après actualisation du même onglet, sélectionnez d’abord exactement le même fichier et choisissez la reprise avant l’envoi. En cas d’expiration, retirez le fichier puis sélectionnez-le à nouveau. Seules les métadonnées de récupération sont conservées, pas le fichier.",
  "Choose private attachment":"Choisir une pièce jointe privée",
  "Attach a file":"Joindre un fichier",
  "Write a message…":"Écrire un message…",

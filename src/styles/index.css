@@ -2802,3 +2802,5 @@ body,.app-shell{background:var(--page);color:var(--text)}
 .archive-search-results{max-height:28vh;overflow:auto;display:grid;gap:7px;list-style:none;margin:0;padding:0}
 .archive-search-results li{min-width:0;border:1px solid var(--border);border-radius:8px;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere}
 .archive-search-results small{color:var(--text-muted)}
+
+.attachment-resume-choice{justify-content:flex-start;min-height:40px;cursor:pointer}.attachment-resume-choice input{accent-color:var(--accent);width:18px;height:18px;flex:none}.attachment-resume-choice small{font-size:12px;overflow-wrap:anywhere}

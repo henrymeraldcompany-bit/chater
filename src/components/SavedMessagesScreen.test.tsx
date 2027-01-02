@@ -140,7 +140,7 @@ describe('Saved messages',()=>{
    expect(screen.getByText('test.txt')).toBeInTheDocument()
    expect(uploadPrivateAttachment).not.toHaveBeenCalled()
    save()
-   await waitFor(()=>expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'tester','notes','tester','',expect.anything(),expect.anything()))
+   await waitFor(()=>expect(uploadPrivateAttachment).toHaveBeenCalledWith(file,'tester','notes','tester','',expect.anything(),expect.anything(),{remember:true,resumeTicket:undefined}))
    await waitFor(()=>expect(writes).toHaveBeenCalledWith(expect.objectContaining({parts:expect.arrayContaining(['users','tester','notes','test-file'])}),expect.objectContaining({attachment:metadata('test.txt','test-file')})))
  })
  it('serializes up to five files, paces uploads, and does not resend confirmed files or caption on retry',async()=>{

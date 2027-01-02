@@ -125,12 +125,12 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
   try{
    if(items.length){
     await sendAttachmentQueue(items,abort.signal,{
-     upload:async file=>{
+     upload:async (file,resumeTicket)=>{
       const wait=Math.max(0,nextUploadAt.current-performance.now())
       if(wait>0){if(mounted.current)setStage('Waiting for upload slot…');await waitForUploadSlot(wait,abort.signal)}
       assertNotCancelled(abort.signal)
       if(mounted.current){setStage('Uploading');setProgress(0)}
-      try{return await uploadPrivateAttachment(file,uid,'notes',uid,'',abort.signal,value=>{if(mounted.current)setProgress(value)})}
+      try{return await uploadPrivateAttachment(file,uid,'notes',uid,'',abort.signal,value=>{if(mounted.current)setProgress(value)},{remember:true,resumeTicket})}
       finally{nextUploadAt.current=performance.now()+UPLOAD_SPACING_MS;if(mounted.current)setProgress(null)}
      },
      ready:(entry,attachment)=>{if(mounted.current)setQueue(old=>old.map(item=>item.id===entry.id?{...item,attachment}:item))},
@@ -212,7 +212,7 @@ function SavedNotes({uid,onClose}:{uid:string;onClose:()=>void}){
   {notice&&<p role="status" className="conversation-message-notice">{notice}</p>}
   {confirm&&<div className="conversation-block-confirm" role="group" aria-label="Confirm saved message deletion"><strong>Delete this saved message?</strong><div className="conversation-block-actions"><button className="secondary-button" disabled={deleting} onClick={()=>setConfirm(null)}>Cancel</button><button className="primary-button" disabled={busy} onClick={()=>void remove()}>Delete</button></div></div>}
   {gallery&&<ChatAttachmentGallery key={gallery.id} items={galleryItems(notes)} selection={gallery} scope="notes" id={uid} onClose={()=>setGallery(null)}/>}
-  <AttachmentQueuePanel mode="save" photo={photo} items={queue} busy={saving} progress={progress} stage={stage} onStop={()=>controller.current?.abort()} onRemove={(entry,index)=>{
+  <AttachmentQueuePanel resumeContext={{uid:uid,scope:'notes',targetUid:uid,conversationId:''}} onResumeChoice={(entry,ticket)=>setQueue(old=>old.map(item=>item.id===entry.id?{...item,resumeTicket:ticket}:{...item,resumeTicket:undefined}))} mode="save" photo={photo} items={queue} busy={saving} progress={progress} stage={stage} onStop={()=>controller.current?.abort()} onRemove={(entry,index)=>{
    if(busy||confirm||photo.isPreparing())return
    if(index===0&&entry.attachment){clearSavedNoteRecovery(uid,entry.attachment.ticketId);clearSavedNoteDraft(uid);attemptedAttachment.current=null;setText('');setNeedsAttachment(false);setNotice('Removed from queue. Any file already saved remains in Saved messages.')}
    if(queue.length===1&&!entry.attachment){setNeedsAttachment(!!text.trim());persistDraft(text,true)}
