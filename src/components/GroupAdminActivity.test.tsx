@@ -78,3 +78,11 @@ it('gives anonymous departure records truthful distinct labels and prior role',a
  expect(screen.getByText('Was an admin')).toBeInTheDocument()
  expect(screen.getByText('Was a member')).toBeInTheDocument()
 })
+
+it('displays information-change flags without copying the old group metadata',async()=>{
+ vi.mocked(fetchGroupAdminActivity).mockResolvedValue({rows:[{key:'info',kind:'infoChanged',actorId:'owner',infoChange:{nameChanged:true,descriptionChanged:true},at:1000}],possiblyMore:false})
+ render(<InterfaceLanguageContext.Provider value="fr"><GroupAdminActivity {...props}/></InterfaceLanguageContext.Provider>)
+ fireEvent.click(screen.getByRole('button',{name:'Load recent activity'}))
+ expect(await screen.findByText('Informations du groupe modifiées')).toBeInTheDocument()
+ expect(screen.getByText('Nom et description modifiés')).toBeInTheDocument()
+})

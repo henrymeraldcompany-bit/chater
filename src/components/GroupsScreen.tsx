@@ -1,3 +1,4 @@
+import {commitGroupInfoChange} from '../lib/groupInfoHistory'
 import {commitGroupDeparture,groupHasAuditHistory} from '../lib/groupDepartureHistory'
 import {commitGroupPermissionChange} from '../lib/groupPermissionHistory'
 import {commitGroupRoleChange} from '../lib/groupRoleHistory'
@@ -387,6 +388,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
  }
  const [name,setName]=useState(group.name)
  const [description,setDescription]=useState(group.description)
+ const [infoBaseline,setInfoBaseline]=useState({name:group.name,description:group.description})
  const [adminOnly,setAdminOnly]=useState(group.adminOnly)
  const [inviteName,setInviteName]=useState('')
  const [inviteTarget,setInviteTarget]=useState<Member|null>(null)
@@ -585,7 +587,16 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   directorySession.current?.request(JSON.parse(authorizedKey),JSON.parse(priorityKey),JSON.parse(handlesKey),wantsDirectory)
  },[authorized,authorizedKey,priorityKey,handlesKey,wantsDirectory])
  const directoryComplete=authorized&&directory.resolved>=authorizedMembers.length&&!directory.failed
- useEffect(()=>{setName(group.name);setDescription(group.description)},[group.name,group.description])
+ const infoChangedElsewhere=infoBaseline.name!==group.name||infoBaseline.description!==group.description
+ const useLatestInfo=()=>{setName(group.name);setDescription(group.description);setInfoBaseline({name:group.name,description:group.description})}
+ useEffect(()=>{
+  if(!infoChangedElsewhere)return
+  // Keep unsaved edits visible; only follow the live data when the editor is
+  // clean or its just-saved values have arrived from the server.
+  if((name===infoBaseline.name&&description===infoBaseline.description)||(name.trim()===group.name&&description.trim()===group.description)){
+   setName(group.name);setDescription(group.description);setInfoBaseline({name:group.name,description:group.description})
+  }
+ },[group.name,group.description,name,description,infoBaseline,infoChangedElsewhere])
  useEffect(()=>setAdminOnly(group.adminOnly),[group.adminOnly])
  const execute=async(fn:()=>Promise<void>,success:string)=>{
   if(busy)return
@@ -727,9 +738,17 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   finally{if(avatarUpload.current===controller){avatarUpload.current=null;setBusy(false)}}
  }
  const canEditInfo=isAdmin||group.memberEditInfo
- const saveInfo=()=>{
-  if(!db||!authorized||!history.confirmed||!canEditInfo||!name.trim())return
-  return execute(()=>updateDoc(doc(db,'groups',group.id),{name:name.trim(),description:description.trim(),updatedAt:serverTimestamp()}),'Group information saved.')
+ const infoSaveInFlight=useRef(false)
+ const saveInfo=async()=>{
+  if(!db||!groupListConfirmed||!authorized||!history.confirmed||!canEditInfo||busy||infoSaveInFlight.current||infoChangedElsewhere||!name.trim()||(name.trim()===group.name&&description.trim()===group.description))return
+  infoSaveInFlight.current=true;setBusy(true);setNotice('')
+  try{
+   await commitGroupInfoChange(db,uid,group.id,infoBaseline,{name:name.trim(),description:description.trim()})
+   setNotice(t('Group information saved.'))
+  }catch(error){
+   const message=error instanceof Error?error.message:''
+   setNotice(t(message==='Group information changed. Review the latest details before saving again.'||message==='Group information editing is no longer permitted.'?message:'Could not save that change. Check your connection and permissions.'))
+  }finally{infoSaveInFlight.current=false;setBusy(false)}
  }
  const savePosting=()=>{
   if(!db||!groupListConfirmed||!authorized||!history.confirmed||!isAdmin||busy||adminOnly===group.adminOnly)return
@@ -775,7 +794,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
   {reportsOpen?<GroupReports key={group.id+uid+String(groupListConfirmed&&authorized&&history.confirmed&&isAdmin)} groupId={group.id} uid={uid} memberIds={groupListConfirmed&&authorized&&history.confirmed?authorizedMembers:[]} adminIds={group.adminIds} memberName={memberName} loadedIds={messages.filter(m=>!hidden.includes(m.id)).map(m=>m.id)} onClose={()=>setReportsOpen(false)} onJump={id=>{setReportsOpen(false);jump(id)}}/>:announcementsOpen?<GroupAnnouncements key={group.id+uid} groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} memberName={memberName} onClose={()=>setAnnouncementsOpen(false)}/>:tasksOpen?<GroupTasks key={group.id+uid} groupId={group.id} uid={uid} memberIds={authorizedMembers} adminIds={group.adminIds} adminOnly={group.adminOnly} memberCanCreate={group.memberCreateTasks} confirmed={groupListConfirmed&&authorized&&history.confirmed} choices={members.map(m=>({id:m.id,label:m.name+(m.username?" (@"+m.username+")":"")}))} memberName={memberName} onClose={()=>setTasksOpen(false)}/>:eventsOpen?<GroupEvents key={group.id+uid} confirmed={groupListConfirmed&&authorized&&history.confirmed} groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberCanCreate={group.memberCreateEvents} permissionReady={groupListConfirmed&&authorized&&history.confirmed} memberName={memberName} reminders={reminders} onClose={()=>setEventsOpen(false)}/>:pollsOpen?<GroupPolls groupId={group.id} uid={uid} memberIds={group.memberIds} adminIds={group.adminIds} adminOnly={group.adminOnly} memberCanCreate={group.memberCreatePolls} permissionReady={groupListConfirmed&&authorized&&history.confirmed} memberName={memberName} onClose={()=>setPollsOpen(false)}/>:settings?<div className="group-settings">
    {groupMutes&&<div className="group-mute-setting"><button type="button" className="secondary-button group-media-entry" disabled={!groupMutes.ready||!!groupMutes.pendingId} onClick={()=>{setNotice('');void groupMutes.changeMute(group.id,!groupMutes.mutedIds.includes(group.id)).catch(e=>setNotice(e instanceof Error?e.message:'Could not change group alerts.'))}}>{groupMutes.mutedIds.includes(group.id)?<Bell size={20}/>:<BellOff size={20}/>} {groupMutes.mutedIds.includes(group.id)?'Unmute group alerts':'Mute group alerts'}</button><p className="accent-help">Mute new-message alerts while Chater is open. Your choice follows this Chater account.</p></div>}
    {isAdmin&&<section className="group-editor group-avatar-settings"><GroupAvatarDisplay url={avatarUrl} size={32}/><label className="secondary-button">Change group photo<input type="file" accept="image/*" aria-label="Choose group photo" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value='';if(file)void setGroupPhoto(file)}}/></label>{group.avatarKey&&<button type="button" className="text-button" disabled={busy} onClick={()=>void setGroupPhoto(null)}>Remove group photo</button>}</section>}
-   {canEditInfo?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>{t("Group name")}<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required disabled={busy||!authorized||!history.confirmed}/></label><label>{t("Description")}<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500} disabled={busy||!authorized||!history.confirmed}/></label><button type="submit" className="primary-button" disabled={busy||!name.trim()||!authorized||!history.confirmed}>Save group settings</button></form>:<p>{group.description||'No group description.'}</p>}
+   {canEditInfo?<form className="group-editor" onSubmit={e=>{e.preventDefault();void saveInfo()}}><label>{t("Group name")}<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} required disabled={busy||!authorized||!history.confirmed}/></label><label>{t("Description")}<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={500} disabled={busy||!authorized||!history.confirmed}/></label><button type="submit" className="primary-button" disabled={busy||!name.trim()||!groupListConfirmed||!authorized||!history.confirmed||infoChangedElsewhere||(name.trim()===group.name&&description.trim()===group.description)}>{t("Save group settings")}</button>{infoChangedElsewhere&&<div role="status"><p>{t("Group information changed. Review the latest details before saving again.")}</p><button type="button" className="secondary-button" disabled={busy} onClick={useLatestInfo}>{t("Discard edits and load current details")}</button></div>}</form>:<p>{group.description||'No group description.'}</p>}
    <section className="group-editor" aria-label={t("Group posting permissions")}><h3>{t("Who can send messages?")}</h3><p>{group.adminOnly?t("Admins only"):t("All members")}</p><p className="accent-help">{t("Admin-only posting also restricts creating polls, events and tasks. Direct invitations and participation in existing activities use separate permissions.")}</p>{isAdmin&&<><label className="group-check"><input type="checkbox" checked={adminOnly} onChange={e=>setAdminOnly(e.target.checked)} disabled={busy||!groupListConfirmed||!authorized||!history.confirmed}/>{t("Only admins can send messages")}</label><button type="button" className="secondary-button" disabled={busy||adminOnly===group.adminOnly||!groupListConfirmed||!authorized||!history.confirmed} onClick={()=>void savePosting()}>{t("Save posting permission")}</button></>}</section>
    <section className="group-editor" aria-label={t("Group information permissions")}><h3>{t("Who can edit group details?")}</h3><p>{group.memberEditInfo?t("All members"):t("Admins only")}</p><p className="accent-help">{t("This controls the group name and description only. Direct invitations, invite links, photos and posting have separate controls.")}</p>{isOwner&&<button type="button" className="secondary-button" disabled={busy||!authorized||!history.confirmed} onClick={()=>void toggleMemberEditInfo()}>{group.memberEditInfo?t('Restrict to admins'):t('Allow all members to edit')}</button>}{!isOwner&&<small>{t('Only the group owner can change this permission.')}</small>}</section>
    <section className="group-editor" aria-label="Group pinning permissions"><h3>Who can pin messages?</h3><p>{group.memberPinMessages?'All members':'Admins only'}</p><p className="accent-help">Controls who can pin, replace or unpin a message for everyone in this group.</p>{isOwner&&<button type="button" className="secondary-button" disabled={busy||!authorized||!history.confirmed} onClick={()=>void toggleMemberPinMessages()}>{group.memberPinMessages?'Restrict pinning to admins':'Allow all members to pin'}</button>}{!isOwner&&<small>Only the group owner can change this permission.</small>}</section>

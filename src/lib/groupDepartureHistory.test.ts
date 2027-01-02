@@ -6,7 +6,7 @@ it('never recycles a legacy or any audit-bearing empty group during closing acco
  expect(canPhysicallyDeleteEmptyGroup({lastMessageId:''})).toBe(true)
  expect(canPhysicallyDeleteEmptyGroup({lastMessageId:'existing'})).toBe(false)
  expect(canPhysicallyDeleteEmptyGroup({onlyAdminsCanSend:false})).toBe(false)
- for(const key of ['lastRoleEventId','lastPermissionEventId','lastPostingEventId','lastDepartureEventId']){
+ for(const key of ['lastRoleEventId','lastPermissionEventId','lastPostingEventId','lastDepartureEventId','lastInfoEventId']){
   expect(groupHasAuditHistory({[key]:'marker'})).toBe(true)
   expect(canPhysicallyDeleteEmptyGroup({lastMessageId:'',[key]:'marker'})).toBe(false)
  }

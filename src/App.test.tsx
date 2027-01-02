@@ -2051,7 +2051,7 @@ describe('Chater Groups', () => {
     expect(getDocsFromServer).not.toHaveBeenCalled()
     fireEvent.click(button)
     expect(await screen.findByText('No recorded activity in these recent results.')).toBeInTheDocument()
-    expect(getDocsFromServer).toHaveBeenCalledTimes(8)
+    expect(getDocsFromServer).toHaveBeenCalledTimes(9)
     act(()=>groupList({metadata:meta,docs:[docRow({...group,adminIds:['owner']})]}))
     expect(screen.queryByRole('region',{name:'Group administration activity'})).not.toBeInTheDocument()
     expect(screen.queryByText('No recorded activity in these recent results.')).not.toBeInTheDocument()

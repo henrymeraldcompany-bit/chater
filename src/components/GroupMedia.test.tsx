@@ -430,7 +430,7 @@ describe('Group media composer',()=>{
   expect(within(panel).getByText('All members')).toBeInTheDocument()
   expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
  })
- it('enabled member editing sends only name and description, with no admin controls',async()=>{
+ it('enabled member editing records the exact information changes atomically, with no admin controls',async()=>{
   f.memberEditInfo=true
   render(<GroupsScreen uid="bob"/>)
   fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
@@ -442,8 +442,26 @@ describe('Group media composer',()=>{
   await waitFor(()=>expect(name).toBeEnabled())
   fireEvent.change(name,{target:{value:'Better description'}})
   fireEvent.change(screen.getByLabelText('Description'),{target:{value:'New details'}})
+  vi.mocked(runTransaction).mockImplementationOnce((async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({exists:()=>true,data:()=>({name:'Test group',description:'',memberIds:['alice','bob'],adminIds:['alice'],memberEditInfo:true})}),set:f.set,update:f.update})) as never)
   fireEvent.click(screen.getByRole('button',{name:'Save group settings'}))
-  await waitFor(()=>expect(updateDoc).toHaveBeenCalledWith(expect.anything(),{name:'Better description',description:'New details',updatedAt:'SERVER_TIMESTAMP'}))
+  await waitFor(()=>expect(f.update).toHaveBeenCalledWith(expect.anything(),{name:'Better description',description:'New details',lastInfoEventId:expect.stringMatching(/^[a-f0-9-]{36}$/),updatedAt:'SERVER_TIMESTAMP'}))
+  const marker=f.update.mock.calls.find(([,d])=>d.lastInfoEventId)?.[1].lastInfoEventId
+  expect(f.set).toHaveBeenCalledWith(expect.objectContaining({path:expect.arrayContaining(['groups','test-group','infoHistory',marker])}),{actorId:'bob',nameChanged:true,descriptionChanged:true,createdAt:'SERVER_TIMESTAMP'})
+  expect(updateDoc).not.toHaveBeenCalledWith(expect.anything(),expect.objectContaining({name:'Better description'}))
+ })
+ it('retains the draft and reports a confirmed concurrent information change instead of overwriting it',async()=>{
+  f.memberEditInfo=true
+  render(<GroupsScreen uid="bob"/>)
+  fireEvent.click(await screen.findByRole('button',{name:'Open group Test group'}))
+  fireEvent.click(screen.getByRole('button',{name:'Group settings'}))
+  const name=screen.getByLabelText('Group name')
+  await waitFor(()=>expect(name).toBeEnabled())
+  fireEvent.change(name,{target:{value:'My unsaved name'}})
+  vi.mocked(runTransaction).mockImplementationOnce((async(_db:unknown,fn:(tx:unknown)=>Promise<void>)=>fn({get:async()=>({exists:()=>true,data:()=>({name:'Concurrent name',description:'',memberIds:['alice','bob'],adminIds:['alice'],memberEditInfo:true})}),set:f.set,update:f.update})) as never)
+  fireEvent.click(screen.getByRole('button',{name:'Save group settings'}))
+  expect(await screen.findByText('Group information changed. Review the latest details before saving again.')).toBeInTheDocument()
+  expect(name).toHaveValue('My unsaved name')
+  expect(f.update.mock.calls.some(([,value])=>value.lastInfoEventId)).toBe(false)
  })
  it('a promoted admin may edit information but cannot alter owner permission',async()=>{
   f.adminIds=['alice','bob'];f.memberEditInfo=true
