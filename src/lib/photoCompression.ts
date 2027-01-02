@@ -139,7 +139,8 @@ export async function makeSmallerPhoto(file:File,signal:AbortSignal):Promise<Fil
 }
 
 
-export type MomentPhotoCrop='original'|'square'|'portrait'|'landscape'
+export type MomentPhotoCrop='original'|'square'|'portrait'|'landscape'|'story'|'story-fit-dark'|'story-fit-light'
+export const isMomentPhotoFit=(crop:MomentPhotoCrop)=>crop==='story-fit-dark'||crop==='story-fit-light'
 export type MomentPhotoFraming={zoom:number;x:number;y:number}
 export const CENTER_MOMENT_FRAMING:MomentPhotoFraming={zoom:100,x:50,y:50}
 export type MomentPhotoTone={brightness:number;contrast:number;saturation:number}
@@ -189,8 +190,10 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
  if(!validMomentTone(tone))throw Error('Invalid photo edit.')
  const photoText=edit.text??EMPTY_MOMENT_PHOTO_TEXT
  const hasText=Boolean(validateMomentPhotoText(photoText))
- if(![0,1,2,3].includes(edit.turns)||!['original','square','portrait','landscape'].includes(edit.crop)
+ if(![0,1,2,3].includes(edit.turns)||!['original','square','portrait','landscape','story','story-fit-dark','story-fit-light'].includes(edit.crop)
  ||![framing.zoom,framing.x,framing.y].every(Number.isFinite)||framing.zoom<100||framing.zoom>300||framing.x<0||framing.x>100||framing.y<0||framing.y>100)throw Error('Invalid photo edit.')
+ const fit=isMomentPhotoFit(edit.crop)
+ if(fit&&!sameMomentFraming(framing,CENTER_MOMENT_FRAMING))throw Error('Invalid photo edit.')
  if(isOriginalMomentPhoto(edit))return file
  validateStillJpeg(new Uint8Array(await file.arrayBuffer()))
  assertNotCancelled(signal)
@@ -202,17 +205,18 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
   const odd=edit.turns%2===1
   const rotatedWidth=odd?source.height:source.width
   const rotatedHeight=odd?source.width:source.height
-  const ratio=edit.crop==='square'?1:edit.crop==='portrait'?4/5:edit.crop==='landscape'?16/9:rotatedWidth/rotatedHeight
+  const ratio=edit.crop==='square'?1:edit.crop==='portrait'?4/5:edit.crop==='landscape'?16/9:edit.crop==='story'?9/16:rotatedWidth/rotatedHeight
   const cropWidth=Math.min(rotatedWidth,rotatedHeight*ratio)/(framing.zoom/100)
   const cropHeight=cropWidth/ratio
   // Offsets are normalized across the available travel, not the whole photo:
   // either edge is reachable and no framing can move outside the source.
   const offsetX=(rotatedWidth-cropWidth)*(framing.x/100-.5)
   const offsetY=(rotatedHeight-cropHeight)*(framing.y/100-.5)
-  const scale=Math.min(1,MAX_EDGE/Math.max(cropWidth,cropHeight))
+  // Fit is a separate, fixed 9:16 canvas: all of the rotated photo stays visible.
+  const scale=fit?Math.min(1080/rotatedWidth,1920/rotatedHeight):Math.min(1,MAX_EDGE/Math.max(cropWidth,cropHeight))
   canvas=document.createElement('canvas')
-  canvas.width=Math.max(1,Math.round(cropWidth*scale))
-  canvas.height=Math.max(1,Math.round(cropHeight*scale))
+  canvas.width=fit?1080:Math.max(1,Math.round(cropWidth*scale))
+  canvas.height=fit?1920:Math.max(1,Math.round(cropHeight*scale))
   const ctx=canvas.getContext('2d')
   if(!ctx)throw Error('Photo editing is unavailable in this browser.')
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
@@ -224,6 +228,16 @@ export async function editMomentPhoto(file:File,edit:MomentPhotoEdit,signal:Abor
    const image=ctx.getImageData(0,0,canvas.width,canvas.height)
    applyMomentTone(image.data,tone)
    ctx.putImageData(image,0,0)
+  }
+  if(fit){
+   assertNotCancelled(signal)
+   // Fill behind the existing image after colour processing so the selected
+   // border does not change when editing the image's brightness or saturation.
+   ctx.setTransform(1,0,0,1,0,0)
+   ctx.globalCompositeOperation='destination-over'
+   ctx.fillStyle=edit.crop==='story-fit-light'?'#ffffff':'#080d10'
+   ctx.fillRect(0,0,canvas.width,canvas.height)
+   ctx.globalCompositeOperation='source-over'
   }
   if(hasText){assertNotCancelled(signal);drawMomentPhotoText(ctx,canvas.width,canvas.height,photoText)}
   for(const quality of [.92,.88,.84]){

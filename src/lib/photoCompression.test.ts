@@ -182,3 +182,43 @@ it('renders tonal changes into the final cropped JPEG rather than display-only C
  expect(decode).toHaveBeenCalledTimes(1)
  expect(source.close).toHaveBeenCalledTimes(1)
 })
+
+it('fits the entire rotated JPEG into an exact story canvas, applying tone before the backdrop',async()=>{
+ const original=jpegFile(),source={width:4000,height:2000,close:vi.fn()}
+ const decode=vi.fn(async()=>source);vi.stubGlobal('createImageBitmap',decode)
+ const ctx={translate:vi.fn(),rotate:vi.fn(),drawImage:vi.fn(),getImageData:vi.fn(()=>({data:new Uint8ClampedArray([200,100,50,255])})),putImageData:vi.fn(),setTransform:vi.fn(),fillRect:vi.fn(),fillStyle:'',globalCompositeOperation:''}
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
+ const encodes:unknown[][]=[]
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement,callback){encodes.push([this.width,this.height,ctx.fillStyle,ctx.globalCompositeOperation]);callback(new Blob(['fit'],{type:'image/jpeg'}))})
+ const signal=new AbortController().signal
+ const dark=await editMomentPhoto(original,{turns:0,crop:'story-fit-dark',tone:{brightness:10,contrast:0,saturation:0}},signal)
+ expect(ctx.translate).toHaveBeenNthCalledWith(1,540,960)
+ expect(ctx.drawImage).toHaveBeenNthCalledWith(1,source,-540,-270,1080,540)
+ expect(ctx.putImageData.mock.invocationCallOrder[0]).toBeLessThan(ctx.fillRect.mock.invocationCallOrder[0])
+ expect(ctx.fillRect).toHaveBeenNthCalledWith(1,0,0,1080,1920)
+ expect(encodes[0]).toEqual([1080,1920,'#080d10','source-over'])
+ expect(isEditedMomentPhoto(dark)).toBe(true)
+ const light=await editMomentPhoto(original,{turns:1,crop:'story-fit-light'},signal)
+ expect(ctx.rotate).toHaveBeenLastCalledWith(Math.PI/2)
+ expect(ctx.drawImage).toHaveBeenLastCalledWith(source,-960,-480,1920,960)
+ expect(encodes[1]).toEqual([1080,1920,'#ffffff','source-over'])
+ expect(isEditedMomentPhoto(light)).toBe(true)
+ expect(decode).toHaveBeenNthCalledWith(2,original,{imageOrientation:'from-image'})
+ expect(source.close).toHaveBeenCalledTimes(2)
+ await expect(editMomentPhoto(original,{turns:0,crop:'story-fit-dark',framing:{zoom:150,x:50,y:50}},signal)).rejects.toThrow(/Invalid photo edit/)
+ expect(await editMomentPhoto(original,ORIGINAL_MOMENT_PHOTO,signal)).toBe(original)
+ expect(decode).toHaveBeenCalledTimes(2)
+})
+
+it('supports a separate 9:16 story crop with edge framing',async()=>{
+ const original=jpegFile(),source={width:4000,height:2000,close:vi.fn()}
+ vi.stubGlobal('createImageBitmap',vi.fn(async()=>source))
+ const ctx={translate:vi.fn(),rotate:vi.fn(),drawImage:vi.fn(),fillRect:vi.fn()}
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
+ const sizes:number[][]=[]
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement,callback){sizes.push([this.width,this.height]);callback(new Blob(['crop'],{type:'image/jpeg'}))})
+ await editMomentPhoto(original,{turns:0,crop:'story',framing:{zoom:100,x:100,y:50}},new AbortController().signal)
+ expect(sizes).toEqual([[1125,2000]])
+ expect(ctx.translate).toHaveBeenCalledWith(-875,1000)
+ expect(ctx.fillRect).not.toHaveBeenCalled()
+})

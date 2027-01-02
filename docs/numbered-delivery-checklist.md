@@ -130,7 +130,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 118 | Add group storage and media management. | Partial | R26 searchable media plus visible attachment counts and combined sizes; quota and retention management pending |
 | | **PHASE 7 — MOMENTS** | | |
 | 119 | Implement text Moments. | Partial | Text Moment composer; R48 protected R2 audience checks, R95 confirmation retry; physical QA remains |
-| 120 | Implement photo Moments. | Partial | Photo Moment composer; R28 R2, R48 protected audience, R95 eligible JPEG optimization and same-ID retry; physical QA remains |
+| 120 | Implement photo Moments. | Partial | Photo Moment composer; R28 R2, R48 protected audience, R95 eligible JPEG optimization and same-ID retry; R211 vertical crop and whole-photo story fit with actual prepared preview; physical QA remains |
 | 121 | Implement video Moments. | Partial | Video Moment composer; R28 R2 and R48 protected audience; R95 preflight and same-ID retry; R139 local 1–30 second trim, preview and original retention on supported browsers; physical QA remains; R139 explicit local trimming and R200 verified video-only prepared clips with optional sound removal. Handset codec QA remains. |
 | 122 | Implement Moment captions. | Partial | Basic captions; rich media editor pending; R110 optional independent audio/voice captions and playable local drafts. |
 | 123 | Implement Moment privacy settings. | Partial | R51 private dynamic all chats, exceptions, selected chats or only me; existing direct chat and blocks required; R48 new media authenticated, legacy public URL access pending |

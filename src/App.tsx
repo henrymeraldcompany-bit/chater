@@ -23,7 +23,7 @@ import MomentAudienceSettings from './components/MomentAudienceSettings'
 import {uploadChaterMedia,isStoredWallpaper,resolveChaterMedia,privateMomentParts,deleteChaterMedia} from './lib/media'
 import {usePrivateMoment} from './lib/usePrivateMoment'
 import {createMomentPublish,validateMomentFile,type MomentStage} from './lib/momentPublish'
-import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,sameMomentFraming,NEUTRAL_MOMENT_TONE,MOMENT_TONE_CONTROLS,sameMomentTone,type MomentPhotoTone,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
+import {canEditMomentPhoto,editMomentPhoto,ORIGINAL_MOMENT_PHOTO,CENTER_MOMENT_FRAMING,isOriginalMomentPhoto,isMomentPhotoFit,sameMomentFraming,NEUTRAL_MOMENT_TONE,MOMENT_TONE_CONTROLS,sameMomentTone,type MomentPhotoTone,type MomentPhotoEdit,type MomentPhotoFraming} from './lib/photoCompression'
 import MomentLayoutEditor from './components/MomentLayoutEditor'
 import MomentVideoEditor from './components/MomentVideoEditor'
 import MomentPhotoAudioEditor from './components/MomentPhotoAudioEditor'
@@ -2693,6 +2693,7 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
   const committedPhotoText=photoEdit.text??EMPTY_MOMENT_PHOTO_TEXT
   const photoTextDirty=!sameMomentPhotoText(photoTextDraft,committedPhotoText)
   const photoDirty=framingDirty||toneDirty||photoTextDirty
+  const fitPhoto=isMomentPhotoFit(photoEdit.crop)
   const [editingPhoto,setEditingPhoto]=useState(false)
   const photoController=useRef<AbortController|null>(null)
   const [voiceFile,setVoiceFile]=useState<File|null>(null)
@@ -2831,20 +2832,24 @@ export function MomentComposer({busy,stage,online=true,allowStop,onStop,notice,o
             <button type="button" disabled={busy||editingPhoto||photoDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:CENTER_MOMENT_FRAMING,turns:((photoEdit.turns+1)%4) as MomentPhotoEdit['turns']})}><RotateCw size={16}/> {t("Rotate right")}</button>
             <button type="button" disabled={busy||editingPhoto||(!photoDirty&&isOriginalMomentPhoto(photoEdit)&&sameMomentFraming(committedFraming,CENTER_MOMENT_FRAMING))} onClick={()=>void applyPhotoEdit(ORIGINAL_MOMENT_PHOTO)}>{t("Reset")}</button>
           </div>
-          <div className="moment-photo-toolbar" aria-label={t("Photo crop")}>
-            {(['original','square','portrait','landscape'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||photoDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{t(crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':'Wide 16:9')}</button>)}
+          <div className="moment-photo-toolbar moment-photo-crops" role="group" aria-label={t("Photo crop")}>
+            {(['original','square','portrait','landscape','story'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||photoDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{t(crop==='original'?'Full photo':crop==='square'?'Square':crop==='portrait'?'Portrait 4:5':crop==='landscape'?'Wide 16:9':'Story crop 9:16')}</button>)}
           </div>
+          <div className="moment-photo-toolbar moment-photo-fit" role="group" aria-label={t('Fit whole photo to story')}>
+            {(['story-fit-dark','story-fit-light'] as const).map(crop=><button key={crop} type="button" aria-pressed={photoEdit.crop===crop} disabled={busy||editingPhoto||photoDirty} onClick={()=>{if(photoEdit.crop!==crop)void applyPhotoEdit({...photoEdit,crop,framing:CENTER_MOMENT_FRAMING})}}>{t(crop==='story-fit-dark'?'Fit · Dark border':'Fit · Light border')}</button>)}
+          </div>
+          {fitPhoto&&<small>{t('The whole photo fits in a 9:16 story. Rotate the photo or choose a crop to adjust framing.')}</small>}
           <details className="moment-framing">
             <summary>{t('Adjust framing')}{framingDirty?t(' · unapplied'):''}</summary>
             <div className="moment-framing-controls">
-              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto||toneDirty||photoTextDirty} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
-              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||toneDirty||photoTextDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
-              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||toneDirty||photoTextDirty||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
+              <label>{t("Zoom")} <span>{framingDraft.zoom}%</span><input aria-label={t("Zoom")} type="range" min={100} max={300} step={5} value={framingDraft.zoom} disabled={busy||editingPhoto||toneDirty||photoTextDirty||fitPhoto} onChange={event=>setFramingDraft(value=>({...value,zoom:Number(event.target.value)}))}/></label>
+              <label>{t("Horizontal position")} <span>{framingDraft.x}%</span><input aria-label={t("Horizontal position")} type="range" min={0} max={100} step={5} value={framingDraft.x} disabled={busy||editingPhoto||toneDirty||photoTextDirty||fitPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,x:Number(event.target.value)}))}/></label>
+              <label>{t("Vertical position")} <span>{framingDraft.y}%</span><input aria-label={t("Vertical position")} type="range" min={0} max={100} step={5} value={framingDraft.y} disabled={busy||editingPhoto||toneDirty||photoTextDirty||fitPhoto||(photoEdit.crop==='original'&&framingDraft.zoom===100)} onChange={event=>setFramingDraft(value=>({...value,y:Number(event.target.value)}))}/></label>
               <div className="moment-photo-toolbar">
-                <button type="button" disabled={busy||editingPhoto||toneDirty||photoTextDirty||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
+                <button type="button" disabled={busy||editingPhoto||toneDirty||photoTextDirty||fitPhoto||!framingDirty} onClick={()=>void applyPhotoEdit({...photoEdit,framing:framingDraft})}>{t("Apply framing")}</button>
                 <button type="button" disabled={busy||editingPhoto||!framingDirty} onClick={()=>{setFramingDraft(committedFraming);setLocalNotice('')}}>{t("Discard changes")}</button>
               </div>
-              <small>{t("Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.")}</small>
+              <small>{t(fitPhoto?"Choose a crop to enable zoom and position.":"Apply to preview your crop. Position controls move within the available photo; rotate or change aspect ratio to start centered again.")}</small>
             </div>
           </details>
           <details className="moment-framing">
