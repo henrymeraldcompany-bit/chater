@@ -1,3 +1,4 @@
+import {compressStillPng,pngCompressionAvailable} from './pngCompression'
 import {assertNotCancelled,type QueuedAttachment} from './attachmentQueue'
 import {ATTACHMENT_LIMIT} from './attachments'
 import {drawMomentPhotoText,EMPTY_MOMENT_PHOTO_TEXT,validateMomentPhotoText,type MomentPhotoText} from './momentPhotoText'
@@ -7,11 +8,14 @@ const MIN_BYTES=256*1024
 const MAX_PIXELS=40_000_000
 const MAX_EDGE=2048
 
-// Only still, ordinary JPEG photos are optimized. Never silently transform
-// PNG/WebP/GIF, video, audio, documents, or an already-uploaded ticket.
+// Ordinary JPEG uses high-quality resize; supported still PNG uses lossless
+// scanline recompression. Never silently transform WebP/GIF or uploaded tickets.
 export function canMakeSmallerPhoto(item:QueuedAttachment){
  const file=item.originalFile||item.file
- return !item.attachment&&/\.jpe?g$/i.test(file.name)&&(!file.type||file.type.toLowerCase()==='image/jpeg')&&file.size>=MIN_BYTES&&file.size<=ATTACHMENT_LIMIT
+ const mime=file.type.toLowerCase()
+ const jpeg=/\.jpe?g$/i.test(file.name)&&(!mime||mime==='image/jpeg')
+ const png=/\.png$/i.test(file.name)&&(!mime||mime==='image/png')&&pngCompressionAvailable()
+ return !item.attachment&&(jpeg||png)&&file.size>=MIN_BYTES&&file.size<=ATTACHMENT_LIMIT
 }
 export function validateStillJpeg(bytes:Uint8Array){
  if(bytes.length<8||bytes[0]!==0xff||bytes[1]!==0xd8||bytes.at(-2)!==0xff||bytes.at(-1)!==0xd9)throw Error('This is not an ordinary still JPEG. Original retained.')
@@ -94,7 +98,8 @@ function encodeJpeg(canvas:HTMLCanvasElement,quality:number,signal:AbortSignal):
 }
 export async function makeSmallerPhoto(file:File,signal:AbortSignal):Promise<File>{
  assertNotCancelled(signal)
- if(!canMakeSmallerPhoto({id:'candidate',file}))throw Error('Choose an ordinary JPEG photo to resize.')
+ if(!canMakeSmallerPhoto({id:'candidate',file}))throw Error('Choose a supported still JPEG or PNG photo.')
+ if(/\.png$/i.test(file.name))return compressStillPng(file,signal)
  validateStillJpeg(new Uint8Array(await file.arrayBuffer()))
  assertNotCancelled(signal)
  const source=await decodePhoto(file,signal)

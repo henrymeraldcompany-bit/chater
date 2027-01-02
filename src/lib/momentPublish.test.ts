@@ -197,3 +197,16 @@ it('sends an accessible text PNG unchanged and exposes no extra text database fi
  expect(Object.keys(record).sort()).toEqual(['caption','createdAt','displayName','expiresAt','mediaType','mediaUrl','uid'])
  expect(record).toHaveProperty('caption','');expect(JSON.stringify(record)).not.toContain(text)
 })
+
+it('shares the exact locally lossless PNG without changing the media type, and retains the source when the PNG is already efficient',async()=>{
+ const image=new File([new Uint8Array(800000)],'screen.png',{type:'image/png'})
+ const packed=new File([new Uint8Array(400000)],'screen.png',{type:'image/png'})
+ vi.mocked(canMakeSmallerPhoto).mockReturnValue(true)
+ vi.mocked(makeSmallerPhoto).mockResolvedValueOnce(packed)
+ const s=createMomentPublish(db,user,image,'Screenshot')
+ await s.publish(signal(),active,status)
+ expect(vi.mocked(uploadChaterMedia).mock.calls[0][1]).toBe(packed)
+ expect(setDoc).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({mediaType:'image',caption:'Screenshot'}))
+ vi.mocked(makeSmallerPhoto).mockRejectedValueOnce(Error('PNG is already efficiently compressed.'))
+ expect(await prepareMomentFile(image,signal())).toBe(image)
+})

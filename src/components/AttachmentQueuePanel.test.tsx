@@ -15,8 +15,8 @@ const original=new File([new Uint8Array(2*1024*1024)],'phone.jpg',{type:'image/j
 const smaller=new File([new Uint8Array(512*1024)],'phone.jpg',{type:'image/jpeg'})
 const document=new File(['abc'],'doc.txt',{type:'text/plain'})
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals()})
-function Fixture({enabled=true,onSend=()=>undefined,uploaded=false}:{enabled?:boolean;onSend?:(items:QueuedAttachment[])=>void;uploaded?:boolean}){
- const [items,setItems]=useState<QueuedAttachment[]>(()=>[uploaded?{...queueAttachment(smaller),originalFile:original,attachment:{ticketId:'saved',name:'phone.jpg',mime:'image/jpeg',size:smaller.size}}:queueAttachment(original),queueAttachment(document)])
+function Fixture({enabled=true,onSend=()=>undefined,uploaded=false,source=original}:{enabled?:boolean;onSend?:(items:QueuedAttachment[])=>void;uploaded?:boolean;source?:File}){
+ const [items,setItems]=useState<QueuedAttachment[]>(()=>[uploaded?{...queueAttachment(smaller),originalFile:original,attachment:{ticketId:'saved',name:'phone.jpg',mime:'image/jpeg',size:smaller.size}}:queueAttachment(source),queueAttachment(document)])
  const photo=useAttachmentPhotoPreparation(items,setItems,enabled)
  return <><AttachmentQueuePanel items={items} photo={photo} busy={false} progress={null} stage="" onStop={()=>{}} onRemove={entry=>setItems(old=>old.filter(i=>i.id!==entry.id))}/><button type="button" disabled={!!photo.busyId} onClick={()=>{if(!photo.isPreparing())onSend(items)}}>Send fixture</button></>
 }
@@ -176,4 +176,21 @@ it('offers the same private local workflow for an MP3 and keeps original if re-e
  await screen.findByText(/not save enough space.*Original retained/)
  fireEvent.click(screen.getByRole('button',{name:'Send audio fixture'}))
  expect(send.mock.calls[0][0][0].file).toBe(source)
+})
+
+it('automatically prepares a lossless PNG, honestly labels it, and sends the exact prepared bytes only after explicit Send',async()=>{
+ const png=new File([new Uint8Array(1024*1024)],'screen.png',{type:'image/png'})
+ const packed=new File([new Uint8Array(512*1024)],'screen.png',{type:'image/png'})
+ let finish!:(f:File)=>void
+ vi.mocked(makeSmallerPhoto).mockImplementationOnce(()=>new Promise(r=>{finish=r}))
+ const send=vi.fn()
+ render(<Fixture onSend={send} source={png}/>)
+ expect(screen.getByRole('button',{name:'Send fixture'})).toBeDisabled()
+ await act(async()=>finish(packed))
+ expect(await screen.findByText(/Lossless PNG · originally 1.0 MB/)).toBeInTheDocument()
+ expect(screen.queryByText(/Optimized JPEG/)).not.toBeInTheDocument()
+ expect(makeSmallerPhoto).toHaveBeenCalledWith(png,expect.any(AbortSignal))
+ expect(send).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'Send fixture'}))
+ expect(send.mock.calls[0][0][0]).toMatchObject({file:packed,originalFile:png,photoPreparationDone:true})
 })
