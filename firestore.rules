@@ -320,6 +320,28 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Recipient-owned direct group invitation privacy. An absent setting
+      // preserves existing behavior. The choice is never exposed to inviters.
+      match /settings/groupInvitePrivacy {
+        function activeOwner() {
+          let p = /databases/$(database)/documents/users/$(userId);
+          let closure = /databases/$(database)/documents/accountClosures/$(userId);
+          return verified() && request.auth.uid == userId
+            && exists(p) && get(p).data.uid == userId
+            && existsAfter(p) && !exists(closure) && !existsAfter(closure);
+        }
+        allow get: if verified() && request.auth.uid == userId;
+        allow create, update: if activeOwner()
+          && request.resource.data.keys().hasOnly(['mode','updatedAt'])
+          && request.resource.data.keys().hasAll(['mode','updatedAt'])
+          && request.resource.data.mode in ['everyone','contacts','nobody']
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if verified() && request.auth.uid == userId
+          && !existsAfter(/databases/$(database)/documents/users/$(userId))
+          && existsAfter(/databases/$(database)/documents/accountClosures/$(userId));
+        allow list: if false;
+      }
+
       // One owner-private pacing record binds each direct group invitation
       // to its exact atomic send. Its clock comes from the server, not a
       // browser, and clients cannot reset it to bypass pacing.
@@ -1983,6 +2005,13 @@ service cloud.firestore {
       function invitationGroup() {
         return get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data;
       }
+      function recipientAllowsDirectInvitation(recipientUid) {
+        let p = /databases/$(database)/documents/users/$(recipientUid)/settings/groupInvitePrivacy;
+        return !exists(p) || get(p).data.mode == 'everyone'
+          || (get(p).data.mode == 'contacts' &&
+            (matchingConversation(recipientUid, request.auth.uid + '__' + recipientUid)
+              || matchingConversation(recipientUid, recipientUid + '__' + request.auth.uid)));
+      }
       function validInvite() {
         return verified()
           && request.resource.data.keys().hasOnly(['groupId','name','invitedBy','recipientId','status','createdAt'])
@@ -1998,6 +2027,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(request.resource.data.recipientId))
           && exists(/databases/$(database)/documents/users/$(request.auth.uid))
           && canMessage(request.auth.uid,request.resource.data.recipientId)
+          && recipientAllowsDirectInvitation(request.resource.data.recipientId)
           && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/groupInviteRate).data.inviteId == inviteId
           && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/settings/groupInviteRate).data.lastAt == request.time;
       }

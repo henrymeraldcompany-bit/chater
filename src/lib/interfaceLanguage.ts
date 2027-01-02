@@ -12,6 +12,20 @@ export function writeInterfaceLanguage(value:InterfaceLanguage):boolean{
 // Translate fixed UI labels only. User names, messages, captions and custom list
 // names never pass through this dictionary. Unlocalized screens and notices stay English.
 const french={
+ "Everyone":"Tout le monde",
+ "Group invitation privacy":"Confidentialité des invitations de groupe",
+ "Choose who can send you new direct group invitations. Joining through a link or responding to an existing invitation is unchanged.":"Choisissez qui peut vous envoyer de nouvelles invitations directes à des groupes. Rejoindre un groupe par lien ou répondre à une invitation existante ne change pas.",
+ "People with an established chat":"Personnes avec une discussion existante",
+ "Nobody":"Personne",
+ "Who can invite me to groups?":"Qui peut m’inviter dans des groupes ?",
+ "Reconnect to check invitation privacy.":"Reconnectez-vous pour vérifier la confidentialité des invitations.",
+ "Save invitation privacy":"Enregistrer la confidentialité des invitations",
+ "Checking invitation privacy…":"Vérification de la confidentialité des invitations…",
+ "Check invitation privacy again":"Vérifier à nouveau la confidentialité des invitations",
+ "Invitation privacy saved.":"Confidentialité des invitations enregistrée.",
+ "Invitation privacy could not be confirmed. Check again.":"Impossible de confirmer la confidentialité des invitations. Vérifiez de nouveau.",
+ "Invitation privacy could not be confirmed. Check again before saving.":"Impossible de confirmer la confidentialité des invitations. Vérifiez à nouveau avant d’enregistrer.",
+ "Current setting":"Paramètre actuel",
  "Hide messages and files":"Masquer les messages et fichiers",
  "Select messages and files":"Sélectionner des messages et fichiers",
  "Select messages and files to forward":"Sélectionner les messages et fichiers à transférer",

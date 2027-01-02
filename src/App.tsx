@@ -1,3 +1,4 @@
+import GroupInvitePrivacy from './components/GroupInvitePrivacy'
 import AccountClosureReadiness from './components/AccountClosureReadiness'
 import {classifyClosureGroups,isConfirmedClosureSnapshot} from './lib/accountClosureReadiness'
 import {activeMomentsQuery,isActiveMomentExpiry} from './lib/activeMoments'
@@ -1673,6 +1674,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
       }
       if(!closure.exists())transaction.set(closureRef,{profileRemovedAt:serverTimestamp()})
       transaction.delete(doc(db,'users',authUser.uid,'settings','groupInviteRate'))
+      transaction.delete(doc(db,'users',authUser.uid,'settings','groupInvitePrivacy'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','accountReportRate'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','groupReportRate'))
       transaction.delete(doc(db,'users',authUser.uid,'settings','momentReportRate'))
@@ -1947,6 +1949,7 @@ function ChaterApp({changeLanguage,languageSaveFailed}:{changeLanguage:(value:In
   }}/> {t("Send and show private-chat read receipts")}</label>
   <p className="accent-help">{t("If disabled, new private-chat read receipts are not shared and you cannot see others' read indicators.")}</p>
   <div className="security-divider"/>
+  {authUser?.emailVerified&&firestoreDb&&<><GroupInvitePrivacy key={authUser.uid} db={firestoreDb} uid={authUser.uid} online={networkOnline}/><div className="security-divider"/></>}
   <h4>{t("Change password")}</h4>
   <p className="accent-help">{t("Confirm your current password, then choose a new password with at least 8 characters.")}</p>
   <form className="registration-form security-password-form" onSubmit={async event=>{event.preventDefault();setSecurityNotice('');if(!authUser||!authUser.email){setSecurityNoticeType('error');setSecurityNotice('Sign in with an email account before changing your password.');return}if(securityNewPassword.length<8){setSecurityNoticeType('error');setSecurityNotice('Your new password must contain at least 8 characters.');return}if(securityNewPassword!==securityConfirmPassword){setSecurityNoticeType('error');setSecurityNotice('The new passwords do not match.');return}if(securityCurrentPassword===securityNewPassword){setSecurityNoticeType('error');setSecurityNotice('Choose a new password different from your current password.');return}setSecurityBusy(true);try{const credential=EmailAuthProvider.credential(authUser.email,securityCurrentPassword);await reauthenticateWithCredential(authUser,credential);await updatePassword(authUser,securityNewPassword);signInActivity.retry();setSecurityCurrentPassword('');setSecurityNewPassword('');setSecurityConfirmPassword('');setSecurityNoticeType('success');setSecurityNotice('Your password has been changed successfully.')}catch(error){const code=(error as {code?:string})?.code;setSecurityNoticeType('error');const messages:Record<string,string>={'auth/invalid-credential':'Your current password is incorrect. Check it and try again.','auth/wrong-password':'Your current password is incorrect. Check it and try again.','auth/weak-password':'Choose a stronger password with at least 8 characters.','auth/too-many-requests':'Too many attempts. Wait a little before trying again.','auth/requires-recent-login':'Please sign out and sign in again, then retry the password change.','auth/network-request-failed':'Network connection failed. Check your connection and try again.'};setSecurityNotice(messages[code||'']||'We could not change your password. Please check your details and try again.')}finally{setSecurityBusy(false)}}}>

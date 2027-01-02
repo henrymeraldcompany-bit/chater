@@ -59,7 +59,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 49 | Implement accept and reject requests. | Superseded | Later product decision superseded original requirement. |
 | 50 | Implement user blocking. | Verified increment | R1 two-way block and unblocking rules tested |
 | 51 | Implement user reporting. | Partial | Reporting UI exists; moderation dashboard and end-to-end review pending |
-| 52 | Add privacy controls for discovery. | Partial | R144 server-enforced Everyone, established contacts or only-me for About, location and occupation; profile identity remains discoverable, further discovery controls pending. |
+| 52 | Add privacy controls for discovery. | Partial | R144 server-enforced Everyone, established contacts or only-me for About, location and occupation; R216 private direct group invitation preference, enforced by Firestore; profile identity remains discoverable, further discovery controls pending. |
 | | **PHASE 5 — PRIVATE MESSAGING** | | |
 | 53 | Build real-time one-to-one messaging. | Verified increment | R1 direct messaging and atomic preview rules tested |
 | 54 | Implement message delivery. | Partial | R7 recipient-client acknowledgment; R84 message push; R95 established/confirmed ordinary direct/group sends use one atomic batch, no pre-read; physical closed-app and offline QA pending |
@@ -109,7 +109,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 97 | Add group announcement messages. | Verified increment | R44 private admin-published notices, member-only reads, bounded history and explicit irreversible archive. Push remains pending. |
 | 98 | Add group activity and administration logs. | Partial | R127/R167/R168/R171/R173 verified bounded decision, role, permission, posting and departure histories; R201 exact group name/description changed-field flags with server time and actor, no historical text; remaining photo/closure and retention history pending.  R210 atomic private photo reference event (added/replaced/removed), current admins only; earlier changes and closure remain. |
 | 99 | Add group moderation and reporting. | Partial | R12 permission-checked admin removal; R45 private per-message reports and administrator review queue; complete audit, escalation and retention pending; R198 verified group-report creation requires an exact atomic private marker and 30-second server pacing across groups, without altering existing review history. |
-| 100 | Add protection against invitation spam. | Partial | R101 exact atomic server-time per-admin direct invite pacing across groups/devices (10s), existing one-day resend guard and two-minute same-link reapplication cooldown; coordinated abuse controls pending |
+| 100 | Add protection against invitation spam. | Partial | R101 exact atomic server-time per-admin direct invite pacing across groups/devices (10s), existing one-day resend guard and two-minute same-link reapplication cooldown; R216 recipient-private direct invite preference with server authorization, including re-invites; coordinated abuse controls pending |
 | 101 | Implement real-time group messaging. | Verified increment | R3 actual group messages; live QA |
 | 102 | Implement group message replies. | Verified increment | R8 group reply, live QA; R152 exact-reference same-tab text reply retry |
 | 103 | Implement group message reactions. | Verified increment | R8 group reaction, live QA |
@@ -179,7 +179,7 @@ This retains the 236 original feature numbers. Statuses distinguish prior report
 | 163 | Configure storage security rules. | Partial | R28 verified Cloudflare R2 cutover, R37 member-authorized group photos, R48 authenticated Moment delivery, destination-bound direct/group/note private access; audit historical references and retention separately |
 | 164 | Add abuse prevention and rate limits. | Partial | Upload/call pace, block policy, R101 direct group invite pacing and same-link reapplication cooldown; comprehensive coordinated abuse protection remaining; R198 verified group-report creation requires an exact atomic private marker and 30-second server pacing across groups, without altering existing review history; R203 independently paces new Moment reports across owners and sessions with exact atomic private receipt and marker. |
 | 165 | Add suspicious-login protection. | Open | Not yet verified as implemented. |
-| 166 | Add privacy controls. | Partial | Read receipt toggle and block controls; wider privacy options pending |
+| 166 | Add privacy controls. | Partial | Read receipt toggle and block controls; R216 recipient-controlled direct group invites; wider privacy options pending |
 | 167 | Add secure account recovery. | Partial | Firebase email reset and password change; independent review pending |
 | 168 | Conduct independent security review. | Open | Not yet verified as implemented. |
 | | **PHASE 11 — NOTIFICATIONS AND BACKUPS** | | |

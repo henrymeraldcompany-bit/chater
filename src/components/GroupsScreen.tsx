@@ -725,7 +725,7 @@ function GroupThread({uid,group,profileDirectory,onClose,onHistoryFailure,readRe
    await sendDirectGroupInvite(db,uid,group.id,group.name,target.id)
    setInviteTarget(null);setInviteName('');setNotice('Invitation sent.')
   }catch{
-   setNotice('Could not send the invitation. Wait 10 seconds before trying again. A pending invitation, a recent response, or changed permissions may also prevent sending.')
+   setNotice('Could not send the invitation. Wait 10 seconds before trying again. Invitation privacy, a pending invitation, a recent response, or changed permissions may also prevent sending.')
   }finally{inviteInFlight.current=false;setBusy(false)}
  }
  const avatarUpload=useRef<AbortController|null>(null)
